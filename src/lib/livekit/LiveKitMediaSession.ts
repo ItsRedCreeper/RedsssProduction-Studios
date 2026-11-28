@@ -420,7 +420,7 @@ export class LiveKitMediaSession {
     options?: ScreenSharePublishOptions,
   ): Promise<MediaStream | null> {
     const room = this.room;
-    if (!room) return null;
+    if (!room || !this.TrackSource) return null;
     if (options?.quality) this.screenQuality = options.quality;
     const preset = screenPreset(this.screenQuality);
 
@@ -447,63 +447,70 @@ export class LiveKitMediaSession {
       }
     }
 
-    // Publish video first, then audio separately. LiveKit's combined
-    // setScreenShareEnabled tears down *both* tracks if audio publish fails,
-    // which looks like the share "crashing" right after picking with audio on.
     try {
-      const tracks = await this.createScreenTracksWithAudioFallback(preset);
-      if (!tracks || tracks.length === 0) {
-        this.emitLocalStreams();
-        return this.localStreamForSource("screen");
+      // Native getDisplayMedia with ONLY video+audio booleans.
+      // LiveKit createScreenTracks / extra DisplayMedia fields have been
+      // blanking Chromium’s picker after the user checks “Share tab audio”.
+      const display = await this.captureDisplayMedia();
+      if (!display) return null;
+
+      const { videoTrack, audioTrack } = display;
+
+      try {
+        videoTrack.contentHint = "detail";
+      } catch {
+        /* optional */
       }
 
-      // Video before audio so a failed audio publish cannot abort video.
-      const ordered = [...tracks].sort((a, b) => {
-        const aAudio = String(a.source).includes("audio") ? 1 : 0;
-        const bAudio = String(b.source).includes("audio") ? 1 : 0;
-        return aAudio - bAudio;
-      });
+      // Browser “Stop sharing” → drop both publications + update UI.
+      videoTrack.addEventListener(
+        "ended",
+        () => {
+          void this.setScreenShareEnabled(false);
+        },
+        { once: true },
+      );
 
-      const publishOpts = {
-        screenShareEncoding: preset.encoding,
-      };
-      let publishedVideo = false;
-      for (const track of ordered) {
-        const source = String(track.source);
-        const isAudio =
-          source === this.TrackSource?.ScreenShareAudio ||
-          source === "screen_share_audio";
+      try {
+        await room.localParticipant.publishTrack(videoTrack, {
+          source: this.TrackSource.ScreenShare as never,
+          name: "screen",
+          stream: "screen",
+          screenShareEncoding: preset.encoding,
+        });
+      } catch (error) {
         try {
-          await room.localParticipant.publishTrack(track, publishOpts);
-          if (!isAudio) publishedVideo = true;
+          videoTrack.stop();
+          audioTrack?.stop();
+        } catch {
+          /* ignore */
+        }
+        throw error;
+      }
+
+      if (audioTrack) {
+        try {
+          await room.localParticipant.publishTrack(audioTrack, {
+            source: this.TrackSource.ScreenShareAudio as never,
+            name: "screen_audio",
+            stream: "screen",
+          });
         } catch (error) {
-          console.warn("[livekit] screen track publish failed", source, error);
+          console.warn("[livekit] screen audio publish failed", error);
           try {
-            track.stop();
+            audioTrack.stop();
           } catch {
             /* ignore */
           }
-          if (isAudio) {
-            this.opts.onError?.(
-              "Couldn't share screen audio — sharing video only.",
-            );
-          } else {
-            for (const other of ordered) {
-              try {
-                other.stop();
-                await room.localParticipant.unpublishTrack(other);
-              } catch {
-                /* ignore */
-              }
-            }
-            throw error;
-          }
+          this.opts.onError?.(
+            "Couldn't share screen audio — sharing video only.",
+          );
         }
       }
 
       this.emitLocalStreams();
       const stream = this.localStreamForSource("screen");
-      if (!stream && !publishedVideo) {
+      if (!stream) {
         this.opts.onError?.("Screen share failed to start.");
         return null;
       }
@@ -537,39 +544,43 @@ export class LiveKitMediaSession {
   }
 
   /**
-   * One browser picker only. Always request audio so Chrome/Edge shows the
-   * “Share tab audio” option. Do **not** retry getDisplayMedia (that opens a
-   * second picker without audio). Quality is enforced on publish encoding.
+   * Minimal display-media request. Chromium’s picker goes blank / dead when
+   * audio is checked if we pass resolution ideals or experimental fields.
+   * Audio is requested; tab/system audio is only returned when the user and
+   * surface allow it (often Chrome tab + “Share tab audio”).
    */
-  private async createScreenTracksWithAudioFallback(preset: {
-    resolution: { width: number; height: number; frameRate?: number };
-  }): Promise<LocalTrack[] | null> {
-    const room = this.room;
-    if (!room) return null;
-    const participant = room.localParticipant as typeof room.localParticipant & {
-      createScreenTracks?: (opts?: {
-        audio?: boolean | Record<string, unknown>;
-        resolution?: { width: number; height: number; frameRate?: number };
-        contentHint?: "detail" | "text" | "motion";
-        video?: true | { displaySurface?: string };
-      }) => Promise<LocalTrack[]>;
-    };
-    if (typeof participant.createScreenTracks !== "function") {
-      await room.localParticipant.setScreenShareEnabled(true, {
-        audio: true,
-      });
-      return [];
+  private async captureDisplayMedia(): Promise<{
+    videoTrack: MediaStreamTrack;
+    audioTrack: MediaStreamTrack | null;
+  } | null> {
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getDisplayMedia
+    ) {
+      this.opts.onError?.("Screen share is not supported in this browser.");
+      return null;
     }
 
-    // Uncapped capture (width/height 0): LiveKit skips getDisplayMedia size
-    // ideals. Heavy ideals + audio made Chrome reject after Share and we used
-    // to open a second video-only picker. Publish encoding still uses `preset`.
-    void preset;
-    return participant.createScreenTracks({
-      audio: true,
+    const stream = await navigator.mediaDevices.getDisplayMedia({
       video: true,
-      resolution: { width: 0, height: 0 },
+      audio: true,
     });
+
+    const videoTrack = stream.getVideoTracks()[0] ?? null;
+    if (!videoTrack || videoTrack.readyState === "ended") {
+      for (const track of stream.getTracks()) {
+        try {
+          track.stop();
+        } catch {
+          /* ignore */
+        }
+      }
+      this.opts.onError?.("No screen video was returned. Try again.");
+      return null;
+    }
+
+    const audioTrack = stream.getAudioTracks()[0] ?? null;
+    return { videoTrack, audioTrack };
   }
 
   /**
