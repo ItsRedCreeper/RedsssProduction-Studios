@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-11-28 (Screen share double picker)
+**Last updated:** 2026-11-28 (Screen share double picker — single-flight)
 
 ## Localhost health
 **Healthy** — join/leave works; token API returns 200 for valid voice rooms.
@@ -8,26 +8,29 @@
 ## Screen share double picker (this pass)
 
 ### Cause
-`captureDisplayMedia` called `getDisplayMedia` twice:
-1. Preferred constraints (`displaySurface: "browser"`, `systemAudio: "include"`)
-2. On any non-cancel reject → bare `{ video: true, audio: true }` fallback
+A **second** `getDisplayMedia` while Chromium’s picker is still open aborts the first and opens picker #2. Confirming #2 then yields no lasting share.
 
-That second call opened a second Chromium picker. Confirming the second picker closed without a lasting share.
+That second call came from:
+1. Earlier: preferred-constraints → bare-constraints **fallback** (removed in `3393c66`)
+2. Still possible: **re-entry** (double click / dual controls / overlapping start) calling `setScreenShareEnabled(true)` again before the first picker resolved
+
+Our app code only has one intentional `getDisplayMedia`. Concurrent re-entry is what opens picker #2 after that.
 
 ### Fix
-- **One** `getDisplayMedia({ video: true, audio: true })` per share attempt — no retry/fallback picker
-- Publish video, then screen-share audio when present
-- Soft-fail cancel / video-only / audio publish failure
-- Keep display `MediaStream` referenced; don’t `stop()` audio on audio-publish failure
-- `adaptiveStream: false` (UI uses MediaStream `srcObject`, not LiveKit `attach`)
-- Screen audio attaches to hidden `<audio>` on `document.body` (call audio — heard without opening the share tile); deafen mutes it
+- Still **one** `getDisplayMedia({ video: true, audio: true })` — no retry/fallback
+- Never call LiveKit `createScreenTracks` / `setScreenShareEnabled(true)` (those would open another picker)
+- `screenShareStarting` lock inside `LiveKitMediaSession`
+- Sync `screenSharePendingRef` in voice + call toggles (before any `await`)
+- Global `getDisplayMedia` single-flight guard (logs stack; blocks concurrent callers including LiveKit)
+- Publish video then `ScreenShareAudio` as **call audio** (hidden `<audio>` on `document.body`; deafen mutes; not tied to share tile focus)
+- `adaptiveStream: false` so remotes actually receive video without LiveKit `attach()`
 
 ### Verify
-1. Leave/rejoin voice once (Room options)
-2. Start share → **one** picker only
-3. Tab + “Share tab audio” → others see screen and hear audio without focusing the tile
-4. Share without audio → video-only works
-5. Cancel picker → stay in call
+1. Hard refresh / leave+rejoin voice
+2. Start share → **exactly one** picker
+3. Console: one `[screen-share] getDisplayMedia` log; no “blocked concurrent”
+4. Tab + Share tab audio → others see screen + hear audio without opening the tile
+5. Cancel → stay in call
 
 ## Media quality
 | | Default | Alt |
@@ -35,13 +38,10 @@ That second call opened a second Chromium picker. Confirming the second picker c
 | Camera | 720p30 | 1080p30 |
 | Screen | 1080p30 | 4K60 |
 
-`localStorage` key `rps.voice.mediaQuality.v1`
-
 ## Still open / broken
 - Reports / Funding placeholders
-- Jump-to-unread pill not built
-- Cmd/Ctrl+K quick switcher not built
-- Multi-client A/V still needs a manual 2–3 person pass
+- Jump-to-unread / Cmd+K
+- Manual 2–3 person A/V pass after rejoin
 
 ## Blockers
 - None

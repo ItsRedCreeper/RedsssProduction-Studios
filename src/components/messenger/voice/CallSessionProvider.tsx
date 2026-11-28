@@ -769,6 +769,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     await persistMediaFlags(true, screenSharingRef.current);
   }, [persistMediaFlags]);
 
+  const screenSharePendingRef = useRef(false);
+
   const toggleScreenShare = useCallback(async () => {
     if (!sessionRef.current) return;
     if (screenSharingRef.current) {
@@ -777,13 +779,19 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       await persistMediaFlags(cameraOnRef.current, false);
       return;
     }
-    const stream = await sessionRef.current.setScreenShareEnabled(true, {
-      quality: mediaQualityRef.current.screenQuality,
-    });
-    if (!stream) return;
-    playSound("screenshare-start");
-    setMicError(null);
-    await persistMediaFlags(cameraOnRef.current, true);
+    if (screenSharePendingRef.current) return;
+    screenSharePendingRef.current = true;
+    try {
+      const stream = await sessionRef.current.setScreenShareEnabled(true, {
+        quality: mediaQualityRef.current.screenQuality,
+      });
+      if (!stream) return;
+      playSound("screenshare-start");
+      setMicError(null);
+      await persistMediaFlags(cameraOnRef.current, true);
+    } finally {
+      screenSharePendingRef.current = false;
+    }
   }, [persistMediaFlags]);
 
   const setCameraQuality = useCallback(

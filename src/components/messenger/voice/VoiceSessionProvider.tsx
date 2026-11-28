@@ -615,6 +615,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     await persistMediaFlags(true, screenSharingRef.current);
   }, [persistMediaFlags]);
 
+  const screenSharePendingRef = useRef(false);
+
   const toggleScreenShare = useCallback(async () => {
     const session = sessionRef.current;
     if (!session || !connectionRef.current) return;
@@ -624,16 +626,24 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       await persistMediaFlags(cameraOnRef.current, false);
       return;
     }
-    const stream = await session.setScreenShareEnabled(true, {
-      quality: mediaQualityRef.current.screenQuality,
-    });
-    if (!stream) {
-      // Cancelled or failed — leave UI quiet on cancel.
-      return;
+    // Sync lock before any await — a second click while the picker is open
+    // would call getDisplayMedia again and abort the first share.
+    if (screenSharePendingRef.current) return;
+    screenSharePendingRef.current = true;
+    try {
+      const stream = await session.setScreenShareEnabled(true, {
+        quality: mediaQualityRef.current.screenQuality,
+      });
+      if (!stream) {
+        // Cancelled or failed — leave UI quiet on cancel.
+        return;
+      }
+      playSound("screenshare-start");
+      setMicError(null);
+      await persistMediaFlags(cameraOnRef.current, true);
+    } finally {
+      screenSharePendingRef.current = false;
     }
-    playSound("screenshare-start");
-    setMicError(null);
-    await persistMediaFlags(cameraOnRef.current, true);
   }, [persistMediaFlags]);
 
   const setCameraQuality = useCallback(

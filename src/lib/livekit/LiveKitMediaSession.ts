@@ -80,6 +80,44 @@ function describeMediaTrack(track: MediaStreamTrack) {
   };
 }
 
+type MediaDevicesWithGuard = MediaDevices & {
+  __rpsGdmGuarded?: boolean;
+};
+
+/**
+ * Global guard: a second getDisplayMedia while Chromium's picker is open
+ * aborts the first and shows another picker (share never starts). Block it
+ * for every caller — including LiveKit createScreenTracks if it ever runs.
+ */
+function installDisplayMediaSingleFlightGuard() {
+  if (typeof navigator === "undefined" || !navigator.mediaDevices) return;
+  const md = navigator.mediaDevices as MediaDevicesWithGuard;
+  if (md.__rpsGdmGuarded) return;
+  const original = md.getDisplayMedia.bind(md);
+  let inFlight = false;
+  md.getDisplayMedia = (async (constraints?: MediaStreamConstraints) => {
+    const stack = new Error("[screen-share] getDisplayMedia call site").stack;
+    console.info("[screen-share] getDisplayMedia", { constraints, stack });
+    if (inFlight) {
+      console.warn(
+        "[screen-share] blocked concurrent getDisplayMedia (would open picker #2)",
+        stack,
+      );
+      throw new DOMException(
+        "Screen share already in progress",
+        "InvalidStateError",
+      );
+    }
+    inFlight = true;
+    try {
+      return await original(constraints as never);
+    } finally {
+      inFlight = false;
+    }
+  }) as MediaDevices["getDisplayMedia"];
+  md.__rpsGdmGuarded = true;
+}
+
 type LevelProbe = {
   ctx: AudioContext;
   source: MediaStreamAudioSourceNode;
@@ -123,6 +161,8 @@ export class LiveKitMediaSession {
   private screenQuality: ScreenQualityId = DEFAULT_SCREEN_QUALITY;
   /** Keeps the getDisplayMedia MediaStream referenced so Chrome won't drop sibling tracks. */
   private screenDisplayStream: MediaStream | null = null;
+  /** Prevents a second getDisplayMedia while the Chromium picker is already open. */
+  private screenShareStarting = false;
 
   constructor(opts: LiveKitMediaSessionOptions = {}) {
     this.opts = opts;
@@ -141,6 +181,7 @@ export class LiveKitMediaSession {
     await this.disconnect({ silent: true });
     this.closed = false;
     this.localIdentity = args.identity;
+    installDisplayMediaSingleFlightGuard();
 
     const lk = await import("livekit-client");
     this.TrackSource = lk.Track.Source as unknown as {
@@ -451,6 +492,7 @@ export class LiveKitMediaSession {
     const preset = screenPreset(this.screenQuality);
 
     if (!enabled) {
+      this.screenShareStarting = false;
       try {
         await room.localParticipant.setScreenShareEnabled(false);
       } catch (error) {
@@ -461,14 +503,21 @@ export class LiveKitMediaSession {
       return null;
     }
 
+    // Re-entry while the Chromium picker is open opens a *second* picker and
+    // aborts the first — share never starts. Block that hard.
+    if (this.screenShareStarting) {
+      console.warn("[screen-share] start already in flight — ignoring re-entry");
+      return null;
+    }
+    this.screenShareStarting = true;
+
     if (room.options.publishDefaults) {
       room.options.publishDefaults.screenShareEncoding = preset.encoding;
     }
 
-    // Capture FIRST (must stay close to the user gesture). Stopping an
-    // existing share before getDisplayMedia burns activation and can make
-    // Chromium’s picker flaky when audio is requested.
     try {
+      // Exactly one getDisplayMedia. Never call LiveKit createScreenTracks /
+      // setScreenShareEnabled(true) — those open another picker.
       const display = await this.captureDisplayMedia({
         video: true,
         audio: true,
@@ -500,25 +549,8 @@ export class LiveKitMediaSession {
         /* optional */
       }
 
-      // Keep the MediaStream alive for the lifetime of the share so Chrome
-      // does not tear down sibling audio/video when tracks are split.
+      // Keep the MediaStream alive so Chrome won't drop sibling audio/video.
       this.screenDisplayStream = displayStream;
-
-      videoTrack.addEventListener(
-        "ended",
-        () => {
-          console.info("[screen-share] video track ended → stop share");
-          void this.setScreenShareEnabled(false);
-        },
-        { once: true },
-      );
-      audioTrack?.addEventListener(
-        "ended",
-        () => {
-          console.info("[screen-share] audio track ended");
-        },
-        { once: true },
-      );
 
       try {
         console.info("[screen-share] publishing video…");
@@ -541,10 +573,23 @@ export class LiveKitMediaSession {
         throw error;
       }
 
+      // Attach ended handler only after video is published so wrapping/publish
+      // churn cannot tear down a share we are still starting.
+      videoTrack.addEventListener(
+        "ended",
+        () => {
+          console.info("[screen-share] video track ended → stop share");
+          void this.setScreenShareEnabled(false);
+        },
+        { once: true },
+      );
+
       if (audioTrack) {
         try {
-          console.info("[screen-share] publishing audio…", describeMediaTrack(audioTrack));
-          // Screen/tab audio is often stereo content — DTX/RED hurt it.
+          console.info(
+            "[screen-share] publishing audio…",
+            describeMediaTrack(audioTrack),
+          );
           const channelCount = audioTrack.getSettings().channelCount;
           const stereo = channelCount === 2;
           await room.localParticipant.publishTrack(audioTrack, {
@@ -561,8 +606,7 @@ export class LiveKitMediaSession {
             ),
           });
         } catch (error) {
-          // Do NOT stop() the audio track — in Chromium that can end the
-          // whole display-media capture (including the already-published video).
+          // Do NOT stop() the audio track — Chromium can end the whole capture.
           console.warn("[screen-share] audio publish failed", error);
           try {
             audioTrack.enabled = false;
@@ -606,7 +650,8 @@ export class LiveKitMediaSession {
       if (
         name === "NotAllowedError" ||
         name === "AbortError" ||
-        /cancel|denied|permission/i.test(message)
+        name === "InvalidStateError" ||
+        /cancel|denied|permission|already in progress/i.test(message)
       ) {
         console.info("[screen-share] cancelled/denied", name, message);
         return null;
@@ -626,6 +671,8 @@ export class LiveKitMediaSession {
       }
       this.emitLocalStreams();
       return null;
+    } finally {
+      this.screenShareStarting = false;
     }
   }
 
