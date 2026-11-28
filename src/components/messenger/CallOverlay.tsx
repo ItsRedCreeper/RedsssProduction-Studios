@@ -7,6 +7,7 @@ import {
   Minimize2,
   MonitorUp,
   PhoneOff,
+  X,
 } from "lucide-react";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { VoiceChannelControls } from "@/components/messenger/VoiceChannelControls";
@@ -99,22 +100,34 @@ function CallTile({
   speaking,
   size,
   onSelect,
+  onExpand,
+  onExitFocus,
 }: {
   item: StageItem;
   speaking: boolean;
   size: "focus" | "grid" | "strip";
   onSelect: () => void;
+  onExpand?: () => void;
+  onExitFocus?: () => void;
 }) {
   const compact = size === "strip";
+  const focused = size === "focus";
+  const isScreen = item.kind === "screen";
   const hasVideo = !!item.stream;
   return (
     <button
       type="button"
       onClick={onSelect}
       aria-label={
-        size === "focus" ? `Exit focus on ${item.label}` : `Focus ${item.label}`
+        focused
+          ? `Exit focus on ${item.label}`
+          : isScreen
+            ? `Expand ${item.label}`
+            : `Focus ${item.label}`
       }
-      className={`relative aspect-video w-full overflow-hidden rounded-2xl bg-[var(--ms-border)] text-left ring-2 transition-[box-shadow,filter] duration-200 hover:brightness-110 ${
+      className={`relative w-full overflow-hidden rounded-2xl bg-[var(--ms-border)] text-left ring-2 transition-[box-shadow,filter] duration-200 hover:brightness-110 ${
+        focused ? "h-full min-h-0 flex-1 aspect-auto" : "aspect-video"
+      } ${
         speaking
           ? "ring-[#23a559]"
           : item.isSelf
@@ -127,7 +140,7 @@ function CallTile({
           <MediaVideo
             stream={item.stream}
             mirrored={item.isSelf && item.kind === "user"}
-            fit={item.kind === "screen" ? "contain" : "cover"}
+            fit={isScreen ? "contain" : "cover"}
           />
         ) : (
           <div
@@ -143,16 +156,66 @@ function CallTile({
           </div>
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-transparent" />
-        {item.kind === "screen" ? (
+        {isScreen && !focused ? (
           <span
             className={`absolute flex items-center justify-center rounded-full bg-[#ed4245] text-white ring-2 ring-black/40 ${
-              compact ? "right-1.5 top-1.5 h-6 w-6" : "right-3 top-3 h-8 w-8"
+              compact
+                ? "right-1.5 top-1.5 h-6 w-6"
+                : onExpand
+                  ? "right-12 top-3 h-8 w-8"
+                  : "right-3 top-3 h-8 w-8"
             }`}
           >
             <MonitorUp
               className={compact ? "h-3 w-3" : "h-4 w-4"}
               strokeWidth={2}
             />
+          </span>
+        ) : null}
+        {isScreen && onExpand && !focused ? (
+          <span
+            role="presentation"
+            className={`absolute z-10 ${
+              compact ? "right-1.5 top-1.5" : "right-3 top-3"
+            }`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onExpand();
+            }}
+          >
+            <HoverTip label="Expand screen share">
+              <span
+                className={`inline-flex items-center justify-center rounded-full bg-black/70 text-white ring-2 ring-black/40 hover:bg-black/90 ${
+                  compact ? "h-6 w-6" : "h-8 w-8"
+                }`}
+                aria-hidden
+              >
+                <Maximize2
+                  className={compact ? "h-3 w-3" : "h-4 w-4"}
+                  strokeWidth={2}
+                />
+              </span>
+            </HoverTip>
+          </span>
+        ) : null}
+        {focused && onExitFocus ? (
+          <span
+            role="presentation"
+            className="absolute right-3 top-3 z-10"
+            onClick={(event) => {
+              event.stopPropagation();
+              onExitFocus();
+            }}
+          >
+            <HoverTip label="Exit expanded view (Esc)">
+              <span
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-black/75 px-3 text-xs font-semibold text-white ring-1 ring-white/20 hover:bg-black/90"
+                aria-hidden
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={2} />
+                Close
+              </span>
+            </HoverTip>
           </span>
         ) : null}
         <div
@@ -172,7 +235,7 @@ function CallTile({
               </span>
             ) : null}
           </p>
-          {item.kind === "screen" && !compact ? (
+          {isScreen && !compact ? (
             <span className="rounded bg-[#ed4245] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
               Live
             </span>
@@ -389,6 +452,16 @@ export function CallOverlay() {
     );
   }
 
+  function focusItem(item: StageItem) {
+    focusedHadMediaRef.current = item.kind === "screen" || !!item.stream;
+    setFocusedKey(item.key);
+  }
+
+  function exitFocus() {
+    focusedHadMediaRef.current = false;
+    setFocusedKey(null);
+  }
+
   function renderTile(item: StageItem, size: "focus" | "grid" | "strip") {
     return (
       <CallTile
@@ -399,17 +472,19 @@ export function CallOverlay() {
           call.speakingPeerIds.has(item.userId)
         }
         size={size}
-        onSelect={() =>
-          setFocusedKey((prev) => {
-            if (prev === item.key) {
-              focusedHadMediaRef.current = false;
-              return null;
-            }
-            focusedHadMediaRef.current =
-              item.kind === "screen" || !!item.stream;
-            return item.key;
-          })
+        onSelect={() => {
+          if (size === "focus") {
+            exitFocus();
+            return;
+          }
+          focusItem(item);
+        }}
+        onExpand={
+          item.kind === "screen" && size !== "focus"
+            ? () => focusItem(item)
+            : undefined
         }
+        onExitFocus={size === "focus" ? exitFocus : undefined}
       />
     );
   }
@@ -431,20 +506,17 @@ export function CallOverlay() {
         </div>
       </div>
     ) : focusedItem ? (
-      <div className="flex min-h-0 flex-1 items-center justify-center px-4 py-5">
-        <div
-          className="flex w-full max-w-4xl flex-col gap-2"
-          style={{
-            width: "min(100%, 56rem, calc((100dvh - 14rem) * 16 / 9))",
-          }}
-        >
-          {renderTile(focusedItem, "focus")}
+      <div className="flex min-h-0 flex-1 flex-col px-3 py-3 sm:px-4">
+        <div className="flex min-h-0 w-full flex-1 flex-col gap-2">
+          <div className="relative flex min-h-0 flex-1 overflow-hidden rounded-2xl bg-black">
+            {renderTile(focusedItem, "focus")}
+          </div>
           {stripItems.length > 0 ? (
-            <ul className="flex w-full justify-center gap-2 overflow-x-auto overscroll-x-contain [scrollbar-width:thin]">
+            <ul className="flex w-full shrink-0 justify-center gap-2 overflow-x-auto overscroll-x-contain pb-1 [scrollbar-width:thin]">
               {stripItems.map((item) => (
                 <li
                   key={item.key}
-                  className="w-[30%] min-w-[7.5rem] max-w-[11rem] shrink-0"
+                  className="w-[28%] min-w-[7rem] max-w-[10rem] shrink-0"
                 >
                   {renderTile(item, "strip")}
                 </li>

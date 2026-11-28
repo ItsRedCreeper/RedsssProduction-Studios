@@ -8,6 +8,8 @@ import type {
   RemoteTrackPublication,
   Room,
   TrackPublication,
+  VideoEncoding,
+  VideoResolution,
 } from "livekit-client";
 
 export type LiveKitRemoteMedia = {
@@ -36,6 +38,35 @@ export type LiveKitMediaSessionOptions = {
 };
 
 /**
+ * Speaking outline sensitivity (client RMS via AnalyserNode).
+ * Old: LiveKit ActiveSpeakers membership only (server-side; ~0.2 relative).
+ * New: ON 0.035 / OFF 0.018 with 350ms hold — triggers on quiet/normal speech,
+ * clears after silence, ignores muted local mic.
+ */
+export const SPEAKING_ON_THRESHOLD = 0.035;
+export const SPEAKING_OFF_THRESHOLD = 0.018;
+export const SPEAKING_HOLD_MS = 350;
+
+/** Screen share publish target — sharper + smoother than LiveKit default h1080fps15. */
+export const SCREEN_SHARE_RESOLUTION: VideoResolution = {
+  width: 1920,
+  height: 1080,
+  frameRate: 30,
+};
+export const SCREEN_SHARE_ENCODING: VideoEncoding = {
+  maxBitrate: 5_000_000,
+  maxFramerate: 30,
+};
+
+type LevelProbe = {
+  ctx: AudioContext;
+  source: MediaStreamAudioSourceNode;
+  analyser: AnalyserNode;
+  data: Uint8Array;
+  trackId: string;
+};
+
+/**
  * Thin LiveKit Room wrapper that maps tracks into the messenger's existing
  * MediaStream-based UI (remoteMedia / local camera+screen tiles).
  */
@@ -54,6 +85,10 @@ export class LiveKitMediaSession {
   private localIdentity = "";
   private micLevelTimer: number | null = null;
   private audioPlaybackBlocked = false;
+  private speakingState = new Map<string, boolean>();
+  private speakingLastLoudAt = new Map<string, number>();
+  private localProbe: LevelProbe | null = null;
+  private remoteProbes = new Map<string, LevelProbe>();
   private TrackSource: {
     Camera: string;
     Microphone: string;
@@ -96,6 +131,11 @@ export class LiveKitMediaSession {
         noiseSuppression: true,
         autoGainControl: true,
       },
+      publishDefaults: {
+        // Default LiveKit screenShareEncoding is h1080fps15 (2.5 Mbps / 15 fps).
+        screenShareEncoding: SCREEN_SHARE_ENCODING,
+        degradationPreference: "maintain-resolution",
+      },
     });
     this.room = room;
     this.bindRoom(room, lk);
@@ -137,6 +177,13 @@ export class LiveKitMediaSession {
 
   async disconnect(opts?: { silent?: boolean }) {
     this.stopMicLevelMeter();
+    this.clearAllSpeaking();
+    this.disposeProbe(this.localProbe);
+    this.localProbe = null;
+    for (const probe of this.remoteProbes.values()) {
+      this.disposeProbe(probe);
+    }
+    this.remoteProbes.clear();
     const room = this.room;
     this.room = null;
     this.knownPeers.clear();
@@ -177,6 +224,10 @@ export class LiveKitMediaSession {
    */
   setMuted(muted: boolean) {
     this.muted = muted;
+    if (muted && this.localIdentity) {
+      this.setSpeaking(this.localIdentity, false);
+      this.opts.onMicLevel?.(0);
+    }
     const room = this.room;
     if (!room || !this.TrackSource) return;
     void (async () => {
@@ -187,10 +238,12 @@ export class LiveKitMediaSession {
         if (pub?.track) {
           if (muted) await pub.mute();
           else await pub.unmute();
+          this.ensureLocalMicProbe();
           return;
         }
         if (!muted) {
           await room.localParticipant.setMicrophoneEnabled(true);
+          this.ensureLocalMicProbe();
         }
       } catch (error) {
         console.warn("[livekit] setMuted failed", error);
@@ -267,9 +320,16 @@ export class LiveKitMediaSession {
     const room = this.room;
     if (!room) return null;
     try {
-      await room.localParticipant.setScreenShareEnabled(enabled, {
-        audio: false,
-      });
+      await room.localParticipant.setScreenShareEnabled(
+        enabled,
+        enabled
+          ? {
+              audio: false,
+              resolution: SCREEN_SHARE_RESOLUTION,
+              contentHint: "detail",
+            }
+          : undefined,
+      );
       const stream = this.localStreamForSource("screen");
       this.opts.onLocalStreams?.({
         camera: this.localStreamForSource("camera"),
@@ -345,17 +405,8 @@ export class LiveKitMediaSession {
       }
     });
     room.on(lk.RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
-      const ids = speakers.map((s) => s.identity);
-      this.opts.onActiveSpeakers?.(ids);
-      // Always clear/set for every known peer so outlines never stick.
-      for (const peerId of this.knownPeers) {
-        this.opts.onSpeaking?.(peerId, ids.includes(peerId));
-      }
-      if (this.localIdentity) {
-        const localSpeaking =
-          !this.muted && ids.includes(this.localIdentity);
-        this.opts.onSpeaking?.(this.localIdentity, localSpeaking);
-      }
+      // Kept for optional consumers; outline uses client RMS (more sensitive).
+      this.opts.onActiveSpeakers?.(speakers.map((s) => s.identity));
     });
     room.on(lk.RoomEvent.Disconnected, () => {
       this.opts.onDisconnected?.();
@@ -363,6 +414,7 @@ export class LiveKitMediaSession {
     room.on(lk.RoomEvent.Reconnected, () => {
       this.syncAllRemoteParticipants();
       this.applyRemoteAudio();
+      this.ensureLocalMicProbe();
     });
     room.on(lk.RoomEvent.MediaDevicesError, (error: Error) => {
       this.opts.onError?.(error.message || "Media device error.");
@@ -372,9 +424,11 @@ export class LiveKitMediaSession {
     });
     room.on(lk.RoomEvent.LocalTrackPublished, () => {
       this.emitLocalStreams();
+      this.ensureLocalMicProbe();
     });
     room.on(lk.RoomEvent.LocalTrackUnpublished, () => {
       this.emitLocalStreams();
+      this.ensureLocalMicProbe();
     });
   }
 
@@ -432,7 +486,8 @@ export class LiveKitMediaSession {
       }
       this.audioEls.delete(peerId);
     }
-    this.opts.onSpeaking?.(peerId, false);
+    this.disposeRemoteProbe(peerId);
+    this.setSpeaking(peerId, false);
     this.opts.onPeerLeft?.(peerId);
   }
 
@@ -469,6 +524,8 @@ export class LiveKitMediaSession {
           /* ignore */
         }
       }
+      this.disposeRemoteProbe(peerId);
+      this.setSpeaking(peerId, false);
       return;
     }
     if (track.kind === "video") {
@@ -489,6 +546,7 @@ export class LiveKitMediaSession {
     }
     track.attach(el);
     this.applyRemoteAudio();
+    this.ensureRemoteProbe(peerId, track);
     void el.play().then(
       () => {
         if (this.room?.canPlaybackAudio !== false) {
@@ -580,14 +638,9 @@ export class LiveKitMediaSession {
 
   private startMicLevelMeter() {
     this.stopMicLevelMeter();
+    this.ensureLocalMicProbe();
     this.micLevelTimer = window.setInterval(() => {
-      const room = this.room;
-      if (!room || this.muted) {
-        this.opts.onMicLevel?.(0);
-        return;
-      }
-      const level = room.localParticipant.audioLevel ?? 0;
-      this.opts.onMicLevel?.(Math.min(1, level * 1.8));
+      this.tickLevels();
     }, 80);
   }
 
@@ -595,6 +648,163 @@ export class LiveKitMediaSession {
     if (this.micLevelTimer != null) {
       window.clearInterval(this.micLevelTimer);
       this.micLevelTimer = null;
+    }
+  }
+
+  private tickLevels() {
+    const now = performance.now();
+    this.ensureLocalMicProbe();
+
+    if (!this.localIdentity || this.muted) {
+      this.opts.onMicLevel?.(0);
+      if (this.localIdentity) this.applySpeakingFromLevel(this.localIdentity, 0, now);
+    } else {
+      const level = this.readProbeLevel(this.localProbe);
+      this.opts.onMicLevel?.(Math.min(1, level * 2.4));
+      this.applySpeakingFromLevel(this.localIdentity, level, now);
+    }
+
+    for (const peerId of this.knownPeers) {
+      if (this.blockedPeerIds.has(peerId)) {
+        this.applySpeakingFromLevel(peerId, 0, now);
+        continue;
+      }
+      const probe = this.remoteProbes.get(peerId);
+      const level = this.readProbeLevel(probe ?? null);
+      this.applySpeakingFromLevel(peerId, level, now);
+    }
+  }
+
+  private applySpeakingFromLevel(userId: string, level: number, now: number) {
+    const was = this.speakingState.get(userId) ?? false;
+    let next = was;
+    if (level >= SPEAKING_ON_THRESHOLD) {
+      this.speakingLastLoudAt.set(userId, now);
+      next = true;
+    } else if (level <= SPEAKING_OFF_THRESHOLD) {
+      const last = this.speakingLastLoudAt.get(userId) ?? 0;
+      if (now - last >= SPEAKING_HOLD_MS) next = false;
+    }
+    // Mid-band (between off and on) keeps current state until hold expires.
+    if (level > SPEAKING_OFF_THRESHOLD && level < SPEAKING_ON_THRESHOLD && was) {
+      const last = this.speakingLastLoudAt.get(userId) ?? 0;
+      if (now - last >= SPEAKING_HOLD_MS) next = false;
+    }
+    this.setSpeaking(userId, next);
+  }
+
+  private setSpeaking(userId: string, speaking: boolean) {
+    const prev = this.speakingState.get(userId) ?? false;
+    if (prev === speaking) return;
+    this.speakingState.set(userId, speaking);
+    this.opts.onSpeaking?.(userId, speaking);
+  }
+
+  private clearAllSpeaking() {
+    for (const [userId, speaking] of this.speakingState) {
+      if (speaking) this.opts.onSpeaking?.(userId, false);
+    }
+    this.speakingState.clear();
+    this.speakingLastLoudAt.clear();
+  }
+
+  private ensureLocalMicProbe() {
+    const room = this.room;
+    if (!room || !this.TrackSource) {
+      this.disposeProbe(this.localProbe);
+      this.localProbe = null;
+      return;
+    }
+    const pub = room.localParticipant.getTrackPublication(
+      this.TrackSource.Microphone as never,
+    );
+    const track = pub?.track as LocalTrack | undefined;
+    const mst = track?.mediaStreamTrack;
+    if (!mst || mst.readyState !== "live" || pub?.isMuted) {
+      this.disposeProbe(this.localProbe);
+      this.localProbe = null;
+      return;
+    }
+    if (this.localProbe?.trackId === mst.id) return;
+    this.disposeProbe(this.localProbe);
+    this.localProbe = this.createProbe(mst);
+  }
+
+  private ensureRemoteProbe(peerId: string, track: RemoteTrack) {
+    const mst = track.mediaStreamTrack;
+    if (!mst || mst.readyState === "ended") {
+      this.disposeRemoteProbe(peerId);
+      return;
+    }
+    const existing = this.remoteProbes.get(peerId);
+    if (existing?.trackId === mst.id) return;
+    this.disposeRemoteProbe(peerId);
+    const probe = this.createProbe(mst);
+    if (probe) this.remoteProbes.set(peerId, probe);
+  }
+
+  private disposeRemoteProbe(peerId: string) {
+    const probe = this.remoteProbes.get(peerId);
+    if (!probe) return;
+    this.disposeProbe(probe);
+    this.remoteProbes.delete(peerId);
+  }
+
+  private createProbe(track: MediaStreamTrack): LevelProbe | null {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtx) return null;
+      const ctx = new AudioCtx();
+      void ctx.resume().catch(() => undefined);
+      const source = ctx.createMediaStreamSource(new MediaStream([track]));
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.35;
+      source.connect(analyser);
+      return {
+        ctx,
+        source,
+        analyser,
+        data: new Uint8Array(analyser.fftSize),
+        trackId: track.id,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private disposeProbe(probe: LevelProbe | null) {
+    if (!probe) return;
+    try {
+      probe.source.disconnect();
+      probe.analyser.disconnect();
+      void probe.ctx.close();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private readProbeLevel(probe: LevelProbe | null): number {
+    if (!probe) return 0;
+    try {
+      if (probe.ctx.state === "suspended") {
+        void probe.ctx.resume().catch(() => undefined);
+      }
+      // DOM typings require ArrayBuffer-backed views in newer TS.
+      const buffer = probe.data.buffer as ArrayBuffer;
+      const view = new Uint8Array(buffer, probe.data.byteOffset, probe.data.byteLength);
+      probe.analyser.getByteTimeDomainData(view);
+      let sum = 0;
+      for (let i = 0; i < view.length; i++) {
+        const v = (view[i]! - 128) / 128;
+        sum += v * v;
+      }
+      return Math.sqrt(sum / view.length);
+    } catch {
+      return 0;
     }
   }
 }
