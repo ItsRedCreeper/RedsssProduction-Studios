@@ -26,8 +26,14 @@
 - Replaced strict LiveKit ActiveSpeakers membership (~0.2 server)
 - Muted local never outlined
 
-## Screen share quality (unchanged this pass)
-- Capture/publish: `1920×1080 @ 30fps`, `5 Mbps`, `contentHint: "detail"`, `maintain-resolution`
+## Camera quality
+- **Old:** LiveKit default `h720` capture (~1280×720, ~1.7 Mbps encode)
+- **New:** Capture `1920×1080 @ 30fps`; publish `videoEncoding` `4 Mbps / 30 fps`
+- Browser may still fall back if the cam/bandwidth can’t sustain 1080p
+- `degradationPreference` left unset (camera keeps maintain-framerate; screen keeps maintain-resolution)
+
+## Screen share quality
+- Capture/publish: `1920×1080 @ 30fps`, `5 Mbps`, `contentHint: "detail"`
 
 ## Still open / broken
 - Reports / Funding placeholders

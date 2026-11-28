@@ -47,6 +47,21 @@ export const SPEAKING_ON_THRESHOLD = 0.035;
 export const SPEAKING_OFF_THRESHOLD = 0.018;
 export const SPEAKING_HOLD_MS = 350;
 
+/**
+ * Camera capture/publish — LiveKit default is h720 (~1.7 Mbps).
+ * Request 1080p30 with a higher bitrate so capable cams look sharp live.
+ * Browser may still negotiate lower if the device/bandwidth can't sustain it.
+ */
+export const CAMERA_RESOLUTION: VideoResolution = {
+  width: 1920,
+  height: 1080,
+  frameRate: 30,
+};
+export const CAMERA_ENCODING: VideoEncoding = {
+  maxBitrate: 4_000_000,
+  maxFramerate: 30,
+};
+
 /** Screen share publish target — sharper + smoother than LiveKit default h1080fps15. */
 export const SCREEN_SHARE_RESOLUTION: VideoResolution = {
   width: 1920,
@@ -131,10 +146,16 @@ export class LiveKitMediaSession {
         noiseSuppression: true,
         autoGainControl: true,
       },
+      // Default LiveKit camera capture is h720; bump capture + encode for sharper video.
+      videoCaptureDefaults: {
+        resolution: CAMERA_RESOLUTION,
+      },
       publishDefaults: {
+        videoEncoding: CAMERA_ENCODING,
         // Default LiveKit screenShareEncoding is h1080fps15 (2.5 Mbps / 15 fps).
         screenShareEncoding: SCREEN_SHARE_ENCODING,
-        degradationPreference: "maintain-resolution",
+        // Leave degradationPreference unset so LiveKit uses maintain-framerate
+        // for camera and maintain-resolution for screen share.
       },
     });
     this.room = room;
@@ -300,7 +321,14 @@ export class LiveKitMediaSession {
     const room = this.room;
     if (!room) return null;
     try {
-      await room.localParticipant.setCameraEnabled(enabled);
+      await room.localParticipant.setCameraEnabled(
+        enabled,
+        enabled
+          ? {
+              resolution: CAMERA_RESOLUTION,
+            }
+          : undefined,
+      );
       const stream = this.localStreamForSource("camera");
       this.opts.onLocalStreams?.({
         camera: stream,
