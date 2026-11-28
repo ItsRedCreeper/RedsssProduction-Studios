@@ -61,6 +61,25 @@ export type ScreenSharePublishOptions = {
   quality?: ScreenQualityId;
 };
 
+function describeMediaTrack(track: MediaStreamTrack) {
+  const settings = (() => {
+    try {
+      return track.getSettings();
+    } catch {
+      return {};
+    }
+  })();
+  return {
+    id: track.id,
+    kind: track.kind,
+    label: track.label,
+    readyState: track.readyState,
+    muted: track.muted,
+    enabled: track.enabled,
+    settings,
+  };
+}
+
 type LevelProbe = {
   ctx: AudioContext;
   source: MediaStreamAudioSourceNode;
@@ -102,6 +121,8 @@ export class LiveKitMediaSession {
     null;
   private cameraQuality: CameraQualityId = DEFAULT_CAMERA_QUALITY;
   private screenQuality: ScreenQualityId = DEFAULT_SCREEN_QUALITY;
+  /** Keeps the getDisplayMedia MediaStream referenced so Chrome won't drop sibling tracks. */
+  private screenDisplayStream: MediaStream | null = null;
 
   constructor(opts: LiveKitMediaSessionOptions = {}) {
     this.opts = opts;
@@ -132,8 +153,12 @@ export class LiveKitMediaSession {
 
     const cam = cameraPreset(this.cameraQuality);
     const screen = screenPreset(this.screenQuality);
+    // adaptiveStream requires RemoteVideoTrack.attach(el). Our UI feeds
+    // MediaStreamTrack into <video srcObject>, so adaptiveStream would mark
+    // remote camera/screen as not visible and the SFU would stop sending —
+    // watchers see a blank tile (worse when screen+audio renegotiates).
     const room = new lk.Room({
-      adaptiveStream: true,
+      adaptiveStream: false,
       dynacast: true,
       audioCaptureDefaults: {
         echoCancellation: true,
@@ -220,6 +245,7 @@ export class LiveKitMediaSession {
         /* ignore */
       }
     }
+    this.clearScreenDisplayStream();
     this.opts.onLocalStreams?.({ camera: null, screen: null });
     if (!opts?.silent) this.opts.onDisconnected?.();
   }
@@ -430,6 +456,7 @@ export class LiveKitMediaSession {
       } catch (error) {
         console.warn("[livekit] stop screen share failed", error);
       }
+      this.clearScreenDisplayStream();
       this.emitLocalStreams();
       return null;
     }
@@ -438,23 +465,34 @@ export class LiveKitMediaSession {
       room.options.publishDefaults.screenShareEncoding = preset.encoding;
     }
 
-    // Stop any existing share before starting a new one.
-    if (this.localStreamForSource("screen")) {
-      try {
-        await room.localParticipant.setScreenShareEnabled(false);
-      } catch {
-        /* ignore */
-      }
-    }
-
+    // Capture FIRST (must stay close to the user gesture). Stopping an
+    // existing share before getDisplayMedia burns activation and can make
+    // Chromium’s picker flaky when audio is requested.
     try {
-      // Native getDisplayMedia with ONLY video+audio booleans.
-      // LiveKit createScreenTracks / extra DisplayMedia fields have been
-      // blanking Chromium’s picker after the user checks “Share tab audio”.
-      const display = await this.captureDisplayMedia();
-      if (!display) return null;
+      const display = await this.captureDisplayMedia({
+        video: true,
+        audio: true,
+      });
+      if (!display) {
+        console.info("[screen-share] capture returned null (cancel/empty)");
+        return null;
+      }
 
-      const { videoTrack, audioTrack } = display;
+      const { videoTrack, audioTrack, displayStream } = display;
+      console.info("[screen-share] capture ok", {
+        video: describeMediaTrack(videoTrack),
+        audio: audioTrack ? describeMediaTrack(audioTrack) : null,
+      });
+
+      // Replace any previous share only after capture succeeded.
+      if (this.localStreamForSource("screen")) {
+        try {
+          await room.localParticipant.setScreenShareEnabled(false);
+        } catch {
+          /* ignore */
+        }
+      }
+      this.clearScreenDisplayStream();
 
       try {
         videoTrack.contentHint = "detail";
@@ -462,43 +500,72 @@ export class LiveKitMediaSession {
         /* optional */
       }
 
-      // Browser “Stop sharing” → drop both publications + update UI.
+      // Keep the MediaStream alive for the lifetime of the share so Chrome
+      // does not tear down sibling audio/video when tracks are split.
+      this.screenDisplayStream = displayStream;
+
       videoTrack.addEventListener(
         "ended",
         () => {
+          console.info("[screen-share] video track ended → stop share");
           void this.setScreenShareEnabled(false);
+        },
+        { once: true },
+      );
+      audioTrack?.addEventListener(
+        "ended",
+        () => {
+          console.info("[screen-share] audio track ended");
         },
         { once: true },
       );
 
       try {
+        console.info("[screen-share] publishing video…");
         await room.localParticipant.publishTrack(videoTrack, {
           source: this.TrackSource.ScreenShare as never,
           name: "screen",
           stream: "screen",
           screenShareEncoding: preset.encoding,
+          simulcast: false,
+        });
+        console.info("[screen-share] video published", {
+          pub: !!room.localParticipant.getTrackPublication(
+            this.TrackSource.ScreenShare as never,
+          ),
+          local: !!this.localStreamForSource("screen"),
         });
       } catch (error) {
-        try {
-          videoTrack.stop();
-          audioTrack?.stop();
-        } catch {
-          /* ignore */
-        }
+        console.warn("[screen-share] video publish failed", error);
+        this.clearScreenDisplayStream();
         throw error;
       }
 
       if (audioTrack) {
         try {
+          console.info("[screen-share] publishing audio…", describeMediaTrack(audioTrack));
+          // Screen/tab audio is often stereo content — DTX/RED hurt it.
+          const channelCount = audioTrack.getSettings().channelCount;
+          const stereo = channelCount === 2;
           await room.localParticipant.publishTrack(audioTrack, {
             source: this.TrackSource.ScreenShareAudio as never,
             name: "screen_audio",
             stream: "screen",
+            dtx: false,
+            red: false,
+            ...(stereo ? { forceStereo: true } : {}),
+          });
+          console.info("[screen-share] audio published", {
+            pub: !!room.localParticipant.getTrackPublication(
+              this.TrackSource.ScreenShareAudio as never,
+            ),
           });
         } catch (error) {
-          console.warn("[livekit] screen audio publish failed", error);
+          // Do NOT stop() the audio track — in Chromium that can end the
+          // whole display-media capture (including the already-published video).
+          console.warn("[screen-share] audio publish failed", error);
           try {
-            audioTrack.stop();
+            audioTrack.enabled = false;
           } catch {
             /* ignore */
           }
@@ -506,16 +573,34 @@ export class LiveKitMediaSession {
             "Couldn't share screen audio — sharing video only.",
           );
         }
+      } else {
+        console.info(
+          "[screen-share] no audio track (surface/checkbox); video-only",
+        );
       }
 
       this.emitLocalStreams();
       const stream = this.localStreamForSource("screen");
       if (!stream) {
+        console.warn("[screen-share] video published but local stream missing", {
+          pubs: [...room.localParticipant.trackPublications.values()].map(
+            (p) => ({
+              source: String(p.source),
+              muted: p.isMuted,
+              readyState: p.track?.mediaStreamTrack?.readyState,
+            }),
+          ),
+        });
         this.opts.onError?.("Screen share failed to start.");
         return null;
       }
+      console.info("[screen-share] started", {
+        hasAudio: !!audioTrack,
+        streamTracks: stream.getTracks().length,
+      });
       return stream;
     } catch (error) {
+      this.clearScreenDisplayStream();
       const name = error instanceof Error ? error.name : "";
       const message = error instanceof Error ? error.message : "";
       if (
@@ -523,9 +608,10 @@ export class LiveKitMediaSession {
         name === "AbortError" ||
         /cancel|denied|permission/i.test(message)
       ) {
+        console.info("[screen-share] cancelled/denied", name, message);
         return null;
       }
-      console.warn("[livekit] screen share failed", error);
+      console.warn("[screen-share] failed", error);
       if (
         this.screenQuality === "4k60" &&
         /constraint|overconstrained|notreadable|could not start/i.test(message)
@@ -544,14 +630,19 @@ export class LiveKitMediaSession {
   }
 
   /**
-   * Minimal display-media request. Chromium’s picker goes blank / dead when
-   * audio is checked if we pass resolution ideals or experimental fields.
-   * Audio is requested; tab/system audio is only returned when the user and
-   * surface allow it (often Chrome tab + “Share tab audio”).
+   * Display-media request tuned for Chromium tab audio:
+   * - Prefer the Chrome Tab pane so “Share tab audio” matches a non-empty list
+   * - Never pass resolution ideals (those blanked the picker with audio)
+   * - Never pass undefined experimental keys (LiveKit’s helper did; Chrome choked)
+   * - Fall back to bare `{ video:true, audio:true }` if preferred options reject
    */
-  private async captureDisplayMedia(): Promise<{
+  private async captureDisplayMedia(_fallback: {
+    video: true;
+    audio: true;
+  }): Promise<{
     videoTrack: MediaStreamTrack;
     audioTrack: MediaStreamTrack | null;
+    displayStream: MediaStream;
   } | null> {
     if (
       typeof navigator === "undefined" ||
@@ -561,10 +652,49 @@ export class LiveKitMediaSession {
       return null;
     }
 
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: true,
-      audio: true,
-    });
+    const preferred = {
+      video: { displaySurface: "browser" as const },
+      audio: true as const,
+      systemAudio: "include" as const,
+    };
+    const bare = { video: true as const, audio: true as const };
+
+    let stream: MediaStream;
+    try {
+      console.info("[screen-share] getDisplayMedia preferred", preferred);
+      stream = await navigator.mediaDevices.getDisplayMedia(
+        preferred as unknown as MediaStreamConstraints,
+      );
+      console.info("[screen-share] getDisplayMedia resolved", {
+        mode: "preferred",
+        videoCount: stream.getVideoTracks().length,
+        audioCount: stream.getAudioTracks().length,
+        tracks: stream.getTracks().map(describeMediaTrack),
+      });
+    } catch (error) {
+      const name = error instanceof Error ? error.name : "";
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn("[screen-share] preferred getDisplayMedia rejected", {
+        name,
+        message,
+        error,
+      });
+      if (
+        name === "NotAllowedError" ||
+        name === "AbortError" ||
+        /cancel|denied|permission/i.test(message)
+      ) {
+        throw error;
+      }
+      console.info("[screen-share] getDisplayMedia bare fallback", bare);
+      stream = await navigator.mediaDevices.getDisplayMedia(bare);
+      console.info("[screen-share] getDisplayMedia resolved", {
+        mode: "bare",
+        videoCount: stream.getVideoTracks().length,
+        audioCount: stream.getAudioTracks().length,
+        tracks: stream.getTracks().map(describeMediaTrack),
+      });
+    }
 
     const videoTrack = stream.getVideoTracks()[0] ?? null;
     if (!videoTrack || videoTrack.readyState === "ended") {
@@ -580,7 +710,20 @@ export class LiveKitMediaSession {
     }
 
     const audioTrack = stream.getAudioTracks()[0] ?? null;
-    return { videoTrack, audioTrack };
+    return { videoTrack, audioTrack, displayStream: stream };
+  }
+
+  private clearScreenDisplayStream() {
+    const stream = this.screenDisplayStream;
+    this.screenDisplayStream = null;
+    if (!stream) return;
+    for (const track of stream.getTracks()) {
+      try {
+        if (track.readyState !== "ended") track.stop();
+      } catch {
+        /* ignore */
+      }
+    }
   }
 
   /**

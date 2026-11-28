@@ -1,67 +1,49 @@
 # Cursor Status
 
-**Last updated:** 2026-11-28 (Screen share picker blank + audio)
+**Last updated:** 2026-11-28 (Screen share + audio — real failure)
 
 ## Localhost health
 **Healthy** — join/leave works; token API returns 200 for valid voice rooms.
 
-## Screen share blank picker (this pass)
+## Screen share with audio (this pass)
 
-### Cause
-LiveKit `createScreenTracks` / capped `getDisplayMedia` constraints (resolution ideals and extra DisplayMedia fields) made Chromium blank the picker or fail after the user checked “Share tab audio”.
+### Real causes (not the prior “constraints only” guess)
+1. **Remote blank tile:** Room used `adaptiveStream: true`, but the UI never calls `RemoteVideoTrack.attach(el)` — it puts `mediaStreamTrack` into `<video srcObject>`. LiveKit then marks the track not visible and the SFU stops sending. Watchers see nothing. Worse when screen+audio triggers renegotiation.
+2. **Capture / publish hardening:** Keep the `getDisplayMedia` `MediaStream` referenced; publish video then audio; on audio publish failure disable the audio track instead of `stop()` (Chromium can end the whole capture when one sibling track is stopped); prefer Chrome Tab pane (`displaySurface: "browser"`) so “Share tab audio” matches a non-empty list; log `[screen-share]` steps for console diagnosis.
 
 ### Fix
-- Bypass LiveKit capture helpers for start
-- Call native `getDisplayMedia({ video: true, audio: true })` only
-- Publish video, then screen-share audio separately
-- Video-only still works when the browser returns no audio track
-- Soft-fail on cancel / empty result; stay in the call
+- `adaptiveStream: false` (our MediaStream UI does not use LiveKit attach)
+- Native `getDisplayMedia` with tab preference + bare `{video:true,audio:true}` fallback
+- Capture before tearing down any prior share (preserve user gesture)
+- Separate video/audio publish; soft-fail audio; cancel stays in call
 - Quality presets still applied via publish encoding (1080p30 / 4K60)
+
+### How to verify
+1. **Leave and rejoin voice** (Room options only apply on connect)
+2. Share a **Chrome tab** with “Share tab audio” checked → others see video and hear tab audio
+3. Share without audio checkbox → video-only still works
+4. Cancel picker → stay in call
+5. Console should show `[screen-share] getDisplayMedia resolved` then `video published` / `audio published`
 
 ## Media quality + Share audio
 
-### Where the controls live
-- Chevron menus next to **Camera** and **Screen share** in `VoiceChannelControls`
-- Same menus in voice channel pane, sidebar voice bar, and DM/group call overlay
+### Controls
+- Chevron menus next to Camera / Screen share in voice pane, sidebar bar, call overlay
 
-### Camera presets
-| Choice | Resolution | FPS | Encode |
-| --- | --- | --- | --- |
-| **720p 30** (default) | 1280×720 | 30 | 1.7 Mbps |
-| **1080p 30** | 1920×1080 | 30 | 4 Mbps |
-
-Changing quality while the camera is on restarts the camera track (no leave).
-
-### Screen share presets
-| Choice | Resolution | FPS | Encode |
-| --- | --- | --- | --- |
-| **1080p 30** (default) | 1920×1080 | 30 | 5 Mbps |
-| **4K 60** | 3840×2160 | 60 | 12 Mbps |
-
-Changing quality while sharing restarts the share (browser may ask to pick again). Soft message if cancel/fail.
-
-### Share audio (browser picker)
-- No on-site Share audio checkbox — browser picker is the only place to include audio
-- One minimal `getDisplayMedia` request (no second picker)
-- Remotes hear `ScreenShareAudio` when present; deafen silences it; mic mute does not
-- Screen-share audio does **not** drive speaking outlines
+### Presets
+| | Default | Alt |
+| --- | --- | --- |
+| Camera | 720p30 | 1080p30 |
+| Screen | 1080p30 | 4K60 |
 
 ### Persistence
 - `localStorage` key `rps.voice.mediaQuality.v1`
-- Saves: `cameraQuality`, `screenQuality`
-
-### Speaking outlines (unchanged)
-- Client RMS: ON `0.035` / OFF `0.018` / hold `350ms`
-
-### Screen viewing (unchanged)
-- Click-to-focus (`max-w-4xl`)
-- Separate whole-page portal (`fixed inset-0`) over full app chrome
 
 ## Still open / broken
 - Reports / Funding placeholders
 - Jump-to-unread pill not built
 - Cmd/Ctrl+K quick switcher not built
-- Multi-client A/V still needs a manual 2–3 person pass
+- Multi-client A/V still needs a manual 2–3 person pass after rejoin
 
 ## Blockers
 - None
