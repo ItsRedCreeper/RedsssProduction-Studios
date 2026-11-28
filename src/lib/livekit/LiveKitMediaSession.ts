@@ -537,8 +537,9 @@ export class LiveKitMediaSession {
   }
 
   /**
-   * Ask the browser for screen (+ optional audio in the picker). Soft capture
-   * constraints avoid Chrome ending the share immediately when audio is on.
+   * One browser picker only. Always request audio so Chrome/Edge shows the
+   * “Share tab audio” option. Do **not** retry getDisplayMedia (that opens a
+   * second picker without audio). Quality is enforced on publish encoding.
    */
   private async createScreenTracksWithAudioFallback(preset: {
     resolution: { width: number; height: number; frameRate?: number };
@@ -550,60 +551,25 @@ export class LiveKitMediaSession {
         audio?: boolean | Record<string, unknown>;
         resolution?: { width: number; height: number; frameRate?: number };
         contentHint?: "detail" | "text" | "motion";
+        video?: true | { displaySurface?: string };
       }) => Promise<LocalTrack[]>;
     };
     if (typeof participant.createScreenTracks !== "function") {
       await room.localParticipant.setScreenShareEnabled(true, {
         audio: true,
-        resolution: preset.resolution,
-        contentHint: "detail",
       });
       return [];
     }
 
-    const capture = {
-      // Boolean true → Chrome/Edge show “Share tab audio” / system audio.
-      // Do not pass mic AEC/NS constraints; those break display-media audio.
-      audio: true as boolean | Record<string, unknown>,
-      // Soft capture fps; publish encoding still targets the chosen preset.
-      resolution: {
-        width: preset.resolution.width,
-        height: preset.resolution.height,
-        frameRate: Math.min(30, preset.resolution.frameRate ?? 30),
-      },
-      contentHint: "detail" as const,
-    };
-
-    try {
-      return await participant.createScreenTracks(capture);
-    } catch (error) {
-      const name = error instanceof Error ? error.name : "";
-      const message = error instanceof Error ? error.message : "";
-      if (
-        name === "NotAllowedError" ||
-        name === "AbortError" ||
-        /cancel|denied|permission/i.test(message)
-      ) {
-        throw error;
-      }
-      console.warn(
-        "[livekit] screen+audio capture failed, retrying video-only",
-        error,
-      );
-      try {
-        const tracks = await participant.createScreenTracks({
-          audio: false,
-          resolution: capture.resolution,
-          contentHint: "detail",
-        });
-        this.opts.onError?.(
-          "This display couldn't include audio — sharing video only.",
-        );
-        return tracks;
-      } catch (retryError) {
-        throw retryError;
-      }
-    }
+    // Uncapped capture (width/height 0): LiveKit skips getDisplayMedia size
+    // ideals. Heavy ideals + audio made Chrome reject after Share and we used
+    // to open a second video-only picker. Publish encoding still uses `preset`.
+    void preset;
+    return participant.createScreenTracks({
+      audio: true,
+      video: true,
+      resolution: { width: 0, height: 0 },
+    });
   }
 
   /**

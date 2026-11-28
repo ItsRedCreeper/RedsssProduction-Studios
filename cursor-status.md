@@ -28,9 +28,9 @@ Changing quality while the camera is on restarts the camera track (no leave).
 Changing quality or Share audio while sharing restarts the share (browser may ask to pick again). Soft message if cancel/fail.
 
 ### Share audio (browser picker)
-- No on-site Share audio button — capture always requests `audio: true` so the picker offers tab/system audio
-- Video and audio are published separately so a failed audio publish no longer tears down the whole share
-- If capture with audio fails, retries video-only with a soft tip
+- No on-site Share audio button — one `getDisplayMedia` with `audio: true` (uncapped capture size)
+- No second picker fallback (that was dropping the audio checkbox)
+- Video and audio published separately so audio publish failure keeps video
 - Remotes hear `ScreenShareAudio` when present; deafen silences it; mic mute does not
 - Screen-share audio does **not** drive speaking outlines
 
