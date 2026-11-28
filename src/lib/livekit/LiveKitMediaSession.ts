@@ -196,6 +196,12 @@ export class LiveKitMediaSession {
   private screenDisplayStream: MediaStream | null = null;
   /** Prevents a second getDisplayMedia while the Chromium picker is already open. */
   private screenShareStarting = false;
+  /**
+   * After audio-related getDisplayMedia failure, the next Share click must use
+   * video-only — an immediate second picker runs outside the user gesture and
+   * Chrome returns NotAllowedError ("Permission denied by user").
+   */
+  private screenShareVideoOnlyNext = false;
 
   constructor(opts: LiveKitMediaSessionOptions = {}) {
     this.opts = opts;
@@ -752,7 +758,9 @@ export class LiveKitMediaSession {
 
   /**
    * Prefer one picker with audio. If Chrome throws after Share because audio
-   * capture failed, retry once as video-only (second picker only then).
+   * capture failed (e.g. NotReadableError "Could not start audio source"),
+   * do NOT open a second picker in this click — getDisplayMedia needs a fresh
+   * user gesture. Arm video-only for the next Share click instead.
    */
   private async captureDisplayMedia(): Promise<{
     videoTrack: MediaStreamTrack;
@@ -770,56 +778,44 @@ export class LiveKitMediaSession {
 
     const withAudio = { video: true as const, audio: true as const };
     const videoOnly = { video: true as const };
+    const constraints = this.screenShareVideoOnlyNext ? videoOnly : withAudio;
+    const videoOnlyAttempt = this.screenShareVideoOnlyNext;
 
     let stream: MediaStream;
     try {
       console.info(
-        `[screenshare] before getDisplayMedia constraints=${JSON.stringify(withAudio)}`,
+        `[screenshare] before getDisplayMedia constraints=${JSON.stringify(constraints)} videoOnlyNext=${videoOnlyAttempt}`,
       );
-      stream = await navigator.mediaDevices.getDisplayMedia(withAudio);
+      stream = await navigator.mediaDevices.getDisplayMedia(constraints);
     } catch (error) {
       const name = error instanceof Error ? error.name : String(typeof error);
       const message =
         error instanceof Error ? error.message : String(error);
       console.warn(
-        `[screenshare] getDisplayMedia threw name=${name} message=${message} constraints=${JSON.stringify(withAudio)}`,
+        `[screenshare] getDisplayMedia threw name=${name} message=${message} constraints=${JSON.stringify(constraints)}`,
       );
 
       if (isUserPickerCancel(error)) {
         throw error;
       }
 
-      if (!isAudioRelatedDisplayMediaFailure(error)) {
-        throw error;
+      // Audio killed the capture — arm video-only for the next Share click.
+      if (!videoOnlyAttempt && isAudioRelatedDisplayMediaFailure(error)) {
+        this.screenShareVideoOnlyNext = true;
+        console.info(
+          "[screenshare] audio-related failure — armed video-only for next Share click (no second picker this gesture)",
+        );
+        this.opts.onError?.(
+          "Couldn't capture screen audio. Click Share again for video only.",
+        );
+        return null;
       }
 
-      // Audio request killed the whole capture — one video-only retry.
-      console.info(
-        `[screenshare] audio-related failure — retrying video-only constraints=${JSON.stringify(videoOnly)}`,
-      );
-      this.opts.onError?.(
-        "Couldn't capture screen audio — sharing video only. Confirm the picker again.",
-      );
-      try {
-        console.info(
-          `[screenshare] before getDisplayMedia (video-only fallback) constraints=${JSON.stringify(videoOnly)}`,
-        );
-        stream = await navigator.mediaDevices.getDisplayMedia(videoOnly);
-      } catch (retryError) {
-        const rName =
-          retryError instanceof Error
-            ? retryError.name
-            : String(typeof retryError);
-        const rMessage =
-          retryError instanceof Error
-            ? retryError.message
-            : String(retryError);
-        console.warn(
-          `[screenshare] getDisplayMedia video-only threw name=${rName} message=${rMessage} constraints=${JSON.stringify(videoOnly)}`,
-        );
-        throw retryError;
-      }
+      throw error;
     }
+
+    // Successful picker — clear deferred video-only so later shares retry audio.
+    this.screenShareVideoOnlyNext = false;
 
     console.info(
       `[screenshare] after getDisplayMedia resolve videoTracks=${stream.getVideoTracks().length} audioTracks=${stream.getAudioTracks().length}`,

@@ -1,54 +1,46 @@
 # Cursor Status
 
-**Last updated:** 2026-11-28 (getDisplayMedia throw with audio)
+**Last updated:** 2026-11-28 (defer video-only after audio NotReadableError)
 
-## Exact failure (from user logs)
-
-After Share click:
+## Proven getDisplayMedia throw (user console)
 
 ```
-[screenshare] before getDisplayMedia
-[screenshare] getDisplayMedia invoked
-[screenshare] native getDisplayMedia threw
-[screenshare] getDisplayMedia threw
-[screenshare] FAILED (not a cancel)
+[screenshare] before getDisplayMedia constraints={"video":true,"audio":true}
+[screenshare] getDisplayMedia invoked constraints={"video":true,"audio":true} inFlight=false
+[screenshare] native getDisplayMedia threw name=NotReadableError message=Could not start audio source constraints={"video":true,"audio":true}
+[screenshare] getDisplayMedia threw name=NotReadableError message=Could not start audio source constraints={"video":true,"audio":true}
 ```
 
-**Publish never ran.** `navigator.mediaDevices.getDisplayMedia` rejected.
-
-### Error details we now log as plain strings
-On throw the console will show:
-
-```
-[screenshare] getDisplayMedia threw name=<Error.name> message=<Error.message> constraints={"video":true,"audio":true}
-```
-
-Typical Chromium case when Share includes audio that cannot be captured:
-
-| Field | Expected |
+| Field | Value |
 | --- | --- |
-| `error.name` | `AbortError` (also `NotSupportedError` / audio `NotReadableError`) |
-| `error.message` | browser-specific (often empty or generic abort text) |
-| `constraints` | `{"video":true,"audio":true}` |
+| `error.name` | `NotReadableError` |
+| `error.message` | `Could not start audio source` |
+| `constraints` that threw | `{"video":true,"audio":true}` |
 
-User’s earlier collapsed object logs did not expand `name`/`message`; instrumentation now prints them inline.
+Immediate video-only retry in the same click then threw:
+
+| Field | Value |
+| --- | --- |
+| `error.name` | `NotAllowedError` |
+| `error.message` | `Permission denied by user` |
+| `constraints` | `{"video":true}` |
+
+That second call is outside the user gesture (or a confusing second picker). Soft-cancel; share never published.
 
 ## Fix
 
 **File:** `src/lib/livekit/LiveKitMediaSession.ts` → `captureDisplayMedia`
 
-1. Call once: `getDisplayMedia({ video: true, audio: true })` (no extra fields)
-2. If throw is **audio-related** (`AbortError`, `NotSupportedError`, or message mentions audio) **and not** `NotAllowedError` (cancel):
-   - Toast: couldn’t capture screen audio — sharing video only
-   - Retry **once**: `getDisplayMedia({ video: true })`
-3. Publish video always; publish audio only if a **live** audio track exists
-4. Soft-cancel only on `NotAllowedError`
-
-## Verified earlier
-Mocked successful GDM still published video+audio trackSids in-room. This pass fixes the real throw path from user logs.
+1. First Share: `getDisplayMedia({ video: true, audio: true })`
+2. On audio-related throw (`NotReadableError` / `AbortError` / `NotSupportedError` / message mentions audio): **do not** open a second picker this click
+3. Arm `screenShareVideoOnlyNext` + toast: click Share again for video only
+4. Next Share click (fresh gesture): `getDisplayMedia({ video: true })` once
+5. On success, clear the flag so a later share can try audio again
+6. Publish video always; audio only if a live track exists
+7. Soft-cancel only on `NotAllowedError`
 
 ## Localhost health
 **Healthy**
 
 ## Blockers
-- None — confirm with real Share + tab audio; expect either audio share or one video-only retry picker
+- None — after audio fails, click Share a second time for video-only (one picker per click)
