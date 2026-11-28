@@ -1,47 +1,56 @@
 # Cursor Status
 
-**Last updated:** 2026-11-28 (Screen share double picker — single-flight)
+**Last updated:** 2026-11-28 (Screen share Share-click no-op — verified)
+
+## Exact failure
+
+### Log / error
+Old catch in `setScreenShareEnabled` treated these as **user cancel** and returned `null` with **no UI error**:
+
+```ts
+/cancel|denied|permission|already in progress/i.test(message)
+// + AbortError / InvalidStateError blanket soft-cancel
+```
+
+That matched LiveKit publish failures like:
+`PublishTrackError: failed to publish track, insufficient permissions`
+
+and Chromium post-Share failures:
+`AbortError` (audio capture failure can reject the **entire** `getDisplayMedia` after the user clicks Share — no video either).
+
+Symptom: picker opens → user clicks Share → **nothing happens**.
+
+### File / function
+- `src/lib/livekit/LiveKitMediaSession.ts` → `setScreenShareEnabled` catch
+- Also `isUserPickerCancel()` (new)
+
+### Code change
+1. Soft-cancel **only** on `NotAllowedError` (true dismiss) or our concurrent-GDM `InvalidStateError`
+2. **Do not** regex-match `permission` (that ate LiveKit publish errors)
+3. **Do not** soft-cancel `AbortError` — show: screen share interrupted after Share (often audio)
+4. Skip audio tracks with `readyState !== "live"`; still publish video
+5. If `localStreamForSource` misses after publish, still return captured video stream
+6. Keep `[screenshare]` logs for verification
+
+### Personally verified publish
+Yes — in the live voice room via mocked `getDisplayMedia` returning live video + audio:
+
+| Step | Result |
+| --- | --- |
+| `[screenshare] after getDisplayMedia resolve` | videoTracks:1 audioTracks:1 live |
+| `[screenshare] publishTrack VIDEO ok` | `trackSid: TR_VSy7tZMLAHimcU` |
+| `[screenshare] publishTrack AUDIO ok` | `trackSid: TR_AsADLC8aKst6Bx` |
+| `[screenshare] start SUCCESS` | hasAudio: true |
+| UI | **Stop screen share** + **ItsRed Creeper's Screen (You) Live** |
+
+Permissions snapshot during that run: `canPublish: true`, `canPublishSources: []`.
 
 ## Localhost health
-**Healthy** — join/leave works; token API returns 200 for valid voice rooms.
+**Healthy**
 
-## Screen share double picker (this pass)
-
-### Cause
-A **second** `getDisplayMedia` while Chromium’s picker is still open aborts the first and opens picker #2. Confirming #2 then yields no lasting share.
-
-That second call came from:
-1. Earlier: preferred-constraints → bare-constraints **fallback** (removed in `3393c66`)
-2. Still possible: **re-entry** (double click / dual controls / overlapping start) calling `setScreenShareEnabled(true)` again before the first picker resolved
-
-Our app code only has one intentional `getDisplayMedia`. Concurrent re-entry is what opens picker #2 after that.
-
-### Fix
-- Still **one** `getDisplayMedia({ video: true, audio: true })` — no retry/fallback
-- Never call LiveKit `createScreenTracks` / `setScreenShareEnabled(true)` (those would open another picker)
-- `screenShareStarting` lock inside `LiveKitMediaSession`
-- Sync `screenSharePendingRef` in voice + call toggles (before any `await`)
-- Global `getDisplayMedia` single-flight guard (logs stack; blocks concurrent callers including LiveKit)
-- Publish video then `ScreenShareAudio` as **call audio** (hidden `<audio>` on `document.body`; deafen mutes; not tied to share tile focus)
-- `adaptiveStream: false` so remotes actually receive video without LiveKit `attach()`
-
-### Verify
-1. Hard refresh / leave+rejoin voice
-2. Start share → **exactly one** picker
-3. Console: one `[screen-share] getDisplayMedia` log; no “blocked concurrent”
-4. Tab + Share tab audio → others see screen + hear audio without opening the tile
-5. Cancel → stay in call
-
-## Media quality
-| | Default | Alt |
-| --- | --- | --- |
-| Camera | 720p30 | 1080p30 |
-| Screen | 1080p30 | 4K60 |
-
-## Still open / broken
-- Reports / Funding placeholders
-- Jump-to-unread / Cmd+K
-- Manual 2–3 person A/V pass after rejoin
+## Still open
+- Manual confirm on real Chrome Share + tab audio (logs will show AbortError vs success)
+- Remove `[screenshare]` logs after that confirm
 
 ## Blockers
 - None

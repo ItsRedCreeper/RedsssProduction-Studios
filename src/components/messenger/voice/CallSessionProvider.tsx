@@ -772,18 +772,32 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const screenSharePendingRef = useRef(false);
 
   const toggleScreenShare = useCallback(async () => {
-    if (!sessionRef.current) return;
+    console.info("[screenshare] call UI toggleScreenShare click", {
+      hasSession: !!sessionRef.current,
+      alreadySharing: screenSharingRef.current,
+      pending: screenSharePendingRef.current,
+    });
+    if (!sessionRef.current) {
+      console.info("[screenshare] early return: no call session");
+      return;
+    }
     if (screenSharingRef.current) {
       playSound("screenshare-stop");
       await sessionRef.current.setScreenShareEnabled(false);
       await persistMediaFlags(cameraOnRef.current, false);
       return;
     }
-    if (screenSharePendingRef.current) return;
+    if (screenSharePendingRef.current) {
+      console.info("[screenshare] early return: call UI pending lock");
+      return;
+    }
     screenSharePendingRef.current = true;
     try {
       const stream = await sessionRef.current.setScreenShareEnabled(true, {
         quality: mediaQualityRef.current.screenQuality,
+      });
+      console.info("[screenshare] call UI setScreenShareEnabled returned", {
+        ok: !!stream,
       });
       if (!stream) return;
       playSound("screenshare-start");
