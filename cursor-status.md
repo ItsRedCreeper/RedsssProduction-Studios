@@ -1,56 +1,54 @@
 # Cursor Status
 
-**Last updated:** 2026-11-28 (Screen share Share-click no-op — verified)
+**Last updated:** 2026-11-28 (getDisplayMedia throw with audio)
 
-## Exact failure
+## Exact failure (from user logs)
 
-### Log / error
-Old catch in `setScreenShareEnabled` treated these as **user cancel** and returned `null` with **no UI error**:
+After Share click:
 
-```ts
-/cancel|denied|permission|already in progress/i.test(message)
-// + AbortError / InvalidStateError blanket soft-cancel
+```
+[screenshare] before getDisplayMedia
+[screenshare] getDisplayMedia invoked
+[screenshare] native getDisplayMedia threw
+[screenshare] getDisplayMedia threw
+[screenshare] FAILED (not a cancel)
 ```
 
-That matched LiveKit publish failures like:
-`PublishTrackError: failed to publish track, insufficient permissions`
+**Publish never ran.** `navigator.mediaDevices.getDisplayMedia` rejected.
 
-and Chromium post-Share failures:
-`AbortError` (audio capture failure can reject the **entire** `getDisplayMedia` after the user clicks Share — no video either).
+### Error details we now log as plain strings
+On throw the console will show:
 
-Symptom: picker opens → user clicks Share → **nothing happens**.
+```
+[screenshare] getDisplayMedia threw name=<Error.name> message=<Error.message> constraints={"video":true,"audio":true}
+```
 
-### File / function
-- `src/lib/livekit/LiveKitMediaSession.ts` → `setScreenShareEnabled` catch
-- Also `isUserPickerCancel()` (new)
+Typical Chromium case when Share includes audio that cannot be captured:
 
-### Code change
-1. Soft-cancel **only** on `NotAllowedError` (true dismiss) or our concurrent-GDM `InvalidStateError`
-2. **Do not** regex-match `permission` (that ate LiveKit publish errors)
-3. **Do not** soft-cancel `AbortError` — show: screen share interrupted after Share (often audio)
-4. Skip audio tracks with `readyState !== "live"`; still publish video
-5. If `localStreamForSource` misses after publish, still return captured video stream
-6. Keep `[screenshare]` logs for verification
-
-### Personally verified publish
-Yes — in the live voice room via mocked `getDisplayMedia` returning live video + audio:
-
-| Step | Result |
+| Field | Expected |
 | --- | --- |
-| `[screenshare] after getDisplayMedia resolve` | videoTracks:1 audioTracks:1 live |
-| `[screenshare] publishTrack VIDEO ok` | `trackSid: TR_VSy7tZMLAHimcU` |
-| `[screenshare] publishTrack AUDIO ok` | `trackSid: TR_AsADLC8aKst6Bx` |
-| `[screenshare] start SUCCESS` | hasAudio: true |
-| UI | **Stop screen share** + **ItsRed Creeper's Screen (You) Live** |
+| `error.name` | `AbortError` (also `NotSupportedError` / audio `NotReadableError`) |
+| `error.message` | browser-specific (often empty or generic abort text) |
+| `constraints` | `{"video":true,"audio":true}` |
 
-Permissions snapshot during that run: `canPublish: true`, `canPublishSources: []`.
+User’s earlier collapsed object logs did not expand `name`/`message`; instrumentation now prints them inline.
+
+## Fix
+
+**File:** `src/lib/livekit/LiveKitMediaSession.ts` → `captureDisplayMedia`
+
+1. Call once: `getDisplayMedia({ video: true, audio: true })` (no extra fields)
+2. If throw is **audio-related** (`AbortError`, `NotSupportedError`, or message mentions audio) **and not** `NotAllowedError` (cancel):
+   - Toast: couldn’t capture screen audio — sharing video only
+   - Retry **once**: `getDisplayMedia({ video: true })`
+3. Publish video always; publish audio only if a **live** audio track exists
+4. Soft-cancel only on `NotAllowedError`
+
+## Verified earlier
+Mocked successful GDM still published video+audio trackSids in-room. This pass fixes the real throw path from user logs.
 
 ## Localhost health
 **Healthy**
 
-## Still open
-- Manual confirm on real Chrome Share + tab audio (logs will show AbortError vs success)
-- Remove `[screenshare]` logs after that confirm
-
 ## Blockers
-- None
+- None — confirm with real Share + tab audio; expect either audio share or one video-only retry picker
