@@ -13,7 +13,6 @@ import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { useAudioDevices } from "@/hooks/useAudioDevices";
 import { useVoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
-import { VoiceMesh } from "@/components/messenger/voice/webrtcMesh";
 import { useOptionalVoiceSession } from "@/components/messenger/voice/voiceSessionContext";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
 import { encodeMissedCallMessage } from "@/lib/missed-call";
@@ -22,6 +21,11 @@ import {
   startSoundLoop,
   stopSoundLoop,
 } from "@/lib/ui-sounds";
+import {
+  fetchLiveKitToken,
+  LiveKitMediaSession,
+} from "@/lib/livekit/LiveKitMediaSession";
+import { callRoomName } from "@/lib/livekit/rooms";
 import {
   CallSessionContext,
   type CallConnection,
@@ -116,7 +120,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const [screenSharing, setScreenSharing] = useState(false);
   const [watchingPeerId, setWatchingPeerId] = useState<string | null>(null);
   const [micError, setMicError] = useState<string | null>(null);
-  const [micLevel] = useState(0);
+  const [micLevel, setMicLevel] = useState(0);
   const [localVideoStream, setLocalVideoStream] = useState<MediaStream | null>(
     null,
   );
@@ -125,14 +129,14 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const [remoteMedia, setRemoteMedia] = useState<Record<string, RemoteMedia>>(
     {},
   );
-  const [speakingPeerIds] = useState<Set<string>>(() => new Set());
+  const [speakingPeerIds, setSpeakingPeerIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [watchId, setWatchId] = useState<string | null>(null);
 
-  const meshRef = useRef<VoiceMesh | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const rawStreamRef = useRef<MediaStream | null>(null);
-  const cameraTrackRef = useRef<MediaStreamTrack | null>(null);
-  const screenTrackRef = useRef<MediaStreamTrack | null>(null);
+  const sessionRef = useRef<LiveKitMediaSession | null>(null);
+  const cameraOnRef = useRef(false);
+  const screenSharingRef = useRef(false);
   const connectionRef = useRef(connection);
   const outgoingRef = useRef(outgoing);
   const mutedRef = useRef(muted);
@@ -152,19 +156,15 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const quality = useVoiceConnectionQuality(!!connection || !!outgoing);
 
   const cleanupMedia = useCallback(() => {
-    for (const track of streamRef.current?.getTracks() ?? []) track.stop();
-    for (const track of rawStreamRef.current?.getTracks() ?? []) track.stop();
-    cameraTrackRef.current?.stop();
-    screenTrackRef.current?.stop();
-    streamRef.current = null;
-    rawStreamRef.current = null;
-    cameraTrackRef.current = null;
-    screenTrackRef.current = null;
     setLocalVideoStream(null);
     setLocalScreenStream(null);
     setCameraOn(false);
     setScreenSharing(false);
+    cameraOnRef.current = false;
+    screenSharingRef.current = false;
     setRemoteMedia({});
+    setSpeakingPeerIds(new Set());
+    setMicLevel(0);
     setWatchingPeerId(null);
   }, []);
 
@@ -288,9 +288,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         return next;
       });
     }
-    if (meshRef.current) {
-      await meshRef.current.stop();
-      meshRef.current = null;
+    if (sessionRef.current) {
+      await sessionRef.current.dispose();
+      sessionRef.current = null;
     }
     cleanupMedia();
     setConnection(null);
@@ -302,81 +302,6 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     setStageExpanded(true);
   }, [cleanupMedia, clearRingTimer, removeSelfPresence, stopIncomingAlerts]);
 
-  const startMedia = useCallback(
-    async (withVideo: boolean) => {
-      setMicError(null);
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setMicError("Voice is not supported in this browser.");
-        return null;
-      }
-      const audioConstraint: MediaTrackConstraints = {
-        echoCancellation: true,
-        noiseSuppression: true,
-      };
-      if (devices.inputDeviceId) {
-        audioConstraint.deviceId = { ideal: devices.inputDeviceId };
-      }
-      try {
-        let raw: MediaStream;
-        try {
-          raw = await navigator.mediaDevices.getUserMedia({
-            audio: devices.inputDeviceId
-              ? {
-                  ...audioConstraint,
-                  deviceId: { exact: devices.inputDeviceId },
-                }
-              : audioConstraint,
-            video: withVideo
-              ? {
-                  facingMode: "user",
-                  width: { ideal: 1280 },
-                  height: { ideal: 720 },
-                }
-              : false,
-          });
-        } catch {
-          // Exact device missing (unplugged / revoked) — fall back to ideal/default.
-          raw = await navigator.mediaDevices.getUserMedia({
-            audio: audioConstraint,
-            video: withVideo
-              ? {
-                  facingMode: "user",
-                  width: { ideal: 1280 },
-                  height: { ideal: 720 },
-                }
-              : false,
-          });
-        }
-        rawStreamRef.current = raw;
-        const audioTrack = raw.getAudioTracks()[0] ?? null;
-        if (audioTrack) {
-          audioTrack.enabled = !mutedRef.current;
-          audioTrack.onended = () => {
-            setMicError("Microphone stopped — check permissions or device.");
-          };
-        }
-        const out = new MediaStream(audioTrack ? [audioTrack] : []);
-        streamRef.current = out;
-        const video = raw.getVideoTracks()[0] ?? null;
-        if (video) {
-          cameraTrackRef.current = video;
-          setCameraOn(true);
-          setLocalVideoStream(new MediaStream([video]));
-          video.onended = () => {
-            setCameraOn(false);
-            setLocalVideoStream(null);
-            cameraTrackRef.current = null;
-          };
-        }
-        return out;
-      } catch {
-        setMicError("Mic permission denied — allow microphone access.");
-        return null;
-      }
-    },
-    [devices.inputDeviceId],
-  );
-
   const ensureLeftOtherSessions = useCallback(async () => {
     if (voice?.connection) {
       await voice.leaveVoice();
@@ -386,97 +311,22 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     }
   }, [leaveCall, voice]);
 
-  const callInputDeviceRef = useRef<string | null>(null);
-
-  // Mid-call input device change / re-grant after revoke (skip first join).
   useEffect(() => {
-    if (!connection) {
-      callInputDeviceRef.current = null;
-      return;
+    if (!connection) return;
+    if (devices.inputDeviceId) {
+      void sessionRef.current?.setInputDeviceId(devices.inputDeviceId);
     }
-    const prev = callInputDeviceRef.current;
-    callInputDeviceRef.current = devices.inputDeviceId;
-    if (prev === null) return;
-    if (prev === devices.inputDeviceId) return;
-    let cancelled = false;
-    async function switchInput() {
-      if (!navigator.mediaDevices?.getUserMedia) return;
-      try {
-        let raw: MediaStream;
-        try {
-          raw = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              deviceId: devices.inputDeviceId
-                ? { exact: devices.inputDeviceId }
-                : undefined,
-              echoCancellation: true,
-              noiseSuppression: true,
-            },
-            video: false,
-          });
-        } catch {
-          raw = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              deviceId: devices.inputDeviceId
-                ? { ideal: devices.inputDeviceId }
-                : undefined,
-              echoCancellation: true,
-              noiseSuppression: true,
-            },
-            video: false,
-          });
-        }
-        if (cancelled) {
-          for (const track of raw.getTracks()) track.stop();
-          return;
-        }
-        const nextAudio = raw.getAudioTracks()[0] ?? null;
-        if (!nextAudio) {
-          for (const track of raw.getTracks()) track.stop();
-          setMicError("No microphone track available.");
-          return;
-        }
-        nextAudio.enabled = !mutedRef.current;
-        nextAudio.onended = () => {
-          setMicError("Microphone stopped — check permissions or device.");
-        };
-        for (const track of streamRef.current?.getAudioTracks() ?? []) {
-          track.stop();
-        }
-        for (const track of rawStreamRef.current?.getAudioTracks() ?? []) {
-          track.stop();
-        }
-        const keepVideo = rawStreamRef.current?.getVideoTracks() ?? [];
-        rawStreamRef.current = new MediaStream([
-          nextAudio,
-          ...keepVideo,
-          ...raw.getVideoTracks(),
-        ]);
-        const out = new MediaStream([nextAudio]);
-        streamRef.current = out;
-        await meshRef.current?.setLocalStream(out);
-        setMicError(null);
-      } catch {
-        if (!cancelled) {
-          setMicError("Mic unavailable — check permissions or device.");
-        }
-      }
-    }
-    void switchInput();
-    return () => {
-      cancelled = true;
-    };
   }, [connection, devices.inputDeviceId]);
 
   useEffect(() => {
     if (!connection) return;
-    meshRef.current?.setOutputDeviceId(devices.outputDeviceId);
+    sessionRef.current?.setOutputDeviceId(devices.outputDeviceId);
   }, [devices.outputDeviceId, connection]);
 
   useEffect(() => {
     if (!connection) return;
     function unlock() {
-      meshRef.current?.unlockRemoteAudio();
+      sessionRef.current?.unlockRemoteAudio();
     }
     window.addEventListener("pointerdown", unlock);
     window.addEventListener("keydown", unlock);
@@ -498,54 +348,54 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       skipEnsure?: boolean;
     }) => {
       if (!user) return;
-      // Immediate feedback — mesh/mic setup can take hundreds of ms.
       playSound("voice-join");
       if (!args.skipEnsure) await ensureLeftOtherSessions();
       else {
-        // Tear down media/mesh only if reconnecting same provider without leaveCall.
-        if (meshRef.current) {
-          await meshRef.current.stop();
-          meshRef.current = null;
+        if (sessionRef.current) {
+          await sessionRef.current.dispose();
+          sessionRef.current = null;
         }
         cleanupMedia();
       }
-      const stream = await startMedia(args.withVideo);
-      const supabase = createClient();
-      // Skip join sounds for peers already in the call when we connect.
+
       let peersLive = false;
-      const mesh = new VoiceMesh({
-        supabase,
-        channelId: args.conversationId,
-        userId: user.id,
-        topicPrefix: "call-rtc",
+      const session = new LiveKitMediaSession({
         onPeerJoined: () => {
           if (peersLive) playSound("voice-user-join");
         },
         onPeerLeft: () => {
           if (peersLive) playSound("voice-user-leave");
         },
-        onRemoteVideo: (peerId, remoteStream, kind) => {
+        onRemoteMedia: (peerId, media) => {
           setRemoteMedia((prev) => {
-            const current = prev[peerId] ?? { camera: null, screen: null };
-            const next = { ...current };
-            if (kind === "screen") next.screen = remoteStream;
-            else if (kind === "camera") next.camera = remoteStream;
-            else if (remoteStream) {
-              if (!current.camera) next.camera = remoteStream;
-              else next.screen = remoteStream;
-            } else if (current.screen && !current.camera) {
-              next.screen = null;
-            } else {
-              next.camera = null;
-            }
-            if (!next.camera && !next.screen) {
+            if (!media || (!media.camera && !media.screen)) {
+              if (!prev[peerId]) return prev;
               const copy = { ...prev };
               delete copy[peerId];
               return copy;
             }
-            return { ...prev, [peerId]: next };
+            return { ...prev, [peerId]: media };
           });
         },
+        onSpeaking: (peerId, speaking) => {
+          setSpeakingPeerIds((prev) => {
+            const has = prev.has(peerId);
+            if (speaking === has) return prev;
+            const next = new Set(prev);
+            if (speaking) next.add(peerId);
+            else next.delete(peerId);
+            return next;
+          });
+        },
+        onLocalStreams: ({ camera, screen }) => {
+          setLocalVideoStream(camera);
+          setLocalScreenStream(screen);
+          setCameraOn(!!camera);
+          setScreenSharing(!!screen);
+          cameraOnRef.current = !!camera;
+          screenSharingRef.current = !!screen;
+        },
+        onMicLevel: setMicLevel,
         onAudioPlaybackBlocked: (blocked) => {
           if (blocked) {
             setMicError("Click anywhere to enable voice audio.");
@@ -557,17 +407,37 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         },
         onError: (message) => setMicError(message),
       });
-      meshRef.current = mesh;
-      await mesh.start(args.peerUserIds);
-      peersLive = true;
-      if (stream) await mesh.setLocalStream(stream);
-      if (cameraTrackRef.current) {
-        await mesh.setLocalVideoTrack(cameraTrackRef.current);
+      session.setMuted(mutedRef.current);
+      session.setDeafened(deafened);
+      session.setOutputDeviceId(devices.outputDeviceId);
+      session.setOutputVolume(devices.outputVolume);
+      sessionRef.current = session;
+
+      try {
+        setMicError(null);
+        const { token, url } = await fetchLiveKitToken(
+          callRoomName(args.conversationId),
+        );
+        await session.connect({ url, token, identity: user.id });
+        peersLive = true;
+        if (devices.inputDeviceId) {
+          void session.setInputDeviceId(devices.inputDeviceId);
+        }
+        if (args.withVideo) {
+          await session.setCameraEnabled(true);
+        }
+      } catch (error) {
+        setMicError(
+          error instanceof Error ? error.message : "Could not join call.",
+        );
+        await session.dispose();
+        if (sessionRef.current === session) sessionRef.current = null;
+        return;
       }
-      mesh.setMuted(mutedRef.current);
+
       await upsertPresence(args.conversationId, {
         withVideo: args.withVideo,
-        cameraOn: !!cameraTrackRef.current,
+        cameraOn: cameraOnRef.current,
         screenOn: false,
       });
       setConnection({
@@ -596,7 +466,16 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         peerUserIds: args.peerUserIds,
       });
     },
-    [cleanupMedia, ensureLeftOtherSessions, startMedia, upsertPresence, user],
+    [
+      cleanupMedia,
+      deafened,
+      devices.inputDeviceId,
+      devices.outputDeviceId,
+      devices.outputVolume,
+      ensureLeftOtherSessions,
+      upsertPresence,
+      user,
+    ],
   );
 
   const startCall = useCallback(
@@ -801,9 +680,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     setMuted((prev) => {
       const next = !prev;
       mutedRef.current = next;
-      meshRef.current?.setMuted(next);
-      const track = streamRef.current?.getAudioTracks()[0];
-      if (track) track.enabled = !next;
+      sessionRef.current?.setMuted(next);
       playSound(next ? "mute" : "unmute");
       return next;
     });
@@ -812,12 +689,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const toggleDeafen = useCallback(() => {
     setDeafened((prev) => {
       const next = !prev;
-      meshRef.current?.setDeafened(next);
+      sessionRef.current?.setDeafened(next);
       playSound(next ? "deafen" : "undeafen");
       if (next) {
         setMuted(true);
         mutedRef.current = true;
-        meshRef.current?.setMuted(true);
+        sessionRef.current?.setMuted(true);
       }
       return next;
     });
@@ -847,110 +724,35 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   }
 
   const toggleCamera = useCallback(async () => {
-    if (!meshRef.current) return;
-    if (cameraTrackRef.current) {
-      await meshRef.current.setLocalVideoTrack(null);
-      cameraTrackRef.current.stop();
-      cameraTrackRef.current = null;
-      setCameraOn(false);
-      setLocalVideoStream(null);
-      await persistMediaFlags(false, screenSharing);
+    if (!sessionRef.current) return;
+    if (cameraOnRef.current) {
+      await sessionRef.current.setCameraEnabled(false);
+      await persistMediaFlags(false, screenSharingRef.current);
       return;
     }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "user" },
-        audio: false,
-      });
-      const track = stream.getVideoTracks()[0];
-      if (!track) return;
-      const ok = await meshRef.current.setLocalVideoTrack(track);
-      if (!ok) {
-        try {
-          track.stop();
-        } catch {
-          /* ignore */
-        }
-        setMicError("Camera failed to start.");
-        return;
-      }
-      cameraTrackRef.current = track;
-      setCameraOn(true);
-      setLocalVideoStream(new MediaStream([track]));
-      track.addEventListener(
-        "ended",
-        () => {
-          void (async () => {
-            await meshRef.current?.setLocalVideoTrack(null);
-            if (cameraTrackRef.current === track) {
-              cameraTrackRef.current = null;
-            }
-            setCameraOn(false);
-            setLocalVideoStream(null);
-            await persistMediaFlags(false, !!screenTrackRef.current);
-          })();
-        },
-        { once: true },
-      );
-      await persistMediaFlags(true, screenSharing);
-    } catch {
-      setMicError("Camera permission denied.");
+    const stream = await sessionRef.current.setCameraEnabled(true);
+    if (!stream) {
+      setMicError("Camera failed to start.");
+      return;
     }
-  }, [persistMediaFlags, screenSharing]);
+    setMicError(null);
+    await persistMediaFlags(true, screenSharingRef.current);
+  }, [persistMediaFlags]);
 
   const toggleScreenShare = useCallback(async () => {
-    if (!meshRef.current) return;
-    if (screenTrackRef.current) {
+    if (!sessionRef.current) return;
+    if (screenSharingRef.current) {
       playSound("screenshare-stop");
-      await meshRef.current.setLocalScreenTrack(null);
-      screenTrackRef.current.stop();
-      screenTrackRef.current = null;
-      setScreenSharing(false);
-      setLocalScreenStream(null);
-      await persistMediaFlags(cameraOn, false);
+      await sessionRef.current.setScreenShareEnabled(false);
+      await persistMediaFlags(cameraOnRef.current, false);
       return;
     }
-    try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
-        audio: false,
-      });
-      const track = stream.getVideoTracks()[0];
-      if (!track) return;
-      const ok = await meshRef.current.setLocalScreenTrack(track);
-      if (!ok) {
-        try {
-          track.stop();
-        } catch {
-          /* ignore */
-        }
-        setMicError("Screen share failed to start.");
-        return;
-      }
-      screenTrackRef.current = track;
-      setScreenSharing(true);
-      setLocalScreenStream(new MediaStream([track]));
-      playSound("screenshare-start");
-      track.addEventListener(
-        "ended",
-        () => {
-          void (async () => {
-            playSound("screenshare-stop");
-            await meshRef.current?.setLocalScreenTrack(null);
-            screenTrackRef.current = null;
-            setScreenSharing(false);
-            setLocalScreenStream(null);
-            await persistMediaFlags(!!cameraTrackRef.current, false);
-          })();
-        },
-        { once: true },
-      );
-      await persistMediaFlags(cameraOn, true);
-    } catch {
-      // Picker cancelled — nothing announced to peers.
-      setMicError(null);
-    }
-  }, [cameraOn, persistMediaFlags]);
+    const stream = await sessionRef.current.setScreenShareEnabled(true);
+    if (!stream) return;
+    playSound("screenshare-start");
+    setMicError(null);
+    await persistMediaFlags(cameraOnRef.current, true);
+  }, [persistMediaFlags]);
 
   const watchConversation = useCallback((conversationId: string | null) => {
     setWatchId(conversationId);
@@ -1043,8 +845,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               }
             : prev,
         );
-        // Late joiners already send mesh hello; also ensure from our side.
-        void meshRef.current?.connectPeer(msg.from);
+        // LiveKit SFU: remote joins appear via ParticipantConnected — no mesh hello.
       }
     },
     [clearRingTimer, leaveCall, user],
