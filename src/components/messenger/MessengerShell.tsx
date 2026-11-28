@@ -6355,12 +6355,10 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     onToggleScreenShare: () => void voice.toggleScreenShare(),
     cameraQuality: voice.cameraQuality,
     screenQuality: voice.screenQuality,
-    shareAudio: voice.shareAudio,
     onCameraQualityChange: (quality: Parameters<typeof voice.setCameraQuality>[0]) =>
       void voice.setCameraQuality(quality),
     onScreenQualityChange: (quality: Parameters<typeof voice.setScreenQuality>[0]) =>
       void voice.setScreenQuality(quality),
-    onShareAudioChange: (enabled: boolean) => void voice.setShareAudio(enabled),
     localVideoStream: voice.localVideoStream,
     localScreenStream: voice.localScreenStream,
     remoteMedia: voice.remoteMedia,
@@ -6412,10 +6410,8 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
       onToggleScreenShare={() => void call.toggleScreenShare()}
       cameraQuality={call.cameraQuality}
       screenQuality={call.screenQuality}
-      shareAudio={call.shareAudio}
       onCameraQualityChange={(quality) => void call.setCameraQuality(quality)}
       onScreenQualityChange={(quality) => void call.setScreenQuality(quality)}
-      onShareAudioChange={(enabled) => void call.setShareAudio(enabled)}
     />
   ) : null;
 

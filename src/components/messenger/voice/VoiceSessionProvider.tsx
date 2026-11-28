@@ -626,7 +626,6 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     }
     const stream = await session.setScreenShareEnabled(true, {
       quality: mediaQualityRef.current.screenQuality,
-      audio: mediaQualityRef.current.shareAudio,
     });
     if (!stream) {
       // Cancelled or failed — leave UI quiet on cancel.
@@ -657,32 +656,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (!session) return;
       session.setMediaQualityPrefs({ screenQuality: quality });
       if (!screenSharingRef.current) return;
-      const stream = await session.applyScreenShareSettings({
-        quality,
-        audio: mediaQualityRef.current.shareAudio,
-      });
-      if (stream) {
-        playSound("screenshare-start");
-        setMicError(null);
-        await persistMediaFlags(cameraOnRef.current, true);
-      } else {
-        await persistMediaFlags(cameraOnRef.current, false);
-      }
-    },
-    [mediaQuality, persistMediaFlags],
-  );
-
-  const setShareAudio = useCallback(
-    async (enabled: boolean) => {
-      mediaQuality.setShareAudio(enabled);
-      const session = sessionRef.current;
-      if (!session) return;
-      session.setMediaQualityPrefs({ shareAudio: enabled });
-      if (!screenSharingRef.current) return;
-      const stream = await session.applyScreenShareSettings({
-        quality: mediaQualityRef.current.screenQuality,
-        audio: enabled,
-      });
+      const stream = await session.applyScreenShareSettings({ quality });
       if (stream) {
         playSound("screenshare-start");
         setMicError(null);
@@ -950,10 +924,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       toggleScreenShare,
       cameraQuality: mediaQuality.prefs.cameraQuality,
       screenQuality: mediaQuality.prefs.screenQuality,
-      shareAudio: mediaQuality.prefs.shareAudio,
       setCameraQuality,
       setScreenQuality,
-      setShareAudio,
       setInputDeviceId: devices.setInputDeviceId,
       setOutputDeviceId: devices.setOutputDeviceId,
       setInputVolume: devices.setInputVolume,
@@ -996,10 +968,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       toggleScreenShare,
       mediaQuality.prefs.cameraQuality,
       mediaQuality.prefs.screenQuality,
-      mediaQuality.prefs.shareAudio,
       setCameraQuality,
       setScreenQuality,
-      setShareAudio,
       shouldSkipAutoJoin,
       clearSkipAutoJoin,
     ],

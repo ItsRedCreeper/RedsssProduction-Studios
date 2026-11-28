@@ -444,14 +444,12 @@ export function CallOverlay() {
             onToggleScreenShare={() => void call.toggleScreenShare()}
             cameraQuality={call.cameraQuality}
             screenQuality={call.screenQuality}
-            shareAudio={call.shareAudio}
             onCameraQualityChange={(quality) =>
               void call.setCameraQuality(quality)
             }
             onScreenQualityChange={(quality) =>
               void call.setScreenQuality(quality)
             }
-            onShareAudioChange={(enabled) => void call.setShareAudio(enabled)}
           />
         </div>
       </div>
@@ -559,14 +557,12 @@ export function CallOverlay() {
         onToggleScreenShare={() => void call.toggleScreenShare()}
         cameraQuality={call.cameraQuality}
         screenQuality={call.screenQuality}
-        shareAudio={call.shareAudio}
         onCameraQualityChange={(quality) =>
           void call.setCameraQuality(quality)
         }
         onScreenQualityChange={(quality) =>
           void call.setScreenQuality(quality)
         }
-        onShareAudioChange={(enabled) => void call.setShareAudio(enabled)}
       />
       <button
         type="button"

@@ -88,10 +88,8 @@ type VoicePaneProps = {
   onToggleScreenShare?: () => void;
   cameraQuality?: CameraQualityId;
   screenQuality?: ScreenQualityId;
-  shareAudio?: boolean;
   onCameraQualityChange?: (quality: CameraQualityId) => void;
   onScreenQualityChange?: (quality: ScreenQualityId) => void;
-  onShareAudioChange?: (enabled: boolean) => void;
   localVideoStream?: MediaStream | null;
   localScreenStream?: MediaStream | null;
   remoteMedia?: Record<string, VoiceRemoteMedia>;
@@ -434,10 +432,8 @@ export function VoicePane({
   onToggleScreenShare,
   cameraQuality = "720p30",
   screenQuality = "1080p30",
-  shareAudio = false,
   onCameraQualityChange,
   onScreenQualityChange,
-  onShareAudioChange,
   localVideoStream = null,
   localScreenStream = null,
   remoteMedia = {},
@@ -739,10 +735,8 @@ export function VoicePane({
         onToggleScreenShare={onToggleScreenShare}
         cameraQuality={cameraQuality}
         screenQuality={screenQuality}
-        shareAudio={shareAudio}
         onCameraQualityChange={onCameraQualityChange}
         onScreenQualityChange={onScreenQualityChange}
-        onShareAudioChange={onShareAudioChange}
       />
       <button
         type="button"

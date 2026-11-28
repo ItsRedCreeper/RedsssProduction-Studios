@@ -56,10 +56,8 @@ export type VoiceSessionContextValue = {
   toggleScreenShare: () => Promise<void>;
   cameraQuality: CameraQualityId;
   screenQuality: ScreenQualityId;
-  shareAudio: boolean;
   setCameraQuality: (quality: CameraQualityId) => Promise<void>;
   setScreenQuality: (quality: ScreenQualityId) => Promise<void>;
-  setShareAudio: (enabled: boolean) => Promise<void>;
   setInputDeviceId: (deviceId: string) => void;
   setOutputDeviceId: (deviceId: string) => void;
   setInputVolume: (value: number) => void;

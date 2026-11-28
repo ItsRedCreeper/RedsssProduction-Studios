@@ -13,7 +13,6 @@ import {
   cameraPreset,
   DEFAULT_CAMERA_QUALITY,
   DEFAULT_SCREEN_QUALITY,
-  DEFAULT_SHARE_AUDIO,
   screenPreset,
   type CameraQualityId,
   type ScreenQualityId,
@@ -60,7 +59,6 @@ export type CameraPublishOptions = {
 
 export type ScreenSharePublishOptions = {
   quality?: ScreenQualityId;
-  audio?: boolean;
 };
 
 type LevelProbe = {
@@ -104,7 +102,6 @@ export class LiveKitMediaSession {
     null;
   private cameraQuality: CameraQualityId = DEFAULT_CAMERA_QUALITY;
   private screenQuality: ScreenQualityId = DEFAULT_SCREEN_QUALITY;
-  private shareAudio = DEFAULT_SHARE_AUDIO;
 
   constructor(opts: LiveKitMediaSessionOptions = {}) {
     this.opts = opts;
@@ -313,11 +310,9 @@ export class LiveKitMediaSession {
   setMediaQualityPrefs(prefs: {
     cameraQuality?: CameraQualityId;
     screenQuality?: ScreenQualityId;
-    shareAudio?: boolean;
   }) {
     if (prefs.cameraQuality) this.cameraQuality = prefs.cameraQuality;
     if (prefs.screenQuality) this.screenQuality = prefs.screenQuality;
-    if (typeof prefs.shareAudio === "boolean") this.shareAudio = prefs.shareAudio;
   }
 
   async setCameraEnabled(
@@ -427,19 +422,24 @@ export class LiveKitMediaSession {
     const room = this.room;
     if (!room) return null;
     if (options?.quality) this.screenQuality = options.quality;
-    if (typeof options?.audio === "boolean") this.shareAudio = options.audio;
     const preset = screenPreset(this.screenQuality);
     try {
       if (room.options.publishDefaults) {
         room.options.publishDefaults.screenShareEncoding = preset.encoding;
       }
+      // Always request audio so the browser picker offers “Share tab/system audio”.
+      // The user opts in there; if they don’t, video-only is fine.
       await room.localParticipant.setScreenShareEnabled(
         enabled,
         enabled
           ? {
-              audio: this.shareAudio,
+              audio: true,
               resolution: preset.resolution,
               contentHint: "detail",
+              // Prefer Chrome’s system-audio / tab-audio affordances when available.
+              systemAudio: "include",
+              selfBrowserSurface: "include",
+              surfaceSwitching: "include",
             }
           : undefined,
         enabled
@@ -449,11 +449,6 @@ export class LiveKitMediaSession {
           : undefined,
       );
       const stream = this.localStreamForSource("screen");
-      if (enabled && this.shareAudio && !this.hasLocalScreenAudio()) {
-        this.opts.onError?.(
-          "This share has no audio — some windows don't include sound. Video is still sharing.",
-        );
-      }
       this.opts.onLocalStreams?.({
         camera: this.localStreamForSource("camera"),
         screen: stream,
@@ -488,12 +483,11 @@ export class LiveKitMediaSession {
   }
 
   /**
-   * Restart screen share with new quality/audio while staying in the call.
-   * The browser may ask the user to pick a screen again.
+   * Restart screen share with a new quality while staying in the call.
+   * The browser may ask the user to pick a screen again (audio option is in that picker).
    */
   async applyScreenShareSettings(options: ScreenSharePublishOptions): Promise<MediaStream | null> {
     if (options.quality) this.screenQuality = options.quality;
-    if (typeof options.audio === "boolean") this.shareAudio = options.audio;
     const room = this.room;
     if (!room || !this.TrackSource) return null;
     const pub = room.localParticipant.getTrackPublication(
@@ -503,7 +497,6 @@ export class LiveKitMediaSession {
     await this.setScreenShareEnabled(false);
     const stream = await this.setScreenShareEnabled(true, {
       quality: this.screenQuality,
-      audio: this.shareAudio,
     });
     if (!stream) {
       this.opts.onError?.(
@@ -511,16 +504,6 @@ export class LiveKitMediaSession {
       );
     }
     return stream;
-  }
-
-  private hasLocalScreenAudio(): boolean {
-    const room = this.room;
-    if (!room || !this.TrackSource) return false;
-    const pub = room.localParticipant.getTrackPublication(
-      this.TrackSource.ScreenShareAudio as never,
-    );
-    const track = pub?.track as LocalTrack | undefined;
-    return !!track?.mediaStreamTrack && track.mediaStreamTrack.readyState === "live";
   }
 
   unlockRemoteAudio() {

@@ -92,10 +92,8 @@ export type CallSessionContextValue = {
   toggleScreenShare: () => Promise<void>;
   cameraQuality: CameraQualityId;
   screenQuality: ScreenQualityId;
-  shareAudio: boolean;
   setCameraQuality: (quality: CameraQualityId) => Promise<void>;
   setScreenQuality: (quality: ScreenQualityId) => Promise<void>;
-  setShareAudio: (enabled: boolean) => Promise<void>;
 };
 
 export const CallSessionContext =

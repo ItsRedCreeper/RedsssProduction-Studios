@@ -42,10 +42,8 @@ type VoiceConnectionBarProps = {
   onToggleScreenShare?: () => void;
   cameraQuality?: CameraQualityId;
   screenQuality?: ScreenQualityId;
-  shareAudio?: boolean;
   onCameraQualityChange?: (quality: CameraQualityId) => void;
   onScreenQualityChange?: (quality: ScreenQualityId) => void;
-  onShareAudioChange?: (enabled: boolean) => void;
   /** DM call: one line, `Direct call · {label}`. */
   direct?: boolean;
 };
@@ -79,10 +77,8 @@ export function VoiceConnectionBar({
   onToggleScreenShare,
   cameraQuality,
   screenQuality,
-  shareAudio,
   onCameraQualityChange,
   onScreenQualityChange,
-  onShareAudioChange,
   direct = false,
 }: VoiceConnectionBarProps) {
   const directLabel = `Direct call · ${channelName}`;
@@ -157,10 +153,8 @@ export function VoiceConnectionBar({
         onToggleScreenShare={onToggleScreenShare}
         cameraQuality={cameraQuality}
         screenQuality={screenQuality}
-        shareAudio={shareAudio}
         onCameraQualityChange={onCameraQualityChange}
         onScreenQualityChange={onScreenQualityChange}
-        onShareAudioChange={onShareAudioChange}
       />
     </div>
   );

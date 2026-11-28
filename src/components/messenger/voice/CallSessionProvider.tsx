@@ -779,7 +779,6 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     }
     const stream = await sessionRef.current.setScreenShareEnabled(true, {
       quality: mediaQualityRef.current.screenQuality,
-      audio: mediaQualityRef.current.shareAudio,
     });
     if (!stream) return;
     playSound("screenshare-start");
@@ -807,32 +806,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       if (!session) return;
       session.setMediaQualityPrefs({ screenQuality: quality });
       if (!screenSharingRef.current) return;
-      const stream = await session.applyScreenShareSettings({
-        quality,
-        audio: mediaQualityRef.current.shareAudio,
-      });
-      if (stream) {
-        playSound("screenshare-start");
-        setMicError(null);
-        await persistMediaFlags(cameraOnRef.current, true);
-      } else {
-        await persistMediaFlags(cameraOnRef.current, false);
-      }
-    },
-    [mediaQuality, persistMediaFlags],
-  );
-
-  const setShareAudio = useCallback(
-    async (enabled: boolean) => {
-      mediaQuality.setShareAudio(enabled);
-      const session = sessionRef.current;
-      if (!session) return;
-      session.setMediaQualityPrefs({ shareAudio: enabled });
-      if (!screenSharingRef.current) return;
-      const stream = await session.applyScreenShareSettings({
-        quality: mediaQualityRef.current.screenQuality,
-        audio: enabled,
-      });
+      const stream = await session.applyScreenShareSettings({ quality });
       if (stream) {
         playSound("screenshare-start");
         setMicError(null);
@@ -1143,10 +1117,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       toggleScreenShare,
       cameraQuality: mediaQuality.prefs.cameraQuality,
       screenQuality: mediaQuality.prefs.screenQuality,
-      shareAudio: mediaQuality.prefs.shareAudio,
       setCameraQuality,
       setScreenQuality,
-      setShareAudio,
     }),
     [
       connection,
@@ -1180,10 +1152,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       toggleScreenShare,
       mediaQuality.prefs.cameraQuality,
       mediaQuality.prefs.screenQuality,
-      mediaQuality.prefs.shareAudio,
       setCameraQuality,
       setScreenQuality,
-      setShareAudio,
     ],
   );
 

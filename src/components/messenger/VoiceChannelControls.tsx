@@ -66,10 +66,8 @@ type VoiceChannelControlsProps = {
   onToggleScreenShare?: () => void;
   cameraQuality?: CameraQualityId;
   screenQuality?: ScreenQualityId;
-  shareAudio?: boolean;
   onCameraQualityChange?: (quality: CameraQualityId) => void;
   onScreenQualityChange?: (quality: ScreenQualityId) => void;
-  onShareAudioChange?: (enabled: boolean) => void;
 };
 
 function QualityIcon({
@@ -388,17 +386,13 @@ function ScreenSettingsPanel({
   open,
   anchor,
   screenQuality,
-  shareAudio,
   onScreenQualityChange,
-  onShareAudioChange,
   onClose,
 }: {
   open: boolean;
   anchor: { top: number; left: number; bottom: number; right: number } | null;
   screenQuality: ScreenQualityId;
-  shareAudio: boolean;
   onScreenQualityChange: (quality: ScreenQualityId) => void;
-  onShareAudioChange: (enabled: boolean) => void;
   onClose: () => void;
 }) {
   useEffect(() => {
@@ -421,15 +415,15 @@ function ScreenSettingsPanel({
   }, [open, onClose]);
 
   if (!open || !anchor || typeof document === "undefined") return null;
-  const { bottom, left } = menuPosition(anchor, 280);
+  const { bottom, left } = menuPosition(anchor, 260);
 
   return createPortal(
     <div
       data-voice-device-menu
       role="menu"
-      aria-label="Screen share settings"
+      aria-label="Screen quality"
       style={{ bottom, left }}
-      className="fixed z-[120] w-[280px] overflow-hidden rounded-md border border-[var(--ms-border)] bg-[#111214] py-1 shadow-xl shadow-black/50"
+      className="fixed z-[120] w-[260px] overflow-hidden rounded-md border border-[var(--ms-border)] bg-[#111214] py-1 shadow-xl shadow-black/50"
     >
       <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--ms-text-muted)]">
         Screen quality
@@ -445,21 +439,6 @@ function ScreenSettingsPanel({
           }}
         />
       ))}
-      <div className="mx-2 border-t border-white/10" />
-      <label className="flex cursor-pointer items-center gap-2 px-3 py-2.5 text-sm text-[var(--ms-text)] hover:bg-[#404249] hover:text-white">
-        <input
-          type="checkbox"
-          checked={shareAudio}
-          onChange={(event) => onShareAudioChange(event.target.checked)}
-          className="h-3.5 w-3.5 rounded border-[var(--ms-border)] accent-[#23a559]"
-        />
-        <span className="min-w-0 flex-1">
-          <span className="block font-medium text-white">Share audio</span>
-          <span className="mt-0.5 block text-[11px] text-[var(--ms-text-muted)]">
-            Include sound from the shared tab or system
-          </span>
-        </span>
-      </label>
     </div>,
     document.body,
   );
@@ -493,10 +472,8 @@ export function VoiceChannelControls({
   onToggleScreenShare,
   cameraQuality = "720p30",
   screenQuality = "1080p30",
-  shareAudio = false,
   onCameraQualityChange,
   onScreenQualityChange,
-  onShareAudioChange,
 }: VoiceChannelControlsProps) {
   const ownerId = useId();
   const { menu, open, close, closeAny } = useVoiceMenu(ownerId);
@@ -738,12 +715,8 @@ export function VoiceChannelControls({
           <HoverTip
             label={
               screenSharing
-                ? `Stop Sharing · ${SCREEN_QUALITY_PRESETS[screenQuality].label}${
-                    shareAudio ? " · Audio" : ""
-                  }`
-                : `Share Your Screen · ${SCREEN_QUALITY_PRESETS[screenQuality].label}${
-                    shareAudio ? " · Audio" : ""
-                  }`
+                ? `Stop Sharing · ${SCREEN_QUALITY_PRESETS[screenQuality].label}`
+                : `Share Your Screen · ${SCREEN_QUALITY_PRESETS[screenQuality].label}`
             }
             delayMs={40}
           >
@@ -760,8 +733,8 @@ export function VoiceChannelControls({
               <MonitorUp className="h-4 w-4" strokeWidth={2} />
             </button>
           </HoverTip>
-          {(onScreenQualityChange || onShareAudioChange) && (
-            <HoverTip label="Screen share settings" delayMs={40}>
+          {onScreenQualityChange && (
+            <HoverTip label="Screen quality" delayMs={40}>
               <button
                 ref={screenTriggerRef}
                 type="button"
@@ -772,7 +745,7 @@ export function VoiceChannelControls({
                     ? "bg-[#ed4245]/20 text-[var(--ms-danger)]"
                     : "text-[#b5bac1] hover:bg-white/5 hover:text-white"
                 }`}
-                aria-label="Screen share settings"
+                aria-label="Screen quality"
                 aria-expanded={panelOpen === "screen"}
                 aria-haspopup="menu"
               >
@@ -854,14 +827,12 @@ export function VoiceChannelControls({
           onClose={closeAny}
         />
       ) : null}
-      {onScreenQualityChange && onShareAudioChange ? (
+      {onScreenQualityChange ? (
         <ScreenSettingsPanel
           open={panelOpen === "screen"}
           anchor={anchor}
           screenQuality={screenQuality}
-          shareAudio={shareAudio}
           onScreenQualityChange={onScreenQualityChange}
-          onShareAudioChange={onShareAudioChange}
           onClose={closeAny}
         />
       ) : null}

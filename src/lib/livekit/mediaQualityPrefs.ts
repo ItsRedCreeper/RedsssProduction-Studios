@@ -57,14 +57,12 @@ export const SCREEN_QUALITY_PRESETS: Record<
 
 export const DEFAULT_CAMERA_QUALITY: CameraQualityId = "720p30";
 export const DEFAULT_SCREEN_QUALITY: ScreenQualityId = "1080p30";
-export const DEFAULT_SHARE_AUDIO = false;
 
 const STORAGE_KEY = "rps.voice.mediaQuality.v1";
 
 export type MediaQualityPrefs = {
   cameraQuality: CameraQualityId;
   screenQuality: ScreenQualityId;
-  shareAudio: boolean;
 };
 
 function isCameraQualityId(value: unknown): value is CameraQualityId {
@@ -79,7 +77,6 @@ export function defaultMediaQualityPrefs(): MediaQualityPrefs {
   return {
     cameraQuality: DEFAULT_CAMERA_QUALITY,
     screenQuality: DEFAULT_SCREEN_QUALITY,
-    shareAudio: DEFAULT_SHARE_AUDIO,
   };
 }
 
@@ -97,10 +94,6 @@ export function readMediaQualityPrefs(): MediaQualityPrefs {
       screenQuality: isScreenQualityId(parsed.screenQuality)
         ? parsed.screenQuality
         : fallback.screenQuality,
-      shareAudio:
-        typeof parsed.shareAudio === "boolean"
-          ? parsed.shareAudio
-          : fallback.shareAudio,
     };
   } catch {
     return fallback;

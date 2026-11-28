@@ -35,15 +35,9 @@ export function useMediaQualityPrefs() {
     [update],
   );
 
-  const setShareAudio = useCallback(
-    (shareAudio: boolean) => update({ shareAudio }),
-    [update],
-  );
-
   return {
     prefs,
     setCameraQuality,
     setScreenQuality,
-    setShareAudio,
   };
 }
