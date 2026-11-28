@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-11-28 (sticky video-only + systemAudio exclude)
+**Last updated:** 2026-11-28 (silent video-only retry — no toast before picker)
 
 ## Proven throw (user console)
 
@@ -8,9 +8,9 @@
 | --- | --- |
 | `error.name` | `NotReadableError` |
 | `error.message` | `Could not start audio source` |
-| `constraints` that threw | `{"video":true,"audio":true}` |
+| `constraints` that threw | `{"video":true,"audio":true,"systemAudio":"exclude"}` |
 
-Then video-only (next click) got:
+Immediate video-only retry then:
 
 | Field | Value |
 | --- | --- |
@@ -18,28 +18,32 @@ Then video-only (next click) got:
 | `error.message` | `Permission denied by user` |
 | `constraints` | `{"video":true}` |
 
-Audio kill is Chrome/Windows WASAPI (or a surface with no audio). The follow-up NotAllowedError is the picker dismissed — share never published.
+## Root cause of second-picker death
+
+Between the audio throw and the video-only retry we called `onError` → `setMicError` → React re-render. That focus/UI update cancels Chromium’s second `getDisplayMedia` as `NotAllowedError: Permission denied by user`.
+
+`systemAudio: "exclude"` did **not** prevent the audio NotReadableError.
 
 ## Fix
 
 **File:** `src/lib/livekit/LiveKitMediaSession.ts` → `captureDisplayMedia`
 
-1. First call: `{ video: true, audio: true, systemAudio: "exclude" }`  
-   - Skips broken system-audio loopback on full-screen share  
-   - Tab audio still allowed when sharing a Chrome tab  
-2. On audio-related throw → **immediate** same-click retry `{ video: true }`  
-3. Set `screenSharePreferVideoOnly` for the rest of the session so the **next** Share is a single video-only picker (no wasted audio attempt that always throws)  
-4. Soft-cancel only on `NotAllowedError`
+1. First: `{ video: true, audio: true }` (no extra fields)
+2. On audio-related throw → **silent** same-click `{ video: true }` retry (**no** `onError` / setState before the picker)
+3. Sticky `screenSharePreferVideoOnly` for later Share clicks this session
+4. Toast only **after** video-only capture succeeds
+5. Soft-cancel only on `NotAllowedError`
 
-## How to verify
+## Verify
 
-1. Share → if audio fails, confirm the second picker and complete it (video publishes)  
-2. Stop → Share again → one video-only picker, should succeed without NotReadableError  
-3. For audio: share a **Chrome tab** and enable “Share tab audio” (system audio on entire screen may still be unavailable on this machine)
+1. Share → complete first picker (audio may fail internally)
+2. Complete the **second** picker if it appears (should stay open now — no error banner mid-flight)
+3. Expect publish success; optional toast “sharing video only” after
+4. Next Share in same tab: single video-only picker
 
 ## Localhost health
 **Healthy**
 
 ## Blockers
-- None for video share after confirming the video-only picker  
-- System/entire-screen audio may stay unavailable until the default playback device is a stereo endpoint (driver/WASAPI limit, not app)
+- None if the second picker is confirmed instead of Cancelled  
+- Entire-screen system audio may stay unavailable on this Windows audio device (WASAPI); tab audio can still work when Chrome allows it

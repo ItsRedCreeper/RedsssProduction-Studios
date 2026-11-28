@@ -197,9 +197,8 @@ export class LiveKitMediaSession {
   /** Prevents a second getDisplayMedia while the Chromium picker is already open. */
   private screenShareStarting = false;
   /**
-   * After NotReadableError "Could not start audio source" (Windows WASAPI /
-   * surface without audio), skip audio on later Share clicks this session so
-   * the first picker can succeed as video-only.
+   * After NotReadableError on audio:true, later Share clicks this session use
+   * video-only so the first picker can succeed.
    */
   private screenSharePreferVideoOnly = false;
 
@@ -757,10 +756,13 @@ export class LiveKitMediaSession {
   }
 
   /**
-   * Prefer one picker with audio. On audio-related throw (Chrome/Windows
-   * NotReadableError "Could not start audio source"), immediately retry once
-   * with video-only in the same click, then stick to video-only for later
-   * shares this session so the next Share is a single successful picker.
+   * Capture display media for screen share.
+   *
+   * Chrome/Windows often throws NotReadableError "Could not start audio source"
+   * when audio:true (WASAPI / surface). Calling onError/setState before a
+   * same-click video-only retry re-renders the UI and the second picker dies
+   * with NotAllowedError. So: never toast between attempts; retry silently;
+   * sticky video-only for later clicks this session.
    */
   private async captureDisplayMedia(): Promise<{
     videoTrack: MediaStreamTrack;
@@ -776,21 +778,12 @@ export class LiveKitMediaSession {
       return null;
     }
 
-    // systemAudio:"exclude" avoids Windows WASAPI loopback NotReadableError
-    // ("Could not start audio source") on full-screen share; Chrome tab audio
-    // can still be included when the user shares a tab.
-    const withAudio = {
-      video: true as const,
-      audio: true as const,
-      systemAudio: "exclude" as const,
-    };
+    const withAudio = { video: true as const, audio: true as const };
     const videoOnly = { video: true as const };
-    // Prefer video-only after a proven audio kill this session (avoids a wasted
-    // picker that always throws NotReadableError on this machine/surface).
-    const preferVideoOnly = this.screenSharePreferVideoOnly;
+    let usedVideoOnlyFallback = false;
 
     let stream: MediaStream;
-    if (preferVideoOnly) {
+    if (this.screenSharePreferVideoOnly) {
       console.info(
         `[screenshare] before getDisplayMedia constraints=${JSON.stringify(videoOnly)} preferVideoOnly=true`,
       );
@@ -816,13 +809,12 @@ export class LiveKitMediaSession {
           throw error;
         }
 
-        // Sticky for this session — audio capture is broken for this surface/device.
         this.screenSharePreferVideoOnly = true;
+        usedVideoOnlyFallback = true;
+        // Do NOT call onError here — setMicError re-renders and kills the
+        // second picker (NotAllowedError: Permission denied by user).
         console.info(
-          `[screenshare] audio-related failure — immediate video-only retry constraints=${JSON.stringify(videoOnly)}`,
-        );
-        this.opts.onError?.(
-          "Couldn't capture screen audio — sharing video only. Confirm the picker again.",
+          `[screenshare] audio-related failure — silent video-only retry constraints=${JSON.stringify(videoOnly)}`,
         );
         try {
           console.info(
@@ -841,7 +833,6 @@ export class LiveKitMediaSession {
           console.warn(
             `[screenshare] getDisplayMedia video-only threw name=${rName} message=${rMessage} constraints=${JSON.stringify(videoOnly)}`,
           );
-          // PreferVideoOnly stays true — next Share click is a single video-only picker.
           throw retryError;
         }
       }
@@ -886,6 +877,16 @@ export class LiveKitMediaSession {
         /* ignore */
       }
     }
+
+    if (usedVideoOnlyFallback) {
+      // Inform after capture succeeds — never before a picker.
+      void Promise.resolve().then(() => {
+        this.opts.onError?.(
+          "Couldn't capture screen audio — sharing video only.",
+        );
+      });
+    }
+
     console.info(
       `[screenshare] captureDisplayMedia returning video=${videoTrack.id} audio=${audioTrack?.id ?? "none"}`,
     );
