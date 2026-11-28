@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  Expand,
   Maximize2,
   Minimize2,
   MonitorUp,
@@ -100,18 +101,15 @@ function CallTile({
   speaking,
   size,
   onSelect,
-  onExpand,
-  onExitFocus,
+  onPageExpand,
 }: {
   item: StageItem;
   speaking: boolean;
   size: "focus" | "grid" | "strip";
   onSelect: () => void;
-  onExpand?: () => void;
-  onExitFocus?: () => void;
+  onPageExpand?: () => void;
 }) {
   const compact = size === "strip";
-  const focused = size === "focus";
   const isScreen = item.kind === "screen";
   const hasVideo = !!item.stream;
   return (
@@ -119,15 +117,9 @@ function CallTile({
       type="button"
       onClick={onSelect}
       aria-label={
-        focused
-          ? `Exit focus on ${item.label}`
-          : isScreen
-            ? `Expand ${item.label}`
-            : `Focus ${item.label}`
+        size === "focus" ? `Exit focus on ${item.label}` : `Focus ${item.label}`
       }
-      className={`relative w-full overflow-hidden rounded-2xl bg-[var(--ms-border)] text-left ring-2 transition-[box-shadow,filter] duration-200 hover:brightness-110 ${
-        focused ? "h-full min-h-0 flex-1 aspect-auto" : "aspect-video"
-      } ${
+      className={`relative aspect-video w-full overflow-hidden rounded-2xl bg-[var(--ms-border)] text-left ring-2 transition-[box-shadow,filter] duration-200 hover:brightness-110 ${
         speaking
           ? "ring-[#23a559]"
           : item.isSelf
@@ -156,13 +148,13 @@ function CallTile({
           </div>
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-transparent" />
-        {isScreen && !focused ? (
+        {isScreen ? (
           <span
             className={`absolute flex items-center justify-center rounded-full bg-[#ed4245] text-white ring-2 ring-black/40 ${
               compact
-                ? "right-1.5 top-1.5 h-6 w-6"
-                : onExpand
-                  ? "right-12 top-3 h-8 w-8"
+                ? "left-1.5 top-1.5 h-6 w-6"
+                : onPageExpand
+                  ? "left-3 top-3 h-8 w-8"
                   : "right-3 top-3 h-8 w-8"
             }`}
           >
@@ -172,7 +164,7 @@ function CallTile({
             />
           </span>
         ) : null}
-        {isScreen && onExpand && !focused ? (
+        {isScreen && onPageExpand ? (
           <span
             role="presentation"
             className={`absolute z-10 ${
@@ -180,40 +172,20 @@ function CallTile({
             }`}
             onClick={(event) => {
               event.stopPropagation();
-              onExpand();
+              onPageExpand();
             }}
           >
-            <HoverTip label="Expand screen share">
+            <HoverTip label="Use whole page">
               <span
                 className={`inline-flex items-center justify-center rounded-full bg-black/70 text-white ring-2 ring-black/40 hover:bg-black/90 ${
                   compact ? "h-6 w-6" : "h-8 w-8"
                 }`}
                 aria-hidden
               >
-                <Maximize2
+                <Expand
                   className={compact ? "h-3 w-3" : "h-4 w-4"}
                   strokeWidth={2}
                 />
-              </span>
-            </HoverTip>
-          </span>
-        ) : null}
-        {focused && onExitFocus ? (
-          <span
-            role="presentation"
-            className="absolute right-3 top-3 z-10"
-            onClick={(event) => {
-              event.stopPropagation();
-              onExitFocus();
-            }}
-          >
-            <HoverTip label="Exit expanded view (Esc)">
-              <span
-                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-black/75 px-3 text-xs font-semibold text-white ring-1 ring-white/20 hover:bg-black/90"
-                aria-hidden
-              >
-                <X className="h-3.5 w-3.5" strokeWidth={2} />
-                Close
               </span>
             </HoverTip>
           </span>
@@ -250,6 +222,7 @@ export function CallOverlay() {
   const call = useCallSession();
   const [peerNames, setPeerNames] = useState<Record<string, string>>({});
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  const [pageShareKey, setPageShareKey] = useState<string | null>(null);
   const focusedHadMediaRef = useRef(false);
 
   const peers = useMemo(() => {
@@ -359,26 +332,40 @@ export function CallOverlay() {
   useEffect(() => {
     if (!focusedKey) {
       focusedHadMediaRef.current = false;
-      return;
+    } else {
+      const item = stageItems.find((entry) => entry.key === focusedKey);
+      if (!item) {
+        setFocusedKey(null);
+        focusedHadMediaRef.current = false;
+      } else {
+        const hasMedia = !!item.stream;
+        if (hasMedia) focusedHadMediaRef.current = true;
+        if (focusedHadMediaRef.current && !hasMedia) {
+          setFocusedKey(null);
+          focusedHadMediaRef.current = false;
+        }
+      }
     }
-    const item = stageItems.find((entry) => entry.key === focusedKey);
-    if (!item) {
-      setFocusedKey(null);
-      focusedHadMediaRef.current = false;
-      return;
+    if (pageShareKey) {
+      const pageItem = stageItems.find((entry) => entry.key === pageShareKey);
+      if (!pageItem || pageItem.kind !== "screen" || !pageItem.stream) {
+        setPageShareKey(null);
+      }
     }
-    const hasMedia = !!item.stream;
-    if (hasMedia) focusedHadMediaRef.current = true;
-    if (focusedHadMediaRef.current && !hasMedia) {
-      setFocusedKey(null);
-      focusedHadMediaRef.current = false;
-    }
-  }, [focusedKey, stageItems]);
+  }, [focusedKey, pageShareKey, stageItems]);
 
-  useEscapeToClose(!!focusedKey, () => {
+  useEscapeToClose(!!pageShareKey || !!focusedKey, () => {
+    if (pageShareKey) {
+      setPageShareKey(null);
+      return;
+    }
     focusedHadMediaRef.current = false;
     setFocusedKey(null);
   });
+
+  useEffect(() => {
+    if (!call.stageExpanded && pageShareKey) setPageShareKey(null);
+  }, [call.stageExpanded, pageShareKey]);
 
   if (!call.connection) return null;
 
@@ -393,6 +380,15 @@ export function CallOverlay() {
   const stripItems = focusedItem
     ? stageItems.filter((item) => item.key !== focusedItem.key)
     : [];
+  const pageShareItem =
+    pageShareKey != null
+      ? (stageItems.find(
+          (item) =>
+            item.key === pageShareKey &&
+            item.kind === "screen" &&
+            !!item.stream,
+        ) as Extract<StageItem, { kind: "screen" }> | undefined) ?? null
+      : null;
 
   // Mini bar stays top-anchored so it never covers the composer or
   // collides with the sidebar VoiceConnectionBar footer.
@@ -452,16 +448,6 @@ export function CallOverlay() {
     );
   }
 
-  function focusItem(item: StageItem) {
-    focusedHadMediaRef.current = item.kind === "screen" || !!item.stream;
-    setFocusedKey(item.key);
-  }
-
-  function exitFocus() {
-    focusedHadMediaRef.current = false;
-    setFocusedKey(null);
-  }
-
   function renderTile(item: StageItem, size: "focus" | "grid" | "strip") {
     return (
       <CallTile
@@ -472,103 +458,132 @@ export function CallOverlay() {
           call.speakingPeerIds.has(item.userId)
         }
         size={size}
-        onSelect={() => {
-          if (size === "focus") {
-            exitFocus();
-            return;
-          }
-          focusItem(item);
-        }}
-        onExpand={
-          item.kind === "screen" && size !== "focus"
-            ? () => focusItem(item)
+        onSelect={() =>
+          setFocusedKey((prev) => {
+            if (prev === item.key) {
+              focusedHadMediaRef.current = false;
+              return null;
+            }
+            focusedHadMediaRef.current =
+              item.kind === "screen" || !!item.stream;
+            return item.key;
+          })
+        }
+        onPageExpand={
+          item.kind === "screen"
+            ? () => {
+                setFocusedKey(null);
+                focusedHadMediaRef.current = false;
+                setPageShareKey(item.key);
+              }
             : undefined
         }
-        onExitFocus={size === "focus" ? exitFocus : undefined}
       />
     );
   }
 
-  const stageBody =
-    ringing && stageItems.length <= 1 ? (
-      <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center">
-        <div>
-          <p className="text-lg font-semibold text-white">
-            {call.outgoing
-              ? "Ringing…"
-              : call.connection.isGroup
-                ? "Waiting for others to join…"
-                : "Waiting for answer…"}
-          </p>
-          <p className="mt-2 text-sm text-[var(--ms-text-muted)]">
-            {call.connection.label}
-          </p>
-        </div>
+  const stageBody = pageShareItem ? (
+    <div className="relative min-h-0 flex-1 overflow-hidden bg-black">
+      <MediaVideo stream={pageShareItem.stream} fit="contain" />
+      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 bg-gradient-to-b from-black/70 to-transparent px-4 py-3">
+        <p className="min-w-0 truncate text-sm font-semibold text-white drop-shadow">
+          {pageShareItem.label}
+        </p>
+        <button
+          type="button"
+          onClick={() => setPageShareKey(null)}
+          className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-black/75 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-white/20 hover:bg-black/90"
+          aria-label="Exit whole page view"
+        >
+          <X className="h-3.5 w-3.5" strokeWidth={2} />
+          Exit page view
+        </button>
       </div>
-    ) : focusedItem ? (
-      <div className="flex min-h-0 flex-1 flex-col px-3 py-3 sm:px-4">
-        <div className="flex min-h-0 w-full flex-1 flex-col gap-2">
-          <div className="relative flex min-h-0 flex-1 overflow-hidden rounded-2xl bg-black">
-            {renderTile(focusedItem, "focus")}
-          </div>
-          {stripItems.length > 0 ? (
-            <ul className="flex w-full shrink-0 justify-center gap-2 overflow-x-auto overscroll-x-contain pb-1 [scrollbar-width:thin]">
-              {stripItems.map((item) => (
-                <li
-                  key={item.key}
-                  className="w-[28%] min-w-[7rem] max-w-[10rem] shrink-0"
-                >
-                  {renderTile(item, "strip")}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
+    </div>
+  ) : ringing && stageItems.length <= 1 ? (
+    <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center">
+      <div>
+        <p className="text-lg font-semibold text-white">
+          {call.outgoing
+            ? "Ringing…"
+            : call.connection.isGroup
+              ? "Waiting for others to join…"
+              : "Waiting for answer…"}
+        </p>
+        <p className="mt-2 text-sm text-[var(--ms-text-muted)]">
+          {call.connection.label}
+        </p>
       </div>
-    ) : (
-      <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-4 py-5">
-        <ul className={`grid w-full gap-3 ${gridClass(stageItems.length)}`}>
-          {stageItems.map((item) => (
-            <li key={item.key}>{renderTile(item, "grid")}</li>
-          ))}
-        </ul>
+    </div>
+  ) : focusedItem ? (
+    <div className="flex min-h-0 flex-1 items-center justify-center px-4 py-5">
+      <div
+        className="flex w-full max-w-4xl flex-col gap-2"
+        style={{
+          width: "min(100%, 56rem, calc((100dvh - 14rem) * 16 / 9))",
+        }}
+      >
+        {renderTile(focusedItem, "focus")}
+        {stripItems.length > 0 ? (
+          <ul className="flex w-full justify-center gap-2 overflow-x-auto overscroll-x-contain [scrollbar-width:thin]">
+            {stripItems.map((item) => (
+              <li
+                key={item.key}
+                className="w-[30%] min-w-[7.5rem] max-w-[11rem] shrink-0"
+              >
+                {renderTile(item, "strip")}
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </div>
-    );
+    </div>
+  ) : (
+    <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-4 py-5">
+      <ul className={`grid w-full gap-3 ${gridClass(stageItems.length)}`}>
+        {stageItems.map((item) => (
+          <li key={item.key}>{renderTile(item, "grid")}</li>
+        ))}
+      </ul>
+    </div>
+  );
 
   const stage = (
     <div className="fixed inset-x-0 bottom-0 top-14 z-[45] flex flex-col bg-[#111214] isolate">
-      <div className="messenger-header flex h-12 shrink-0 items-center justify-between gap-3 bg-[var(--ms-rail)] px-4">
-        <div className="min-w-0">
-          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--ms-connected)]">
-            {statusLabel}
-          </p>
-          <p className="truncate text-sm font-semibold text-white">
-            {call.connection.label}
-            <span className="ml-2 text-xs font-normal text-[var(--ms-text-muted)]">
-              {ringing ? "Waiting for an answer" : `${inCallCount} in call`}
-            </span>
-          </p>
-        </div>
-        <div className="flex items-center gap-1">
-          {call.micError ? (
-            <HoverTip label={call.micError} delayMs={40}>
-              <p className="mr-2 shrink-0 text-xs font-medium text-[#f0b232]">
-                Mic issue
-              </p>
+      {!pageShareItem ? (
+        <div className="messenger-header flex h-12 shrink-0 items-center justify-between gap-3 bg-[var(--ms-rail)] px-4">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[var(--ms-connected)]">
+              {statusLabel}
+            </p>
+            <p className="truncate text-sm font-semibold text-white">
+              {call.connection.label}
+              <span className="ml-2 text-xs font-normal text-[var(--ms-text-muted)]">
+                {ringing ? "Waiting for an answer" : `${inCallCount} in call`}
+              </span>
+            </p>
+          </div>
+          <div className="flex items-center gap-1">
+            {call.micError ? (
+              <HoverTip label={call.micError} delayMs={40}>
+                <p className="mr-2 shrink-0 text-xs font-medium text-[#f0b232]">
+                  Mic issue
+                </p>
+              </HoverTip>
+            ) : null}
+            <HoverTip label="Minimize Call">
+              <button
+                type="button"
+                onClick={() => call.setStageExpanded(false)}
+                className="rounded-md p-1.5 text-[#b5bac1] hover:bg-white/10 hover:text-white"
+                aria-label="Minimize call"
+              >
+                <Minimize2 className="h-4 w-4" strokeWidth={1.75} />
+              </button>
             </HoverTip>
-          ) : null}
-          <HoverTip label="Minimize Call">
-            <button
-              type="button"
-              onClick={() => call.setStageExpanded(false)}
-              className="rounded-md p-1.5 text-[#b5bac1] hover:bg-white/10 hover:text-white"
-              aria-label="Minimize call"
-            >
-              <Minimize2 className="h-4 w-4" strokeWidth={1.75} />
-            </button>
-          </HoverTip>
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {stageBody}
 

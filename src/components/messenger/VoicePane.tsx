@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Expand,
   HeadphoneOff,
-  Maximize2,
   MicOff,
   MonitorUp,
   PhoneOff,
@@ -164,8 +164,7 @@ function VoiceTile({
   speaking,
   size,
   onSelect,
-  onExpand,
-  onExitFocus,
+  onPageExpand,
 }: {
   item: StageItem;
   member: MemberView | undefined;
@@ -173,8 +172,7 @@ function VoiceTile({
   speaking: boolean;
   size: "focus" | "grid" | "strip";
   onSelect: () => void;
-  onExpand?: () => void;
-  onExitFocus?: () => void;
+  onPageExpand?: () => void;
 }) {
   const isScreen = item.kind === "screen";
   const name = isScreen
@@ -188,7 +186,6 @@ function VoiceTile({
     ? avatarAccentColor(member?.username || name, member?.banner_color)
     : null;
   const compact = size === "strip";
-  const focused = size === "focus";
   const preferred = preferredAvatarPx(size);
   const fitRef = useRef<HTMLDivElement | null>(null);
   const [avatarPx, setAvatarPx] = useState(preferred);
@@ -224,17 +221,11 @@ function VoiceTile({
       type="button"
       onClick={onSelect}
       aria-label={
-        focused
+        size === "focus"
           ? `Exit focus on ${name}`
-          : isScreen
-            ? `Expand ${name}`
-            : `Focus ${name} in the voice grid`
+          : `Focus ${name} in the voice grid`
       }
-      className={`relative w-full overflow-hidden rounded-2xl bg-[var(--ms-border)] text-left ring-2 transition-[box-shadow,filter] duration-200 hover:brightness-110 ${
-        focused
-          ? "h-full min-h-0 flex-1 aspect-auto"
-          : "aspect-video"
-      } ${
+      className={`relative aspect-video w-full overflow-hidden rounded-2xl bg-[var(--ms-border)] text-left ring-2 transition-[box-shadow,filter] duration-200 hover:brightness-110 ${
         speaking
           ? "ring-[#23a559]"
           : isSelf
@@ -312,13 +303,13 @@ function VoiceTile({
             )}
           </span>
         )}
-        {isScreen && !focused ? (
+        {isScreen ? (
           <span
             className={`absolute flex items-center justify-center rounded-full bg-[#ed4245] text-white ring-2 ring-black/40 ${
               compact
-                ? "right-1.5 top-1.5 h-6 w-6"
-                : onExpand
-                  ? "right-12 top-3 h-8 w-8"
+                ? "left-1.5 top-1.5 h-6 w-6"
+                : onPageExpand
+                  ? "left-3 top-3 h-8 w-8"
                   : "right-3 top-3 h-8 w-8"
             }`}
           >
@@ -328,7 +319,7 @@ function VoiceTile({
             />
           </span>
         ) : null}
-        {isScreen && onExpand && !focused ? (
+        {isScreen && onPageExpand ? (
           <span
             role="presentation"
             className={`absolute z-10 ${
@@ -336,40 +327,20 @@ function VoiceTile({
             }`}
             onClick={(event) => {
               event.stopPropagation();
-              onExpand();
+              onPageExpand();
             }}
           >
-            <HoverTip label="Expand screen share">
+            <HoverTip label="Use whole page">
               <span
                 className={`inline-flex items-center justify-center rounded-full bg-black/70 text-white ring-2 ring-black/40 hover:bg-black/90 ${
                   compact ? "h-6 w-6" : "h-8 w-8"
                 }`}
                 aria-hidden
               >
-                <Maximize2
+                <Expand
                   className={compact ? "h-3 w-3" : "h-4 w-4"}
                   strokeWidth={2}
                 />
-              </span>
-            </HoverTip>
-          </span>
-        ) : null}
-        {focused && onExitFocus ? (
-          <span
-            role="presentation"
-            className="absolute right-3 top-3 z-10"
-            onClick={(event) => {
-              event.stopPropagation();
-              onExitFocus();
-            }}
-          >
-            <HoverTip label="Exit expanded view (Esc)">
-              <span
-                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-black/75 px-3 text-xs font-semibold text-white ring-1 ring-white/20 hover:bg-black/90"
-                aria-hidden
-              >
-                <X className="h-3.5 w-3.5" strokeWidth={2} />
-                Close
               </span>
             </HoverTip>
           </span>
@@ -455,6 +426,8 @@ export function VoicePane({
   remoteMedia = {},
 }: VoicePaneProps) {
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  /** Local layout: fill the messenger page area with one screen share. */
+  const [pageShareKey, setPageShareKey] = useState<string | null>(null);
   /** True once the focused tile had live camera/screen during this focus session. */
   const focusedHadMediaRef = useRef(false);
 
@@ -512,37 +485,49 @@ export function VoicePane({
   useEffect(() => {
     if (!joined) {
       setFocusedKey(null);
+      setPageShareKey(null);
       focusedHadMediaRef.current = false;
       return;
     }
     if (!focusedKey) {
       focusedHadMediaRef.current = false;
-      return;
+    } else {
+      const item = stageItems.find((entry) => entry.key === focusedKey);
+      // Person left, or their screen-share tile was removed → back to grid.
+      if (!item) {
+        setFocusedKey(null);
+        focusedHadMediaRef.current = false;
+      } else {
+        const hasMedia = !!item.stream;
+        if (hasMedia) focusedHadMediaRef.current = true;
+        // Camera/screen stopped while in big-focus view → back to grid.
+        if (focusedHadMediaRef.current && !hasMedia) {
+          setFocusedKey(null);
+          focusedHadMediaRef.current = false;
+        }
+      }
     }
-    const item = stageItems.find((entry) => entry.key === focusedKey);
-    // Person left, or their screen-share tile was removed → back to grid.
-    if (!item) {
-      setFocusedKey(null);
-      focusedHadMediaRef.current = false;
-      return;
+    if (pageShareKey) {
+      const pageItem = stageItems.find((entry) => entry.key === pageShareKey);
+      if (!pageItem || pageItem.kind !== "screen" || !pageItem.stream) {
+        setPageShareKey(null);
+      }
     }
-    const hasMedia = !!item.stream;
-    if (hasMedia) focusedHadMediaRef.current = true;
-    // Camera/screen stopped while in big-focus view → back to grid.
-    if (focusedHadMediaRef.current && !hasMedia) {
-      setFocusedKey(null);
-      focusedHadMediaRef.current = false;
-    }
-  }, [focusedKey, joined, stageItems]);
+  }, [focusedKey, pageShareKey, joined, stageItems]);
 
   useEffect(() => {
-    if (!focusedKey) return;
+    if (!pageShareKey && !focusedKey) return;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setFocusedKey(null);
+      if (event.key !== "Escape") return;
+      if (pageShareKey) {
+        setPageShareKey(null);
+        return;
+      }
+      setFocusedKey(null);
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [focusedKey]);
+  }, [focusedKey, pageShareKey]);
 
   const focusedItem = focusedKey
     ? (stageItems.find((item) => item.key === focusedKey) ?? null)
@@ -550,6 +535,15 @@ export function VoicePane({
   const stripItems = focusedItem
     ? stageItems.filter((item) => item.key !== focusedItem.key)
     : [];
+  const pageShareItem =
+    pageShareKey != null
+      ? (stageItems.find(
+          (item) =>
+            item.key === pageShareKey &&
+            item.kind === "screen" &&
+            !!item.stream,
+        ) as Extract<StageItem, { kind: "screen" }> | undefined) ?? null
+      : null;
 
   // Preview before joining: title + stacked avatars + count + Join (centered, not docked).
   if (!joined) {
@@ -626,16 +620,6 @@ export function VoicePane({
     </div>
   );
 
-  function focusItem(item: StageItem) {
-    focusedHadMediaRef.current = item.kind === "screen" || !!item.stream;
-    setFocusedKey(item.key);
-  }
-
-  function exitFocus() {
-    focusedHadMediaRef.current = false;
-    setFocusedKey(null);
-  }
-
   function renderTile(item: StageItem, size: "focus" | "grid" | "strip") {
     return (
       <VoiceTile
@@ -649,19 +633,26 @@ export function VoicePane({
             : false
         }
         size={size}
-        onSelect={() => {
-          if (size === "focus") {
-            exitFocus();
-            return;
-          }
-          focusItem(item);
-        }}
-        onExpand={
-          item.kind === "screen" && size !== "focus"
-            ? () => focusItem(item)
+        onSelect={() =>
+          setFocusedKey((prev) => {
+            if (prev === item.key) {
+              focusedHadMediaRef.current = false;
+              return null;
+            }
+            focusedHadMediaRef.current =
+              item.kind === "screen" || !!item.stream;
+            return item.key;
+          })
+        }
+        onPageExpand={
+          item.kind === "screen"
+            ? () => {
+                setFocusedKey(null);
+                focusedHadMediaRef.current = false;
+                setPageShareKey(item.key);
+              }
             : undefined
         }
-        onExitFocus={size === "focus" ? exitFocus : undefined}
       />
     );
   }
@@ -670,17 +661,20 @@ export function VoicePane({
     stageItems.length === 0 ? (
       emptyStage
     ) : focusedItem ? (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex min-h-0 w-full flex-1 flex-col gap-2">
-          <div className="relative flex min-h-0 flex-1 overflow-hidden rounded-2xl bg-black">
-            {renderTile(focusedItem, "focus")}
-          </div>
+      <div className="flex min-h-0 flex-1 items-center justify-center">
+        <div
+          className="flex w-full max-w-4xl flex-col gap-2"
+          style={{
+            width: "min(100%, 56rem, calc((100dvh - 14rem) * 16 / 9))",
+          }}
+        >
+          {renderTile(focusedItem, "focus")}
           {stripItems.length > 0 && (
-            <ul className="flex w-full shrink-0 justify-center gap-2 overflow-x-auto overscroll-x-contain pb-1 [scrollbar-width:thin]">
+            <ul className="flex w-full justify-center gap-2 overflow-x-auto overscroll-x-contain [scrollbar-width:thin]">
               {stripItems.map((item) => (
                 <li
                   key={item.key}
-                  className="w-[28%] min-w-[7rem] max-w-[10rem] shrink-0"
+                  className="w-[30%] min-w-[7.5rem] max-w-[11rem] shrink-0"
                 >
                   {renderTile(item, "strip")}
                 </li>
@@ -699,48 +693,76 @@ export function VoicePane({
       </div>
     );
 
+  const controls = (
+    <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-t border-black/30 bg-[#292b2f] px-4 py-3">
+      <VoiceChannelControls
+        muted={muted}
+        deafened={deafened}
+        quality={quality}
+        onToggleMute={onToggleMute}
+        onToggleDeafen={onToggleDeafen}
+        onLeave={onLeave}
+        inputDeviceId={inputDeviceId}
+        outputDeviceId={outputDeviceId}
+        inputs={inputs}
+        outputs={outputs}
+        onInputDeviceChange={onInputDeviceChange}
+        onOutputDeviceChange={onOutputDeviceChange}
+        inputVolume={inputVolume}
+        outputVolume={outputVolume}
+        onInputVolumeChange={onInputVolumeChange}
+        onOutputVolumeChange={onOutputVolumeChange}
+        onOpenDeviceMenus={onOpenDeviceMenus}
+        micLevel={micLevel}
+        micError={micError}
+        showLeave={false}
+        cameraOn={cameraOn}
+        screenSharing={screenSharing}
+        onToggleCamera={onToggleCamera}
+        onToggleScreenShare={onToggleScreenShare}
+      />
+      <button
+        type="button"
+        onClick={onLeave}
+        className="inline-flex items-center gap-2 rounded-md bg-[#ed4245] px-3 py-2 text-sm font-semibold text-white hover:bg-[#c03537]"
+      >
+        <PhoneOff className="h-4 w-4" strokeWidth={2} />
+        Disconnect
+      </button>
+    </div>
+  );
+
+  if (pageShareItem) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col bg-black">
+        <div className="relative min-h-0 flex-1 overflow-hidden">
+          <MediaVideo stream={pageShareItem.stream} fit="contain" />
+          <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 bg-gradient-to-b from-black/70 to-transparent px-4 py-3">
+            <p className="min-w-0 truncate text-sm font-semibold text-white drop-shadow">
+              {pageShareItem.label}
+            </p>
+            <button
+              type="button"
+              onClick={() => setPageShareKey(null)}
+              className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-black/75 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-white/20 hover:bg-black/90"
+              aria-label="Exit whole page view"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={2} />
+              Exit page view
+            </button>
+          </div>
+        </div>
+        {controls}
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[var(--ms-border)]/40">
       <div className="flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-4 py-5 sm:px-6">
         {stage}
       </div>
-
-      <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-t border-black/30 bg-[#292b2f] px-4 py-3">
-        <VoiceChannelControls
-          muted={muted}
-          deafened={deafened}
-          quality={quality}
-          onToggleMute={onToggleMute}
-          onToggleDeafen={onToggleDeafen}
-          onLeave={onLeave}
-          inputDeviceId={inputDeviceId}
-          outputDeviceId={outputDeviceId}
-          inputs={inputs}
-          outputs={outputs}
-          onInputDeviceChange={onInputDeviceChange}
-          onOutputDeviceChange={onOutputDeviceChange}
-          inputVolume={inputVolume}
-          outputVolume={outputVolume}
-          onInputVolumeChange={onInputVolumeChange}
-          onOutputVolumeChange={onOutputVolumeChange}
-          onOpenDeviceMenus={onOpenDeviceMenus}
-          micLevel={micLevel}
-          micError={micError}
-          showLeave={false}
-          cameraOn={cameraOn}
-          screenSharing={screenSharing}
-          onToggleCamera={onToggleCamera}
-          onToggleScreenShare={onToggleScreenShare}
-        />
-        <button
-          type="button"
-          onClick={onLeave}
-          className="inline-flex items-center gap-2 rounded-md bg-[#ed4245] px-3 py-2 text-sm font-semibold text-white hover:bg-[#c03537]"
-        >
-          <PhoneOff className="h-4 w-4" strokeWidth={2} />
-          Disconnect
-        </button>
-      </div>
+      {controls}
     </div>
   );
 }
