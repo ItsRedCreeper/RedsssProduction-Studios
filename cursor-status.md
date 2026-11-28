@@ -1,49 +1,47 @@
 # Cursor Status
 
-**Last updated:** 2026-11-28 (Screen share + audio — real failure)
+**Last updated:** 2026-11-28 (Screen share double picker)
 
 ## Localhost health
 **Healthy** — join/leave works; token API returns 200 for valid voice rooms.
 
-## Screen share with audio (this pass)
+## Screen share double picker (this pass)
 
-### Real causes (not the prior “constraints only” guess)
-1. **Remote blank tile:** Room used `adaptiveStream: true`, but the UI never calls `RemoteVideoTrack.attach(el)` — it puts `mediaStreamTrack` into `<video srcObject>`. LiveKit then marks the track not visible and the SFU stops sending. Watchers see nothing. Worse when screen+audio triggers renegotiation.
-2. **Capture / publish hardening:** Keep the `getDisplayMedia` `MediaStream` referenced; publish video then audio; on audio publish failure disable the audio track instead of `stop()` (Chromium can end the whole capture when one sibling track is stopped); prefer Chrome Tab pane (`displaySurface: "browser"`) so “Share tab audio” matches a non-empty list; log `[screen-share]` steps for console diagnosis.
+### Cause
+`captureDisplayMedia` called `getDisplayMedia` twice:
+1. Preferred constraints (`displaySurface: "browser"`, `systemAudio: "include"`)
+2. On any non-cancel reject → bare `{ video: true, audio: true }` fallback
+
+That second call opened a second Chromium picker. Confirming the second picker closed without a lasting share.
 
 ### Fix
-- `adaptiveStream: false` (our MediaStream UI does not use LiveKit attach)
-- Native `getDisplayMedia` with tab preference + bare `{video:true,audio:true}` fallback
-- Capture before tearing down any prior share (preserve user gesture)
-- Separate video/audio publish; soft-fail audio; cancel stays in call
-- Quality presets still applied via publish encoding (1080p30 / 4K60)
+- **One** `getDisplayMedia({ video: true, audio: true })` per share attempt — no retry/fallback picker
+- Publish video, then screen-share audio when present
+- Soft-fail cancel / video-only / audio publish failure
+- Keep display `MediaStream` referenced; don’t `stop()` audio on audio-publish failure
+- `adaptiveStream: false` (UI uses MediaStream `srcObject`, not LiveKit `attach`)
+- Screen audio attaches to hidden `<audio>` on `document.body` (call audio — heard without opening the share tile); deafen mutes it
 
-### How to verify
-1. **Leave and rejoin voice** (Room options only apply on connect)
-2. Share a **Chrome tab** with “Share tab audio” checked → others see video and hear tab audio
-3. Share without audio checkbox → video-only still works
-4. Cancel picker → stay in call
-5. Console should show `[screen-share] getDisplayMedia resolved` then `video published` / `audio published`
+### Verify
+1. Leave/rejoin voice once (Room options)
+2. Start share → **one** picker only
+3. Tab + “Share tab audio” → others see screen and hear audio without focusing the tile
+4. Share without audio → video-only works
+5. Cancel picker → stay in call
 
-## Media quality + Share audio
-
-### Controls
-- Chevron menus next to Camera / Screen share in voice pane, sidebar bar, call overlay
-
-### Presets
+## Media quality
 | | Default | Alt |
 | --- | --- | --- |
 | Camera | 720p30 | 1080p30 |
 | Screen | 1080p30 | 4K60 |
 
-### Persistence
-- `localStorage` key `rps.voice.mediaQuality.v1`
+`localStorage` key `rps.voice.mediaQuality.v1`
 
 ## Still open / broken
 - Reports / Funding placeholders
 - Jump-to-unread pill not built
 - Cmd/Ctrl+K quick switcher not built
-- Multi-client A/V still needs a manual 2–3 person pass after rejoin
+- Multi-client A/V still needs a manual 2–3 person pass
 
 ## Blockers
 - None

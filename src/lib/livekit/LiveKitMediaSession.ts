@@ -630,13 +630,12 @@ export class LiveKitMediaSession {
   }
 
   /**
-   * Display-media request tuned for Chromium tab audio:
-   * - Prefer the Chrome Tab pane so “Share tab audio” matches a non-empty list
-   * - Never pass resolution ideals (those blanked the picker with audio)
-   * - Never pass undefined experimental keys (LiveKit’s helper did; Chrome choked)
-   * - Fall back to bare `{ video:true, audio:true }` if preferred options reject
+   * Exactly one getDisplayMedia per share attempt.
+   * Do not retry with a second call — that opens a second Chromium picker and
+   * the share never starts. Bare booleans only (no resolution ideals / no
+   * experimental fields that blank the picker when audio is checked).
    */
-  private async captureDisplayMedia(_fallback: {
+  private async captureDisplayMedia(constraints: {
     video: true;
     audio: true;
   }): Promise<{
@@ -652,49 +651,13 @@ export class LiveKitMediaSession {
       return null;
     }
 
-    const preferred = {
-      video: { displaySurface: "browser" as const },
-      audio: true as const,
-      systemAudio: "include" as const,
-    };
-    const bare = { video: true as const, audio: true as const };
-
-    let stream: MediaStream;
-    try {
-      console.info("[screen-share] getDisplayMedia preferred", preferred);
-      stream = await navigator.mediaDevices.getDisplayMedia(
-        preferred as unknown as MediaStreamConstraints,
-      );
-      console.info("[screen-share] getDisplayMedia resolved", {
-        mode: "preferred",
-        videoCount: stream.getVideoTracks().length,
-        audioCount: stream.getAudioTracks().length,
-        tracks: stream.getTracks().map(describeMediaTrack),
-      });
-    } catch (error) {
-      const name = error instanceof Error ? error.name : "";
-      const message = error instanceof Error ? error.message : String(error);
-      console.warn("[screen-share] preferred getDisplayMedia rejected", {
-        name,
-        message,
-        error,
-      });
-      if (
-        name === "NotAllowedError" ||
-        name === "AbortError" ||
-        /cancel|denied|permission/i.test(message)
-      ) {
-        throw error;
-      }
-      console.info("[screen-share] getDisplayMedia bare fallback", bare);
-      stream = await navigator.mediaDevices.getDisplayMedia(bare);
-      console.info("[screen-share] getDisplayMedia resolved", {
-        mode: "bare",
-        videoCount: stream.getVideoTracks().length,
-        audioCount: stream.getAudioTracks().length,
-        tracks: stream.getTracks().map(describeMediaTrack),
-      });
-    }
+    console.info("[screen-share] getDisplayMedia once", constraints);
+    const stream = await navigator.mediaDevices.getDisplayMedia(constraints);
+    console.info("[screen-share] getDisplayMedia resolved", {
+      videoCount: stream.getVideoTracks().length,
+      audioCount: stream.getAudioTracks().length,
+      tracks: stream.getTracks().map(describeMediaTrack),
+    });
 
     const videoTrack = stream.getVideoTracks()[0] ?? null;
     if (!videoTrack || videoTrack.readyState === "ended") {
