@@ -16,8 +16,8 @@
 
 ### Whole-page expand button
 - Separate **Use whole page** control (Expand icon) on screen-share tiles only
-- Local layout mode: fills the messenger/call content area under site chrome (edge-to-edge video), keeps voice controls
-- Exit via **Exit page view** button or Escape
+- Local layout mode: `fixed inset-0` portal over **everything** (navbar, channels rail, sidebars, call chrome)
+- Keeps voice controls on the overlay; Exit via **Exit page view** or Escape
 - Activating one share when several are up expands that share only
 - Works for watchers and the sharer (view-only; no new publish)
 

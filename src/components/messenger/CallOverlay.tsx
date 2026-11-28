@@ -482,139 +482,151 @@ export function CallOverlay() {
     );
   }
 
-  const stageBody = pageShareItem ? (
-    <div className="relative min-h-0 flex-1 overflow-hidden bg-black">
-      <MediaVideo stream={pageShareItem.stream} fit="contain" />
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 bg-gradient-to-b from-black/70 to-transparent px-4 py-3">
-        <p className="min-w-0 truncate text-sm font-semibold text-white drop-shadow">
-          {pageShareItem.label}
-        </p>
-        <button
-          type="button"
-          onClick={() => setPageShareKey(null)}
-          className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-black/75 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-white/20 hover:bg-black/90"
-          aria-label="Exit whole page view"
+  const stageBody =
+    ringing && stageItems.length <= 1 ? (
+      <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center">
+        <div>
+          <p className="text-lg font-semibold text-white">
+            {call.outgoing
+              ? "Ringing…"
+              : call.connection.isGroup
+                ? "Waiting for others to join…"
+                : "Waiting for answer…"}
+          </p>
+          <p className="mt-2 text-sm text-[var(--ms-text-muted)]">
+            {call.connection.label}
+          </p>
+        </div>
+      </div>
+    ) : focusedItem ? (
+      <div className="flex min-h-0 flex-1 items-center justify-center px-4 py-5">
+        <div
+          className="flex w-full max-w-4xl flex-col gap-2"
+          style={{
+            width: "min(100%, 56rem, calc((100dvh - 14rem) * 16 / 9))",
+          }}
         >
-          <X className="h-3.5 w-3.5" strokeWidth={2} />
-          Exit page view
-        </button>
+          {renderTile(focusedItem, "focus")}
+          {stripItems.length > 0 ? (
+            <ul className="flex w-full justify-center gap-2 overflow-x-auto overscroll-x-contain [scrollbar-width:thin]">
+              {stripItems.map((item) => (
+                <li
+                  key={item.key}
+                  className="w-[30%] min-w-[7.5rem] max-w-[11rem] shrink-0"
+                >
+                  {renderTile(item, "strip")}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
       </div>
-    </div>
-  ) : ringing && stageItems.length <= 1 ? (
-    <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center">
-      <div>
-        <p className="text-lg font-semibold text-white">
-          {call.outgoing
-            ? "Ringing…"
-            : call.connection.isGroup
-              ? "Waiting for others to join…"
-              : "Waiting for answer…"}
-        </p>
-        <p className="mt-2 text-sm text-[var(--ms-text-muted)]">
-          {call.connection.label}
-        </p>
+    ) : (
+      <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-4 py-5">
+        <ul className={`grid w-full gap-3 ${gridClass(stageItems.length)}`}>
+          {stageItems.map((item) => (
+            <li key={item.key}>{renderTile(item, "grid")}</li>
+          ))}
+        </ul>
       </div>
-    </div>
-  ) : focusedItem ? (
-    <div className="flex min-h-0 flex-1 items-center justify-center px-4 py-5">
-      <div
-        className="flex w-full max-w-4xl flex-col gap-2"
-        style={{
-          width: "min(100%, 56rem, calc((100dvh - 14rem) * 16 / 9))",
-        }}
+    );
+
+  const callControls = (
+    <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-t border-black/40 bg-[#292b2f] px-4 py-3">
+      <VoiceChannelControls
+        muted={call.muted}
+        deafened={call.deafened}
+        quality={call.quality}
+        onToggleMute={call.toggleMute}
+        onToggleDeafen={call.toggleDeafen}
+        onLeave={() => void call.leaveCall()}
+        micLevel={call.micLevel}
+        micError={call.micError}
+        showLeave={false}
+        cameraOn={call.cameraOn}
+        screenSharing={call.screenSharing}
+        onToggleCamera={() => void call.toggleCamera()}
+        onToggleScreenShare={() => void call.toggleScreenShare()}
+      />
+      <button
+        type="button"
+        onClick={() => void call.leaveCall()}
+        className="inline-flex items-center gap-2 rounded-md bg-[#ed4245] px-3 py-2 text-sm font-semibold text-white hover:bg-[#c03537]"
       >
-        {renderTile(focusedItem, "focus")}
-        {stripItems.length > 0 ? (
-          <ul className="flex w-full justify-center gap-2 overflow-x-auto overscroll-x-contain [scrollbar-width:thin]">
-            {stripItems.map((item) => (
-              <li
-                key={item.key}
-                className="w-[30%] min-w-[7.5rem] max-w-[11rem] shrink-0"
-              >
-                {renderTile(item, "strip")}
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </div>
-    </div>
-  ) : (
-    <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-4 py-5">
-      <ul className={`grid w-full gap-3 ${gridClass(stageItems.length)}`}>
-        {stageItems.map((item) => (
-          <li key={item.key}>{renderTile(item, "grid")}</li>
-        ))}
-      </ul>
+        <PhoneOff className="h-4 w-4" strokeWidth={2} />
+        Disconnect
+      </button>
     </div>
   );
 
+  const pageOverlay = pageShareItem ? (
+    <div className="fixed inset-0 z-[80] flex flex-col bg-black">
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        <MediaVideo stream={pageShareItem.stream} fit="contain" />
+        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 bg-gradient-to-b from-black/70 to-transparent px-4 py-3">
+          <p className="min-w-0 truncate text-sm font-semibold text-white drop-shadow">
+            {pageShareItem.label}
+          </p>
+          <button
+            type="button"
+            onClick={() => setPageShareKey(null)}
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-black/75 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-white/20 hover:bg-black/90"
+            aria-label="Exit whole page view"
+          >
+            <X className="h-3.5 w-3.5" strokeWidth={2} />
+            Exit page view
+          </button>
+        </div>
+      </div>
+      {callControls}
+    </div>
+  ) : null;
+
   const stage = (
     <div className="fixed inset-x-0 bottom-0 top-14 z-[45] flex flex-col bg-[#111214] isolate">
-      {!pageShareItem ? (
-        <div className="messenger-header flex h-12 shrink-0 items-center justify-between gap-3 bg-[var(--ms-rail)] px-4">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold uppercase tracking-wide text-[var(--ms-connected)]">
-              {statusLabel}
-            </p>
-            <p className="truncate text-sm font-semibold text-white">
-              {call.connection.label}
-              <span className="ml-2 text-xs font-normal text-[var(--ms-text-muted)]">
-                {ringing ? "Waiting for an answer" : `${inCallCount} in call`}
-              </span>
-            </p>
-          </div>
-          <div className="flex items-center gap-1">
-            {call.micError ? (
-              <HoverTip label={call.micError} delayMs={40}>
-                <p className="mr-2 shrink-0 text-xs font-medium text-[#f0b232]">
-                  Mic issue
-                </p>
-              </HoverTip>
-            ) : null}
-            <HoverTip label="Minimize Call">
-              <button
-                type="button"
-                onClick={() => call.setStageExpanded(false)}
-                className="rounded-md p-1.5 text-[#b5bac1] hover:bg-white/10 hover:text-white"
-                aria-label="Minimize call"
-              >
-                <Minimize2 className="h-4 w-4" strokeWidth={1.75} />
-              </button>
-            </HoverTip>
-          </div>
+      <div className="messenger-header flex h-12 shrink-0 items-center justify-between gap-3 bg-[var(--ms-rail)] px-4">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--ms-connected)]">
+            {statusLabel}
+          </p>
+          <p className="truncate text-sm font-semibold text-white">
+            {call.connection.label}
+            <span className="ml-2 text-xs font-normal text-[var(--ms-text-muted)]">
+              {ringing ? "Waiting for an answer" : `${inCallCount} in call`}
+            </span>
+          </p>
         </div>
-      ) : null}
+        <div className="flex items-center gap-1">
+          {call.micError ? (
+            <HoverTip label={call.micError} delayMs={40}>
+              <p className="mr-2 shrink-0 text-xs font-medium text-[#f0b232]">
+                Mic issue
+              </p>
+            </HoverTip>
+          ) : null}
+          <HoverTip label="Minimize Call">
+            <button
+              type="button"
+              onClick={() => call.setStageExpanded(false)}
+              className="rounded-md p-1.5 text-[#b5bac1] hover:bg-white/10 hover:text-white"
+              aria-label="Minimize call"
+            >
+              <Minimize2 className="h-4 w-4" strokeWidth={1.75} />
+            </button>
+          </HoverTip>
+        </div>
+      </div>
 
       {stageBody}
-
-      <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 border-t border-black/40 bg-[#292b2f] px-4 py-3">
-        <VoiceChannelControls
-          muted={call.muted}
-          deafened={call.deafened}
-          quality={call.quality}
-          onToggleMute={call.toggleMute}
-          onToggleDeafen={call.toggleDeafen}
-          onLeave={() => void call.leaveCall()}
-          micLevel={call.micLevel}
-          micError={call.micError}
-          showLeave={false}
-          cameraOn={call.cameraOn}
-          screenSharing={call.screenSharing}
-          onToggleCamera={() => void call.toggleCamera()}
-          onToggleScreenShare={() => void call.toggleScreenShare()}
-        />
-        <button
-          type="button"
-          onClick={() => void call.leaveCall()}
-          className="inline-flex items-center gap-2 rounded-md bg-[#ed4245] px-3 py-2 text-sm font-semibold text-white hover:bg-[#c03537]"
-        >
-          <PhoneOff className="h-4 w-4" strokeWidth={2} />
-          Disconnect
-        </button>
-      </div>
+      {callControls}
     </div>
   );
 
   if (typeof document === "undefined") return stage;
-  return createPortal(stage, document.body);
+  return (
+    <>
+      {createPortal(stage, document.body)}
+      {pageOverlay ? createPortal(pageOverlay, document.body) : null}
+    </>
+  );
 }
