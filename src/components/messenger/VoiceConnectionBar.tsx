@@ -3,6 +3,10 @@
 import { VoiceChannelControls } from "@/components/messenger/VoiceChannelControls";
 import { HoverTip } from "@/components/ui/HoverTip";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
+import type {
+  CameraQualityId,
+  ScreenQualityId,
+} from "@/lib/livekit/mediaQualityPrefs";
 
 type DeviceOption = {
   deviceId: string;
@@ -36,6 +40,12 @@ type VoiceConnectionBarProps = {
   screenSharing?: boolean;
   onToggleCamera?: () => void;
   onToggleScreenShare?: () => void;
+  cameraQuality?: CameraQualityId;
+  screenQuality?: ScreenQualityId;
+  shareAudio?: boolean;
+  onCameraQualityChange?: (quality: CameraQualityId) => void;
+  onScreenQualityChange?: (quality: ScreenQualityId) => void;
+  onShareAudioChange?: (enabled: boolean) => void;
   /** DM call: one line, `Direct call · {label}`. */
   direct?: boolean;
 };
@@ -67,6 +77,12 @@ export function VoiceConnectionBar({
   screenSharing,
   onToggleCamera,
   onToggleScreenShare,
+  cameraQuality,
+  screenQuality,
+  shareAudio,
+  onCameraQualityChange,
+  onScreenQualityChange,
+  onShareAudioChange,
   direct = false,
 }: VoiceConnectionBarProps) {
   const directLabel = `Direct call · ${channelName}`;
@@ -139,6 +155,12 @@ export function VoiceConnectionBar({
         screenSharing={screenSharing}
         onToggleCamera={onToggleCamera}
         onToggleScreenShare={onToggleScreenShare}
+        cameraQuality={cameraQuality}
+        screenQuality={screenQuality}
+        shareAudio={shareAudio}
+        onCameraQualityChange={onCameraQualityChange}
+        onScreenQualityChange={onScreenQualityChange}
+        onShareAudioChange={onShareAudioChange}
       />
     </div>
   );

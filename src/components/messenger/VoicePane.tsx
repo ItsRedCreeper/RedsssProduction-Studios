@@ -18,6 +18,10 @@ import { avatarAccentColor } from "@/lib/avatar";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
 import type { MemberView, VoiceState } from "@/components/messenger/types";
 import type { VoiceRemoteMedia } from "@/components/messenger/voice/voiceSessionContext";
+import type {
+  CameraQualityId,
+  ScreenQualityId,
+} from "@/lib/livekit/mediaQualityPrefs";
 
 /** Discord lists voice members A→Z by nickname/username and keeps that order stable. */
 function voiceDisplayName(
@@ -82,6 +86,12 @@ type VoicePaneProps = {
   screenSharing?: boolean;
   onToggleCamera?: () => void;
   onToggleScreenShare?: () => void;
+  cameraQuality?: CameraQualityId;
+  screenQuality?: ScreenQualityId;
+  shareAudio?: boolean;
+  onCameraQualityChange?: (quality: CameraQualityId) => void;
+  onScreenQualityChange?: (quality: ScreenQualityId) => void;
+  onShareAudioChange?: (enabled: boolean) => void;
   localVideoStream?: MediaStream | null;
   localScreenStream?: MediaStream | null;
   remoteMedia?: Record<string, VoiceRemoteMedia>;
@@ -422,6 +432,12 @@ export function VoicePane({
   screenSharing = false,
   onToggleCamera,
   onToggleScreenShare,
+  cameraQuality = "720p30",
+  screenQuality = "1080p30",
+  shareAudio = false,
+  onCameraQualityChange,
+  onScreenQualityChange,
+  onShareAudioChange,
   localVideoStream = null,
   localScreenStream = null,
   remoteMedia = {},
@@ -721,6 +737,12 @@ export function VoicePane({
         screenSharing={screenSharing}
         onToggleCamera={onToggleCamera}
         onToggleScreenShare={onToggleScreenShare}
+        cameraQuality={cameraQuality}
+        screenQuality={screenQuality}
+        shareAudio={shareAudio}
+        onCameraQualityChange={onCameraQualityChange}
+        onScreenQualityChange={onScreenQualityChange}
+        onShareAudioChange={onShareAudioChange}
       />
       <button
         type="button"

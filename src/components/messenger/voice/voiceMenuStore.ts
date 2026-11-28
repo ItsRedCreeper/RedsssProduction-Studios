@@ -6,7 +6,9 @@ export type VoiceMenuPanel =
   | "input"
   | "output"
   | "input-devices"
-  | "output-devices";
+  | "output-devices"
+  | "camera"
+  | "screen";
 
 export type VoiceMenuState = {
   ownerId: string;

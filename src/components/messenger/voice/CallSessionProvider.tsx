@@ -13,6 +13,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { useAudioDevices } from "@/hooks/useAudioDevices";
 import { useVoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
+import { useMediaQualityPrefs } from "@/hooks/useMediaQualityPrefs";
 import { useOptionalVoiceSession } from "@/components/messenger/voice/voiceSessionContext";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
 import { encodeMissedCallMessage } from "@/lib/missed-call";
@@ -26,6 +27,10 @@ import {
   LiveKitMediaSession,
 } from "@/lib/livekit/LiveKitMediaSession";
 import { callRoomName } from "@/lib/livekit/rooms";
+import type {
+  CameraQualityId,
+  ScreenQualityId,
+} from "@/lib/livekit/mediaQualityPrefs";
 import {
   CallSessionContext,
   type CallConnection,
@@ -109,6 +114,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const { user, profile } = useCurrentProfile();
   const voice = useOptionalVoiceSession();
   const devices = useAudioDevices();
+  const mediaQuality = useMediaQualityPrefs();
+  const mediaQualityRef = useRef(mediaQuality.prefs);
+  mediaQualityRef.current = mediaQuality.prefs;
   const [connection, setConnection] = useState<CallConnection | null>(null);
   const [incoming, setIncoming] = useState<IncomingCall | null>(null);
   const [outgoing, setOutgoing] = useState<OutgoingRing | null>(null);
@@ -420,6 +428,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       session.setDeafened(deafened);
       session.setOutputDeviceId(devices.outputDeviceId);
       session.setOutputVolume(devices.outputVolume);
+      session.setMediaQualityPrefs(mediaQualityRef.current);
       sessionRef.current = session;
 
       try {
@@ -749,7 +758,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       await persistMediaFlags(false, screenSharingRef.current);
       return;
     }
-    const stream = await sessionRef.current.setCameraEnabled(true);
+    const stream = await sessionRef.current.setCameraEnabled(true, {
+      quality: mediaQualityRef.current.cameraQuality,
+    });
     if (!stream) {
       setMicError("Camera failed to start.");
       return;
@@ -766,12 +777,72 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       await persistMediaFlags(cameraOnRef.current, false);
       return;
     }
-    const stream = await sessionRef.current.setScreenShareEnabled(true);
+    const stream = await sessionRef.current.setScreenShareEnabled(true, {
+      quality: mediaQualityRef.current.screenQuality,
+      audio: mediaQualityRef.current.shareAudio,
+    });
     if (!stream) return;
     playSound("screenshare-start");
     setMicError(null);
     await persistMediaFlags(cameraOnRef.current, true);
   }, [persistMediaFlags]);
+
+  const setCameraQuality = useCallback(
+    async (quality: CameraQualityId) => {
+      mediaQuality.setCameraQuality(quality);
+      const session = sessionRef.current;
+      if (!session) return;
+      session.setMediaQualityPrefs({ cameraQuality: quality });
+      if (!cameraOnRef.current) return;
+      const stream = await session.applyCameraQuality(quality);
+      if (!stream) setMicError("Couldn't apply camera quality.");
+    },
+    [mediaQuality],
+  );
+
+  const setScreenQuality = useCallback(
+    async (quality: ScreenQualityId) => {
+      mediaQuality.setScreenQuality(quality);
+      const session = sessionRef.current;
+      if (!session) return;
+      session.setMediaQualityPrefs({ screenQuality: quality });
+      if (!screenSharingRef.current) return;
+      const stream = await session.applyScreenShareSettings({
+        quality,
+        audio: mediaQualityRef.current.shareAudio,
+      });
+      if (stream) {
+        playSound("screenshare-start");
+        setMicError(null);
+        await persistMediaFlags(cameraOnRef.current, true);
+      } else {
+        await persistMediaFlags(cameraOnRef.current, false);
+      }
+    },
+    [mediaQuality, persistMediaFlags],
+  );
+
+  const setShareAudio = useCallback(
+    async (enabled: boolean) => {
+      mediaQuality.setShareAudio(enabled);
+      const session = sessionRef.current;
+      if (!session) return;
+      session.setMediaQualityPrefs({ shareAudio: enabled });
+      if (!screenSharingRef.current) return;
+      const stream = await session.applyScreenShareSettings({
+        quality: mediaQualityRef.current.screenQuality,
+        audio: enabled,
+      });
+      if (stream) {
+        playSound("screenshare-start");
+        setMicError(null);
+        await persistMediaFlags(cameraOnRef.current, true);
+      } else {
+        await persistMediaFlags(cameraOnRef.current, false);
+      }
+    },
+    [mediaQuality, persistMediaFlags],
+  );
 
   const watchConversation = useCallback((conversationId: string | null) => {
     setWatchId(conversationId);
@@ -1070,6 +1141,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       toggleDeafen,
       toggleCamera,
       toggleScreenShare,
+      cameraQuality: mediaQuality.prefs.cameraQuality,
+      screenQuality: mediaQuality.prefs.screenQuality,
+      shareAudio: mediaQuality.prefs.shareAudio,
+      setCameraQuality,
+      setScreenQuality,
+      setShareAudio,
     }),
     [
       connection,
@@ -1101,6 +1178,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       toggleDeafen,
       toggleCamera,
       toggleScreenShare,
+      mediaQuality.prefs.cameraQuality,
+      mediaQuality.prefs.screenQuality,
+      mediaQuality.prefs.shareAudio,
+      setCameraQuality,
+      setScreenQuality,
+      setShareAudio,
     ],
   );
 

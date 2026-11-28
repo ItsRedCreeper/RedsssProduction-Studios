@@ -8,9 +8,16 @@ import type {
   RemoteTrackPublication,
   Room,
   TrackPublication,
-  VideoEncoding,
-  VideoResolution,
 } from "livekit-client";
+import {
+  cameraPreset,
+  DEFAULT_CAMERA_QUALITY,
+  DEFAULT_SCREEN_QUALITY,
+  DEFAULT_SHARE_AUDIO,
+  screenPreset,
+  type CameraQualityId,
+  type ScreenQualityId,
+} from "@/lib/livekit/mediaQualityPrefs";
 
 export type LiveKitRemoteMedia = {
   camera: MediaStream | null;
@@ -47,30 +54,13 @@ export const SPEAKING_ON_THRESHOLD = 0.035;
 export const SPEAKING_OFF_THRESHOLD = 0.018;
 export const SPEAKING_HOLD_MS = 350;
 
-/**
- * Camera capture/publish — LiveKit default is h720 (~1.7 Mbps).
- * Request 1080p30 with a higher bitrate so capable cams look sharp live.
- * Browser may still negotiate lower if the device/bandwidth can't sustain it.
- */
-export const CAMERA_RESOLUTION: VideoResolution = {
-  width: 1920,
-  height: 1080,
-  frameRate: 30,
-};
-export const CAMERA_ENCODING: VideoEncoding = {
-  maxBitrate: 4_000_000,
-  maxFramerate: 30,
+export type CameraPublishOptions = {
+  quality?: CameraQualityId;
 };
 
-/** Screen share publish target — sharper + smoother than LiveKit default h1080fps15. */
-export const SCREEN_SHARE_RESOLUTION: VideoResolution = {
-  width: 1920,
-  height: 1080,
-  frameRate: 30,
-};
-export const SCREEN_SHARE_ENCODING: VideoEncoding = {
-  maxBitrate: 5_000_000,
-  maxFramerate: 30,
+export type ScreenSharePublishOptions = {
+  quality?: ScreenQualityId;
+  audio?: boolean;
 };
 
 type LevelProbe = {
@@ -108,9 +98,13 @@ export class LiveKitMediaSession {
     Camera: string;
     Microphone: string;
     ScreenShare: string;
+    ScreenShareAudio: string;
   } | null = null;
   private RemoteParticipantCtor: (new (...args: never[]) => RemoteParticipant) | null =
     null;
+  private cameraQuality: CameraQualityId = DEFAULT_CAMERA_QUALITY;
+  private screenQuality: ScreenQualityId = DEFAULT_SCREEN_QUALITY;
+  private shareAudio = DEFAULT_SHARE_AUDIO;
 
   constructor(opts: LiveKitMediaSessionOptions = {}) {
     this.opts = opts;
@@ -135,9 +129,12 @@ export class LiveKitMediaSession {
       Camera: string;
       Microphone: string;
       ScreenShare: string;
+      ScreenShareAudio: string;
     };
     this.RemoteParticipantCtor = lk.RemoteParticipant;
 
+    const cam = cameraPreset(this.cameraQuality);
+    const screen = screenPreset(this.screenQuality);
     const room = new lk.Room({
       adaptiveStream: true,
       dynacast: true,
@@ -146,16 +143,12 @@ export class LiveKitMediaSession {
         noiseSuppression: true,
         autoGainControl: true,
       },
-      // Default LiveKit camera capture is h720; bump capture + encode for sharper video.
       videoCaptureDefaults: {
-        resolution: CAMERA_RESOLUTION,
+        resolution: cam.resolution,
       },
       publishDefaults: {
-        videoEncoding: CAMERA_ENCODING,
-        // Default LiveKit screenShareEncoding is h1080fps15 (2.5 Mbps / 15 fps).
-        screenShareEncoding: SCREEN_SHARE_ENCODING,
-        // Leave degradationPreference unset so LiveKit uses maintain-framerate
-        // for camera and maintain-resolution for screen share.
+        videoEncoding: cam.encoding,
+        screenShareEncoding: screen.encoding,
       },
     });
     this.room = room;
@@ -317,15 +310,41 @@ export class LiveKitMediaSession {
     }
   }
 
-  async setCameraEnabled(enabled: boolean): Promise<MediaStream | null> {
+  setMediaQualityPrefs(prefs: {
+    cameraQuality?: CameraQualityId;
+    screenQuality?: ScreenQualityId;
+    shareAudio?: boolean;
+  }) {
+    if (prefs.cameraQuality) this.cameraQuality = prefs.cameraQuality;
+    if (prefs.screenQuality) this.screenQuality = prefs.screenQuality;
+    if (typeof prefs.shareAudio === "boolean") this.shareAudio = prefs.shareAudio;
+  }
+
+  async setCameraEnabled(
+    enabled: boolean,
+    options?: CameraPublishOptions,
+  ): Promise<MediaStream | null> {
     const room = this.room;
     if (!room) return null;
+    if (options?.quality) this.cameraQuality = options.quality;
+    const preset = cameraPreset(this.cameraQuality);
     try {
+      if (room.options.publishDefaults) {
+        room.options.publishDefaults.videoEncoding = preset.encoding;
+      }
+      if (room.options.videoCaptureDefaults) {
+        room.options.videoCaptureDefaults.resolution = preset.resolution;
+      }
       await room.localParticipant.setCameraEnabled(
         enabled,
         enabled
           ? {
-              resolution: CAMERA_RESOLUTION,
+              resolution: preset.resolution,
+            }
+          : undefined,
+        enabled
+          ? {
+              videoEncoding: preset.encoding,
             }
           : undefined,
       );
@@ -337,28 +356,104 @@ export class LiveKitMediaSession {
       return stream;
     } catch (error) {
       console.warn("[livekit] camera failed", error);
-      this.opts.onError?.(
-        error instanceof Error ? error.message : "Camera failed.",
-      );
+      const message =
+        error instanceof Error ? error.message : "Camera failed.";
+      if (
+        this.cameraQuality === "1080p30" &&
+        /constraint|overconstrained|notreadable|could not start/i.test(message)
+      ) {
+        this.opts.onError?.(
+          "Camera couldn't use 1080p — try 720p 30 or another device.",
+        );
+      } else {
+        this.opts.onError?.(message);
+      }
       return null;
     }
   }
 
-  async setScreenShareEnabled(enabled: boolean): Promise<MediaStream | null> {
+  /**
+   * Apply a new camera quality. Restarts the camera track if already on.
+   */
+  async applyCameraQuality(quality: CameraQualityId): Promise<MediaStream | null> {
+    this.cameraQuality = quality;
+    const room = this.room;
+    if (!room || !this.TrackSource) return this.localStreamForSource("camera");
+    const pub = room.localParticipant.getTrackPublication(
+      this.TrackSource.Camera as never,
+    );
+    if (!pub?.track) return null;
+    const preset = cameraPreset(quality);
+    try {
+      if (room.options.publishDefaults) {
+        room.options.publishDefaults.videoEncoding = preset.encoding;
+      }
+      const track = pub.track as LocalTrack & {
+        restartTrack?: (opts?: { resolution?: typeof preset.resolution }) => Promise<void>;
+      };
+      if (typeof track.restartTrack === "function") {
+        await track.restartTrack({ resolution: preset.resolution });
+      } else {
+        await this.setCameraEnabled(false);
+        return this.setCameraEnabled(true, { quality });
+      }
+      this.emitLocalStreams();
+      return this.localStreamForSource("camera");
+    } catch (error) {
+      console.warn("[livekit] camera quality change failed", error);
+      // Fall back to stop/start.
+      try {
+        await this.setCameraEnabled(false);
+        const stream = await this.setCameraEnabled(true, { quality });
+        if (!stream) {
+          this.opts.onError?.(
+            "Couldn't apply camera quality. Try turning the camera off and on.",
+          );
+        }
+        return stream;
+      } catch {
+        this.opts.onError?.(
+          "Couldn't apply camera quality. Try turning the camera off and on.",
+        );
+        return null;
+      }
+    }
+  }
+
+  async setScreenShareEnabled(
+    enabled: boolean,
+    options?: ScreenSharePublishOptions,
+  ): Promise<MediaStream | null> {
     const room = this.room;
     if (!room) return null;
+    if (options?.quality) this.screenQuality = options.quality;
+    if (typeof options?.audio === "boolean") this.shareAudio = options.audio;
+    const preset = screenPreset(this.screenQuality);
     try {
+      if (room.options.publishDefaults) {
+        room.options.publishDefaults.screenShareEncoding = preset.encoding;
+      }
       await room.localParticipant.setScreenShareEnabled(
         enabled,
         enabled
           ? {
-              audio: false,
-              resolution: SCREEN_SHARE_RESOLUTION,
+              audio: this.shareAudio,
+              resolution: preset.resolution,
               contentHint: "detail",
+            }
+          : undefined,
+        enabled
+          ? {
+              screenShareEncoding: preset.encoding,
             }
           : undefined,
       );
       const stream = this.localStreamForSource("screen");
+      if (enabled && this.shareAudio && !this.hasLocalScreenAudio()) {
+        this.opts.onError?.(
+          "This share has no audio — some windows don't include sound. Video is still sharing.",
+        );
+      }
       this.opts.onLocalStreams?.({
         camera: this.localStreamForSource("camera"),
         screen: stream,
@@ -376,11 +471,56 @@ export class LiveKitMediaSession {
         return null;
       }
       console.warn("[livekit] screen share failed", error);
-      this.opts.onError?.(
-        error instanceof Error ? error.message : "Screen share failed.",
-      );
+      if (
+        this.screenQuality === "4k60" &&
+        /constraint|overconstrained|notreadable|could not start/i.test(message)
+      ) {
+        this.opts.onError?.(
+          "Couldn't start 4K 60 — try 1080p 30 or a different display.",
+        );
+      } else {
+        this.opts.onError?.(
+          error instanceof Error ? error.message : "Screen share failed.",
+        );
+      }
       return null;
     }
+  }
+
+  /**
+   * Restart screen share with new quality/audio while staying in the call.
+   * The browser may ask the user to pick a screen again.
+   */
+  async applyScreenShareSettings(options: ScreenSharePublishOptions): Promise<MediaStream | null> {
+    if (options.quality) this.screenQuality = options.quality;
+    if (typeof options.audio === "boolean") this.shareAudio = options.audio;
+    const room = this.room;
+    if (!room || !this.TrackSource) return null;
+    const pub = room.localParticipant.getTrackPublication(
+      this.TrackSource.ScreenShare as never,
+    );
+    if (!pub?.track) return null;
+    await this.setScreenShareEnabled(false);
+    const stream = await this.setScreenShareEnabled(true, {
+      quality: this.screenQuality,
+      audio: this.shareAudio,
+    });
+    if (!stream) {
+      this.opts.onError?.(
+        "Screen share stopped — start sharing again to use the new settings.",
+      );
+    }
+    return stream;
+  }
+
+  private hasLocalScreenAudio(): boolean {
+    const room = this.room;
+    if (!room || !this.TrackSource) return false;
+    const pub = room.localParticipant.getTrackPublication(
+      this.TrackSource.ScreenShareAudio as never,
+    );
+    const track = pub?.track as LocalTrack | undefined;
+    return !!track?.mediaStreamTrack && track.mediaStreamTrack.readyState === "live";
   }
 
   unlockRemoteAudio() {
@@ -503,17 +643,7 @@ export class LiveKitMediaSession {
     this.knownPeers.delete(peerId);
     this.remoteMedia.delete(peerId);
     this.opts.onRemoteMedia?.(peerId, null);
-    const el = this.audioEls.get(peerId);
-    if (el) {
-      try {
-        el.pause();
-        el.srcObject = null;
-        el.remove();
-      } catch {
-        /* ignore */
-      }
-      this.audioEls.delete(peerId);
-    }
+    this.removePeerAudioElements(peerId);
     this.disposeRemoteProbe(peerId);
     this.setSpeaking(peerId, false);
     this.opts.onPeerLeft?.(peerId);
@@ -527,7 +657,11 @@ export class LiveKitMediaSession {
     const peerId = participant.identity;
     this.notePeerJoined(peerId);
     if (track.kind === "audio") {
-      this.attachRemoteAudio(peerId, track);
+      const source = String(publication.source);
+      const isScreenAudio =
+        source === this.TrackSource?.ScreenShareAudio ||
+        source === "screen_share_audio";
+      this.attachRemoteAudio(peerId, track, isScreenAudio ? "screen" : "mic");
       return;
     }
     if (track.kind === "video") {
@@ -537,23 +671,32 @@ export class LiveKitMediaSession {
 
   private handleTrackUnsubscribed(
     track: RemoteTrack,
-    _publication: RemoteTrackPublication | TrackPublication,
+    publication: RemoteTrackPublication | TrackPublication,
     participant: Participant,
   ) {
     const peerId = participant.identity;
     if (track.kind === "audio") {
-      const el = this.audioEls.get(peerId);
+      const source = String(publication.source);
+      const isScreenAudio =
+        source === this.TrackSource?.ScreenShareAudio ||
+        source === "screen_share_audio";
+      const key = this.audioKey(peerId, isScreenAudio ? "screen" : "mic");
+      const el = this.audioEls.get(key);
       if (el) {
         try {
           track.detach(el);
           el.pause();
           el.srcObject = null;
+          el.remove();
         } catch {
           /* ignore */
         }
+        this.audioEls.delete(key);
       }
-      this.disposeRemoteProbe(peerId);
-      this.setSpeaking(peerId, false);
+      if (!isScreenAudio) {
+        this.disposeRemoteProbe(peerId);
+        this.setSpeaking(peerId, false);
+      }
       return;
     }
     if (track.kind === "video") {
@@ -561,20 +704,49 @@ export class LiveKitMediaSession {
     }
   }
 
-  private attachRemoteAudio(peerId: string, track: RemoteTrack) {
+  private audioKey(peerId: string, kind: "mic" | "screen") {
+    return `${peerId}:${kind}`;
+  }
+
+  private removePeerAudioElements(peerId: string) {
+    for (const kind of ["mic", "screen"] as const) {
+      const key = this.audioKey(peerId, kind);
+      const el = this.audioEls.get(key);
+      if (!el) continue;
+      try {
+        el.pause();
+        el.srcObject = null;
+        el.remove();
+      } catch {
+        /* ignore */
+      }
+      this.audioEls.delete(key);
+    }
+  }
+
+  private attachRemoteAudio(
+    peerId: string,
+    track: RemoteTrack,
+    kind: "mic" | "screen",
+  ) {
     if (this.blockedPeerIds.has(peerId)) return;
-    let el = this.audioEls.get(peerId);
+    const key = this.audioKey(peerId, kind);
+    let el = this.audioEls.get(key);
     if (!el) {
       el = document.createElement("audio");
       el.autoplay = true;
       el.setAttribute("playsinline", "true");
       el.dataset.peerId = peerId;
+      el.dataset.audioKind = kind;
       document.body.appendChild(el);
-      this.audioEls.set(peerId, el);
+      this.audioEls.set(key, el);
     }
     track.attach(el);
     this.applyRemoteAudio();
-    this.ensureRemoteProbe(peerId, track);
+    // Speaking outlines use mic only — screen-share audio must not light them up.
+    if (kind === "mic") {
+      this.ensureRemoteProbe(peerId, track);
+    }
     void el.play().then(
       () => {
         if (this.room?.canPlaybackAudio !== false) {
@@ -642,7 +814,8 @@ export class LiveKitMediaSession {
   }
 
   private applyRemoteAudio() {
-    for (const [peerId, el] of this.audioEls) {
+    for (const [key, el] of this.audioEls) {
+      const peerId = key.slice(0, key.lastIndexOf(":"));
       const blocked = this.blockedPeerIds.has(peerId) || this.deafened;
       el.muted = blocked;
       el.volume = blocked ? 0 : this.outputVolume;

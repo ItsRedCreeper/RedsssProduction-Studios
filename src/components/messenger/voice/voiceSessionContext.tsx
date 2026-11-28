@@ -2,6 +2,10 @@
 
 import { createContext, useContext } from "react";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
+import type {
+  CameraQualityId,
+  ScreenQualityId,
+} from "@/lib/livekit/mediaQualityPrefs";
 
 export type VoiceConnection = {
   channelId: string;
@@ -50,6 +54,12 @@ export type VoiceSessionContextValue = {
   remoteMedia: Record<string, VoiceRemoteMedia>;
   toggleCamera: () => Promise<void>;
   toggleScreenShare: () => Promise<void>;
+  cameraQuality: CameraQualityId;
+  screenQuality: ScreenQualityId;
+  shareAudio: boolean;
+  setCameraQuality: (quality: CameraQualityId) => Promise<void>;
+  setScreenQuality: (quality: ScreenQualityId) => Promise<void>;
+  setShareAudio: (enabled: boolean) => Promise<void>;
   setInputDeviceId: (deviceId: string) => void;
   setOutputDeviceId: (deviceId: string) => void;
   setInputVolume: (value: number) => void;

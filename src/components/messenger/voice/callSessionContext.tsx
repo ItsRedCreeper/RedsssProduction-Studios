@@ -2,6 +2,10 @@
 
 import { createContext, useContext } from "react";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
+import type {
+  CameraQualityId,
+  ScreenQualityId,
+} from "@/lib/livekit/mediaQualityPrefs";
 
 export type CallConnection = {
   conversationId: string;
@@ -86,6 +90,12 @@ export type CallSessionContextValue = {
   toggleDeafen: () => void;
   toggleCamera: () => Promise<void>;
   toggleScreenShare: () => Promise<void>;
+  cameraQuality: CameraQualityId;
+  screenQuality: ScreenQualityId;
+  shareAudio: boolean;
+  setCameraQuality: (quality: CameraQualityId) => Promise<void>;
+  setScreenQuality: (quality: ScreenQualityId) => Promise<void>;
+  setShareAudio: (enabled: boolean) => Promise<void>;
 };
 
 export const CallSessionContext =

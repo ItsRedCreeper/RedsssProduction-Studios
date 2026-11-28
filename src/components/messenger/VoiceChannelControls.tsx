@@ -26,6 +26,12 @@ import {
   type VoiceMenuPanel,
 } from "@/components/messenger/voice/voiceMenuStore";
 import { HoverTip } from "@/components/ui/HoverTip";
+import {
+  CAMERA_QUALITY_PRESETS,
+  SCREEN_QUALITY_PRESETS,
+  type CameraQualityId,
+  type ScreenQualityId,
+} from "@/lib/livekit/mediaQualityPrefs";
 
 type DeviceOption = {
   deviceId: string;
@@ -58,6 +64,12 @@ type VoiceChannelControlsProps = {
   screenSharing?: boolean;
   onToggleCamera?: () => void;
   onToggleScreenShare?: () => void;
+  cameraQuality?: CameraQualityId;
+  screenQuality?: ScreenQualityId;
+  shareAudio?: boolean;
+  onCameraQualityChange?: (quality: CameraQualityId) => void;
+  onScreenQualityChange?: (quality: ScreenQualityId) => void;
+  onShareAudioChange?: (enabled: boolean) => void;
 };
 
 function QualityIcon({
@@ -282,6 +294,177 @@ function SettingsPanel({
   );
 }
 
+function QualityChoiceRow({
+  label,
+  selected,
+  onSelect,
+}: {
+  label: string;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitemradio"
+      aria-checked={selected}
+      onClick={onSelect}
+      className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-[#404249] hover:text-white ${
+        selected ? "text-white" : "text-[var(--ms-text)]"
+      }`}
+    >
+      <Check
+        className={`h-3.5 w-3.5 shrink-0 ${selected ? "opacity-100" : "opacity-0"}`}
+        strokeWidth={2.5}
+      />
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+    </button>
+  );
+}
+
+function CameraSettingsPanel({
+  open,
+  anchor,
+  cameraQuality,
+  onCameraQualityChange,
+  onClose,
+}: {
+  open: boolean;
+  anchor: { top: number; left: number; bottom: number; right: number } | null;
+  cameraQuality: CameraQualityId;
+  onCameraQualityChange: (quality: CameraQualityId) => void;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    function onPointer(event: MouseEvent) {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("[data-voice-device-menu]")) return;
+      if (target?.closest("[data-voice-device-trigger]")) return;
+      onClose();
+    }
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onPointer);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onPointer);
+    };
+  }, [open, onClose]);
+
+  if (!open || !anchor || typeof document === "undefined") return null;
+  const { bottom, left } = menuPosition(anchor, 260);
+
+  return createPortal(
+    <div
+      data-voice-device-menu
+      role="menu"
+      aria-label="Camera quality"
+      style={{ bottom, left }}
+      className="fixed z-[120] w-[260px] overflow-hidden rounded-md border border-[var(--ms-border)] bg-[#111214] py-1 shadow-xl shadow-black/50"
+    >
+      <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--ms-text-muted)]">
+        Camera quality
+      </p>
+      {(Object.keys(CAMERA_QUALITY_PRESETS) as CameraQualityId[]).map((id) => (
+        <QualityChoiceRow
+          key={id}
+          label={CAMERA_QUALITY_PRESETS[id].label}
+          selected={cameraQuality === id}
+          onSelect={() => {
+            onCameraQualityChange(id);
+            onClose();
+          }}
+        />
+      ))}
+    </div>,
+    document.body,
+  );
+}
+
+function ScreenSettingsPanel({
+  open,
+  anchor,
+  screenQuality,
+  shareAudio,
+  onScreenQualityChange,
+  onShareAudioChange,
+  onClose,
+}: {
+  open: boolean;
+  anchor: { top: number; left: number; bottom: number; right: number } | null;
+  screenQuality: ScreenQualityId;
+  shareAudio: boolean;
+  onScreenQualityChange: (quality: ScreenQualityId) => void;
+  onShareAudioChange: (enabled: boolean) => void;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    function onPointer(event: MouseEvent) {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("[data-voice-device-menu]")) return;
+      if (target?.closest("[data-voice-device-trigger]")) return;
+      onClose();
+    }
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onPointer);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onPointer);
+    };
+  }, [open, onClose]);
+
+  if (!open || !anchor || typeof document === "undefined") return null;
+  const { bottom, left } = menuPosition(anchor, 280);
+
+  return createPortal(
+    <div
+      data-voice-device-menu
+      role="menu"
+      aria-label="Screen share settings"
+      style={{ bottom, left }}
+      className="fixed z-[120] w-[280px] overflow-hidden rounded-md border border-[var(--ms-border)] bg-[#111214] py-1 shadow-xl shadow-black/50"
+    >
+      <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--ms-text-muted)]">
+        Screen quality
+      </p>
+      {(Object.keys(SCREEN_QUALITY_PRESETS) as ScreenQualityId[]).map((id) => (
+        <QualityChoiceRow
+          key={id}
+          label={SCREEN_QUALITY_PRESETS[id].label}
+          selected={screenQuality === id}
+          onSelect={() => {
+            onScreenQualityChange(id);
+            onClose();
+          }}
+        />
+      ))}
+      <div className="mx-2 border-t border-white/10" />
+      <label className="flex cursor-pointer items-center gap-2 px-3 py-2.5 text-sm text-[var(--ms-text)] hover:bg-[#404249] hover:text-white">
+        <input
+          type="checkbox"
+          checked={shareAudio}
+          onChange={(event) => onShareAudioChange(event.target.checked)}
+          className="h-3.5 w-3.5 rounded border-[var(--ms-border)] accent-[#23a559]"
+        />
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium text-white">Share audio</span>
+          <span className="mt-0.5 block text-[11px] text-[var(--ms-text-muted)]">
+            Include sound from the shared tab or system
+          </span>
+        </span>
+      </label>
+    </div>,
+    document.body,
+  );
+}
+
 export function VoiceChannelControls({
   muted,
   deafened,
@@ -308,18 +491,33 @@ export function VoiceChannelControls({
   screenSharing = false,
   onToggleCamera,
   onToggleScreenShare,
+  cameraQuality = "720p30",
+  screenQuality = "1080p30",
+  shareAudio = false,
+  onCameraQualityChange,
+  onScreenQualityChange,
+  onShareAudioChange,
 }: VoiceChannelControlsProps) {
   const ownerId = useId();
   const { menu, open, close, closeAny } = useVoiceMenu(ownerId);
   const inputTriggerRef = useRef<HTMLButtonElement | null>(null);
   const outputTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const cameraTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const screenTriggerRef = useRef<HTMLButtonElement | null>(null);
 
-  function triggerRect(kind: "input" | "output") {
-    const node = kind === "input" ? inputTriggerRef.current : outputTriggerRef.current;
+  function triggerRect(kind: "input" | "output" | "camera" | "screen") {
+    const node =
+      kind === "input"
+        ? inputTriggerRef.current
+        : kind === "output"
+          ? outputTriggerRef.current
+          : kind === "camera"
+            ? cameraTriggerRef.current
+            : screenTriggerRef.current;
     return node?.getBoundingClientRect() ?? null;
   }
 
-  function togglePanel(kind: "input" | "output") {
+  function togglePanel(kind: "input" | "output" | "camera" | "screen") {
     onOpenDeviceMenus?.();
     const rect = triggerRect(kind);
     if (!rect) return;
@@ -338,7 +536,13 @@ export function VoiceChannelControls({
     open(panel, rect);
   }
 
-  const panelOpen = menu?.panel === "input" || menu?.panel === "output" ? menu.panel : null;
+  const panelOpen =
+    menu?.panel === "input" ||
+    menu?.panel === "output" ||
+    menu?.panel === "camera" ||
+    menu?.panel === "screen"
+      ? menu.panel
+      : null;
   const devicePicker =
     menu?.panel === "input-devices"
       ? "input"
@@ -475,44 +679,113 @@ export function VoiceChannelControls({
       </div>
 
       {onToggleCamera && (
-        <HoverTip label={cameraOn ? "Turn Off Camera" : "Turn On Camera"} delayMs={40}>
-          <button
-            type="button"
-            onClick={onToggleCamera}
-            className={`rounded-md p-1.5 ${
+        <div className="flex items-center">
+          <HoverTip
+            label={
               cameraOn
-                ? "bg-white/10 text-white"
-                : "text-[#b5bac1] hover:bg-white/5 hover:text-white"
-            }`}
-            aria-label={cameraOn ? "Turn off camera" : "Turn on camera"}
+                ? `Turn Off Camera · ${CAMERA_QUALITY_PRESETS[cameraQuality].label}`
+                : `Turn On Camera · ${CAMERA_QUALITY_PRESETS[cameraQuality].label}`
+            }
+            delayMs={40}
           >
-            {cameraOn ? (
-              <Video className="h-4 w-4" strokeWidth={2} />
-            ) : (
-              <VideoOff className="h-4 w-4" strokeWidth={2} />
-            )}
-          </button>
-        </HoverTip>
+            <button
+              type="button"
+              onClick={onToggleCamera}
+              className={`rounded-l-md p-1.5 ${
+                cameraOn
+                  ? "bg-white/10 text-white"
+                  : "text-[#b5bac1] hover:bg-white/5 hover:text-white"
+              }`}
+              aria-label={cameraOn ? "Turn off camera" : "Turn on camera"}
+            >
+              {cameraOn ? (
+                <Video className="h-4 w-4" strokeWidth={2} />
+              ) : (
+                <VideoOff className="h-4 w-4" strokeWidth={2} />
+              )}
+            </button>
+          </HoverTip>
+          {onCameraQualityChange && (
+            <HoverTip label="Camera quality" delayMs={40}>
+              <button
+                ref={cameraTriggerRef}
+                type="button"
+                data-voice-device-trigger
+                onClick={() => togglePanel("camera")}
+                className={`rounded-r-md p-1 ${
+                  cameraOn
+                    ? "bg-white/10 text-white"
+                    : "text-[#b5bac1] hover:bg-white/5 hover:text-white"
+                }`}
+                aria-label="Camera quality"
+                aria-expanded={panelOpen === "camera"}
+                aria-haspopup="menu"
+              >
+                <ChevronDown
+                  className={`h-3 w-3 transition-transform duration-200 ${
+                    panelOpen === "camera" ? "rotate-180" : "rotate-0"
+                  }`}
+                  strokeWidth={2.5}
+                />
+              </button>
+            </HoverTip>
+          )}
+        </div>
       )}
 
       {onToggleScreenShare && (
-        <HoverTip
-          label={screenSharing ? "Stop Sharing" : "Share Your Screen"}
-          delayMs={40}
-        >
-          <button
-            type="button"
-            onClick={onToggleScreenShare}
-            className={`rounded-md p-1.5 ${
+        <div className="flex items-center">
+          <HoverTip
+            label={
               screenSharing
-                ? "bg-[#ed4245]/20 text-[var(--ms-danger)]"
-                : "text-[#b5bac1] hover:bg-white/5 hover:text-white"
-            }`}
-            aria-label={screenSharing ? "Stop screen share" : "Share screen"}
+                ? `Stop Sharing · ${SCREEN_QUALITY_PRESETS[screenQuality].label}${
+                    shareAudio ? " · Audio" : ""
+                  }`
+                : `Share Your Screen · ${SCREEN_QUALITY_PRESETS[screenQuality].label}${
+                    shareAudio ? " · Audio" : ""
+                  }`
+            }
+            delayMs={40}
           >
-            <MonitorUp className="h-4 w-4" strokeWidth={2} />
-          </button>
-        </HoverTip>
+            <button
+              type="button"
+              onClick={onToggleScreenShare}
+              className={`rounded-l-md p-1.5 ${
+                screenSharing
+                  ? "bg-[#ed4245]/20 text-[var(--ms-danger)]"
+                  : "text-[#b5bac1] hover:bg-white/5 hover:text-white"
+              }`}
+              aria-label={screenSharing ? "Stop screen share" : "Share screen"}
+            >
+              <MonitorUp className="h-4 w-4" strokeWidth={2} />
+            </button>
+          </HoverTip>
+          {(onScreenQualityChange || onShareAudioChange) && (
+            <HoverTip label="Screen share settings" delayMs={40}>
+              <button
+                ref={screenTriggerRef}
+                type="button"
+                data-voice-device-trigger
+                onClick={() => togglePanel("screen")}
+                className={`rounded-r-md p-1 ${
+                  screenSharing
+                    ? "bg-[#ed4245]/20 text-[var(--ms-danger)]"
+                    : "text-[#b5bac1] hover:bg-white/5 hover:text-white"
+                }`}
+                aria-label="Screen share settings"
+                aria-expanded={panelOpen === "screen"}
+                aria-haspopup="menu"
+              >
+                <ChevronDown
+                  className={`h-3 w-3 transition-transform duration-200 ${
+                    panelOpen === "screen" ? "rotate-180" : "rotate-0"
+                  }`}
+                  strokeWidth={2.5}
+                />
+              </button>
+            </HoverTip>
+          )}
+        </div>
       )}
 
       {showLeave && (
@@ -572,6 +845,26 @@ export function VoiceChannelControls({
         onClose={closeAny}
       />
 
+      {onCameraQualityChange ? (
+        <CameraSettingsPanel
+          open={panelOpen === "camera"}
+          anchor={anchor}
+          cameraQuality={cameraQuality}
+          onCameraQualityChange={onCameraQualityChange}
+          onClose={closeAny}
+        />
+      ) : null}
+      {onScreenQualityChange && onShareAudioChange ? (
+        <ScreenSettingsPanel
+          open={panelOpen === "screen"}
+          anchor={anchor}
+          screenQuality={screenQuality}
+          shareAudio={shareAudio}
+          onScreenQualityChange={onScreenQualityChange}
+          onShareAudioChange={onShareAudioChange}
+          onClose={closeAny}
+        />
+      ) : null}
     </div>
   );
 }

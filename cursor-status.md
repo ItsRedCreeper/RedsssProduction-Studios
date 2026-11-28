@@ -1,39 +1,51 @@
 # Cursor Status
 
-**Last updated:** 2026-11-28 (Screen share viewing — whole-page mode)
+**Last updated:** 2026-11-28 (Media quality + screen-share audio)
 
 ## Localhost health
 **Healthy** — join/leave works; token API returns 200 for valid voice rooms.
 
-## Screen share viewing (this pass)
+## Media quality + Share audio (this pass)
 
-### Rejected fullscreen removed
-- Removed the prior near-fullscreen focus stage (`flex-1` black stage + Close overlay that replaced click-to-focus)
+### Where the controls live
+- Chevron menus next to **Camera** and **Screen share** in `VoiceChannelControls`
+- Same menus in voice channel pane, sidebar voice bar, and DM/group call overlay
 
-### Click-to-focus restored
-- Clicking a screen share (or any tile) again uses the earlier focus layout: centered `max-w-4xl` tile + participant strip
-- Click the focused tile again (or Escape when not in page mode) to return to the grid
+### Camera presets
+| Choice | Resolution | FPS | Encode |
+| --- | --- | --- | --- |
+| **720p 30** (default) | 1280×720 | 30 | 1.7 Mbps |
+| **1080p 30** | 1920×1080 | 30 | 4 Mbps |
 
-### Whole-page expand button
-- Separate **Use whole page** control (Expand icon) on screen-share tiles only
-- Local layout mode: `fixed inset-0` portal over **everything** (navbar, channels rail, sidebars, call chrome)
-- Keeps voice controls on the overlay; Exit via **Exit page view** or Escape
-- Activating one share when several are up expands that share only
-- Works for watchers and the sharer (view-only; no new publish)
+Changing quality while the camera is on restarts the camera track (no leave).
 
-## Speaking outline (kept from prior polish)
-- Client AnalyserNode RMS: ON `0.035` / OFF `0.018` / hold `350ms`
-- Replaced strict LiveKit ActiveSpeakers membership (~0.2 server)
-- Muted local never outlined
+### Screen share presets
+| Choice | Resolution | FPS | Encode |
+| --- | --- | --- | --- |
+| **1080p 30** (default) | 1920×1080 | 30 | 5 Mbps |
+| **4K 60** | 3840×2160 | 60 | 12 Mbps |
 
-## Camera quality
-- **Old:** LiveKit default `h720` capture (~1280×720, ~1.7 Mbps encode)
-- **New:** Capture `1920×1080 @ 30fps`; publish `videoEncoding` `4 Mbps / 30 fps`
-- Browser may still fall back if the cam/bandwidth can’t sustain 1080p
-- `degradationPreference` left unset (camera keeps maintain-framerate; screen keeps maintain-resolution)
+Changing quality or Share audio while sharing restarts the share (browser may ask to pick again). Soft message if cancel/fail.
 
-## Screen share quality
-- Capture/publish: `1920×1080 @ 30fps`, `5 Mbps`, `contentHint: "detail"`
+### Share audio (Discord-style)
+- Checkbox **Share audio** in screen-share settings menu
+- When on, LiveKit `setScreenShareEnabled(..., { audio: true })` publishes `ScreenShareAudio`
+- Remotes hear it on a separate audio element (mixed with mic); deafen silences both
+- Mic mute does **not** mute screen-share audio
+- Stopping share unpublishes screen audio too
+- If the browser returns no audio track, video continues + tip message
+- Screen-share audio does **not** drive speaking outlines
+
+### Persistence
+- `localStorage` key `rps.voice.mediaQuality.v1`
+- Saves: `cameraQuality`, `screenQuality`, `shareAudio`
+
+### Speaking outlines (unchanged)
+- Client RMS: ON `0.035` / OFF `0.018` / hold `350ms`
+
+### Screen viewing (unchanged)
+- Click-to-focus (`max-w-4xl`)
+- Separate whole-page portal (`fixed inset-0`) over full app chrome
 
 ## Still open / broken
 - Reports / Funding placeholders
