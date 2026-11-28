@@ -330,8 +330,12 @@ export class VoiceMesh {
    * Restart path: announce off + clear sender → attach new track → wait live →
    * re-replace → bump screenEpoch → announce on. Remotes re-bind on epoch change
    * even when Chromium leaves the receiver track muted after replaceTrack(null).
+   *
+   * First share (no prior live screen): skip replaceTrack(null)/announce-off so
+   * Chromium does not flip the m-line to recvonly before the new track attaches.
    */
   async setLocalScreenTrack(track: MediaStreamTrack | null): Promise<boolean> {
+    const hadPriorScreen = this.screenLive && !!this.localScreenTrack;
     if (this.localScreenTrack && this.localScreenTrack !== track) {
       try {
         this.localScreenTrack.stop();
@@ -339,14 +343,27 @@ export class VoiceMesh {
         /* ignore */
       }
     }
-    // Clear senders + announce off before attaching a new share (restart-safe).
-    this.localScreenTrack = null;
-    this.screenLive = false;
-    for (const peerId of this.peers.keys()) {
-      await this.applyVideoToPeer(peerId, "screen");
+
+    if (!track) {
+      this.localScreenTrack = null;
+      this.screenLive = false;
+      for (const peerId of this.peers.keys()) {
+        await this.applyVideoToPeer(peerId, "screen");
+      }
+      await this.announceMedia();
+      console.debug("[voice-mesh] screen stopped");
+      return true;
     }
-    await this.announceMedia();
-    if (!track) return true;
+
+    // Restart only: clear + announce off so remotes drop the old tile first.
+    if (hadPriorScreen) {
+      this.localScreenTrack = null;
+      this.screenLive = false;
+      for (const peerId of this.peers.keys()) {
+        await this.applyVideoToPeer(peerId, "screen");
+      }
+      await this.announceMedia();
+    }
 
     this.localScreenTrack = track;
     if ("contentHint" in track) {
@@ -379,6 +396,7 @@ export class VoiceMesh {
         await this.applyVideoToPeer(peerId, "screen");
       }
       await this.announceMedia();
+      console.debug("[voice-mesh] screen start failed (track never live)");
       return false;
     }
     // Attach + ensure sendrecv so remotes get real RTP (not a muted black track).
@@ -387,7 +405,12 @@ export class VoiceMesh {
     }
     this.screenEpoch += 1;
     this.screenLive = true;
-    // Direction flips need a fresh offer — don't rely solely on negotiationneeded.
+    console.debug("[voice-mesh] screen start", {
+      epoch: this.screenEpoch,
+      peers: this.peers.size,
+      restart: hadPriorScreen,
+    });
+    // Direction flips need a fresh offer — both peers may offer (Perfect Negotiation).
     await this.renegotiateLocalMedia();
     await this.announceMedia();
     // Late unmute / negotiation: nudge remotes once packets are flowing.
@@ -396,6 +419,11 @@ export class VoiceMesh {
       void this.announceMedia();
       void this.renegotiateLocalMedia();
     }, 500);
+    // Recover if the first offer was skipped while signaling was unstable.
+    window.setTimeout(() => {
+      if (this.closed || !this.screenLive || this.localScreenTrack !== track) return;
+      void this.renegotiateLocalMedia();
+    }, 1500);
     return true;
   }
 
@@ -436,14 +464,16 @@ export class VoiceMesh {
   }
 
   private async announceMedia() {
-    await this.send({
-      kind: "media",
+    const payload = {
+      kind: "media" as const,
       from: this.opts.userId,
       // Only advertise sources that are actually producing frames.
       camera: this.cameraLive && !!this.localVideoTrack,
       screen: this.screenLive && !!this.localScreenTrack,
       screenEpoch: this.screenLive ? this.screenEpoch : 0,
-    });
+    };
+    console.debug("[voice-mesh] announce media", payload);
+    await this.send(payload);
   }
 
   private setAudioPlaybackBlocked(blocked: boolean) {
@@ -461,13 +491,42 @@ export class VoiceMesh {
     );
   }
 
-  /** Impolite peer drives offers so polite glare cannot drop screen/camera upgrades. */
+  /**
+   * Renegotiate after local camera/screen attach.
+   * Both peers may offer; Perfect Negotiation drops glare on the impolite side.
+   */
   private async renegotiateLocalMedia() {
     for (const [peerId, slot] of this.peers) {
-      if (slot.polite) continue;
       if (slot.makingOffer || slot.pc.signalingState !== "stable") continue;
+      console.debug("[voice-mesh] renegotiate offer", {
+        peerId,
+        polite: slot.polite,
+      });
       await this.makeOffer(peerId, slot);
     }
+  }
+
+  /** Watcher recovery when screen/camera was announced but RTP never unmutes. */
+  private scheduleWatcherRenegotiate(peerId: string, kind: "camera" | "screen") {
+    window.setTimeout(() => {
+      if (this.closed) return;
+      const slot = this.peers.get(peerId);
+      if (!slot) return;
+      const wanted = kind === "screen" ? slot.remoteScreen : slot.remoteCamera;
+      if (!wanted) return;
+      const track =
+        kind === "screen"
+          ? slot.screenTransceiver.receiver.track
+          : slot.cameraTransceiver.receiver.track;
+      // Already receiving frames — nothing to fix.
+      if (isTrackLive(track) && !track.muted) return;
+      if (slot.makingOffer || slot.pc.signalingState !== "stable") return;
+      console.debug("[voice-mesh] watcher re-offer after muted media", {
+        peerId,
+        kind,
+      });
+      void this.makeOffer(peerId, slot);
+    }, 1000);
   }
 
   private async applyOutboundToPeer(peerId: string) {
@@ -510,21 +569,48 @@ export class VoiceMesh {
       if (track && transceiver.direction !== "sendrecv") {
         transceiver.direction = "sendrecv";
       }
+      console.debug("[voice-mesh] replaceTrack", {
+        peerId,
+        kind,
+        hasTrack: !!track,
+        direction: transceiver.direction,
+      });
     } catch (error) {
       console.warn("[voice-mesh] replaceTrack failed", kind, error);
     }
   }
 
-  /** Only publish when the receiver is producing frames — muted = black tile. */
+  /**
+   * Publish a remote video track to UI.
+   * Announced screen/camera tiles mount even while Chromium still has the
+   * receiver muted (no RTP yet) — MediaVideo rebinds on unmute.
+   */
   private publishRemoteVideo(
     peerId: string,
     kind: "camera" | "screen",
     track: MediaStreamTrack | null,
+    opts?: { allowMuted?: boolean },
   ) {
-    if (!isTrackLive(track) || track.muted) {
+    if (!track) {
+      console.debug("[voice-mesh] publish clear", { peerId, kind });
       this.opts.onRemoteVideo?.(peerId, null, kind);
       return;
     }
+    if (!isTrackLive(track)) {
+      console.debug("[voice-mesh] publish skip (not live)", { peerId, kind });
+      this.opts.onRemoteVideo?.(peerId, null, kind);
+      return;
+    }
+    if (track.muted && !opts?.allowMuted) {
+      console.debug("[voice-mesh] publish skip (muted)", { peerId, kind });
+      this.opts.onRemoteVideo?.(peerId, null, kind);
+      return;
+    }
+    console.debug("[voice-mesh] publish stream", {
+      peerId,
+      kind,
+      muted: track.muted,
+    });
     this.opts.onRemoteVideo?.(peerId, new MediaStream([track]), kind);
   }
 
@@ -537,7 +623,7 @@ export class VoiceMesh {
     }
   }
 
-  /** Poll until the receiver track unmutes (frames flowing) after replaceTrack. */
+  /** Poll until frames flow; still force-publish a live muted track on timeout. */
   private armPendingVideoPublish(peerId: string, kind: "camera" | "screen") {
     this.clearPendingVideoPublish(peerId, kind);
     const key = `${peerId}:${kind}`;
@@ -558,11 +644,15 @@ export class VoiceMesh {
           ? slot.screenTransceiver.receiver.track
           : slot.cameraTransceiver.receiver.track;
       if (isTrackLive(track) && !track.muted) {
-        this.publishRemoteVideo(peerId, kind, track);
+        this.publishRemoteVideo(peerId, kind, track, { allowMuted: true });
         this.clearPendingVideoPublish(peerId, kind);
         return;
       }
       if (Date.now() - started > 10000) {
+        // Don't abandon a live announced track — mount the tile anyway.
+        if (isTrackLive(track)) {
+          this.publishRemoteVideo(peerId, kind, track, { allowMuted: true });
+        }
         this.clearPendingVideoPublish(peerId, kind);
       }
     }, 100);
@@ -586,13 +676,15 @@ export class VoiceMesh {
       this.publishRemoteVideo(peerId, "camera", null);
     } else {
       const track = slot.cameraTransceiver.receiver.track;
-      if (isTrackLive(track) && !track.muted) {
-        this.clearPendingVideoPublish(peerId, "camera");
-        this.publishRemoteVideo(peerId, "camera", track);
+      if (isTrackLive(track)) {
+        // Mount immediately even if still muted — UI waits for frames.
+        this.publishRemoteVideo(peerId, "camera", track, { allowMuted: true });
+        if (track.muted) this.armPendingVideoPublish(peerId, "camera");
+        else this.clearPendingVideoPublish(peerId, "camera");
       } else {
-        // Keep existing tile if any; wait for unmute instead of binding black.
         this.armPendingVideoPublish(peerId, "camera");
       }
+      this.scheduleWatcherRenegotiate(peerId, "camera");
     }
 
     if (!screen) {
@@ -600,12 +692,14 @@ export class VoiceMesh {
       this.publishRemoteVideo(peerId, "screen", null);
     } else {
       const track = slot.screenTransceiver.receiver.track;
-      if (isTrackLive(track) && !track.muted) {
-        this.clearPendingVideoPublish(peerId, "screen");
-        this.publishRemoteVideo(peerId, "screen", track);
+      if (isTrackLive(track)) {
+        this.publishRemoteVideo(peerId, "screen", track, { allowMuted: true });
+        if (track.muted) this.armPendingVideoPublish(peerId, "screen");
+        else this.clearPendingVideoPublish(peerId, "screen");
       } else {
         this.armPendingVideoPublish(peerId, "screen");
       }
+      this.scheduleWatcherRenegotiate(peerId, "screen");
     }
   }
 
@@ -672,25 +766,44 @@ export class VoiceMesh {
       const prevEpoch = slot?.remoteScreenEpoch ?? 0;
       const nextEpoch =
         typeof payload.screenEpoch === "number" ? payload.screenEpoch : 0;
+      console.debug("[voice-mesh] media announce in", {
+        from: payload.from,
+        camera: !!payload.camera,
+        screen: !!payload.screen,
+        screenEpoch: nextEpoch,
+      });
       this.syncRemoteMediaFromAnnounce(
         payload.from,
         !!payload.camera,
         !!payload.screen,
         nextEpoch,
       );
-      // If the polite peer started camera/screen, their offer may have been
-      // dropped under glare — impolite peer must re-offer so RTP can flow.
+      // Re-offer when remote starts/restarts media, or when a repeat announce
+      // arrives while the receiver is still muted (first offer may have been
+      // skipped while signalingState was not stable).
       const startedMedia =
         (!!payload.screen && !prevScreen) ||
         (!!payload.camera && !prevCamera) ||
         (!!payload.screen && nextEpoch > 0 && nextEpoch !== prevEpoch);
+      const screenTrack = slot?.screenTransceiver.receiver.track;
+      const cameraTrack = slot?.cameraTransceiver.receiver.track;
+      const stillNeedsRtp =
+        (!!payload.screen &&
+          (!isTrackLive(screenTrack) || !!screenTrack?.muted)) ||
+        (!!payload.camera &&
+          (!isTrackLive(cameraTrack) || !!cameraTrack?.muted));
       if (
-        startedMedia &&
+        (startedMedia || stillNeedsRtp) &&
         slot &&
-        !slot.polite &&
         !slot.makingOffer &&
         slot.pc.signalingState === "stable"
       ) {
+        console.debug("[voice-mesh] media-driven offer", {
+          peerId: payload.from,
+          startedMedia,
+          stillNeedsRtp,
+          polite: slot.polite,
+        });
         await this.makeOffer(payload.from, slot);
       }
       return;
@@ -822,11 +935,21 @@ export class VoiceMesh {
           else if (index === 0) kind = "camera";
         }
 
-        // Only surface once announced AND unmuted (frames flowing).
+        // Surface once announced — even if Chromium still has the track muted
+        // (no RTP yet). MediaVideo rebinds on unmute.
         const announced =
           kind === "screen" ? slot.remoteScreen : slot.remoteCamera;
-        if (announced && isTrackLive(track) && !track.muted) {
-          this.publishRemoteVideo(peerId, kind, track);
+        console.debug("[voice-mesh] ontrack video", {
+          peerId,
+          kind,
+          announced,
+          muted: track.muted,
+          readyState: track.readyState,
+        });
+        if (announced && isTrackLive(track)) {
+          this.publishRemoteVideo(peerId, kind, track, { allowMuted: true });
+          if (track.muted) this.armPendingVideoPublish(peerId, kind);
+          else this.clearPendingVideoPublish(peerId, kind);
         } else if (announced) {
           this.armPendingVideoPublish(peerId, kind);
         }
@@ -847,8 +970,8 @@ export class VoiceMesh {
         track.addEventListener("unmute", () => {
           const stillWanted =
             kind === "screen" ? slot.remoteScreen : slot.remoteCamera;
-          if (stillWanted && isTrackLive(track) && !track.muted) {
-            this.publishRemoteVideo(peerId, kind, track);
+          if (stillWanted && isTrackLive(track)) {
+            this.publishRemoteVideo(peerId, kind, track, { allowMuted: true });
             this.clearPendingVideoPublish(peerId, kind);
           }
         });

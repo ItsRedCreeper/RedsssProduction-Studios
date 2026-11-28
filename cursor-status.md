@@ -1,24 +1,27 @@
 # Cursor Status
 
-**Last updated:** 2026-11-28 (Voice audio + screen share media delivery)
+**Last updated:** 2026-11-28 (Remote screen share visibility)
 
 ## Localhost health
 **Healthy**
 
-## Voice media not reaching peers — cause + fix
+## Remote screen share never appeared — cause + fix
 **Cause**
-1. **Silent mic outbound:** Voice channels sent a Web Audio `MediaStreamDestination` track to WebRTC. Speaking outlines still worked (ScriptProcessor on the raw mic), but Chromium often delivered that destination track as silence to remotes. DM/group calls already used a raw mic track.
-2. **Unstable SDP m-lines:** Peers mixed `addTrack(audio)` after two video transceivers (and could `addTrack` again later). That produced offer/answer m-line order mismatches and broken renegotiation — screen/camera RTP never settled.
-3. **Polite-peer screen glare:** When the polite peer started screen share, their renegotiation offer could be dropped under Perfect Negotiation glare, and the impolite peer never re-offered — remotes stayed on a muted/black receiver.
+1. **Muted-track gate:** `publishRemoteVideo` required `!track.muted`. Modern Chromium keeps remote receiver tracks muted until RTP arrives. If renegotiation was missed, unmute never fired → `remoteMedia.screen` stayed null → VoicePane/CallOverlay never mounted a tile (UI was fine).
+2. **Polite-only renegotiate:** `renegotiateLocalMedia` skipped polite sharers. Watcher re-offer from `media` announce was skipped when `signalingState !== "stable"`, and the 500ms repeat announce reused the same `screenEpoch` so `startedMedia` was false — no second offer.
+3. **First-share clear path:** Always `replaceTrack(null)` + announce-off before attach could flip the screen m-line to recvonly before the new track landed.
 
-**Fix**
-- Voice mic → WebRTC uses a **raw mic clone**; Web Audio kept only for meter / speaking outlines
-- Mesh always creates fixed transceivers **audio → camera → screen** and only `replaceTrack` (never late `addTrack`)
-- Fresh `voice-rtc` / `call-rtc` channel on mesh start so hello/signaling always fires
-- After local camera/screen attach: impolite peer re-offers; on remote `media` announce (screen/camera start or screenEpoch bump), impolite peer re-offers if needed
-- Autoplay block surfaces “Click anywhere to enable voice audio.” and unlocks on gesture
+**Fix** (in `webrtcMesh.ts`, shared by voice + DM/group calls)
+- Publish announced **live** screen/camera tracks to UI even while muted; force-publish on pending timeout; MediaVideo still rebinds on unmute
+- Both peers may `makeOffer` after local screen/camera attach (Perfect Negotiation handles glare)
+- Media announce re-offers when receiver still muted; watcher schedules a 1s recovery offer
+- First share skips clear/announce-off; stop/restart still clear remotes first
+- `console.debug` on share start, announce, replaceTrack, ontrack, publish
 
-Green speaking outlines and fast roster (broadcast + FULL replica identity) left intact.
+Voice audio (raw mic) and speaking outlines left intact.
+
+## Prior: voice audio (`6d7a746`)
+Raw mic → WebRTC; fixed transceiver order audio→camera→screen; autoplay unlock prompt.
 
 ## Still open / broken
 - Reports / Funding placeholders
