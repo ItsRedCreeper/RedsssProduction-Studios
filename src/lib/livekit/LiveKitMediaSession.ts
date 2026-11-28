@@ -423,41 +423,94 @@ export class LiveKitMediaSession {
     if (!room) return null;
     if (options?.quality) this.screenQuality = options.quality;
     const preset = screenPreset(this.screenQuality);
-    try {
-      if (room.options.publishDefaults) {
-        room.options.publishDefaults.screenShareEncoding = preset.encoding;
+
+    if (!enabled) {
+      try {
+        await room.localParticipant.setScreenShareEnabled(false);
+      } catch (error) {
+        console.warn("[livekit] stop screen share failed", error);
       }
-      // Always request audio so the browser picker offers “Share tab/system audio”.
-      // The user opts in there; if they don’t, video-only is fine.
-      await room.localParticipant.setScreenShareEnabled(
-        enabled,
-        enabled
-          ? {
-              audio: true,
-              resolution: preset.resolution,
-              contentHint: "detail",
-              // Prefer Chrome’s system-audio / tab-audio affordances when available.
-              systemAudio: "include",
-              selfBrowserSurface: "include",
-              surfaceSwitching: "include",
-            }
-          : undefined,
-        enabled
-          ? {
-              screenShareEncoding: preset.encoding,
-            }
-          : undefined,
-      );
-      const stream = this.localStreamForSource("screen");
-      this.opts.onLocalStreams?.({
-        camera: this.localStreamForSource("camera"),
-        screen: stream,
+      this.emitLocalStreams();
+      return null;
+    }
+
+    if (room.options.publishDefaults) {
+      room.options.publishDefaults.screenShareEncoding = preset.encoding;
+    }
+
+    // Stop any existing share before starting a new one.
+    if (this.localStreamForSource("screen")) {
+      try {
+        await room.localParticipant.setScreenShareEnabled(false);
+      } catch {
+        /* ignore */
+      }
+    }
+
+    // Publish video first, then audio separately. LiveKit's combined
+    // setScreenShareEnabled tears down *both* tracks if audio publish fails,
+    // which looks like the share "crashing" right after picking with audio on.
+    try {
+      const tracks = await this.createScreenTracksWithAudioFallback(preset);
+      if (!tracks || tracks.length === 0) {
+        this.emitLocalStreams();
+        return this.localStreamForSource("screen");
+      }
+
+      // Video before audio so a failed audio publish cannot abort video.
+      const ordered = [...tracks].sort((a, b) => {
+        const aAudio = String(a.source).includes("audio") ? 1 : 0;
+        const bAudio = String(b.source).includes("audio") ? 1 : 0;
+        return aAudio - bAudio;
       });
+
+      const publishOpts = {
+        screenShareEncoding: preset.encoding,
+      };
+      let publishedVideo = false;
+      for (const track of ordered) {
+        const source = String(track.source);
+        const isAudio =
+          source === this.TrackSource?.ScreenShareAudio ||
+          source === "screen_share_audio";
+        try {
+          await room.localParticipant.publishTrack(track, publishOpts);
+          if (!isAudio) publishedVideo = true;
+        } catch (error) {
+          console.warn("[livekit] screen track publish failed", source, error);
+          try {
+            track.stop();
+          } catch {
+            /* ignore */
+          }
+          if (isAudio) {
+            this.opts.onError?.(
+              "Couldn't share screen audio — sharing video only.",
+            );
+          } else {
+            for (const other of ordered) {
+              try {
+                other.stop();
+                await room.localParticipant.unpublishTrack(other);
+              } catch {
+                /* ignore */
+              }
+            }
+            throw error;
+          }
+        }
+      }
+
+      this.emitLocalStreams();
+      const stream = this.localStreamForSource("screen");
+      if (!stream && !publishedVideo) {
+        this.opts.onError?.("Screen share failed to start.");
+        return null;
+      }
       return stream;
     } catch (error) {
       const name = error instanceof Error ? error.name : "";
       const message = error instanceof Error ? error.message : "";
-      // Picker cancel / permission deny — keep the call alive.
       if (
         name === "NotAllowedError" ||
         name === "AbortError" ||
@@ -478,7 +531,78 @@ export class LiveKitMediaSession {
           error instanceof Error ? error.message : "Screen share failed.",
         );
       }
+      this.emitLocalStreams();
       return null;
+    }
+  }
+
+  /**
+   * Ask the browser for screen (+ optional audio in the picker). Soft capture
+   * constraints avoid Chrome ending the share immediately when audio is on.
+   */
+  private async createScreenTracksWithAudioFallback(preset: {
+    resolution: { width: number; height: number; frameRate?: number };
+  }): Promise<LocalTrack[] | null> {
+    const room = this.room;
+    if (!room) return null;
+    const participant = room.localParticipant as typeof room.localParticipant & {
+      createScreenTracks?: (opts?: {
+        audio?: boolean | Record<string, unknown>;
+        resolution?: { width: number; height: number; frameRate?: number };
+        contentHint?: "detail" | "text" | "motion";
+      }) => Promise<LocalTrack[]>;
+    };
+    if (typeof participant.createScreenTracks !== "function") {
+      await room.localParticipant.setScreenShareEnabled(true, {
+        audio: true,
+        resolution: preset.resolution,
+        contentHint: "detail",
+      });
+      return [];
+    }
+
+    const capture = {
+      // Boolean true → Chrome/Edge show “Share tab audio” / system audio.
+      // Do not pass mic AEC/NS constraints; those break display-media audio.
+      audio: true as boolean | Record<string, unknown>,
+      // Soft capture fps; publish encoding still targets the chosen preset.
+      resolution: {
+        width: preset.resolution.width,
+        height: preset.resolution.height,
+        frameRate: Math.min(30, preset.resolution.frameRate ?? 30),
+      },
+      contentHint: "detail" as const,
+    };
+
+    try {
+      return await participant.createScreenTracks(capture);
+    } catch (error) {
+      const name = error instanceof Error ? error.name : "";
+      const message = error instanceof Error ? error.message : "";
+      if (
+        name === "NotAllowedError" ||
+        name === "AbortError" ||
+        /cancel|denied|permission/i.test(message)
+      ) {
+        throw error;
+      }
+      console.warn(
+        "[livekit] screen+audio capture failed, retrying video-only",
+        error,
+      );
+      try {
+        const tracks = await participant.createScreenTracks({
+          audio: false,
+          resolution: capture.resolution,
+          contentHint: "detail",
+        });
+        this.opts.onError?.(
+          "This display couldn't include audio — sharing video only.",
+        );
+        return tracks;
+      } catch (retryError) {
+        throw retryError;
+      }
     }
   }
 

@@ -28,11 +28,10 @@ Changing quality while the camera is on restarts the camera track (no leave).
 Changing quality or Share audio while sharing restarts the share (browser may ask to pick again). Soft message if cancel/fail.
 
 ### Share audio (browser picker)
-- No on-site Share audio button — screen share always requests `audio: true`
-- Chrome/Edge picker shows “Share tab audio” / system audio; user opts in there
-- If they share audio, LiveKit publishes `ScreenShareAudio`; remotes hear it (deafen silences it)
-- Mic mute does **not** mute screen-share audio
-- Stopping share unpublishes screen audio too
+- No on-site Share audio button — capture always requests `audio: true` so the picker offers tab/system audio
+- Video and audio are published separately so a failed audio publish no longer tears down the whole share
+- If capture with audio fails, retries video-only with a soft tip
+- Remotes hear `ScreenShareAudio` when present; deafen silences it; mic mute does not
 - Screen-share audio does **not** drive speaking outlines
 
 ### Persistence
