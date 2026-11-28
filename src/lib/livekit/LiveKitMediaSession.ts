@@ -197,11 +197,11 @@ export class LiveKitMediaSession {
   /** Prevents a second getDisplayMedia while the Chromium picker is already open. */
   private screenShareStarting = false;
   /**
-   * After audio-related getDisplayMedia failure, the next Share click must use
-   * video-only — an immediate second picker runs outside the user gesture and
-   * Chrome returns NotAllowedError ("Permission denied by user").
+   * After NotReadableError "Could not start audio source" (Windows WASAPI /
+   * surface without audio), skip audio on later Share clicks this session so
+   * the first picker can succeed as video-only.
    */
-  private screenShareVideoOnlyNext = false;
+  private screenSharePreferVideoOnly = false;
 
   constructor(opts: LiveKitMediaSessionOptions = {}) {
     this.opts = opts;
@@ -757,10 +757,10 @@ export class LiveKitMediaSession {
   }
 
   /**
-   * Prefer one picker with audio. If Chrome throws after Share because audio
-   * capture failed (e.g. NotReadableError "Could not start audio source"),
-   * do NOT open a second picker in this click — getDisplayMedia needs a fresh
-   * user gesture. Arm video-only for the next Share click instead.
+   * Prefer one picker with audio. On audio-related throw (Chrome/Windows
+   * NotReadableError "Could not start audio source"), immediately retry once
+   * with video-only in the same click, then stick to video-only for later
+   * shares this session so the next Share is a single successful picker.
    */
   private async captureDisplayMedia(): Promise<{
     videoTrack: MediaStreamTrack;
@@ -776,46 +776,76 @@ export class LiveKitMediaSession {
       return null;
     }
 
-    const withAudio = { video: true as const, audio: true as const };
+    // systemAudio:"exclude" avoids Windows WASAPI loopback NotReadableError
+    // ("Could not start audio source") on full-screen share; Chrome tab audio
+    // can still be included when the user shares a tab.
+    const withAudio = {
+      video: true as const,
+      audio: true as const,
+      systemAudio: "exclude" as const,
+    };
     const videoOnly = { video: true as const };
-    const constraints = this.screenShareVideoOnlyNext ? videoOnly : withAudio;
-    const videoOnlyAttempt = this.screenShareVideoOnlyNext;
+    // Prefer video-only after a proven audio kill this session (avoids a wasted
+    // picker that always throws NotReadableError on this machine/surface).
+    const preferVideoOnly = this.screenSharePreferVideoOnly;
 
     let stream: MediaStream;
-    try {
+    if (preferVideoOnly) {
       console.info(
-        `[screenshare] before getDisplayMedia constraints=${JSON.stringify(constraints)} videoOnlyNext=${videoOnlyAttempt}`,
+        `[screenshare] before getDisplayMedia constraints=${JSON.stringify(videoOnly)} preferVideoOnly=true`,
       );
-      stream = await navigator.mediaDevices.getDisplayMedia(constraints);
-    } catch (error) {
-      const name = error instanceof Error ? error.name : String(typeof error);
-      const message =
-        error instanceof Error ? error.message : String(error);
-      console.warn(
-        `[screenshare] getDisplayMedia threw name=${name} message=${message} constraints=${JSON.stringify(constraints)}`,
-      );
-
-      if (isUserPickerCancel(error)) {
-        throw error;
-      }
-
-      // Audio killed the capture — arm video-only for the next Share click.
-      if (!videoOnlyAttempt && isAudioRelatedDisplayMediaFailure(error)) {
-        this.screenShareVideoOnlyNext = true;
+      stream = await navigator.mediaDevices.getDisplayMedia(videoOnly);
+    } else {
+      try {
         console.info(
-          "[screenshare] audio-related failure — armed video-only for next Share click (no second picker this gesture)",
+          `[screenshare] before getDisplayMedia constraints=${JSON.stringify(withAudio)} preferVideoOnly=false`,
+        );
+        stream = await navigator.mediaDevices.getDisplayMedia(withAudio);
+      } catch (error) {
+        const name = error instanceof Error ? error.name : String(typeof error);
+        const message =
+          error instanceof Error ? error.message : String(error);
+        console.warn(
+          `[screenshare] getDisplayMedia threw name=${name} message=${message} constraints=${JSON.stringify(withAudio)}`,
+        );
+
+        if (isUserPickerCancel(error)) {
+          throw error;
+        }
+        if (!isAudioRelatedDisplayMediaFailure(error)) {
+          throw error;
+        }
+
+        // Sticky for this session — audio capture is broken for this surface/device.
+        this.screenSharePreferVideoOnly = true;
+        console.info(
+          `[screenshare] audio-related failure — immediate video-only retry constraints=${JSON.stringify(videoOnly)}`,
         );
         this.opts.onError?.(
-          "Couldn't capture screen audio. Click Share again for video only.",
+          "Couldn't capture screen audio — sharing video only. Confirm the picker again.",
         );
-        return null;
+        try {
+          console.info(
+            `[screenshare] before getDisplayMedia (video-only fallback) constraints=${JSON.stringify(videoOnly)}`,
+          );
+          stream = await navigator.mediaDevices.getDisplayMedia(videoOnly);
+        } catch (retryError) {
+          const rName =
+            retryError instanceof Error
+              ? retryError.name
+              : String(typeof retryError);
+          const rMessage =
+            retryError instanceof Error
+              ? retryError.message
+              : String(retryError);
+          console.warn(
+            `[screenshare] getDisplayMedia video-only threw name=${rName} message=${rMessage} constraints=${JSON.stringify(videoOnly)}`,
+          );
+          // PreferVideoOnly stays true — next Share click is a single video-only picker.
+          throw retryError;
+        }
       }
-
-      throw error;
     }
-
-    // Successful picker — clear deferred video-only so later shares retry audio.
-    this.screenShareVideoOnlyNext = false;
 
     console.info(
       `[screenshare] after getDisplayMedia resolve videoTracks=${stream.getVideoTracks().length} audioTracks=${stream.getAudioTracks().length}`,
