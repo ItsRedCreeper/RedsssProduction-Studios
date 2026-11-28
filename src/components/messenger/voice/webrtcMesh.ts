@@ -70,6 +70,8 @@ type PeerSlot = {
   audioTransceiver: RTCRtpTransceiver;
   cameraTransceiver: RTCRtpTransceiver;
   screenTransceiver: RTCRtpTransceiver;
+  /** ICE that arrived before setRemoteDescription — must not be dropped. */
+  pendingIce: RTCIceCandidateInit[];
   /** What the remote peer last announced they are sending. */
   remoteCamera: boolean;
   remoteScreen: boolean;
@@ -127,6 +129,7 @@ export class VoiceMesh {
   private blockedPeerIds = new Set<string>();
   private closed = false;
   private started = false;
+  private readyOnce = false;
   private audioPlaybackBlocked = false;
   /** Poll timers waiting for a muted receiver track to become renderable after announce. */
   private pendingVideoPublish = new Map<string, number>();
@@ -173,7 +176,9 @@ export class VoiceMesh {
       }
     }
     const onReady = () => {
-      if (this.closed) return;
+      // subscribe() + already-joined reuse can both fire — only hello once.
+      if (this.closed || this.readyOnce) return;
+      this.readyOnce = true;
       void this.send({ kind: "hello", from: userId });
       for (const peerId of existingPeerIds) {
         if (peerId !== userId) void this.ensurePeer(peerId);
@@ -734,6 +739,20 @@ export class VoiceMesh {
     }
   }
 
+  private async flushIce(slot: PeerSlot) {
+    if (!slot.pc.remoteDescription) return;
+    const pending = slot.pendingIce.splice(0, slot.pendingIce.length);
+    for (const candidate of pending) {
+      try {
+        await slot.pc.addIceCandidate(candidate);
+      } catch (error) {
+        if (!slot.ignoreOffer) {
+          console.warn("[voice-mesh] ice flush error", error);
+        }
+      }
+    }
+  }
+
   private async onSignal(payload: SignalPayload) {
     if (this.closed || !payload?.from || payload.from === this.opts.userId) return;
 
@@ -792,9 +811,12 @@ export class VoiceMesh {
           (!isTrackLive(screenTrack) || !!screenTrack?.muted)) ||
         (!!payload.camera &&
           (!isTrackLive(cameraTrack) || !!cameraTrack?.muted));
+      // Impolite-only immediate offer cuts glare storms at 3+ peers; polite
+      // watchers recover via scheduleWatcherRenegotiate + sharer renegotiate.
       if (
         (startedMedia || stillNeedsRtp) &&
         slot &&
+        !slot.polite &&
         !slot.makingOffer &&
         slot.pc.signalingState === "stable"
       ) {
@@ -802,7 +824,6 @@ export class VoiceMesh {
           peerId: payload.from,
           startedMedia,
           stillNeedsRtp,
-          polite: slot.polite,
         });
         await this.makeOffer(payload.from, slot);
       }
@@ -816,6 +837,11 @@ export class VoiceMesh {
 
       if (payload.kind === "ice") {
         if (!payload.candidate) return;
+        // Queue until remote description exists — early ICE is common with 3+ peers.
+        if (!slot.pc.remoteDescription) {
+          slot.pendingIce.push(payload.candidate);
+          return;
+        }
         try {
           await slot.pc.addIceCandidate(payload.candidate);
         } catch (error) {
@@ -832,6 +858,7 @@ export class VoiceMesh {
           slot.ignoreOffer = !slot.polite && offerCollision;
           if (slot.ignoreOffer) return;
           await pc.setRemoteDescription(payload.sdp);
+          await this.flushIce(slot);
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
           await this.send({
@@ -845,6 +872,7 @@ export class VoiceMesh {
           });
         } else {
           await pc.setRemoteDescription(payload.sdp);
+          await this.flushIce(slot);
         }
       } catch (error) {
         console.warn("[voice-mesh] sdp error", error);
@@ -885,6 +913,7 @@ export class VoiceMesh {
       audioTransceiver,
       cameraTransceiver,
       screenTransceiver,
+      pendingIce: [],
       remoteCamera: false,
       remoteScreen: false,
       remoteScreenEpoch: 0,

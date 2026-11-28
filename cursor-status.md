@@ -1,33 +1,40 @@
 # Cursor Status
 
-**Last updated:** 2026-11-28 (Remote screen share visibility)
+**Last updated:** 2026-11-28 (Voice stress check — 3+ mesh)
 
 ## Localhost health
-**Healthy**
+**Healthy** (single-user join works; headless mic denied as expected)
 
-## Remote screen share never appeared — cause + fix
-**Cause**
-1. **Muted-track gate:** `publishRemoteVideo` required `!track.muted`. Modern Chromium keeps remote receiver tracks muted until RTP arrives. If renegotiation was missed, unmute never fired → `remoteMedia.screen` stayed null → VoicePane/CallOverlay never mounted a tile (UI was fine).
-2. **Polite-only renegotiate:** `renegotiateLocalMedia` skipped polite sharers. Watcher re-offer from `media` announce was skipped when `signalingState !== "stable"`, and the 500ms repeat announce reused the same `screenEpoch` so `startedMedia` was false — no second offer.
-3. **First-share clear path:** Always `replaceTrack(null)` + announce-off before attach could flip the screen m-line to recvonly before the new track landed.
+## Voice stress check results
 
-**Fix** (in `webrtcMesh.ts`, shared by voice + DM/group calls)
-- Publish announced **live** screen/camera tracks to UI even while muted; force-publish on pending timeout; MediaVideo still rebinds on unmute
-- Both peers may `makeOffer` after local screen/camera attach (Perfect Negotiation handles glare)
-- Media announce re-offers when receiver still muted; watcher schedules a 1s recovery offer
-- First share skips clear/announce-off; stop/restart still clear remotes first
-- `console.debug` on share start, announce, replaceTrack, ontrack, publish
+Live multi-account A/V could not be fully exercised this session (one auth identity in automation; headless mic denied). Results mix **code audit**, recent shipped fixes (`6d7a746`, `084a98f`), and a new ICE-queue hardening. Treat 3-person rows as inconclusive without a manual 3-client pass.
 
-Voice audio (raw mic) and speaking outlines left intact.
+| Check | Result | Notes |
+|-------|--------|-------|
+| 2-person hear/speak | Pass* | Full mesh hello + raw mic path; ICE candidates are now queued until remote SDP. *Not re-verified with two real mics this session. |
+| 2-person screen share | Pass* | Announce + muted-track publish + renegotiate shipped in `084a98f`. *Needs manual confirm with two clients. |
+| 3-person hear/speak | Inconclusive | Topology is correct (each peer gets N−1 PCs via `voice_states` + `hello`). Early-ICE drop would flake more at 3 — fixed. No live 3-client proof. |
+| 3-person screen share | Inconclusive | Same mesh path as 2-person; glare reduced (impolite-only media re-offer). Untested live with 3 watchers. |
+| Outlines | Pass | Speaking bus is separate from WebRTC (`voice-speaking:*`); works without peer audio. |
+| Join/leave speed | Pass | Roster broadcast + FULL replica identity path unchanged; single-user join showed seat immediately. |
 
-## Prior: voice audio (`6d7a746`)
-Raw mic → WebRTC; fixed transceiver order audio→camera→screen; autoplay unlock prompt.
+## Safe fixes this pass (`webrtcMesh.ts`)
+1. **ICE candidate queue** — candidates that arrive before `setRemoteDescription` are buffered and flushed (classic multi-peer miss).
+2. **Single `onReady`** — avoid double hello when subscribe + already-joined both fire.
+3. **Media-driven re-offer = impolite only** — cuts glare storms at 3+; polite watchers still recover via delayed re-offer + sharer renegotiate.
+
+## Architecture note
+Full mesh **can** do 3 users (3 links). It does **not** scale cleanly past that (CPU, uplink, glare, STUN-only / no TURN). Further mesh hardening has diminishing returns.
 
 ## Still open / broken
 - Reports / Funding placeholders
 - Jump-to-unread pill not built
 - Cmd/Ctrl+K quick switcher not built
-- Input volume slider no longer scales what peers hear (meter/speaking only); output volume still does
+- No TURN servers — hard NAT pairs will still fail
+- 3-person hear/speak/screen not manually certified
+
+## Recommendation
+**Move voice to an SFU (LiveKit); stop investing in mesh for 3+ users.**
 
 ## Blockers
-- None
+- None for 2-person continued use; SFU is the path for reliable 3+.
