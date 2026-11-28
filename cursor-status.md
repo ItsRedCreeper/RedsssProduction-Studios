@@ -1,37 +1,38 @@
 # Cursor Status
 
-**Last updated:** 2026-11-28 (LiveKit SFU voice migration)
+**Last updated:** 2026-11-28 (LiveKit voice bug sweep)
 
 ## Localhost health
-**Healthy** — requires LiveKit env in `.env.local` and a restarted `next dev`.
+**Healthy** — join/leave works; token API returns 200 for valid voice rooms.
 
-## Voice: mesh → LiveKit SFU
-Mesh WebRTC (`webrtcMesh.ts`) is **removed** from the app. Media now goes through LiveKit Cloud.
+## Voice bug sweep (LiveKit)
 
-### Env vars (required)
-| Key | Where | Notes |
-|-----|--------|------|
-| `LIVEKIT_URL` | server | `wss://redsssproduction-studios-aiosfout.livekit.cloud` |
-| `NEXT_PUBLIC_LIVEKIT_URL` | browser | same URL |
-| `LIVEKIT_API_KEY` | server only | never ship to client |
-| `LIVEKIT_API_SECRET` | server only | never ship to client |
+### Tested this pass
+- Join voice channel → control bar shows Voice Connected; roster seat appears
+- `POST /api/livekit/token` → 200 with token+url for allowed channel
+- Invalid room name → 400; unknown channel → 404
+- Disconnect → Join Voice returns; seat cleared (no ghost in sidebar)
+- Connection quality tip advances past “Checking…”
+- Typecheck clean; no `webrtcMesh` in tree
 
-Set in `.env.local` (gitignored) and Vercel (production/preview/development) — already upserted on the Vercel project.
+### Not fully verified (needs 2–3 real clients / mic)
+- Multi-user hear/speak and screen share end-to-end
+- Camera tile for remotes
+- Autoplay “click to enable” with a second peer publishing audio
+- DM/group call LiveKit path under load
 
-### Architecture
-- Room names: `voice:{channelId}` (server voice), `call:{conversationId}` (DM/group)
-- Token: `POST /api/livekit/token` — authenticated Supabase user + membership check, short TTL
-- Client: `LiveKitMediaSession` (dynamic `import("livekit-client")` on connect)
-- Presence: Supabase `voice_states` + roster broadcast kept for fast join/leave UI
-- Speaking outlines: LiveKit `ActiveSpeakersChanged` + existing `voice-speaking:*` broadcast for watchers
+### Broken → fixed
+1. **Mic deny killed the whole join** — connect now stays in-room listen-only if mic enable fails
+2. **Mute unpublished the mic** — mute uses track `mute()`/`unmute()` so remotes don’t churn subscribe
+3. **Stale session race** — session generation aborts in-flight connects after leave/switch
+4. **Ghost seat on token/connect failure** — rolls back `voice_states` + connection UI
+5. **Autoplay unlock incomplete** — `unlockRemoteAudio` calls `room.startAudio()`
+6. **Speaking outlines could stick** — ActiveSpeakers clears every known peer; muted local never outlined
+7. **Screen-share cancel noise** — cancel/deny treated as soft failure (call stays up)
+8. **Reconnect** — `Reconnected` re-syncs remote participants + audio sinks
 
-### UX preserved
-Mute / deafen / camera / screen share / click-to-enable audio / join-leave sounds / control bar + overlays.
-
-### Manual verify
-1. Restart local dev so env loads
-2. Two (then three) users in the same voice channel — hear each other, outlines, screen share
-3. Leave / refresh / leave `/messenger` — disconnects cleanly
+### Env (unchanged)
+`LIVEKIT_URL`, `NEXT_PUBLIC_LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` in `.env.local` + Vercel.
 
 ## Still open / broken
 - Reports / Funding placeholders
@@ -39,4 +40,4 @@ Mute / deafen / camera / screen share / click-to-enable audio / join-leave sound
 - Cmd/Ctrl+K quick switcher not built
 
 ## Blockers
-- None (LiveKit credentials configured)
+- None for continued LiveKit use; multi-client A/V still needs a manual 2–3 person pass

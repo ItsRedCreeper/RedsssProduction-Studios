@@ -135,6 +135,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const [watchId, setWatchId] = useState<string | null>(null);
 
   const sessionRef = useRef<LiveKitMediaSession | null>(null);
+  const sessionGenRef = useRef(0);
   const cameraOnRef = useRef(false);
   const screenSharingRef = useRef(false);
   const connectionRef = useRef(connection);
@@ -288,6 +289,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         return next;
       });
     }
+    sessionGenRef.current += 1;
     if (sessionRef.current) {
       await sessionRef.current.dispose();
       sessionRef.current = null;
@@ -351,6 +353,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       playSound("voice-join");
       if (!args.skipEnsure) await ensureLeftOtherSessions();
       else {
+        sessionGenRef.current += 1;
         if (sessionRef.current) {
           await sessionRef.current.dispose();
           sessionRef.current = null;
@@ -358,6 +361,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         cleanupMedia();
       }
 
+      const gen = ++sessionGenRef.current;
       let peersLive = false;
       const session = new LiveKitMediaSession({
         onPeerJoined: () => {
@@ -406,6 +410,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           }
         },
         onError: (message) => setMicError(message),
+        onDisconnected: () => {
+          if (gen === sessionGenRef.current) {
+            setMicError("Disconnected from call — hang up and retry.");
+          }
+        },
       });
       session.setMuted(mutedRef.current);
       session.setDeafened(deafened);
@@ -418,7 +427,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         const { token, url } = await fetchLiveKitToken(
           callRoomName(args.conversationId),
         );
+        if (gen !== sessionGenRef.current) {
+          await session.dispose();
+          if (sessionRef.current === session) sessionRef.current = null;
+          return;
+        }
         await session.connect({ url, token, identity: user.id });
+        if (gen !== sessionGenRef.current) {
+          await session.dispose();
+          if (sessionRef.current === session) sessionRef.current = null;
+          return;
+        }
         peersLive = true;
         if (devices.inputDeviceId) {
           void session.setInputDeviceId(devices.inputDeviceId);

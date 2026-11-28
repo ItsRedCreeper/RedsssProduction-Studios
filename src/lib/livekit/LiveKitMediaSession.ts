@@ -3,6 +3,7 @@
 import type {
   LocalTrack,
   Participant,
+  RemoteParticipant,
   RemoteTrack,
   RemoteTrackPublication,
   Room,
@@ -53,12 +54,13 @@ export class LiveKitMediaSession {
   private localIdentity = "";
   private micLevelTimer: number | null = null;
   private audioPlaybackBlocked = false;
-  private RoomCtor: typeof Room | null = null;
   private TrackSource: {
     Camera: string;
     Microphone: string;
     ScreenShare: string;
   } | null = null;
+  private RemoteParticipantCtor: (new (...args: never[]) => RemoteParticipant) | null =
+    null;
 
   constructor(opts: LiveKitMediaSessionOptions = {}) {
     this.opts = opts;
@@ -79,12 +81,12 @@ export class LiveKitMediaSession {
     this.localIdentity = args.identity;
 
     const lk = await import("livekit-client");
-    this.RoomCtor = lk.Room;
     this.TrackSource = lk.Track.Source as unknown as {
       Camera: string;
       Microphone: string;
       ScreenShare: string;
     };
+    this.RemoteParticipantCtor = lk.RemoteParticipant;
 
     const room = new lk.Room({
       adaptiveStream: true,
@@ -100,11 +102,6 @@ export class LiveKitMediaSession {
 
     try {
       await room.connect(args.url, args.token);
-      // Start with mic on (mute uses setMicrophoneEnabled(false) / track mute).
-      await room.localParticipant.setMicrophoneEnabled(!this.muted);
-      this.startMicLevelMeter();
-      this.opts.onConnected?.();
-      this.syncAllRemoteParticipants();
     } catch (error) {
       console.warn("[livekit] connect failed", error);
       this.opts.onError?.(
@@ -112,6 +109,29 @@ export class LiveKitMediaSession {
       );
       await this.disconnect({ silent: true });
       throw error;
+    }
+
+    // Mic is best-effort — stay in the room listen-only if permission is denied.
+    try {
+      if (!this.muted) {
+        await room.localParticipant.setMicrophoneEnabled(true);
+      }
+    } catch (error) {
+      console.warn("[livekit] mic enable failed", error);
+      this.opts.onError?.(
+        error instanceof Error
+          ? error.message
+          : "Mic unavailable — you can still listen.",
+      );
+    }
+
+    this.startMicLevelMeter();
+    this.opts.onConnected?.();
+    this.syncAllRemoteParticipants();
+
+    // Autoplay may already be blocked before remote tracks arrive.
+    if (!room.canPlaybackAudio) {
+      this.setAudioPlaybackBlocked(true);
     }
   }
 
@@ -136,6 +156,7 @@ export class LiveKitMediaSession {
     this.audioEls.clear();
     if (room) {
       try {
+        room.removeAllListeners();
         await room.disconnect();
       } catch {
         /* ignore */
@@ -150,13 +171,36 @@ export class LiveKitMediaSession {
     await this.disconnect({ silent: true });
   }
 
+  /**
+   * Mute keeps the mic published (silence) so unmute is instant and remotes
+   * don't churn subscribe/unsubscribe. Falls back to enable/disable if needed.
+   */
   setMuted(muted: boolean) {
     this.muted = muted;
     const room = this.room;
-    if (!room) return;
-    void room.localParticipant.setMicrophoneEnabled(!muted).catch((error) => {
-      console.warn("[livekit] setMicrophoneEnabled failed", error);
-    });
+    if (!room || !this.TrackSource) return;
+    void (async () => {
+      try {
+        const pub = room.localParticipant.getTrackPublication(
+          this.TrackSource!.Microphone as never,
+        );
+        if (pub?.track) {
+          if (muted) await pub.mute();
+          else await pub.unmute();
+          return;
+        }
+        if (!muted) {
+          await room.localParticipant.setMicrophoneEnabled(true);
+        }
+      } catch (error) {
+        console.warn("[livekit] setMuted failed", error);
+        this.opts.onError?.(
+          error instanceof Error
+            ? error.message
+            : "Could not update microphone.",
+        );
+      }
+    })();
   }
 
   setDeafened(deafened: boolean) {
@@ -177,7 +221,6 @@ export class LiveKitMediaSession {
   setBlockedPeerIds(ids: Iterable<string>) {
     this.blockedPeerIds = new Set(ids);
     this.applyRemoteAudio();
-    // Re-publish remote media visibility for blocked peers (hide streams).
     for (const peerId of this.knownPeers) {
       this.publishPeerMedia(peerId);
     }
@@ -188,8 +231,15 @@ export class LiveKitMediaSession {
     if (!room || !deviceId) return;
     try {
       await room.switchActiveDevice("audioinput", deviceId);
+      // Re-assert mute state after device switch.
+      this.setMuted(this.muted);
     } catch (error) {
       console.warn("[livekit] switch mic failed", error);
+      this.opts.onError?.(
+        error instanceof Error
+          ? error.message
+          : "Could not switch microphone.",
+      );
     }
   }
 
@@ -217,7 +267,9 @@ export class LiveKitMediaSession {
     const room = this.room;
     if (!room) return null;
     try {
-      await room.localParticipant.setScreenShareEnabled(enabled);
+      await room.localParticipant.setScreenShareEnabled(enabled, {
+        audio: false,
+      });
       const stream = this.localStreamForSource("screen");
       this.opts.onLocalStreams?.({
         camera: this.localStreamForSource("camera"),
@@ -225,32 +277,38 @@ export class LiveKitMediaSession {
       });
       return stream;
     } catch (error) {
-      // User cancel is common — don't surface as a hard error.
       const name = error instanceof Error ? error.name : "";
-      if (name !== "NotAllowedError" && name !== "AbortError") {
-        console.warn("[livekit] screen share failed", error);
-        this.opts.onError?.(
-          error instanceof Error ? error.message : "Screen share failed.",
-        );
+      const message = error instanceof Error ? error.message : "";
+      // Picker cancel / permission deny — keep the call alive.
+      if (
+        name === "NotAllowedError" ||
+        name === "AbortError" ||
+        /cancel|denied|permission/i.test(message)
+      ) {
+        return null;
       }
+      console.warn("[livekit] screen share failed", error);
+      this.opts.onError?.(
+        error instanceof Error ? error.message : "Screen share failed.",
+      );
       return null;
     }
   }
 
   unlockRemoteAudio() {
-    let any = false;
-    for (const el of this.audioEls.values()) {
-      if (!el.srcObject) continue;
-      void el.play().then(
-        () => {
-          any = true;
-          this.setAudioPlaybackBlocked(false);
-        },
+    const room = this.room;
+    if (room) {
+      void room.startAudio().then(
+        () => this.setAudioPlaybackBlocked(false),
         () => this.setAudioPlaybackBlocked(true),
       );
     }
-    if (this.audioEls.size === 0 || any) {
-      this.setAudioPlaybackBlocked(false);
+    for (const el of this.audioEls.values()) {
+      if (!el.srcObject) continue;
+      void el.play().then(
+        () => this.setAudioPlaybackBlocked(false),
+        () => undefined,
+      );
     }
   }
 
@@ -276,53 +334,61 @@ export class LiveKitMediaSession {
         this.handleTrackUnsubscribed(track, publication, participant);
       },
     );
-    room.on(lk.RoomEvent.TrackMuted, (publication, participant) => {
-      if (participant instanceof lk.RemoteParticipant) {
+    room.on(lk.RoomEvent.TrackMuted, (_publication, participant) => {
+      if (this.isRemote(participant)) {
         this.publishPeerMedia(participant.identity);
       }
     });
-    room.on(lk.RoomEvent.TrackUnmuted, (publication, participant) => {
-      if (participant instanceof lk.RemoteParticipant) {
+    room.on(lk.RoomEvent.TrackUnmuted, (_publication, participant) => {
+      if (this.isRemote(participant)) {
         this.publishPeerMedia(participant.identity);
       }
     });
     room.on(lk.RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
       const ids = speakers.map((s) => s.identity);
       this.opts.onActiveSpeakers?.(ids);
+      // Always clear/set for every known peer so outlines never stick.
       for (const peerId of this.knownPeers) {
         this.opts.onSpeaking?.(peerId, ids.includes(peerId));
       }
       if (this.localIdentity) {
-        this.opts.onSpeaking?.(
-          this.localIdentity,
-          ids.includes(this.localIdentity),
-        );
+        const localSpeaking =
+          !this.muted && ids.includes(this.localIdentity);
+        this.opts.onSpeaking?.(this.localIdentity, localSpeaking);
       }
     });
     room.on(lk.RoomEvent.Disconnected, () => {
       this.opts.onDisconnected?.();
     });
+    room.on(lk.RoomEvent.Reconnected, () => {
+      this.syncAllRemoteParticipants();
+      this.applyRemoteAudio();
+    });
     room.on(lk.RoomEvent.MediaDevicesError, (error: Error) => {
       this.opts.onError?.(error.message || "Media device error.");
     });
     room.on(lk.RoomEvent.AudioPlaybackStatusChanged, () => {
-      if (!room.canPlaybackAudio) {
-        this.setAudioPlaybackBlocked(true);
-      } else {
-        this.setAudioPlaybackBlocked(false);
-      }
+      this.setAudioPlaybackBlocked(!room.canPlaybackAudio);
     });
     room.on(lk.RoomEvent.LocalTrackPublished, () => {
-      this.opts.onLocalStreams?.({
-        camera: this.localStreamForSource("camera"),
-        screen: this.localStreamForSource("screen"),
-      });
+      this.emitLocalStreams();
     });
     room.on(lk.RoomEvent.LocalTrackUnpublished, () => {
-      this.opts.onLocalStreams?.({
-        camera: this.localStreamForSource("camera"),
-        screen: this.localStreamForSource("screen"),
-      });
+      this.emitLocalStreams();
+    });
+  }
+
+  private isRemote(participant: Participant): boolean {
+    if (this.RemoteParticipantCtor) {
+      return participant instanceof this.RemoteParticipantCtor;
+    }
+    return participant.identity !== this.localIdentity;
+  }
+
+  private emitLocalStreams() {
+    this.opts.onLocalStreams?.({
+      camera: this.localStreamForSource("camera"),
+      screen: this.localStreamForSource("screen"),
     });
   }
 
@@ -332,7 +398,7 @@ export class LiveKitMediaSession {
     for (const [, participant] of room.remoteParticipants) {
       this.notePeerJoined(participant.identity);
       for (const [, publication] of participant.trackPublications) {
-        if (publication.track) {
+        if (publication.isSubscribed && publication.track) {
           this.handleTrackSubscribed(
             publication.track,
             publication,
@@ -377,25 +443,26 @@ export class LiveKitMediaSession {
   ) {
     const peerId = participant.identity;
     this.notePeerJoined(peerId);
-    const source = String(publication.source);
-    if (track.kind === "audio" || source === this.TrackSource?.Microphone) {
+    if (track.kind === "audio") {
       this.attachRemoteAudio(peerId, track);
       return;
     }
-    this.publishPeerMedia(peerId);
+    if (track.kind === "video") {
+      this.publishPeerMedia(peerId);
+    }
   }
 
   private handleTrackUnsubscribed(
     track: RemoteTrack,
-    publication: RemoteTrackPublication | TrackPublication,
+    _publication: RemoteTrackPublication | TrackPublication,
     participant: Participant,
   ) {
     const peerId = participant.identity;
-    const source = String(publication.source);
-    if (track.kind === "audio" || source === this.TrackSource?.Microphone) {
+    if (track.kind === "audio") {
       const el = this.audioEls.get(peerId);
       if (el) {
         try {
+          track.detach(el);
           el.pause();
           el.srcObject = null;
         } catch {
@@ -404,10 +471,13 @@ export class LiveKitMediaSession {
       }
       return;
     }
-    this.publishPeerMedia(peerId);
+    if (track.kind === "video") {
+      this.publishPeerMedia(peerId);
+    }
   }
 
   private attachRemoteAudio(peerId: string, track: RemoteTrack) {
+    if (this.blockedPeerIds.has(peerId)) return;
     let el = this.audioEls.get(peerId);
     if (!el) {
       el = document.createElement("audio");
@@ -420,7 +490,11 @@ export class LiveKitMediaSession {
     track.attach(el);
     this.applyRemoteAudio();
     void el.play().then(
-      () => this.setAudioPlaybackBlocked(false),
+      () => {
+        if (this.room?.canPlaybackAudio !== false) {
+          this.setAudioPlaybackBlocked(false);
+        }
+      },
       () => this.setAudioPlaybackBlocked(true),
     );
   }
@@ -439,7 +513,9 @@ export class LiveKitMediaSession {
     let screen: MediaStream | null = null;
     for (const [, pub] of participant.trackPublications) {
       const track = pub.track;
-      if (!track || track.kind !== "video" || pub.isMuted) continue;
+      if (!track || track.kind !== "video") continue;
+      // Muted camera/screen should not show a black tile.
+      if (pub.isMuted) continue;
       const mediaStreamTrack = track.mediaStreamTrack;
       if (!mediaStreamTrack || mediaStreamTrack.readyState === "ended") continue;
       const source = String(pub.source);
@@ -469,6 +545,7 @@ export class LiveKitMediaSession {
         : this.TrackSource.Camera;
     for (const pub of room.localParticipant.trackPublications.values()) {
       if (String(pub.source) !== source) continue;
+      if (pub.isMuted) continue;
       const track = pub.track as LocalTrack | undefined;
       const mst = track?.mediaStreamTrack;
       if (mst && mst.readyState === "live") {
@@ -499,21 +576,16 @@ export class LiveKitMediaSession {
     if (this.audioPlaybackBlocked === blocked) return;
     this.audioPlaybackBlocked = blocked;
     this.opts.onAudioPlaybackBlocked?.(blocked);
-    if (blocked) {
-      // LiveKit helper starts audio after a user gesture.
-      void this.room?.startAudio().catch(() => undefined);
-    }
   }
 
   private startMicLevelMeter() {
     this.stopMicLevelMeter();
     this.micLevelTimer = window.setInterval(() => {
       const room = this.room;
-      if (!room) {
+      if (!room || this.muted) {
         this.opts.onMicLevel?.(0);
         return;
       }
-      // LiveKit exposes smoothed audio levels 0..1 on participants.
       const level = room.localParticipant.audioLevel ?? 0;
       this.opts.onMicLevel?.(Math.min(1, level * 1.8));
     }, 80);

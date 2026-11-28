@@ -100,6 +100,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   >({});
 
   const voiceOpRef = useRef(0);
+  const sessionGenRef = useRef(0);
   const muteOpRef = useRef(0);
   const skipAutoJoinRef = useRef<Set<string>>(new Set());
   const connectionRef = useRef<VoiceConnection | null>(null);
@@ -206,6 +207,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const stopSession = useCallback(async () => {
+    sessionGenRef.current += 1;
     const session = sessionRef.current;
     sessionRef.current = null;
     if (session) await session.dispose();
@@ -218,11 +220,54 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     screenSharingRef.current = false;
   }, []);
 
+  const detachBroadcast = useCallback(() => {
+    const channel = broadcastRef.current;
+    broadcastRef.current = null;
+    if (!channel) return;
+    const supabase = createClient();
+    void supabase.removeChannel(channel);
+  }, []);
+
+  const attachBroadcast = useCallback(
+    (channelId: string) => {
+      detachBroadcast();
+      setSpeakingUserIds(new Set());
+      const supabase = createClient();
+      const topic = `voice-speaking:${channelId}`;
+      for (const existing of [...supabase.getChannels()]) {
+        const t = existing.topic ?? "";
+        const sub = (existing as { subTopic?: string }).subTopic ?? "";
+        if (sub === topic || t === topic || t === `realtime:${topic}`) {
+          void supabase.removeChannel(existing);
+        }
+      }
+      const channel = supabase
+        .channel(topic)
+        .on("broadcast", { event: "speaking" }, ({ payload }) => {
+          const speakingUserId = (payload as { userId?: string })?.userId;
+          const speaking = Boolean((payload as { speaking?: boolean })?.speaking);
+          if (!speakingUserId || speakingUserId === userIdRef.current) return;
+          setSpeakingUserIds((prev) => {
+            const has = prev.has(speakingUserId);
+            if (speaking === has) return prev;
+            const next = new Set(prev);
+            if (speaking) next.add(speakingUserId);
+            else next.delete(speakingUserId);
+            return next;
+          });
+        })
+        .subscribe();
+      broadcastRef.current = channel;
+    },
+    [detachBroadcast],
+  );
+
   const startSession = useCallback(
     async (channelId: string) => {
       const userId = userIdRef.current;
       if (!userId) return;
       await stopSession();
+      const gen = ++sessionGenRef.current;
 
       let peersLive = false;
       const session = new LiveKitMediaSession({
@@ -230,6 +275,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         onSpeaking: (peerId, speaking) => {
           if (peerId === userIdRef.current) {
             if (!mutedRef.current) setLocalSpeaking(speaking);
+            else setLocalSpeaking(false);
             return;
           }
           setSpeakingUserIds((prev) => {
@@ -273,6 +319,15 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           }
         },
         onError: (message) => setMicError(message),
+        onDisconnected: () => {
+          // Unexpected drop — surface so the user can leave/rejoin.
+          if (
+            gen === sessionGenRef.current &&
+            connectionRef.current?.channelId === channelId
+          ) {
+            setMicError("Disconnected from voice — leave and rejoin.");
+          }
+        },
       });
       session.setMuted(mutedRef.current);
       session.setDeafened(deafenedRef.current);
@@ -287,12 +342,23 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       try {
         setMicError(null);
         const { token, url } = await fetchLiveKitToken(voiceRoomName(channelId));
-        if (connectionRef.current?.channelId !== channelId) {
+        if (
+          gen !== sessionGenRef.current ||
+          connectionRef.current?.channelId !== channelId
+        ) {
           await session.dispose();
           if (sessionRef.current === session) sessionRef.current = null;
           return;
         }
         await session.connect({ url, token, identity: userId });
+        if (
+          gen !== sessionGenRef.current ||
+          connectionRef.current?.channelId !== channelId
+        ) {
+          await session.dispose();
+          if (sessionRef.current === session) sessionRef.current = null;
+          return;
+        }
         peersLive = true;
         if (devices.inputDeviceId) {
           void session.setInputDeviceId(devices.inputDeviceId);
@@ -303,11 +369,34 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         );
         await session.dispose();
         if (sessionRef.current === session) sessionRef.current = null;
+        // Avoid ghost seat: token/connect failure rolls back the join.
+        if (
+          gen === sessionGenRef.current &&
+          connectionRef.current?.channelId === channelId
+        ) {
+          const left = connectionRef.current;
+          const uid = userIdRef.current;
+          setConnection(null);
+          connectionRef.current = null;
+          detachBroadcast();
+          setSpeakingUserIds(new Set());
+          if (left && uid) {
+            void publishVoiceRoster(left.serverId, {
+              type: "remove",
+              user_id: uid,
+              server_id: left.serverId,
+              channel_id: left.channelId,
+            });
+            const supabase = createClient();
+            void supabase.from("voice_states").delete().eq("user_id", uid);
+          }
+        }
       }
     },
     [
       applyRemoteMedia,
       checkPeerBlock,
+      detachBroadcast,
       devices.inputDeviceId,
       devices.inputVolume,
       devices.outputDeviceId,
@@ -315,48 +404,6 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       setLocalSpeaking,
       stopSession,
     ],
-  );
-
-  const detachBroadcast = useCallback(() => {
-    const channel = broadcastRef.current;
-    broadcastRef.current = null;
-    if (!channel) return;
-    const supabase = createClient();
-    void supabase.removeChannel(channel);
-  }, []);
-
-  const attachBroadcast = useCallback(
-    (channelId: string) => {
-      detachBroadcast();
-      setSpeakingUserIds(new Set());
-      const supabase = createClient();
-      const topic = `voice-speaking:${channelId}`;
-      for (const existing of [...supabase.getChannels()]) {
-        const t = existing.topic ?? "";
-        const sub = (existing as { subTopic?: string }).subTopic ?? "";
-        if (sub === topic || t === topic || t === `realtime:${topic}`) {
-          void supabase.removeChannel(existing);
-        }
-      }
-      const channel = supabase
-        .channel(topic)
-        .on("broadcast", { event: "speaking" }, ({ payload }) => {
-          const speakingUserId = (payload as { userId?: string })?.userId;
-          const speaking = Boolean((payload as { speaking?: boolean })?.speaking);
-          if (!speakingUserId || speakingUserId === userIdRef.current) return;
-          setSpeakingUserIds((prev) => {
-            const has = prev.has(speakingUserId);
-            if (speaking === has) return prev;
-            const next = new Set(prev);
-            if (speaking) next.add(speakingUserId);
-            else next.delete(speakingUserId);
-            return next;
-          });
-        })
-        .subscribe();
-      broadcastRef.current = channel;
-    },
-    [detachBroadcast],
   );
 
   const persistFlags = useCallback(
