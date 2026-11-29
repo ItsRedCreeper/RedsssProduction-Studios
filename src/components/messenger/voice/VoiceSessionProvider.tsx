@@ -327,14 +327,56 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           }
         },
         onError: (message) => setMicError(message),
+        onReconnected: () => {
+          if (gen !== sessionGenRef.current) return;
+          setMicError((prev) =>
+            prev === "Disconnected from voice." ||
+            prev === "Disconnected from voice — leave and rejoin."
+              ? null
+              : prev,
+          );
+        },
         onDisconnected: () => {
-          // Unexpected drop — surface so the user can leave/rejoin.
+          // Unexpected LiveKit drop — full leave so UI/roster don't ghost.
           if (
-            gen === sessionGenRef.current &&
-            connectionRef.current?.channelId === channelId
+            gen !== sessionGenRef.current ||
+            connectionRef.current?.channelId !== channelId
           ) {
-            setMicError("Disconnected from voice — leave and rejoin.");
+            return;
           }
+          void (async () => {
+            setMicError("Disconnected from voice.");
+            playSound("voice-leave");
+            const left = connectionRef.current;
+            const uid = userIdRef.current;
+            if (left) {
+              for (const id of readSkipChannels()) {
+                skipAutoJoinRef.current.add(id);
+              }
+              skipAutoJoinRef.current.add(left.channelId);
+              writeSkipChannels(skipAutoJoinRef.current);
+            }
+            voiceOpRef.current += 1;
+            setMuteLinked(false);
+            muteLinkedRef.current = false;
+            setLocalSpeaking(false);
+            setMicLevel(0);
+            await stopSession();
+            detachBroadcast();
+            setSpeakingUserIds(new Set());
+            setConnection(null);
+            connectionRef.current = null;
+            if (left && uid) {
+              void publishVoiceRoster(left.serverId, {
+                type: "remove",
+                user_id: uid,
+                server_id: left.serverId,
+                channel_id: left.channelId,
+              });
+              const supabase = createClient();
+              await supabase.from("voice_states").delete().eq("user_id", uid);
+            }
+          })();
         },
       });
       session.setMuted(mutedRef.current);
@@ -579,7 +621,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         connectionRef.current = null;
         return;
       }
-      void voiceError;
+      if (voiceError) {
+        setMicError(voiceError);
+      }
     },
     [attachBroadcast, detachBroadcast, startSession, stopSession],
   );

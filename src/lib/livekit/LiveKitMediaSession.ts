@@ -41,6 +41,7 @@ export type LiveKitMediaSessionOptions = {
   onError?: (message: string) => void;
   onConnected?: () => void;
   onDisconnected?: () => void;
+  onReconnected?: () => void;
 };
 
 /**
@@ -826,6 +827,7 @@ export class LiveKitMediaSession {
       this.syncAllRemoteParticipants();
       this.applyRemoteAudio();
       this.ensureLocalMicProbe();
+      this.opts.onReconnected?.();
     });
     room.on(lk.RoomEvent.MediaDevicesError, (error: Error) => {
       this.opts.onError?.(error.message || "Media device error.");

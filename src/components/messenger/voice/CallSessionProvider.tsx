@@ -418,10 +418,19 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           }
         },
         onError: (message) => setMicError(message),
+        onReconnected: () => {
+          if (gen !== sessionGenRef.current) return;
+          setMicError((prev) =>
+            prev === "Disconnected from call — hang up and retry." ||
+            prev === "Disconnected from call."
+              ? null
+              : prev,
+          );
+        },
         onDisconnected: () => {
-          if (gen === sessionGenRef.current) {
-            setMicError("Disconnected from call — hang up and retry.");
-          }
+          if (gen !== sessionGenRef.current) return;
+          // Full hangup — avoid zombie call UI with a dead LiveKit room.
+          void leaveCallRef.current();
         },
       });
       session.setMuted(mutedRef.current);
@@ -460,6 +469,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         );
         await session.dispose();
         if (sessionRef.current === session) sessionRef.current = null;
+        // Clear stuck 1:1 ring when token/connect fails after setOutgoing.
+        if (outgoingRef.current?.conversationId === args.conversationId) {
+          clearRingTimer();
+          setOutgoing(null);
+        }
         return;
       }
 
@@ -496,6 +510,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     },
     [
       cleanupMedia,
+      clearRingTimer,
       deafened,
       devices.inputDeviceId,
       devices.outputDeviceId,
@@ -720,9 +735,15 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       sessionRef.current?.setDeafened(next);
       playSound(next ? "deafen" : "undeafen");
       if (next) {
+        // Deafen implies mute (Discord-style).
         setMuted(true);
         mutedRef.current = true;
         sessionRef.current?.setMuted(true);
+      } else {
+        // Undeafen restores mic so you're not stuck muted.
+        setMuted(false);
+        mutedRef.current = false;
+        sessionRef.current?.setMuted(false);
       }
       return next;
     });

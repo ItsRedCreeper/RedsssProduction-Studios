@@ -727,21 +727,23 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     };
   }, []);
 
-  // Surface a clear banner when the session dies mid-messenger (drafts stay in Maps).
+  // Other tab signed out — drop local seats and boot to login (don't leave a zombie messenger).
   useEffect(() => {
     const supabase = createClient();
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event) => {
-      if (event === "SIGNED_OUT") {
-        setError(SESSION_EXPIRED_MESSAGE);
-        setToast("Session expired — sign in again");
-      }
+      if (event !== "SIGNED_OUT") return;
+      setError(SESSION_EXPIRED_MESSAGE);
+      setToast("Session expired — sign in again");
+      void voice.leaveVoice();
+      void call.leaveCall();
+      router.replace("/login");
     });
     return () => {
       subscription.unsubscribe();
     };
-  }, []);
+  }, [voice, call, router]);
 
   // After offline gaps, merge the latest page instead of wiping paged history.
   useEffect(() => {
@@ -3853,18 +3855,45 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     return map;
   }, [activeServerId, channels]);
 
-  const canViewActiveChannel =
-    !activeChannel ||
-    (previewMode
-      ? !isPrivateChannel(activeOverrides)
-      : isServerOwner ||
-        !!myPerms.ADMINISTRATOR ||
-        can(myPerms, PERMISSIONS.VIEW_CHANNEL, {
-          isOwner: isServerOwner,
+  const canViewActiveChannel = useMemo(() => {
+    if (!activeChannel) return true;
+    if (previewMode) return !isPrivateChannel(activeOverrides);
+    // View-as-role must match the sidebar filter (visibleChannels).
+    if (viewAsRoleId) {
+      const viewRole = serverRoles.find((role) => role.id === viewAsRoleId);
+      if (!viewRole) return false;
+      return can(
+        mergeRolePermissions([viewRole.permissions]),
+        PERMISSIONS.VIEW_CHANNEL,
+        {
+          isOwner: false,
           overrides: activeOverrides,
-          roleIds: myRoleIds,
-          userId: user?.id,
-        }));
+          roleIds: [viewAsRoleId],
+          userId: null,
+        },
+      );
+    }
+    return (
+      isServerOwner ||
+      !!myPerms.ADMINISTRATOR ||
+      can(myPerms, PERMISSIONS.VIEW_CHANNEL, {
+        isOwner: isServerOwner,
+        overrides: activeOverrides,
+        roleIds: myRoleIds,
+        userId: user?.id,
+      })
+    );
+  }, [
+    activeChannel,
+    previewMode,
+    activeOverrides,
+    viewAsRoleId,
+    serverRoles,
+    isServerOwner,
+    myPerms,
+    myRoleIds,
+    user?.id,
+  ]);
 
   useEffect(() => {
     if (pane !== "server" || !routeServerId) return;
@@ -5068,12 +5097,16 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
         uploadAbort.signal,
       );
       if (!sendStillCurrent() || uploadAbort.signal.aborted) {
+        delete lastChannelSendAt.current[channelId];
+        restoreComposer();
         sendingRef.current = false;
         setSending(false);
         return;
       }
       if (uploaded.error || !uploaded.attachment) {
         if (uploaded.error === "aborted") {
+          delete lastChannelSendAt.current[channelId];
+          restoreComposer();
           sendingRef.current = false;
           setSending(false);
           return;
@@ -5090,6 +5123,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
           userFacingActionError(uploaded.error, "Upload failed"),
         );
         playSound("error");
+        delete lastChannelSendAt.current[channelId];
         restoreComposer();
         sendingRef.current = false;
         setSending(false);
@@ -5102,9 +5136,10 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     }
 
     if (!sendStillCurrent()) {
+      delete lastChannelSendAt.current[channelId];
+      restoreComposer();
       sendingRef.current = false;
-    sendingRef.current = false;
-    setSending(false);
+      setSending(false);
       return;
     }
 
@@ -5130,9 +5165,10 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
       .single();
 
     if (!sendStillCurrent()) {
+      delete lastChannelSendAt.current[channelId];
+      restoreComposer();
       sendingRef.current = false;
-    sendingRef.current = false;
-    setSending(false);
+      setSending(false);
       return;
     }
 
@@ -5152,10 +5188,10 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
         ),
       );
       playSound("error");
+      delete lastChannelSendAt.current[channelId];
       restoreComposer();
       sendingRef.current = false;
-    sendingRef.current = false;
-    setSending(false);
+      setSending(false);
       return;
     }
 

@@ -22,7 +22,12 @@ import {
   type UnreadSummary,
 } from "@/lib/unread";
 import { saveChannelRead } from "@/components/messenger/data";
-import { publishReadSync } from "@/lib/read-sync";
+import {
+  publishReadSync,
+  READ_SYNC_CHANNEL,
+  READ_SYNC_EVENT,
+  type ReadSyncPayload,
+} from "@/lib/read-sync";
 import { loadBlockedIds } from "@/lib/blocking";
 import { loadIgnoredIds } from "@/lib/ignoring";
 import { playSound } from "@/lib/ui-sounds";
@@ -198,6 +203,80 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
   }, [refresh]);
+
+  // Other tabs / MessengerShell publish read-sync — apply locally so bell
+  // stays in sync with sidebar without waiting on realtime.
+  useEffect(() => {
+    if (!user) return;
+
+    function apply(payload: ReadSyncPayload) {
+      if (payload.type === "channel") {
+        pendingChannelReadsRef.current.set(payload.channelId, payload.at);
+        setChannels((prev) =>
+          prev.filter((row) => row.channel_id !== payload.channelId),
+        );
+        setNotifications((prev) =>
+          prev.filter((item) => {
+            const meta = item.meta ?? {};
+            return !(
+              meta.channel_id === payload.channelId ||
+              item.link?.includes(payload.channelId)
+            );
+          }),
+        );
+        return;
+      }
+      if (payload.type === "dm") {
+        pendingDmReadsRef.current.set(payload.conversationId, payload.at);
+        setDms((prev) =>
+          prev.filter((row) => row.conversation_id !== payload.conversationId),
+        );
+        setNotifications((prev) =>
+          prev.filter((item) => {
+            return !(
+              item.meta?.conversation_id === payload.conversationId ||
+              item.link?.includes(payload.conversationId)
+            );
+          }),
+        );
+        return;
+      }
+      if (payload.type === "mark-all") {
+        for (const id of payload.channelIds) {
+          pendingChannelReadsRef.current.set(id, payload.at);
+        }
+        for (const id of payload.dmIds) {
+          pendingDmReadsRef.current.set(id, payload.at);
+        }
+        setChannels([]);
+        setDms([]);
+        setNotifications([]);
+      }
+    }
+
+    function onWindow(event: Event) {
+      const detail = (event as CustomEvent<ReadSyncPayload>).detail;
+      if (detail) apply(detail);
+    }
+    window.addEventListener(READ_SYNC_EVENT, onWindow);
+    let bc: BroadcastChannel | null = null;
+    try {
+      bc = new BroadcastChannel(READ_SYNC_CHANNEL);
+      bc.onmessage = (event) => {
+        if (event.data) apply(event.data as ReadSyncPayload);
+      };
+    } catch {
+      /* BroadcastChannel unavailable */
+    }
+    return () => {
+      window.removeEventListener(READ_SYNC_EVENT, onWindow);
+      try {
+        bc?.close();
+      } catch {
+        /* ignore */
+      }
+    };
+  }, [user]);
 
   useEffect(() => {
     if (!user) return;
@@ -395,24 +474,39 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       const ids = channels
         .filter((c) => c.server_id === serverId)
         .map((c) => c.channel_id);
+      for (const id of ids) {
+        pendingChannelReadsRef.current.set(id, now);
+      }
       setChannels((prev) => prev.filter((c) => c.server_id !== serverId));
       for (const id of ids) {
         publishReadSync({ type: "channel", channelId: id, at: now });
       }
       await Promise.all(ids.map((id) => saveChannelRead(user.id, id, now)));
+      // Delete mention/reply rows (no read inbox) — same as markChannelRead.
+      const toDelete: string[] = [];
       setNotifications((prev) =>
-        prev.map((item) => {
-          if (item.read) return item;
-          if (item.meta?.server_id === serverId) return { ...item, read: true };
-          if (item.link?.includes(`/channels/${serverId}/`)) {
-            return { ...item, read: true };
+        prev.filter((item) => {
+          const meta = item.meta ?? {};
+          if (
+            meta.server_id === serverId ||
+            item.link?.includes(`/channels/${serverId}/`)
+          ) {
+            toDelete.push(item.id);
+            return false;
           }
-          return item;
+          return true;
         }),
       );
-      void refresh();
+      if (toDelete.length > 0) {
+        const supabase = createClient();
+        await Promise.all(
+          toDelete.map((id) =>
+            supabase.from("notifications").delete().eq("id", id),
+          ),
+        );
+      }
     },
-    [user, channels, refresh],
+    [user, channels],
   );
 
   const noteChannelActivity = useCallback(
