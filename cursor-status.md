@@ -1,49 +1,32 @@
 # Cursor Status
 
-**Last updated:** 2026-11-28 (silent video-only retry — no toast before picker)
+**Last updated:** 2026-11-28 (video-only getDisplayMedia only)
 
-## Proven throw (user console)
+## Proven failure chain (user console)
 
-| Field | Value |
-| --- | --- |
-| `error.name` | `NotReadableError` |
-| `error.message` | `Could not start audio source` |
-| `constraints` that threw | `{"video":true,"audio":true,"systemAudio":"exclude"}` |
+| Step | `error.name` | `error.message` | constraints |
+| --- | --- | --- | --- |
+| 1 | `NotReadableError` | `Could not start audio source` | `{"video":true,"audio":true}` |
+| 2 (same click) | `NotAllowedError` | `Permission denied by user` | `{"video":true}` |
 
-Immediate video-only retry then:
-
-| Field | Value |
-| --- | --- |
-| `error.name` | `NotAllowedError` |
-| `error.message` | `Permission denied by user` |
-| `constraints` | `{"video":true}` |
-
-## Root cause of second-picker death
-
-Between the audio throw and the video-only retry we called `onError` → `setMicError` → React re-render. That focus/UI update cancels Chromium’s second `getDisplayMedia` as `NotAllowedError: Permission denied by user`.
-
-`systemAudio: "exclude"` did **not** prevent the audio NotReadableError.
+Silent retry (no toast) still got step 2. Chrome will not grant a second `getDisplayMedia` in the same turn after the audio kill — so audio-first + fallback cannot succeed here.
 
 ## Fix
 
 **File:** `src/lib/livekit/LiveKitMediaSession.ts` → `captureDisplayMedia`
 
-1. First: `{ video: true, audio: true }` (no extra fields)
-2. On audio-related throw → **silent** same-click `{ video: true }` retry (**no** `onError` / setState before the picker)
-3. Sticky `screenSharePreferVideoOnly` for later Share clicks this session
-4. Toast only **after** video-only capture succeeds
-5. Soft-cancel only on `NotAllowedError`
+- **One** call: `getDisplayMedia({ video: true })`
+- No `audio: true` (that path always throws on this machine/surface and blocks video)
+- Publish video always; publish audio only if a live audio track exists (none expected with video-only constraints)
+- Soft-cancel still `NotAllowedError` only
 
 ## Verify
 
-1. Share → complete first picker (audio may fail internally)
-2. Complete the **second** picker if it appears (should stay open now — no error banner mid-flight)
-3. Expect publish success; optional toast “sharing video only” after
-4. Next Share in same tab: single video-only picker
+1. Share once → complete the single picker → expect publish success logs (`publishTrack VIDEO ok` / `start SUCCESS`)
+2. Watchers see the screen
 
 ## Localhost health
 **Healthy**
 
 ## Blockers
-- None if the second picker is confirmed instead of Cancelled  
-- Entire-screen system audio may stay unavailable on this Windows audio device (WASAPI); tab audio can still work when Chrome allows it
+- Screen/tab **audio** via getDisplayMedia is unavailable on this path until Chrome stops throwing `NotReadableError` for `audio:true` (WASAPI / surface). Video share is unblocked.

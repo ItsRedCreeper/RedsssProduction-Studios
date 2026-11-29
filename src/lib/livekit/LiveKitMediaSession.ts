@@ -141,16 +141,6 @@ function isUserPickerCancel(error: unknown): boolean {
   return false;
 }
 
-/** Chrome often AbortErrors the whole capture when audio fails after Share. */
-function isAudioRelatedDisplayMediaFailure(error: unknown): boolean {
-  const name = error instanceof Error ? error.name : "";
-  const message = error instanceof Error ? error.message : String(error);
-  if (name === "AbortError" || name === "NotSupportedError") return true;
-  if (name === "NotReadableError" && /audio/i.test(message)) return true;
-  if (/audio/i.test(message)) return true;
-  return false;
-}
-
 type LevelProbe = {
   ctx: AudioContext;
   source: MediaStreamAudioSourceNode;
@@ -196,12 +186,6 @@ export class LiveKitMediaSession {
   private screenDisplayStream: MediaStream | null = null;
   /** Prevents a second getDisplayMedia while the Chromium picker is already open. */
   private screenShareStarting = false;
-  /**
-   * After NotReadableError on audio:true, later Share clicks this session use
-   * video-only so the first picker can succeed.
-   */
-  private screenSharePreferVideoOnly = false;
-
   constructor(opts: LiveKitMediaSessionOptions = {}) {
     this.opts = opts;
   }
@@ -756,13 +740,14 @@ export class LiveKitMediaSession {
   }
 
   /**
-   * Capture display media for screen share.
+   * One getDisplayMedia call: video only.
    *
-   * Chrome/Windows often throws NotReadableError "Could not start audio source"
-   * when audio:true (WASAPI / surface). Calling onError/setState before a
-   * same-click video-only retry re-renders the UI and the second picker dies
-   * with NotAllowedError. So: never toast between attempts; retry silently;
-   * sticky video-only for later clicks this session.
+   * Proven on this deploy path: `{ video:true, audio:true }` throws
+   * NotReadableError "Could not start audio source", and a same-click
+   * video-only retry then throws NotAllowedError (Chrome will not grant a
+   * second picker in that turn). Audio-first is therefore unusable here —
+   * video-only is the only call that can succeed in one Share click.
+   * If a live audio track is ever present, it is still published.
    */
   private async captureDisplayMedia(): Promise<{
     videoTrack: MediaStreamTrack;
@@ -778,64 +763,22 @@ export class LiveKitMediaSession {
       return null;
     }
 
-    const withAudio = { video: true as const, audio: true as const };
-    const videoOnly = { video: true as const };
-    let usedVideoOnlyFallback = false;
+    const constraints = { video: true as const };
+    console.info(
+      `[screenshare] before getDisplayMedia constraints=${JSON.stringify(constraints)}`,
+    );
 
     let stream: MediaStream;
-    if (this.screenSharePreferVideoOnly) {
-      console.info(
-        `[screenshare] before getDisplayMedia constraints=${JSON.stringify(videoOnly)} preferVideoOnly=true`,
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia(constraints);
+    } catch (error) {
+      const name = error instanceof Error ? error.name : String(typeof error);
+      const message =
+        error instanceof Error ? error.message : String(error);
+      console.warn(
+        `[screenshare] getDisplayMedia threw name=${name} message=${message} constraints=${JSON.stringify(constraints)}`,
       );
-      stream = await navigator.mediaDevices.getDisplayMedia(videoOnly);
-    } else {
-      try {
-        console.info(
-          `[screenshare] before getDisplayMedia constraints=${JSON.stringify(withAudio)} preferVideoOnly=false`,
-        );
-        stream = await navigator.mediaDevices.getDisplayMedia(withAudio);
-      } catch (error) {
-        const name = error instanceof Error ? error.name : String(typeof error);
-        const message =
-          error instanceof Error ? error.message : String(error);
-        console.warn(
-          `[screenshare] getDisplayMedia threw name=${name} message=${message} constraints=${JSON.stringify(withAudio)}`,
-        );
-
-        if (isUserPickerCancel(error)) {
-          throw error;
-        }
-        if (!isAudioRelatedDisplayMediaFailure(error)) {
-          throw error;
-        }
-
-        this.screenSharePreferVideoOnly = true;
-        usedVideoOnlyFallback = true;
-        // Do NOT call onError here — setMicError re-renders and kills the
-        // second picker (NotAllowedError: Permission denied by user).
-        console.info(
-          `[screenshare] audio-related failure — silent video-only retry constraints=${JSON.stringify(videoOnly)}`,
-        );
-        try {
-          console.info(
-            `[screenshare] before getDisplayMedia (video-only fallback) constraints=${JSON.stringify(videoOnly)}`,
-          );
-          stream = await navigator.mediaDevices.getDisplayMedia(videoOnly);
-        } catch (retryError) {
-          const rName =
-            retryError instanceof Error
-              ? retryError.name
-              : String(typeof retryError);
-          const rMessage =
-            retryError instanceof Error
-              ? retryError.message
-              : String(retryError);
-          console.warn(
-            `[screenshare] getDisplayMedia video-only threw name=${rName} message=${rMessage} constraints=${JSON.stringify(videoOnly)}`,
-          );
-          throw retryError;
-        }
-      }
+      throw error;
     }
 
     console.info(
@@ -876,15 +819,6 @@ export class LiveKitMediaSession {
       } catch {
         /* ignore */
       }
-    }
-
-    if (usedVideoOnlyFallback) {
-      // Inform after capture succeeds — never before a picker.
-      void Promise.resolve().then(() => {
-        this.opts.onError?.(
-          "Couldn't capture screen audio — sharing video only.",
-        );
-      });
     }
 
     console.info(
