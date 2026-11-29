@@ -10,6 +10,7 @@ import {
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { Navbar } from "@/components/layout/Navbar";
+import { AccountSessionGuard } from "@/components/auth/AccountSessionGuard";
 import { ProfileProvider } from "@/components/profile/ProfileProvider";
 import { PresenceController } from "@/components/presence/PresenceController";
 import { PresenceFeedProvider } from "@/components/presence/PresenceFeed";
@@ -131,6 +132,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   // (rendered beside children inside ProfileProvider) can read live presence.
   const chrome = (
     <AppShellFrame lockViewport={lockViewport}>
+      <AccountSessionGuard />
       {secondaryReady ? <PresenceController /> : null}
       <Suspense
         fallback={

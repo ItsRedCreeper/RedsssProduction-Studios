@@ -99,6 +99,11 @@ export function Navbar() {
     } catch {
       /* ignore */
     }
+    const { releaseAccountSession, clearAccountSessionKey } = await import(
+      "@/lib/account-session"
+    );
+    await releaseAccountSession();
+    clearAccountSessionKey();
     const supabase = createClient();
     await supabase.auth.signOut();
     router.push("/login");

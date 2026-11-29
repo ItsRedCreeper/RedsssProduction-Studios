@@ -799,6 +799,18 @@ export type Database = {
         }
         Returns: Json
       }
+      claim_account_session: {
+        Args: { p_session_key: string }
+        Returns: Json
+      }
+      heartbeat_account_session: {
+        Args: { p_session_key: string }
+        Returns: Json
+      }
+      release_account_session: {
+        Args: { p_session_key: string }
+        Returns: Json
+      }
       heartbeat_presence: {
         Args: {
           p_status: string

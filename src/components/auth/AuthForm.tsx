@@ -5,6 +5,11 @@ import { useSearchParams } from "next/navigation";
 import { PasswordInput } from "@/components/ui/PasswordInput";
 import { messageForAuthError } from "@/lib/auth-oauth";
 import {
+  ACCOUNT_ALREADY_IN_USE,
+  claimOrRejectAccountSession,
+  getOrCreateAccountSessionKey,
+} from "@/lib/account-session";
+import {
   PASSWORD_MAX,
   PASSWORD_MIN,
   USERNAME_MAX,
@@ -42,6 +47,9 @@ function friendlyAuthError(message: string) {
   ) {
     return "Google sign-in isn’t available right now.";
   }
+  if (lower.includes("already in use somewhere else")) {
+    return ACCOUNT_ALREADY_IN_USE;
+  }
   return message;
 }
 
@@ -71,6 +79,8 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
     setError(null);
     setMessage(null);
     setGoogleLoading(true);
+    // Cookie mirrors localStorage so /auth/callback can claim the seat.
+    getOrCreateAccountSessionKey();
     const supabase = createClient();
     const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(
       nextPath.startsWith("/") ? nextPath : "/",
@@ -134,6 +144,11 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
         }
 
         if (data.session) {
+          const blocked = await claimOrRejectAccountSession();
+          if (blocked) {
+            setError(blocked);
+            return;
+          }
           goAfterAuth();
           return;
         }
@@ -145,6 +160,11 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
         });
 
         if (!signInError) {
+          const blocked = await claimOrRejectAccountSession();
+          if (blocked) {
+            setError(blocked);
+            return;
+          }
           goAfterAuth();
           return;
         }
@@ -167,6 +187,12 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
 
       if (!data.session) {
         setError("Sign-in failed. Try again.");
+        return;
+      }
+
+      const blocked = await claimOrRejectAccountSession();
+      if (blocked) {
+        setError(blocked);
         return;
       }
 

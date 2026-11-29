@@ -4,6 +4,7 @@ export const AUTH_ERROR = {
   callback: "auth_callback",
   emailExists: "email_exists",
   cancelled: "cancelled",
+  alreadyInUse: "already_in_use",
 } as const;
 
 export type AuthErrorCode = (typeof AUTH_ERROR)[keyof typeof AUTH_ERROR];
@@ -47,6 +48,9 @@ export function messageForAuthError(code: string | null): string | null {
   if (!code || code === AUTH_ERROR.cancelled) return null;
   if (code === AUTH_ERROR.emailExists) {
     return "An account with this email already exists. Please log in with your password, then you can connect Google from Account Settings later.";
+  }
+  if (code === AUTH_ERROR.alreadyInUse) {
+    return "This account is already in use somewhere else.";
   }
   if (code === AUTH_ERROR.callback) {
     return "Sign-in failed. Try again.";

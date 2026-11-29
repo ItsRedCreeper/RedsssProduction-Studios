@@ -7,6 +7,8 @@ import {
 } from "@/lib/auth-oauth";
 import { publicRequestOrigin } from "@/lib/request-origin";
 
+const ACCOUNT_SESSION_COOKIE = "redsss-account-session-key";
+
 function getSupabaseKey() {
   return (
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??
@@ -20,12 +22,17 @@ type CookieToSet = {
   options?: Parameters<NextResponse["cookies"]["set"]>[2];
 };
 
-function applyCookies(response: NextResponse, pendingCookies: CookieToSet[]) {
+function applyCookies(
+  response: NextResponse,
+  pendingCookies: CookieToSet[],
+  requestUrl: string,
+) {
+  const secure = requestUrl.startsWith("https://");
   for (const { name, value, options } of pendingCookies) {
     const { domain: _domain, ...rest } = options ?? {};
     response.cookies.set(name, value, {
       ...rest,
-      secure: true,
+      secure,
       sameSite: "lax",
       path: rest.path ?? "/",
     });
@@ -98,7 +105,11 @@ export async function GET(request: NextRequest) {
         ? AUTH_ERROR.callback
         : (mapped ?? AUTH_ERROR.callback),
     );
-    return applyCookies(NextResponse.redirect(loginUrl), pendingCookies);
+    return applyCookies(
+      NextResponse.redirect(loginUrl),
+      pendingCookies,
+      request.url,
+    );
   }
 
   // First-time Google users (and any missed trigger) get a profiles row.
@@ -111,7 +122,43 @@ export async function GET(request: NextRequest) {
       onConflict: "id",
       ignoreDuplicates: true,
     });
+
+    // Single active session — reject second Google sign-in while first is live.
+    let sessionKey = request.cookies.get(ACCOUNT_SESSION_COOKIE)?.value ?? "";
+    if (!sessionKey || sessionKey.length < 8) {
+      sessionKey = crypto.randomUUID();
+      pendingCookies.push({
+        name: ACCOUNT_SESSION_COOKIE,
+        value: sessionKey,
+        options: {
+          path: "/",
+          sameSite: "lax",
+          maxAge: 60 * 60 * 24 * 400,
+        },
+      });
+    }
+    const { data: claim } = await supabase.rpc("claim_account_session", {
+      p_session_key: sessionKey,
+    });
+    const claimOk =
+      claim &&
+      typeof claim === "object" &&
+      "ok" in claim &&
+      (claim as { ok?: boolean }).ok === true;
+    if (!claimOk) {
+      await supabase.auth.signOut();
+      loginUrl.searchParams.set("error", AUTH_ERROR.alreadyInUse);
+      return applyCookies(
+        NextResponse.redirect(loginUrl),
+        pendingCookies,
+        request.url,
+      );
+    }
   }
 
-  return applyCookies(NextResponse.redirect(successUrl), pendingCookies);
+  return applyCookies(
+    NextResponse.redirect(successUrl),
+    pendingCookies,
+    request.url,
+  );
 }
