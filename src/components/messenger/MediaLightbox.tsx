@@ -57,6 +57,23 @@ export function MediaLightbox({
 
   useEscapeToClose(true, onClose);
 
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  // Unmount / slide change must stop playback so audio doesn't leak after close.
+  useEffect(() => {
+    return () => {
+      const el = videoRef.current;
+      if (!el) return;
+      try {
+        el.pause();
+        el.removeAttribute("src");
+        el.load();
+      } catch {
+        /* ignore */
+      }
+    };
+  }, [index, current?.url]);
+
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key === "+" || event.key === "=") {
@@ -288,6 +305,7 @@ export function MediaLightbox({
             />
           ) : video ? (
             <video
+              ref={videoRef}
               src={current.url}
               controls
               autoPlay

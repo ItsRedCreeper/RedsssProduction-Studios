@@ -71,17 +71,6 @@ export function EditProfileModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally ignore heartbeat profile refreshes
   }, [open, profile.id]);
 
-  useEffect(() => {
-    if (!open) return;
-    function onKey(event: KeyboardEvent) {
-      if (event.key !== "Escape" || saving || uploading || crop) return;
-      event.preventDefault();
-      onClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, saving, uploading, crop, onClose]);
-
   const dirty =
     username.trim() !== profile.username ||
     (bio.trim() || "") !== (profile.bio?.trim() || "") ||
@@ -89,6 +78,30 @@ export function EditProfileModal({
     bannerUrl !== profile.banner_url ||
     resolveBannerColor(bannerColor) !==
       resolveBannerColor(profile.banner_color);
+
+  function requestClose() {
+    if (saving || uploading || crop) return;
+    if (
+      dirty &&
+      typeof window !== "undefined" &&
+      !window.confirm("Discard unsaved profile changes?")
+    ) {
+      return;
+    }
+    onClose();
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape" || saving || uploading || crop) return;
+      event.preventDefault();
+      requestClose();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- close uses latest dirty/saving
+  }, [open, saving, uploading, crop, dirty, onClose]);
 
   if (!open) return null;
 
@@ -185,7 +198,7 @@ export function EditProfileModal({
         type="button"
         className="absolute inset-0 bg-black/75"
         aria-label="Close"
-        onClick={onClose}
+        onClick={requestClose}
         disabled={saving}
       />
       <ImageCropModal
@@ -207,7 +220,7 @@ export function EditProfileModal({
           <h2 className="text-sm font-semibold text-white">Edit Profile</h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             disabled={saving}
             className="rounded-md p-1.5 text-muted hover:bg-white/10 hover:text-white"
             aria-label="Close"
@@ -373,7 +386,7 @@ export function EditProfileModal({
         <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
             disabled={saving}
             className="rounded-md px-3 py-2 text-sm text-[#dbdee1] hover:bg-white/5"
           >

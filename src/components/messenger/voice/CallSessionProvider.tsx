@@ -1231,6 +1231,60 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  // Localhost QA hooks for call matrix (no product UI for video-start separately).
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (window.location.hostname !== "localhost") return;
+    const w = window as Window & {
+      __REDSSS_START_CALL__?: typeof startCall;
+      __REDSSS_ACCEPT_CALL__?: typeof acceptCall;
+      __REDSSS_DECLINE_CALL__?: typeof declineCall;
+      __REDSSS_CANCEL_CALL__?: typeof cancelOutgoing;
+      __REDSSS_LEAVE_CALL__?: typeof leaveCall;
+      __REDSSS_JOIN_CALL__?: typeof joinCall;
+      __REDSSS_CALL_SNAPSHOT__?: () => {
+        incoming: IncomingCall | null;
+        outgoing: typeof outgoing;
+        connected: boolean;
+        ringing: boolean;
+        micError: string | null;
+      };
+    };
+    w.__REDSSS_START_CALL__ = startCall;
+    w.__REDSSS_JOIN_CALL__ = joinCall;
+    w.__REDSSS_ACCEPT_CALL__ = acceptCall;
+    w.__REDSSS_DECLINE_CALL__ = declineCall;
+    w.__REDSSS_CANCEL_CALL__ = cancelOutgoing;
+    w.__REDSSS_LEAVE_CALL__ = leaveCall;
+    w.__REDSSS_CALL_SNAPSHOT__ = () => ({
+      incoming,
+      outgoing,
+      connected: !!connection,
+      ringing: !!outgoing && !!connection,
+      micError,
+    });
+    return () => {
+      delete w.__REDSSS_START_CALL__;
+      delete w.__REDSSS_JOIN_CALL__;
+      delete w.__REDSSS_ACCEPT_CALL__;
+      delete w.__REDSSS_DECLINE_CALL__;
+      delete w.__REDSSS_CANCEL_CALL__;
+      delete w.__REDSSS_LEAVE_CALL__;
+      delete w.__REDSSS_CALL_SNAPSHOT__;
+    };
+  }, [
+    startCall,
+    joinCall,
+    acceptCall,
+    declineCall,
+    cancelOutgoing,
+    leaveCall,
+    incoming,
+    outgoing,
+    connection,
+    micError,
+  ]);
+
   return (
     <CallSessionContext.Provider value={value}>
       {children}
