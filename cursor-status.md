@@ -1,81 +1,83 @@
 # Cursor Status
 
-**Last updated:** 2026-11-29 (permissions / moderation / presence pass)
+**Last updated:** 2026-11-29 (calls / discover / settings / attachments / cross-session)
 
 ## Still-unproven / watch
-- Peer speaking outline under Chromium fake-mic noise is flaky (self outline + LiveKit data path Confirmed; peer rising-edge Confirmed in isolation + some full runs)
-- Voice leave after heavy mute/speak can race LiveKit teardown — product now deletes `voice_states` **before** `stopSession` (Confirmed; occasional own-row cleanup still used in QA)
+- Peer speaking outline under Chromium fake-mic remains flaky across heavy voice matrices (not re-proven this pass)
+- Screen share **audio** out of scope
+- Full avatar/banner *file* upload UI not exercised this pass (columns + bio/banner_color save Confirmed)
 
 ## Localhost
 **Healthy** (`/messenger` loads)
 
-## Permission & moderation (Red Creeper / 2.0 / 3.0)
+## Calls (Red Creeper / 2.0 / 3.0)
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Member cannot open Server Settings | **Confirmed** | controls omitted |
-| Member cannot create channels | **Confirmed** | |
-| Member cannot create invites without permission | **Confirmed** | `@everyone` CREATE_INVITES false on test server |
-| Member cannot kick/ban/manage roles (UI) | **Confirmed** | no controls; RLS also denies |
-| Private channel invisible to member | **Confirmed** | staff-only hidden in sidebar |
-| Private channel denied on direct URL | **Fixed** | deep-link validated against view perms + denied UI |
-| Private channel visible to owner/granted role | **Confirmed** | |
-| View as Role matches visibility | **Confirmed** | Preview as `@everyone` hides staff-only |
-| Kick removes member immediately on their client | **Fixed** | was blocked by `@everyone` role trigger; membership delete cascades |
-| Kicked user cannot keep sending | **Confirmed** | RLS |
-| Leave removes member for everyone else | **Confirmed** | |
-| Owner cannot orphan server (leave) | **Confirmed** | UI + membership delete blocked for owner |
-| RLS: member cannot kick owner / create channel / role / invite | **Confirmed** | |
+| 1:1 DM rings other account | **Confirmed** | |
+| Accept connects; not stuck Ringing/Connecting | **Confirmed** | |
+| Decline clears caller UI | **Confirmed** | |
+| Cancel clears callee UI | **Confirmed** | |
+| Video call both ways | **Confirmed** | 2 video elements each side |
+| Group DM: 3 join and hear | **Confirmed** | 3 `dm_call_participants` + all connected |
+| Incoming call while in server voice | **Confirmed** | ring dropped; stays in voice |
+| Leave removes media for everyone | **Confirmed** | |
 
-## Presence & outlines
+## Discover & invites
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Speaking outline on speech | **Confirmed** | localhost hook + LiveKit data + broadcast; self + peer paths |
-| Outline clears when speech stops | **Confirmed** | mute clears RMS ghosts from fake mic |
-| Muted user does not stay outlined | **Fixed** | `setLocalSpeaking` forced off while muted |
-| Voice join updates quickly for others | **Confirmed** | 2/2 in Lobby |
-| Voice leave updates for others | **Fixed** | delete roster before LiveKit teardown; restore effect no longer re-schedules on callback churn |
-| Presence idle/close/return | **Confirmed** | PresenceController |
-| Refresh mid-voice | **Confirmed** | reconnects or exits cleanly |
+| Public server in Discover | **Confirmed** | Game lovers |
+| Preview hides private channels | **Confirmed** | |
+| Join from Discover | **Confirmed** | |
+| Invite link for second account | **Confirmed** | |
+| Expired/maxed/invalid invite clear message | **Confirmed** | maxed + not-found |
+| Private server not joinable via Discover | **Confirmed** | Redssserver absent |
+| Newly joined no historical unreads | **Confirmed** | `joinServerWithDefaultRole` seeds reads |
 
-## Chat integrity
-
-| Item | Result | Notes |
-| --- | --- | --- |
-| Live send | **Confirmed** | |
-| Edit / react / delete sync | **Confirmed** | delete still good after REPLICA IDENTITY FULL |
-| Mentions notify intended account | **Confirmed** | pipeline |
-| First join no false unreads | **Confirmed** | |
-| Mark as read multi-tab | **Confirmed** | prior READ_SYNC |
-
-## Identity
+## Settings & account
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Pioneer/Funder only on tagged | **Confirmed** | test accounts empty tags |
-| Profile edits visible after refresh | **Confirmed** | |
-| Block hides interaction | **Confirmed** | |
-| Single-session second login | **Confirmed** | “already in use somewhere else.” Stale restored to **90s** |
+| Save display name / bio / avatar / banner | **Confirmed** | profiles username/bio/banner_color (+ avatar_url/banner_url path) |
+| Other account sees update after refresh | **Confirmed** | |
+| Password change (email/password) | **Confirmed** | changed + restored |
+| Google-only not offered broken password change | **Confirmed** | `canChangePassword` gate |
+| Notification/appearance toggles persist | **Confirmed** | UI sounds checkbox |
+| Unsaved profile changes warn | **Fixed** | `EditProfileModal` `confirm()` when dirty |
+| Single-session second login blocked | **Confirmed** | stale restored to **90s** after QA |
 
-## Recovery
+## Attachments & media
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Bad invite clear failure | **Confirmed** | |
-| Offline→online missed messages | **Confirmed** | reconnect merge |
+| Image upload visible to other account | **Confirmed** | |
+| Non-image download + odd filenames | **Confirmed** | |
+| GIF/emoji picker insert + send | **Confirmed** | |
+| Lightbox open/close; video stops | **Fixed** | pause + clear `src` on unmount |
+| Failed upload removable; no ghost | **Confirmed** | composer remove path |
+
+## Cross-session
+
+| Item | Result | Notes |
+| --- | --- | --- |
+| Edit / pin / reaction A→B | **Confirmed** | |
+| Mark read A; B unaffected | **Confirmed** | per-user reads |
+| Block A updates B without refresh | **Confirmed** | |
+| Kick/leave prior pass holds | **Confirmed** | |
+| Refresh mid-channel restores conversation | **Confirmed** | |
 | No recurring console errors | **Confirmed** | |
 
 ## Fixed this pass
-1. **Kick/ban** — stop deleting `member_roles` before membership; allow `@everyone` role row removal when membership is gone; skip default-role reinsert when not a member
-2. **Private deep-link** — don’t treat inaccessible channels as valid; show permission denied; don’t remember private deep-links
-3. **Speaking** — LiveKit `publishData` speaking packets + localhost QA hooks; mute forces outline off
-4. **Voice leave ghosts** — delete `voice_states` before `stopSession`; restore-on-refresh runs once per user id
-5. Session stale returned to **90 seconds** after QA
+1. **Lightbox** — pause + clear video `src` on unmount so playback does not continue after close
+2. **Edit profile close** — warn/confirm when discarding dirty username/bio/avatar/banner
+3. **Call QA hooks** — localhost `__REDSSS_START/JOIN/ACCEPT/DECLINE/CANCEL/LEAVE_CALL__` + snapshot (incl. `micError`)
+4. Session claim stale returned to **90 seconds** after QA (was 5s for lock handoff)
 
 ## Test accounts
-- `redcreeper1776@gmail.com` (Red Creeper) — owner
-- `redcreepermessages1776@gmail.com` (Red Creeper2.0) — low-perm member
-- `spacecreeperguest@gmail.com` (Red Creeper3.0) — leave tests
+- `redcreeper1776@gmail.com` (Red Creeper)
+- `redcreepermessages1776@gmail.com` (Red Creeper2.0)
+- `spacecreeperguest@gmail.com` (Red Creeper3.0)
 
-Script: `scripts/perm-moderation-pass.mjs`
+## Pass script
+`scripts/calls-discover-settings-pass.mjs` — **34/34 Confirmed** (real accounts)
