@@ -1,25 +1,23 @@
 # Cursor Status
 
-**Last updated:** 2026-11-28 (Discord-style getDisplayMedia)
+**Last updated:** 2026-11-28 (screen share audio removed)
 
-## Approach
+## Change
 
-Screen share now follows the simple Discord path:
+Screen share **audio was removed on purpose**. It was not reliable on Chrome/Windows (`NotReadableError: Could not start audio source`) and is not shipping.
 
-1. One native `navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })`
-2. No extra constraints (`displaySurface`, `systemAudio`, `preferCurrentTab`, etc.)
-3. No LiveKit `createScreenTracks`
-4. Publish video track always
-5. If `stream.getAudioTracks()[0]` is live, publish as LiveKit `ScreenShareAudio`
-6. If no audio track, video-only share still succeeds
-7. Remote screen-audio is attached to call audio elements for every participant (deafen silences; not gated on viewing the tile)
-8. Stop share unpublishes/stops both tracks
-9. `NotAllowedError` = soft cancel; `AbortError` is **not** cancel
-10. If `{ video:true, audio:true }` throws an audio-related error, one same-attempt `{ video: true }` fallback only
+## Screen share now
+
+- `getDisplayMedia({ video: true })` only — one picker, video publishes
+- No share-audio UI, no display-audio request, no screen-audio publish/playback
+- No audio fallback / second picker path
+- Cancel (`NotAllowedError`) soft-fails
+- Stop share stops the video track
+- Voice mic / mute / deafen / speaking outlines unchanged
+- 1080p30 default and 4K60 quality options kept
 
 ## Localhost health
 **Healthy**
 
 ## Blockers
-- None for the Discord-style path
-- If Chrome throws `NotReadableError` on audio for a given surface, video-only fallback still applies in the same attempt
+- None

@@ -131,19 +131,9 @@ function installDisplayMediaSingleFlightGuard() {
   md.__rpsGdmGuarded = true;
 }
 
-/** Soft-cancel only — user dismissed the picker. Never AbortError. */
+/** Soft-cancel only — user dismissed the picker. */
 function isUserPickerCancel(error: unknown): boolean {
   return error instanceof Error && error.name === "NotAllowedError";
-}
-
-/** Chrome may reject the whole capture when display audio cannot start. */
-function isAudioRelatedDisplayMediaFailure(error: unknown): boolean {
-  const name = error instanceof Error ? error.name : "";
-  const message = error instanceof Error ? error.message : String(error);
-  if (name === "AbortError" || name === "NotSupportedError") return true;
-  if (name === "NotReadableError" && /audio/i.test(message)) return true;
-  if (/audio/i.test(message)) return true;
-  return false;
 }
 
 type LevelProbe = {
@@ -181,7 +171,6 @@ export class LiveKitMediaSession {
     Camera: string;
     Microphone: string;
     ScreenShare: string;
-    ScreenShareAudio: string;
   } | null = null;
   private RemoteParticipantCtor: (new (...args: never[]) => RemoteParticipant) | null =
     null;
@@ -216,7 +205,6 @@ export class LiveKitMediaSession {
       Camera: string;
       Microphone: string;
       ScreenShare: string;
-      ScreenShareAudio: string;
     };
     this.RemoteParticipantCtor = lk.RemoteParticipant;
 
@@ -225,7 +213,7 @@ export class LiveKitMediaSession {
     // adaptiveStream requires RemoteVideoTrack.attach(el). Our UI feeds
     // MediaStreamTrack into <video srcObject>, so adaptiveStream would mark
     // remote camera/screen as not visible and the SFU would stop sending —
-    // watchers see a blank tile (worse when screen+audio renegotiates).
+    // watchers see a blank tile.
     const room = new lk.Room({
       adaptiveStream: false,
       dynacast: true,
@@ -582,10 +570,9 @@ export class LiveKitMediaSession {
         return null;
       }
 
-      const { videoTrack, audioTrack, displayStream } = display;
+      const { videoTrack, displayStream } = display;
       console.info("[screenshare] capture ok — about to publish", {
         video: describeMediaTrack(videoTrack),
-        audio: audioTrack ? describeMediaTrack(audioTrack) : null,
       });
 
       if (this.localStreamForSource("screen")) {
@@ -643,73 +630,11 @@ export class LiveKitMediaSession {
         { once: true },
       );
 
-      if (audioTrack) {
-        try {
-          console.info("[screenshare] before publishTrack AUDIO", {
-            source: this.TrackSource.ScreenShareAudio,
-            track: describeMediaTrack(audioTrack),
-          });
-          const channelCount = audioTrack.getSettings().channelCount;
-          const stereo = channelCount === 2;
-          const audioPub = await room.localParticipant.publishTrack(
-            audioTrack,
-            {
-              source: this.TrackSource.ScreenShareAudio as never,
-              name: "screen_audio",
-              stream: "screen",
-              dtx: false,
-              red: false,
-              ...(stereo ? { forceStereo: true } : {}),
-            },
-          );
-          console.info("[screenshare] publishTrack AUDIO ok", {
-            trackSid: audioPub?.trackSid,
-            source: String(audioPub?.source),
-          });
-        } catch (error) {
-          console.warn("[screenshare] publishTrack AUDIO threw (keeping video)", {
-            name: error instanceof Error ? error.name : typeof error,
-            message: error instanceof Error ? error.message : String(error),
-            error,
-          });
-          try {
-            audioTrack.enabled = false;
-          } catch {
-            /* ignore */
-          }
-          this.opts.onError?.(
-            "Couldn't share screen audio — sharing video only.",
-          );
-        }
-      } else {
-        console.info(
-          "[screenshare] no audio track from browser — publishing video only",
-        );
-      }
-
       this.emitLocalStreams();
-      // Prefer LiveKit publication stream; fall back to the captured video track
-      // so a lookup miss cannot discard a successful publish.
       const stream =
         this.localStreamForSource("screen") ??
         new MediaStream([videoTrack]);
-      if (!this.localStreamForSource("screen")) {
-        console.warn(
-          "[screenshare] localStreamForSource miss after publish — using captured video track",
-          {
-            pubs: [...room.localParticipant.trackPublications.values()].map(
-              (p) => ({
-                source: String(p.source),
-                muted: p.isMuted,
-                readyState: p.track?.mediaStreamTrack?.readyState,
-                sid: p.trackSid,
-              }),
-            ),
-          },
-        );
-      }
       console.info("[screenshare] start SUCCESS", {
-        hasAudio: !!audioTrack,
         streamTracks: stream.getTracks().length,
       });
       return stream;
@@ -745,14 +670,9 @@ export class LiveKitMediaSession {
     }
   }
 
-  /**
-   * Discord-style capture: one getDisplayMedia({ video: true, audio: true }).
-   * If Chrome aborts because audio cannot start, fall back once to
-   * { video: true } in the same attempt. No extra constraints.
-   */
+  /** Video-only screen capture — one picker, no display audio. */
   private async captureDisplayMedia(): Promise<{
     videoTrack: MediaStreamTrack;
-    audioTrack: MediaStreamTrack | null;
     displayStream: MediaStream;
   } | null> {
     if (
@@ -763,56 +683,26 @@ export class LiveKitMediaSession {
       return null;
     }
 
-    const withAudio = { video: true as const, audio: true as const };
-    const videoOnly = { video: true as const };
-
+    const constraints = { video: true as const };
     console.info(
-      `[screenshare] before getDisplayMedia constraints=${JSON.stringify(withAudio)}`,
+      `[screenshare] before getDisplayMedia constraints=${JSON.stringify(constraints)}`,
     );
 
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getDisplayMedia(withAudio);
+      stream = await navigator.mediaDevices.getDisplayMedia(constraints);
     } catch (error) {
       const name = error instanceof Error ? error.name : String(typeof error);
       const message =
         error instanceof Error ? error.message : String(error);
       console.warn(
-        `[screenshare] getDisplayMedia threw name=${name} message=${message} constraints=${JSON.stringify(withAudio)}`,
+        `[screenshare] getDisplayMedia threw name=${name} message=${message} constraints=${JSON.stringify(constraints)}`,
       );
-
-      if (isUserPickerCancel(error)) {
-        throw error;
-      }
-
-      if (!isAudioRelatedDisplayMediaFailure(error)) {
-        throw error;
-      }
-
-      // Same-attempt video-only fallback only (no toast before the picker).
-      console.info(
-        `[screenshare] audio failed — video-only fallback constraints=${JSON.stringify(videoOnly)}`,
-      );
-      try {
-        stream = await navigator.mediaDevices.getDisplayMedia(videoOnly);
-      } catch (retryError) {
-        const rName =
-          retryError instanceof Error
-            ? retryError.name
-            : String(typeof retryError);
-        const rMessage =
-          retryError instanceof Error
-            ? retryError.message
-            : String(retryError);
-        console.warn(
-          `[screenshare] getDisplayMedia video-only threw name=${rName} message=${rMessage} constraints=${JSON.stringify(videoOnly)}`,
-        );
-        throw retryError;
-      }
+      throw error;
     }
 
     console.info(
-      `[screenshare] after getDisplayMedia videoTracks=${stream.getVideoTracks().length} audioTracks=${stream.getAudioTracks().length}`,
+      `[screenshare] after getDisplayMedia videoTracks=${stream.getVideoTracks().length}`,
     );
 
     const videoTrack = stream.getVideoTracks()[0] ?? null;
@@ -828,21 +718,18 @@ export class LiveKitMediaSession {
       return null;
     }
 
-    const rawAudio = stream.getAudioTracks()[0] ?? null;
-    const audioTrack =
-      rawAudio && rawAudio.readyState === "live" ? rawAudio : null;
-    if (rawAudio && !audioTrack) {
+    // Drop any unexpected audio tracks — we never request or publish them.
+    for (const track of stream.getAudioTracks()) {
       try {
-        rawAudio.stop();
+        track.stop();
+        stream.removeTrack(track);
       } catch {
         /* ignore */
       }
     }
 
-    console.info(
-      `[screenshare] capture ok video=${videoTrack.id} audio=${audioTrack?.id ?? "none"}`,
-    );
-    return { videoTrack, audioTrack, displayStream: stream };
+    console.info(`[screenshare] capture ok video=${videoTrack.id}`);
+    return { videoTrack, displayStream: stream };
   }
 
   private clearScreenDisplayStream() {
@@ -858,10 +745,7 @@ export class LiveKitMediaSession {
     }
   }
 
-  /**
-   * Restart screen share with a new quality while staying in the call.
-   * The browser may ask the user to pick a screen again (audio option is in that picker).
-   */
+  /** Restart screen share with a new quality while staying in the call. */
   async applyScreenShareSettings(options: ScreenSharePublishOptions): Promise<MediaStream | null> {
     if (options.quality) this.screenQuality = options.quality;
     const room = this.room;
@@ -1017,10 +901,14 @@ export class LiveKitMediaSession {
     this.notePeerJoined(peerId);
     if (track.kind === "audio") {
       const source = String(publication.source);
-      const isScreenAudio =
-        source === this.TrackSource?.ScreenShareAudio ||
-        source === "screen_share_audio";
-      this.attachRemoteAudio(peerId, track, isScreenAudio ? "screen" : "mic");
+      // Screen-share audio is intentionally unsupported — ignore legacy pubs.
+      if (
+        source === "screen_share_audio" ||
+        source.toLowerCase().includes("screenshareaudio")
+      ) {
+        return;
+      }
+      this.attachRemoteMicAudio(peerId, track);
       return;
     }
     if (track.kind === "video") {
@@ -1036,10 +924,13 @@ export class LiveKitMediaSession {
     const peerId = participant.identity;
     if (track.kind === "audio") {
       const source = String(publication.source);
-      const isScreenAudio =
-        source === this.TrackSource?.ScreenShareAudio ||
-        source === "screen_share_audio";
-      const key = this.audioKey(peerId, isScreenAudio ? "screen" : "mic");
+      if (
+        source === "screen_share_audio" ||
+        source.toLowerCase().includes("screenshareaudio")
+      ) {
+        return;
+      }
+      const key = this.micAudioKey(peerId);
       const el = this.audioEls.get(key);
       if (el) {
         try {
@@ -1052,10 +943,8 @@ export class LiveKitMediaSession {
         }
         this.audioEls.delete(key);
       }
-      if (!isScreenAudio) {
-        this.disposeRemoteProbe(peerId);
-        this.setSpeaking(peerId, false);
-      }
+      this.disposeRemoteProbe(peerId);
+      this.setSpeaking(peerId, false);
       return;
     }
     if (track.kind === "video") {
@@ -1063,49 +952,40 @@ export class LiveKitMediaSession {
     }
   }
 
-  private audioKey(peerId: string, kind: "mic" | "screen") {
-    return `${peerId}:${kind}`;
+  private micAudioKey(peerId: string) {
+    return `${peerId}:mic`;
   }
 
   private removePeerAudioElements(peerId: string) {
-    for (const kind of ["mic", "screen"] as const) {
-      const key = this.audioKey(peerId, kind);
-      const el = this.audioEls.get(key);
-      if (!el) continue;
-      try {
-        el.pause();
-        el.srcObject = null;
-        el.remove();
-      } catch {
-        /* ignore */
-      }
-      this.audioEls.delete(key);
+    const key = this.micAudioKey(peerId);
+    const el = this.audioEls.get(key);
+    if (!el) return;
+    try {
+      el.pause();
+      el.srcObject = null;
+      el.remove();
+    } catch {
+      /* ignore */
     }
+    this.audioEls.delete(key);
   }
 
-  private attachRemoteAudio(
-    peerId: string,
-    track: RemoteTrack,
-    kind: "mic" | "screen",
-  ) {
+  private attachRemoteMicAudio(peerId: string, track: RemoteTrack) {
     if (this.blockedPeerIds.has(peerId)) return;
-    const key = this.audioKey(peerId, kind);
+    const key = this.micAudioKey(peerId);
     let el = this.audioEls.get(key);
     if (!el) {
       el = document.createElement("audio");
       el.autoplay = true;
       el.setAttribute("playsinline", "true");
       el.dataset.peerId = peerId;
-      el.dataset.audioKind = kind;
+      el.dataset.audioKind = "mic";
       document.body.appendChild(el);
       this.audioEls.set(key, el);
     }
     track.attach(el);
     this.applyRemoteAudio();
-    // Speaking outlines use mic only — screen-share audio must not light them up.
-    if (kind === "mic") {
-      this.ensureRemoteProbe(peerId, track);
-    }
+    this.ensureRemoteProbe(peerId, track);
     void el.play().then(
       () => {
         if (this.room?.canPlaybackAudio !== false) {
