@@ -234,9 +234,16 @@ export function CallOverlay() {
     return [...ids].filter(Boolean);
   }, [call.connection, call.remoteMedia]);
 
+  // Audio-only peers never appear in remoteMedia — treat roster peers as connected.
   const connectedPeers = useMemo(
-    () => peers.filter((id) => !!call.remoteMedia[id]),
-    [peers, call.remoteMedia],
+    () =>
+      peers.filter(
+        (id) =>
+          !!call.remoteMedia[id] ||
+          !!call.connection?.peerUserIds.includes(id) ||
+          call.speakingPeerIds.has(id),
+      ),
+    [peers, call.remoteMedia, call.connection, call.speakingPeerIds],
   );
 
   useEffect(() => {

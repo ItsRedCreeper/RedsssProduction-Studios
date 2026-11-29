@@ -754,6 +754,8 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
         const channelId = activeChannelId;
         const result = await loadChannelMessages(channelId);
         if (cancelled || result.error) return;
+        // Channel may have changed while the fetch was in flight.
+        if (messagesChannelRef.current !== channelId) return;
         setMessages((prev) => {
           const map = new Map(prev.map((row) => [row.id, row]));
           for (const row of result.messages) map.set(row.id, row);
@@ -779,7 +781,11 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
             .from("poll_votes")
             .select("message_id, user_id, option_index")
             .in("message_id", pollIds);
-          if (!cancelled && votes) {
+          if (
+            !cancelled &&
+            votes &&
+            messagesChannelRef.current === channelId
+          ) {
             setPollVotesByMessage((prev) => {
               const next = { ...prev };
               for (const vote of votes) {
@@ -821,6 +827,8 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
           await loadProfiles(data.map((row) => row.user_id)),
         );
         if (cancelled) return;
+        // Conversation may have changed while profiles/messages were loading.
+        if (conversationRef.current !== conversationId) return;
         setDmMessages((prev) => {
           const map = new Map(prev.map((row) => [row.id, row]));
           for (const row of hydrated) map.set(row.id, row);
@@ -836,7 +844,11 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
             .from("dm_message_reactions")
             .select("*")
             .in("message_id", ids);
-          if (!cancelled && reactionRows) {
+          if (
+            !cancelled &&
+            reactionRows &&
+            conversationRef.current === conversationId
+          ) {
             const idSet = new Set(ids);
             setReactions((prev) => {
               let next = prev.filter((row) => !idSet.has(row.message_id));
@@ -1648,6 +1660,8 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
       setLoadingChannels(false);
       setMessages([]);
       setReactions([]);
+      setChannelThreads([]);
+      setActiveThreadId(null);
       messagesChannelRef.current = null;
       return;
     }
@@ -1671,6 +1685,9 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     // Soft-refresh of the same server must not blank the chat to "Loading…".
     if (loadedServerId !== serverId) {
       setLoadingChannels(true);
+      // Drop prior server's thread index immediately so affordances don't leak.
+      setChannelThreads([]);
+      setActiveThreadId(null);
     }
 
     async function loadPreview() {
@@ -4896,6 +4913,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
         }
       }
       deepLinkHandledRef.current = handleKey;
+      setToast("That message isn't in the loaded history.");
     };
     timer = window.setTimeout(() => {
       void attempt();

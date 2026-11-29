@@ -41,7 +41,12 @@ export function messengerDiscoverPath() {
 
 export function rememberMessengerPath(path: string) {
   try {
-    if (path.startsWith("/messenger")) {
+    // Never persist the bare entry hop — it blanks the shell on recall.
+    if (
+      path.startsWith("/messenger") &&
+      path !== "/messenger" &&
+      path !== "/messenger/"
+    ) {
       localStorage.setItem(MESSENGER_LAST_PATH_KEY, path);
     }
   } catch {

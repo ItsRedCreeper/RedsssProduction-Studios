@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import {
   messengerHomePath,
   recallMessengerPath,
@@ -20,16 +19,19 @@ function resolveEntryTarget() {
   return messengerHomePath();
 }
 
+/**
+ * Bare `/messenger` is only an entry hop. Soft client navigations can leave
+ * this interstitial stuck in history on back/forward — hard-replace instead.
+ */
 export function MessengerEntry() {
-  const router = useRouter();
-  const [stuck, setStuck] = useState(false);
   const [target] = useState(resolveEntryTarget);
+  const [stuck, setStuck] = useState(false);
 
   useEffect(() => {
-    router.replace(target);
+    window.location.replace(target);
     const timer = window.setTimeout(() => setStuck(true), 2500);
     return () => window.clearTimeout(timer);
-  }, [router, target]);
+  }, [target]);
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-[var(--ms-chat)] px-4 text-sm text-[var(--ms-text-muted)]">

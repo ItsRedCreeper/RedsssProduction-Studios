@@ -24,6 +24,7 @@ import { PresenceCaption } from "@/components/presence/PresenceCaption";
 import { LiveStatusDot } from "@/components/presence/LiveStatusDot";
 import { useOptionalPresenceFeed } from "@/components/presence/PresenceFeed";
 import { useOptionalProfileUi, type FriendsTab } from "@/components/profile/ProfileProvider";
+import { ProfileTagsPills } from "@/components/profile/ProfileTagsPills";
 import { resolveDisplayStatus } from "@/lib/presence";
 import {
   acceptFriendRequest,
@@ -688,6 +689,10 @@ export function FriendsPanel({
                               {displayName}
                             </span>
                           </HoverTip>
+                          <ProfileTagsPills
+                            tags={edge.other.profile_tags}
+                            variant="badges"
+                          />
                           {favorited && (
                             <Star
                               className="h-3 w-3 shrink-0 text-accent"

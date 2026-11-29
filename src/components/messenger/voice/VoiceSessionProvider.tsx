@@ -125,6 +125,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const blockedIdsRef = useRef(blockedIds);
   const inboundBlockedRef = useRef(inboundBlockedIds);
   const speakingLocalRef = useRef(false);
+  const persistMediaFlagsRef = useRef<
+    ((camera: boolean, screen: boolean) => Promise<void>) | null
+  >(null);
 
   connectionRef.current = connection;
   mutedRef.current = muted;
@@ -303,12 +306,21 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           if (peersLive) playSound("voice-user-leave");
         },
         onLocalStreams: ({ camera, screen }) => {
+          const wasScreen = screenSharingRef.current;
           setLocalVideoStream(camera);
           setLocalScreenStream(screen);
           setCameraOn(!!camera);
           setScreenSharing(!!screen);
           cameraOnRef.current = !!camera;
           screenSharingRef.current = !!screen;
+          // Browser "Stop sharing" bypasses our toggle — persist screen_on off.
+          if (
+            wasScreen &&
+            !screen &&
+            connectionRef.current?.channelId === channelId
+          ) {
+            void persistMediaFlagsRef.current?.(!!camera, false);
+          }
         },
         onMicLevel: (level) => {
           if (mutedRef.current) {
@@ -527,6 +539,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
+  persistMediaFlagsRef.current = persistMediaFlags;
 
   const leaveVoice = useCallback(async () => {
     if (connectionRef.current) playSound("voice-leave");
@@ -606,7 +619,15 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (op !== voiceOpRef.current) return;
       void publishVoiceRoster(args.serverId, { type: "upsert", state: row });
       const voiceError = await saveVoiceState(row);
-      if (op !== voiceOpRef.current || skipAutoJoinRef.current.has(args.channelId)) {
+      // After await: a newer joinVoice may own the seat. Never tear down theirs.
+      if (op !== voiceOpRef.current) {
+        return;
+      }
+      if (skipAutoJoinRef.current.has(args.channelId)) {
+        const stillOurs =
+          connectionRef.current?.channelId === args.channelId &&
+          connectionRef.current?.serverId === args.serverId;
+        if (!stillOurs) return;
         const supabase = createClient();
         await supabase.from("voice_states").delete().eq("user_id", userId);
         void publishVoiceRoster(args.serverId, {

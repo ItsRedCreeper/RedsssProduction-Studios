@@ -146,6 +146,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const sessionGenRef = useRef(0);
   const cameraOnRef = useRef(false);
   const screenSharingRef = useRef(false);
+  const persistMediaFlagsRef = useRef<
+    ((camera: boolean, screen: boolean) => Promise<void>) | null
+  >(null);
+  const voiceBusyRef = useRef(!!voice?.connection);
   const connectionRef = useRef(connection);
   const outgoingRef = useRef(outgoing);
   const mutedRef = useRef(muted);
@@ -161,6 +165,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   incomingRef.current = incoming;
   mutedRef.current = muted;
   userIdRef.current = user?.id ?? null;
+  voiceBusyRef.current = !!voice?.connection;
 
   const quality = useVoiceConnectionQuality(!!connection || !!outgoing);
 
@@ -217,6 +222,15 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       /* Notifications unavailable */
     }
   }, [stopIncomingAlerts]);
+
+  // Drop a pending ring modal if the user seats into server voice instead.
+  useEffect(() => {
+    if (!voice?.connection) return;
+    if (incomingRef.current) {
+      stopIncomingAlerts();
+      setIncoming(null);
+    }
+  }, [voice?.connection, stopIncomingAlerts]);
 
   const upsertPresence = useCallback(
     async (
@@ -372,8 +386,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       const gen = ++sessionGenRef.current;
       let peersLive = false;
       const session = new LiveKitMediaSession({
-        onPeerJoined: () => {
+        onPeerJoined: (peerId) => {
           if (peersLive) playSound("voice-user-join");
+          // Clear stuck "Ringing…" even for audio-only peers (no remoteMedia).
+          if (
+            outgoingRef.current &&
+            peerId &&
+            peerId !== userIdRef.current
+          ) {
+            clearRingTimerRef.current();
+            setOutgoing(null);
+          }
         },
         onPeerLeft: () => {
           if (peersLive) playSound("voice-user-leave");
@@ -400,12 +423,16 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           });
         },
         onLocalStreams: ({ camera, screen }) => {
+          const wasScreen = screenSharingRef.current;
           setLocalVideoStream(camera);
           setLocalScreenStream(screen);
           setCameraOn(!!camera);
           setScreenSharing(!!screen);
           cameraOnRef.current = !!camera;
           screenSharingRef.current = !!screen;
+          if (wasScreen && !screen && connectionRef.current) {
+            void persistMediaFlagsRef.current?.(!!camera, false);
+          }
         },
         onMicLevel: setMicLevel,
         onAudioPlaybackBlocked: (blocked) => {
@@ -757,6 +784,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     },
     [user],
   );
+  persistMediaFlagsRef.current = persistMediaFlags;
 
   async function supabaseFlags(
     conversationId: string,
@@ -900,7 +928,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       if (!user || !msg || msg.from === user.id) return;
 
       if (msg.kind === "invite") {
-        if (connectionRef.current) return;
+        // Already in a DM call or server voice — don't stack a stuck modal.
+        if (connectionRef.current || voiceBusyRef.current) return;
         setIncoming((prev) => {
           if (prev?.conversationId === msg.conversationId) return prev;
           return {
@@ -975,7 +1004,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
    */
   const recoverMissedInvites = useCallback(async () => {
     if (!user) return;
-    if (connectionRef.current || outgoingRef.current) return;
+    if (connectionRef.current || outgoingRef.current || voiceBusyRef.current) {
+      return;
+    }
     if (incomingRef.current) {
       // Already have an invite — restart sound/title (blocked while hidden).
       startIncomingAlerts(incomingRef.current.fromUsername);
