@@ -141,6 +141,15 @@ function isUserPickerCancel(error: unknown): boolean {
   return false;
 }
 
+function isAudioRelatedDisplayMediaFailure(error: unknown): boolean {
+  const name = error instanceof Error ? error.name : "";
+  const message = error instanceof Error ? error.message : String(error);
+  if (name === "AbortError" || name === "NotSupportedError") return true;
+  if (name === "NotReadableError" && /audio/i.test(message)) return true;
+  if (/audio/i.test(message)) return true;
+  return false;
+}
+
 type LevelProbe = {
   ctx: AudioContext;
   source: MediaStreamAudioSourceNode;
@@ -186,6 +195,12 @@ export class LiveKitMediaSession {
   private screenDisplayStream: MediaStream | null = null;
   /** Prevents a second getDisplayMedia while the Chromium picker is already open. */
   private screenShareStarting = false;
+  /**
+   * After audio:true throws NotReadableError, next Share uses video-only once.
+   * Cleared after that pass so a later Share can try Chrome-tab audio again.
+   */
+  private screenShareVideoOnlyNext = false;
+
   constructor(opts: LiveKitMediaSessionOptions = {}) {
     this.opts = opts;
   }
@@ -740,14 +755,12 @@ export class LiveKitMediaSession {
   }
 
   /**
-   * One getDisplayMedia call: video only.
-   *
-   * Proven on this deploy path: `{ video:true, audio:true }` throws
-   * NotReadableError "Could not start audio source", and a same-click
-   * video-only retry then throws NotAllowedError (Chrome will not grant a
-   * second picker in that turn). Audio-first is therefore unusable here —
-   * video-only is the only call that can succeed in one Share click.
-   * If a live audio track is ever present, it is still published.
+   * Prefer tab audio: pre-select Chrome Tab pane, request audio, exclude
+   * broken Windows system-audio loopback. Entire-screen + system audio often
+   * throws NotReadableError "Could not start audio source" here — Chrome then
+   * denies a same-click video-only retry. On that failure we arm one
+   * video-only Share click and tell the user how to get audio (Chrome Tab +
+   * "Share tab audio").
    */
   private async captureDisplayMedia(): Promise<{
     videoTrack: MediaStreamTrack;
@@ -763,14 +776,28 @@ export class LiveKitMediaSession {
       return null;
     }
 
-    const constraints = { video: true as const };
+    const videoOnly = { video: true as const };
+    // displaySurface "browser" opens the Chrome Tab pane; systemAudio exclude
+    // avoids WASAPI system loopback that throws on many Windows setups.
+    const withTabAudio = {
+      video: { displaySurface: "browser" as const },
+      audio: true as const,
+      systemAudio: "exclude" as const,
+    };
+
+    const useVideoOnly = this.screenShareVideoOnlyNext;
+    this.screenShareVideoOnlyNext = false;
+    const constraints = useVideoOnly ? videoOnly : withTabAudio;
+
     console.info(
-      `[screenshare] before getDisplayMedia constraints=${JSON.stringify(constraints)}`,
+      `[screenshare] before getDisplayMedia constraints=${JSON.stringify(constraints)} videoOnlyPass=${useVideoOnly}`,
     );
 
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getDisplayMedia(constraints);
+      stream = await navigator.mediaDevices.getDisplayMedia(
+        constraints as DisplayMediaStreamOptions,
+      );
     } catch (error) {
       const name = error instanceof Error ? error.name : String(typeof error);
       const message =
@@ -778,6 +805,23 @@ export class LiveKitMediaSession {
       console.warn(
         `[screenshare] getDisplayMedia threw name=${name} message=${message} constraints=${JSON.stringify(constraints)}`,
       );
+
+      if (isUserPickerCancel(error)) {
+        throw error;
+      }
+
+      if (!useVideoOnly && isAudioRelatedDisplayMediaFailure(error)) {
+        // No same-click retry — Chrome returns NotAllowedError. Next click = video.
+        this.screenShareVideoOnlyNext = true;
+        console.info(
+          "[screenshare] audio-related failure — armed video-only for next Share click",
+        );
+        this.opts.onError?.(
+          "Couldn't capture audio for that selection. For sound: choose a Chrome Tab and enable “Share tab audio”. Click Share again for video only.",
+        );
+        return null;
+      }
+
       throw error;
     }
 
@@ -819,6 +863,12 @@ export class LiveKitMediaSession {
       } catch {
         /* ignore */
       }
+    }
+
+    if (!audioTrack && !useVideoOnly) {
+      console.info(
+        "[screenshare] resolved without live audio track — video only (enable Share tab audio on a Chrome Tab for sound)",
+      );
     }
 
     console.info(

@@ -1,34 +1,40 @@
 # Cursor Status
 
-**Last updated:** 2026-11-28 (screen share SUCCESS)
+**Last updated:** 2026-11-28 (restore Chrome-tab audio path)
 
-## Proof — share published
+## What happened
 
-```
-[screenshare] native getDisplayMedia resolved videoTracks=1 audioTracks=0
-[screenshare] publishTrack VIDEO ok {trackSid: 'TR_VS6zH4cKhJDs2o', source: 'screen_share', …}
-[screenshare] no audio track from browser — publishing video only
-[screenshare] start SUCCESS {hasAudio: false, streamTracks: 1}
-[screenshare] UI share start complete
-```
+Video share works (`TR_VS6zH4cKhJDs2o`). Audio did not: Chrome threw `NotReadableError` / `Could not start audio source` when the selected surface could not provide audio (typical for **Entire Screen** system audio on this Windows setup). We had switched to video-only-only, so audio was never requested.
 
-Video-only fallback after `NotReadableError: Could not start audio source` on `{video:true,audio:true}` succeeded when the second picker was completed.
+## Audio that can work
 
-## Current code (27ef928)
+On Chromium/Windows, **Chrome Tab + “Share tab audio”** is the reliable path. Entire-screen system audio often fails with the same NotReadableError (WASAPI) — same bug Jitsi hits.
 
-`getDisplayMedia({ video: true })` only — no audio-first attempt (that always threw here and required a second picker). Hard-refresh so the bundle no longer logs `audio:true` / `preferVideoOnly`.
+## Fix (this deploy)
 
-## Earlier throw (for the record)
+**File:** `src/lib/livekit/LiveKitMediaSession.ts` → `captureDisplayMedia`
 
-| Field | Value |
-| --- | --- |
-| `error.name` | `NotReadableError` |
-| `error.message` | `Could not start audio source` |
-| `constraints` | `{"video":true,"audio":true}` |
+1. First Share:  
+   `getDisplayMedia({ video: { displaySurface: "browser" }, audio: true, systemAudio: "exclude" })`  
+   - Opens **Chrome Tab** pane  
+   - Requests tab audio  
+   - Excludes broken system-audio loopback  
+2. If that throws audio-related: toast how to get sound; arm **one** video-only next click (no same-click second picker)  
+3. After that video-only pass, next Share tries tab audio again  
+4. Publish audio only when a live audio track exists; deafen still silences it
+
+## How to share with audio
+
+1. Click Share  
+2. Stay on **Chrome Tab**  
+3. Enable **Share tab audio**  
+4. Share  
+
+Expect logs: `audioTracks=1` and a ScreenShareAudio publish.
 
 ## Localhost health
 **Healthy**
 
 ## Blockers
-- None for video share  
-- Shared audio still unavailable while `audio:true` throws on this machine/surface
+- Entire-screen system audio may stay broken on this PC’s playback device (driver/WASAPI) — not fixable in app code  
+- Tab audio should work when the checkbox is enabled
