@@ -196,10 +196,10 @@ export class LiveKitMediaSession {
   /** Prevents a second getDisplayMedia while the Chromium picker is already open. */
   private screenShareStarting = false;
   /**
-   * After audio:true throws NotReadableError, next Share uses video-only once.
-   * Cleared after that pass so a later Share can try Chrome-tab audio again.
+   * Prefer video-only after audio NotReadableError this session.
+   * Starts false so the first Share can still try Chrome-tab audio.
    */
-  private screenShareVideoOnlyNext = false;
+  private screenShareVideoOnly = false;
 
   constructor(opts: LiveKitMediaSessionOptions = {}) {
     this.opts = opts;
@@ -755,12 +755,9 @@ export class LiveKitMediaSession {
   }
 
   /**
-   * Prefer tab audio: pre-select Chrome Tab pane, request audio, exclude
-   * broken Windows system-audio loopback. Entire-screen + system audio often
-   * throws NotReadableError "Could not start audio source" here — Chrome then
-   * denies a same-click video-only retry. On that failure we arm one
-   * video-only Share click and tell the user how to get audio (Chrome Tab +
-   * "Share tab audio").
+   * Try tab-oriented audio once per session; on NotReadableError stick to
+   * video-only (same-click retry is denied by Chrome; Windows system/window
+   * loopback often cannot start on non-stereo output devices).
    */
   private async captureDisplayMedia(): Promise<{
     videoTrack: MediaStreamTrack;
@@ -777,20 +774,20 @@ export class LiveKitMediaSession {
     }
 
     const videoOnly = { video: true as const };
-    // displaySurface "browser" opens the Chrome Tab pane; systemAudio exclude
-    // avoids WASAPI system loopback that throws on many Windows setups.
+    // Tab pane + no system loopback. Window/screen audio still uses WASAPI and
+    // throws NotReadableError on many Windows setups (e.g. 7.1 headsets).
     const withTabAudio = {
       video: { displaySurface: "browser" as const },
       audio: true as const,
       systemAudio: "exclude" as const,
+      monitorTypeSurfaces: "exclude" as const,
     };
 
-    const useVideoOnly = this.screenShareVideoOnlyNext;
-    this.screenShareVideoOnlyNext = false;
+    const useVideoOnly = this.screenShareVideoOnly;
     const constraints = useVideoOnly ? videoOnly : withTabAudio;
 
     console.info(
-      `[screenshare] before getDisplayMedia constraints=${JSON.stringify(constraints)} videoOnlyPass=${useVideoOnly}`,
+      `[screenshare] before getDisplayMedia constraints=${JSON.stringify(constraints)} videoOnly=${useVideoOnly}`,
     );
 
     let stream: MediaStream;
@@ -811,13 +808,12 @@ export class LiveKitMediaSession {
       }
 
       if (!useVideoOnly && isAudioRelatedDisplayMediaFailure(error)) {
-        // No same-click retry — Chrome returns NotAllowedError. Next click = video.
-        this.screenShareVideoOnlyNext = true;
+        this.screenShareVideoOnly = true;
         console.info(
-          "[screenshare] audio-related failure — armed video-only for next Share click",
+          "[screenshare] audio-related failure — sticky video-only for this session",
         );
         this.opts.onError?.(
-          "Couldn't capture audio for that selection. For sound: choose a Chrome Tab and enable “Share tab audio”. Click Share again for video only.",
+          "Chrome couldn't start screen audio on this device. Click Share again for video. For sound: Chrome Tab + “Share tab audio”, or set Windows default playback to a stereo device (not 7.1).",
         );
         return null;
       }

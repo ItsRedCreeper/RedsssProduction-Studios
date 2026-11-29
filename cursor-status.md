@@ -1,40 +1,33 @@
 # Cursor Status
 
-**Last updated:** 2026-11-28 (restore Chrome-tab audio path)
+**Last updated:** 2026-11-28 (sticky video-only after audio NotReadableError)
 
-## What happened
+## Latest user log
 
-Video share works (`TR_VS6zH4cKhJDs2o`). Audio did not: Chrome threw `NotReadableError` / `Could not start audio source` when the selected surface could not provide audio (typical for **Entire Screen** system audio on this Windows setup). We had switched to video-only-only, so audio was never requested.
+```
+getDisplayMedia threw name=NotReadableError message=Could not start audio source
+constraints={"video":{"displaySurface":"browser"},"audio":true,"systemAudio":"exclude"}
+audio-related failure — armed video-only for next Share click
+```
 
-## Audio that can work
+So even the tab-oriented request failed after the picker. That almost always means Chrome took the **WASAPI loopback** path (Window / Entire Screen / window audio), which breaks on many Windows output devices (especially 7.1 headsets). True **Chrome Tab + Share tab audio** does not use that loopback and can still work.
 
-On Chromium/Windows, **Chrome Tab + “Share tab audio”** is the reliable path. Entire-screen system audio often fails with the same NotReadableError (WASAPI) — same bug Jitsi hits.
+## App behavior now
 
-## Fix (this deploy)
+1. First Share: try tab-oriented audio (`displaySurface: browser`, `systemAudio: exclude`, `monitorTypeSurfaces: exclude`)
+2. On `NotReadableError`: sticky **video-only** for the rest of the session + toast with stereo-device / tab-audio guidance
+3. Next Share clicks: single video picker (works)
+4. Reload page to try audio again
 
-**File:** `src/lib/livekit/LiveKitMediaSession.ts` → `captureDisplayMedia`
+## How to get shared audio on this PC
 
-1. First Share:  
-   `getDisplayMedia({ video: { displaySurface: "browser" }, audio: true, systemAudio: "exclude" })`  
-   - Opens **Chrome Tab** pane  
-   - Requests tab audio  
-   - Excludes broken system-audio loopback  
-2. If that throws audio-related: toast how to get sound; arm **one** video-only next click (no same-click second picker)  
-3. After that video-only pass, next Share tries tab audio again  
-4. Publish audio only when a live audio track exists; deafen still silences it
-
-## How to share with audio
-
-1. Click Share  
-2. Stay on **Chrome Tab**  
-3. Enable **Share tab audio**  
-4. Share  
-
-Expect logs: `audioTracks=1` and a ScreenShareAudio publish.
+| Goal | What to do |
+| --- | --- |
+| Browser tab sound | Share → **Chrome Tab** → enable **Share tab audio** → Share |
+| Game / whole PC sound | Set Windows default playback to a **stereo** device (speakers, “Chat” headset endpoint, or disable 7.1), then share Entire Screen with system audio — Chrome cannot loopback many 7.1 devices |
 
 ## Localhost health
 **Healthy**
 
 ## Blockers
-- Entire-screen system audio may stay broken on this PC’s playback device (driver/WASAPI) — not fixable in app code  
-- Tab audio should work when the checkbox is enabled
+- System/window audio is a Chrome + Windows device limitation when loopback fails — not fixable in app code beyond video fallback and guidance
