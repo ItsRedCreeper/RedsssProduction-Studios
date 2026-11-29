@@ -1,32 +1,34 @@
 # Cursor Status
 
-**Last updated:** 2026-11-28 (video-only getDisplayMedia only)
+**Last updated:** 2026-11-28 (screen share SUCCESS)
 
-## Proven failure chain (user console)
+## Proof — share published
 
-| Step | `error.name` | `error.message` | constraints |
-| --- | --- | --- | --- |
-| 1 | `NotReadableError` | `Could not start audio source` | `{"video":true,"audio":true}` |
-| 2 (same click) | `NotAllowedError` | `Permission denied by user` | `{"video":true}` |
+```
+[screenshare] native getDisplayMedia resolved videoTracks=1 audioTracks=0
+[screenshare] publishTrack VIDEO ok {trackSid: 'TR_VS6zH4cKhJDs2o', source: 'screen_share', …}
+[screenshare] no audio track from browser — publishing video only
+[screenshare] start SUCCESS {hasAudio: false, streamTracks: 1}
+[screenshare] UI share start complete
+```
 
-Silent retry (no toast) still got step 2. Chrome will not grant a second `getDisplayMedia` in the same turn after the audio kill — so audio-first + fallback cannot succeed here.
+Video-only fallback after `NotReadableError: Could not start audio source` on `{video:true,audio:true}` succeeded when the second picker was completed.
 
-## Fix
+## Current code (27ef928)
 
-**File:** `src/lib/livekit/LiveKitMediaSession.ts` → `captureDisplayMedia`
+`getDisplayMedia({ video: true })` only — no audio-first attempt (that always threw here and required a second picker). Hard-refresh so the bundle no longer logs `audio:true` / `preferVideoOnly`.
 
-- **One** call: `getDisplayMedia({ video: true })`
-- No `audio: true` (that path always throws on this machine/surface and blocks video)
-- Publish video always; publish audio only if a live audio track exists (none expected with video-only constraints)
-- Soft-cancel still `NotAllowedError` only
+## Earlier throw (for the record)
 
-## Verify
-
-1. Share once → complete the single picker → expect publish success logs (`publishTrack VIDEO ok` / `start SUCCESS`)
-2. Watchers see the screen
+| Field | Value |
+| --- | --- |
+| `error.name` | `NotReadableError` |
+| `error.message` | `Could not start audio source` |
+| `constraints` | `{"video":true,"audio":true}` |
 
 ## Localhost health
 **Healthy**
 
 ## Blockers
-- Screen/tab **audio** via getDisplayMedia is unavailable on this path until Chrome stops throwing `NotReadableError` for `audio:true` (WASAPI / surface). Video share is unblocked.
+- None for video share  
+- Shared audio still unavailable while `audio:true` throws on this machine/surface
