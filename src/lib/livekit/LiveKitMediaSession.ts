@@ -131,16 +131,12 @@ function installDisplayMediaSingleFlightGuard() {
   md.__rpsGdmGuarded = true;
 }
 
+/** Soft-cancel only — user dismissed the picker. Never AbortError. */
 function isUserPickerCancel(error: unknown): boolean {
-  const name = error instanceof Error ? error.name : "";
-  const message = error instanceof Error ? error.message : String(error);
-  if (name === "NotAllowedError") return true;
-  if (name === "InvalidStateError" && /already in progress/i.test(message)) {
-    return true;
-  }
-  return false;
+  return error instanceof Error && error.name === "NotAllowedError";
 }
 
+/** Chrome may reject the whole capture when display audio cannot start. */
 function isAudioRelatedDisplayMediaFailure(error: unknown): boolean {
   const name = error instanceof Error ? error.name : "";
   const message = error instanceof Error ? error.message : String(error);
@@ -195,11 +191,6 @@ export class LiveKitMediaSession {
   private screenDisplayStream: MediaStream | null = null;
   /** Prevents a second getDisplayMedia while the Chromium picker is already open. */
   private screenShareStarting = false;
-  /**
-   * Prefer video-only after audio NotReadableError this session.
-   * Starts false so the first Share can still try Chrome-tab audio.
-   */
-  private screenShareVideoOnly = false;
 
   constructor(opts: LiveKitMediaSessionOptions = {}) {
     this.opts = opts;
@@ -755,9 +746,9 @@ export class LiveKitMediaSession {
   }
 
   /**
-   * Try tab-oriented audio once per session; on NotReadableError stick to
-   * video-only (same-click retry is denied by Chrome; Windows system/window
-   * loopback often cannot start on non-stereo output devices).
+   * Discord-style capture: one getDisplayMedia({ video: true, audio: true }).
+   * If Chrome aborts because audio cannot start, fall back once to
+   * { video: true } in the same attempt. No extra constraints.
    */
   private async captureDisplayMedia(): Promise<{
     videoTrack: MediaStreamTrack;
@@ -768,73 +759,64 @@ export class LiveKitMediaSession {
       typeof navigator === "undefined" ||
       !navigator.mediaDevices?.getDisplayMedia
     ) {
-      console.info("[screenshare] early return: getDisplayMedia unsupported");
       this.opts.onError?.("Screen share is not supported in this browser.");
       return null;
     }
 
+    const withAudio = { video: true as const, audio: true as const };
     const videoOnly = { video: true as const };
-    // Tab pane + no system loopback. Window/screen audio still uses WASAPI and
-    // throws NotReadableError on many Windows setups (e.g. 7.1 headsets).
-    const withTabAudio = {
-      video: { displaySurface: "browser" as const },
-      audio: true as const,
-      systemAudio: "exclude" as const,
-      monitorTypeSurfaces: "exclude" as const,
-    };
-
-    const useVideoOnly = this.screenShareVideoOnly;
-    const constraints = useVideoOnly ? videoOnly : withTabAudio;
 
     console.info(
-      `[screenshare] before getDisplayMedia constraints=${JSON.stringify(constraints)} videoOnly=${useVideoOnly}`,
+      `[screenshare] before getDisplayMedia constraints=${JSON.stringify(withAudio)}`,
     );
 
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getDisplayMedia(
-        constraints as DisplayMediaStreamOptions,
-      );
+      stream = await navigator.mediaDevices.getDisplayMedia(withAudio);
     } catch (error) {
       const name = error instanceof Error ? error.name : String(typeof error);
       const message =
         error instanceof Error ? error.message : String(error);
       console.warn(
-        `[screenshare] getDisplayMedia threw name=${name} message=${message} constraints=${JSON.stringify(constraints)}`,
+        `[screenshare] getDisplayMedia threw name=${name} message=${message} constraints=${JSON.stringify(withAudio)}`,
       );
 
       if (isUserPickerCancel(error)) {
         throw error;
       }
 
-      if (!useVideoOnly && isAudioRelatedDisplayMediaFailure(error)) {
-        this.screenShareVideoOnly = true;
-        console.info(
-          "[screenshare] audio-related failure — sticky video-only for this session",
-        );
-        this.opts.onError?.(
-          "Chrome couldn't start screen audio on this device. Click Share again for video. For sound: Chrome Tab + “Share tab audio”, or set Windows default playback to a stereo device (not 7.1).",
-        );
-        return null;
+      if (!isAudioRelatedDisplayMediaFailure(error)) {
+        throw error;
       }
 
-      throw error;
+      // Same-attempt video-only fallback only (no toast before the picker).
+      console.info(
+        `[screenshare] audio failed — video-only fallback constraints=${JSON.stringify(videoOnly)}`,
+      );
+      try {
+        stream = await navigator.mediaDevices.getDisplayMedia(videoOnly);
+      } catch (retryError) {
+        const rName =
+          retryError instanceof Error
+            ? retryError.name
+            : String(typeof retryError);
+        const rMessage =
+          retryError instanceof Error
+            ? retryError.message
+            : String(retryError);
+        console.warn(
+          `[screenshare] getDisplayMedia video-only threw name=${rName} message=${rMessage} constraints=${JSON.stringify(videoOnly)}`,
+        );
+        throw retryError;
+      }
     }
 
     console.info(
-      `[screenshare] after getDisplayMedia resolve videoTracks=${stream.getVideoTracks().length} audioTracks=${stream.getAudioTracks().length}`,
+      `[screenshare] after getDisplayMedia videoTracks=${stream.getVideoTracks().length} audioTracks=${stream.getAudioTracks().length}`,
     );
-    for (const track of stream.getTracks()) {
-      console.info(
-        `[screenshare] track kind=${track.kind} readyState=${track.readyState} muted=${track.muted} label=${track.label}`,
-      );
-    }
 
     const videoTrack = stream.getVideoTracks()[0] ?? null;
     if (!videoTrack || videoTrack.readyState === "ended") {
-      console.info(
-        `[screenshare] early return: no live video track hasVideo=${!!videoTrack} readyState=${videoTrack?.readyState ?? "none"}`,
-      );
       for (const track of stream.getTracks()) {
         try {
           track.stop();
@@ -847,13 +829,9 @@ export class LiveKitMediaSession {
     }
 
     const rawAudio = stream.getAudioTracks()[0] ?? null;
-    let audioTrack: MediaStreamTrack | null = null;
-    if (rawAudio && rawAudio.readyState === "live") {
-      audioTrack = rawAudio;
-    } else if (rawAudio) {
-      console.info(
-        `[screenshare] audio track present but not live readyState=${rawAudio.readyState} — video only`,
-      );
+    const audioTrack =
+      rawAudio && rawAudio.readyState === "live" ? rawAudio : null;
+    if (rawAudio && !audioTrack) {
       try {
         rawAudio.stop();
       } catch {
@@ -861,14 +839,8 @@ export class LiveKitMediaSession {
       }
     }
 
-    if (!audioTrack && !useVideoOnly) {
-      console.info(
-        "[screenshare] resolved without live audio track — video only (enable Share tab audio on a Chrome Tab for sound)",
-      );
-    }
-
     console.info(
-      `[screenshare] captureDisplayMedia returning video=${videoTrack.id} audio=${audioTrack?.id ?? "none"}`,
+      `[screenshare] capture ok video=${videoTrack.id} audio=${audioTrack?.id ?? "none"}`,
     );
     return { videoTrack, audioTrack, displayStream: stream };
   }

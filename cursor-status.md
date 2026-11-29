@@ -1,33 +1,25 @@
 # Cursor Status
 
-**Last updated:** 2026-11-28 (sticky video-only after audio NotReadableError)
+**Last updated:** 2026-11-28 (Discord-style getDisplayMedia)
 
-## Latest user log
+## Approach
 
-```
-getDisplayMedia threw name=NotReadableError message=Could not start audio source
-constraints={"video":{"displaySurface":"browser"},"audio":true,"systemAudio":"exclude"}
-audio-related failure — armed video-only for next Share click
-```
+Screen share now follows the simple Discord path:
 
-So even the tab-oriented request failed after the picker. That almost always means Chrome took the **WASAPI loopback** path (Window / Entire Screen / window audio), which breaks on many Windows output devices (especially 7.1 headsets). True **Chrome Tab + Share tab audio** does not use that loopback and can still work.
-
-## App behavior now
-
-1. First Share: try tab-oriented audio (`displaySurface: browser`, `systemAudio: exclude`, `monitorTypeSurfaces: exclude`)
-2. On `NotReadableError`: sticky **video-only** for the rest of the session + toast with stereo-device / tab-audio guidance
-3. Next Share clicks: single video picker (works)
-4. Reload page to try audio again
-
-## How to get shared audio on this PC
-
-| Goal | What to do |
-| --- | --- |
-| Browser tab sound | Share → **Chrome Tab** → enable **Share tab audio** → Share |
-| Game / whole PC sound | Set Windows default playback to a **stereo** device (speakers, “Chat” headset endpoint, or disable 7.1), then share Entire Screen with system audio — Chrome cannot loopback many 7.1 devices |
+1. One native `navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })`
+2. No extra constraints (`displaySurface`, `systemAudio`, `preferCurrentTab`, etc.)
+3. No LiveKit `createScreenTracks`
+4. Publish video track always
+5. If `stream.getAudioTracks()[0]` is live, publish as LiveKit `ScreenShareAudio`
+6. If no audio track, video-only share still succeeds
+7. Remote screen-audio is attached to call audio elements for every participant (deafen silences; not gated on viewing the tile)
+8. Stop share unpublishes/stops both tracks
+9. `NotAllowedError` = soft cancel; `AbortError` is **not** cancel
+10. If `{ video:true, audio:true }` throws an audio-related error, one same-attempt `{ video: true }` fallback only
 
 ## Localhost health
 **Healthy**
 
 ## Blockers
-- System/window audio is a Chrome + Windows device limitation when loopback fails — not fixable in app code beyond video fallback and guidance
+- None for the Discord-style path
+- If Chrome throws `NotReadableError` on audio for a given surface, video-only fallback still applies in the same attempt
