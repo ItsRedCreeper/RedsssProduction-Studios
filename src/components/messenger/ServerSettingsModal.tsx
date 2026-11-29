@@ -1035,11 +1035,8 @@ export function ServerSettingsModal({
     }
     setError(null);
     const supabase = createClient();
-    await supabase
-      .from("member_roles")
-      .delete()
-      .eq("server_id", server.id)
-      .eq("user_id", memberId);
+    // Delete membership only — cascading role cleanup must run after the
+    // member row is gone so the @everyone protect trigger allows it.
     const { error: deleteError } = await supabase
       .from("server_members")
       .delete()
@@ -1105,11 +1102,7 @@ export function ServerSettingsModal({
           .gte("created_at", since);
       }
     }
-    await supabase
-      .from("member_roles")
-      .delete()
-      .eq("server_id", server.id)
-      .eq("user_id", memberId);
+    // Membership delete cascades role rows after the member is gone.
     await supabase
       .from("server_members")
       .delete()

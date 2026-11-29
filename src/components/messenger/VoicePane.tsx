@@ -229,6 +229,7 @@ function VoiceTile({
     <button
       type="button"
       onClick={onSelect}
+      data-speaking={speaking ? "true" : undefined}
       aria-label={
         size === "focus"
           ? `Exit focus on ${name}`

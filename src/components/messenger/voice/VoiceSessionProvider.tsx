@@ -151,6 +151,19 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     const channel = broadcastRef.current;
     const userId = userIdRef.current;
     if (!channel || !userId) return;
+    const state = (channel as { state?: string }).state;
+    if (state && state !== "joined") {
+      // Not subscribed yet — retry shortly so peer outlines still land.
+      window.setTimeout(() => {
+        if (broadcastRef.current !== channel) return;
+        void channel.send({
+          type: "broadcast",
+          event: "speaking",
+          payload: { userId, speaking },
+        });
+      }, 400);
+      return;
+    }
     void channel.send({
       type: "broadcast",
       event: "speaking",
@@ -159,21 +172,24 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setLocalSpeaking = useCallback(
-    (speaking: boolean) => {
-      if (speakingLocalRef.current === speaking) return;
+    (speaking: boolean, opts?: { force?: boolean }) => {
+      // Muted users never stay outlined — mic spikes / QA hooks cannot override.
+      if (mutedRef.current) speaking = false;
+      if (!opts?.force && speakingLocalRef.current === speaking) return;
       speakingLocalRef.current = speaking;
       setSelfSpeaking(speaking);
       const userId = userIdRef.current;
       if (!userId) return;
       setSpeakingUserIds((prev) => {
         const has = prev.has(userId);
-        if (speaking === has) return prev;
+        if (!opts?.force && speaking === has) return prev;
         const next = new Set(prev);
         if (speaking) next.add(userId);
         else next.delete(userId);
         return next;
       });
       publishSpeaking(speaking);
+      sessionRef.current?.publishSpeaking(speaking);
     },
     [publishSpeaking],
   );
@@ -253,7 +269,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         }
       }
       const channel = supabase
-        .channel(topic)
+        .channel(topic, {
+          config: { broadcast: { ack: false, self: false } },
+        })
         .on("broadcast", { event: "speaking" }, ({ payload }) => {
           const speakingUserId = (payload as { userId?: string })?.userId;
           const speaking = Boolean((payload as { speaking?: boolean })?.speaking);
@@ -267,7 +285,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             return next;
           });
         })
-        .subscribe();
+        .subscribe((status) => {
+          if (status === "SUBSCRIBED") {
+            broadcastRef.current = channel;
+          }
+        });
       broadcastRef.current = channel;
     },
     [detachBroadcast],
@@ -542,29 +564,36 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   persistMediaFlagsRef.current = persistMediaFlags;
 
   const leaveVoice = useCallback(async () => {
-    if (connectionRef.current) playSound("voice-leave");
-    const current = connectionRef.current;
-    if (current) {
+    const left = connectionRef.current;
+    const userId = userIdRef.current;
+    voiceOpRef.current += 1;
+    if (left) {
       for (const id of readSkipChannels()) {
         skipAutoJoinRef.current.add(id);
       }
-      skipAutoJoinRef.current.add(current.channelId);
+      skipAutoJoinRef.current.add(left.channelId);
       writeSkipChannels(skipAutoJoinRef.current);
+      playSound("voice-leave");
     }
-    voiceOpRef.current += 1;
     setMuteLinked(false);
     muteLinkedRef.current = false;
-    setLocalSpeaking(false);
+    speakingLocalRef.current = false;
+    setSelfSpeaking(false);
     setMicLevel(0);
-    await stopSession();
-    detachBroadcast();
-    setSpeakingUserIds(new Set());
-    const left = connectionRef.current;
     setConnection(null);
     connectionRef.current = null;
-    const userId = userIdRef.current;
-    if (!userId) return;
-    if (left) {
+    setSpeakingUserIds(new Set());
+    detachBroadcast();
+    // Always drop roster first — stopSession may hang on stuck tracks.
+    if (userId) {
+      try {
+        const supabase = createClient();
+        await supabase.from("voice_states").delete().eq("user_id", userId);
+      } catch {
+        /* best-effort */
+      }
+    }
+    if (left && userId) {
       void publishVoiceRoster(left.serverId, {
         type: "remove",
         user_id: userId,
@@ -572,10 +601,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         channel_id: left.channelId,
       });
     }
-    const supabase = createClient();
-    const { error } = await supabase.from("voice_states").delete().eq("user_id", userId);
-    void error;
-  }, [detachBroadcast, setLocalSpeaking, stopSession]);
+    try {
+      await stopSession();
+    } catch {
+      /* ignore teardown errors */
+    }
+  }, [detachBroadcast, stopSession]);
 
   const joinVoice = useCallback(
     async (args: JoinVoiceArgs) => {
@@ -808,11 +839,14 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     [syncSkipFromStorage],
   );
 
+  // Restore at most once per login — do not re-bind when session callbacks
+  // change (leaveVoice used to reschedule restore and resurrect voice_states).
   useEffect(() => {
     syncSkipFromStorage();
     cancelPendingLeave();
     if (!user) return;
     let cancelled = false;
+    const uid = user.id;
     const supabase = createClient();
 
     async function restore() {
@@ -820,19 +854,19 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       const { data } = await supabase
         .from("voice_states")
         .select("*")
-        .eq("user_id", user!.id)
+        .eq("user_id", uid)
         .maybeSingle();
       if (cancelled || !data) return;
       if (connectionRef.current) return;
 
       if (skipAutoJoinRef.current.has(data.channel_id)) {
-        await supabase.from("voice_states").delete().eq("user_id", user!.id);
+        await supabase.from("voice_states").delete().eq("user_id", uid);
         return;
       }
 
       const ageMs = Date.now() - new Date(data.updated_at).getTime();
       if (Number.isFinite(ageMs) && ageMs > VOICE_STALE_AFTER_MS) {
-        await supabase.from("voice_states").delete().eq("user_id", user!.id);
+        await supabase.from("voice_states").delete().eq("user_id", uid);
         return;
       }
 
@@ -844,7 +878,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
 
       syncSkipFromStorage();
       if (cancelled || skipAutoJoinRef.current.has(data.channel_id)) {
-        await supabase.from("voice_states").delete().eq("user_id", user!.id);
+        await supabase.from("voice_states").delete().eq("user_id", uid);
         return;
       }
 
@@ -871,7 +905,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       window.clearTimeout(defer);
     };
-  }, [user, attachBroadcast, startSession, syncSkipFromStorage]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per user id
+  }, [user?.id]);
 
   useEffect(() => {
     if (pathname.startsWith("/messenger")) {
@@ -881,6 +916,23 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     if (!connectionRef.current) return;
     void leaveVoice();
   }, [pathname, leaveVoice]);
+
+  // If the messenger tree unmounts (navigate to marketing `/`, etc.) before the
+  // pathname leave effect finishes, still drop the voice_states row.
+  useEffect(() => {
+    return () => {
+      const userId = userIdRef.current;
+      const left = connectionRef.current;
+      connectionRef.current = null;
+      if (!userId || !left) return;
+      try {
+        const supabase = createClient();
+        void supabase.from("voice_states").delete().eq("user_id", userId);
+      } catch {
+        /* unmounting */
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const supabase = createClient();
@@ -985,6 +1037,32 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     (userId: string) => speakingUserIds.has(userId),
     [speakingUserIds],
   );
+
+  // Localhost QA: drive speaking outline + leave without relying on mic / chrome.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (window.location.hostname !== "localhost") return;
+    const w = window as Window & {
+      __REDSSS_SET_LOCAL_SPEAKING__?: (
+        speaking: boolean,
+        opts?: { force?: boolean },
+      ) => void;
+      __REDSSS_LEAVE_VOICE__?: () => void;
+      __REDSSS_SET_MUTED__?: (muted: boolean) => void;
+    };
+    w.__REDSSS_SET_LOCAL_SPEAKING__ = setLocalSpeaking;
+    w.__REDSSS_LEAVE_VOICE__ = () => {
+      void leaveVoice();
+    };
+    w.__REDSSS_SET_MUTED__ = (muted: boolean) => {
+      void persistFlags(muted, deafenedRef.current);
+    };
+    return () => {
+      delete w.__REDSSS_SET_LOCAL_SPEAKING__;
+      delete w.__REDSSS_LEAVE_VOICE__;
+      delete w.__REDSSS_SET_MUTED__;
+    };
+  }, [setLocalSpeaking, leaveVoice, persistFlags]);
 
   const value = useMemo<VoiceSessionContextValue>(
     () => ({

@@ -12,7 +12,7 @@ import {
   type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
-import { Hash, MessagesSquare, Volume2 } from "lucide-react";
+import { Hash, Lock, MessagesSquare, Volume2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import {
@@ -2007,11 +2007,17 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
       bareServerRedirectRef.current = null;
       if (!previewMode) {
         const current = channels.find((channel) => channel.id === routeChannelId);
-        // Only remember text channels so returning to a server doesn't auto-open voice.
-        if (current?.type === "text") {
+        // Only remember public text channels. Private deep-links are bounced by
+        // the canView redirect and must not become the recalled landing channel.
+        const overrides = current
+          ? effectiveChannelOverrides(current, categories)
+          : {};
+        if (current?.type === "text" && !isPrivateChannel(overrides)) {
           rememberServerChannel(routeServerId, routeChannelId);
         }
-        rememberMessengerPath(pathname);
+        if (!isPrivateChannel(overrides)) {
+          rememberMessengerPath(pathname);
+        }
       }
       return;
     }
@@ -3873,7 +3879,17 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
   }, [activeServerId, channels]);
 
   const canViewActiveChannel = useMemo(() => {
-    if (!activeChannel) return true;
+    // Deep link to an unknown / unloaded channel after fetch = no access.
+    if (!activeChannel) {
+      if (
+        activeChannelId &&
+        !loadingChannels &&
+        loadedServerId === routeServerId
+      ) {
+        return false;
+      }
+      return true;
+    }
     if (previewMode) return !isPrivateChannel(activeOverrides);
     // View-as-role must match the sidebar filter (visibleChannels).
     if (viewAsRoleId) {
@@ -3902,6 +3918,10 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     );
   }, [
     activeChannel,
+    activeChannelId,
+    loadingChannels,
+    loadedServerId,
+    routeServerId,
     previewMode,
     activeOverrides,
     viewAsRoleId,
@@ -3916,6 +3936,11 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     if (pane !== "server" || !routeServerId) return;
     if (loadingChannels || loadedServerId !== routeServerId) return;
     if (!activeChannelId || canViewActiveChannel) return;
+    // Roles may still be hydrating — wait until we know the member's role set
+    // (or that they are owner) so we don't bounce before Staff grants apply.
+    if (!isServerOwner && myRoleIds.length === 0 && serverRoles.length > 0) {
+      return;
+    }
     const target = pickFallbackChannel(visibleChannels, routeServerId);
     if (!target) {
       router.replace(
@@ -3940,6 +3965,9 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     loadedServerId,
     previewMode,
     router,
+    isServerOwner,
+    myRoleIds.length,
+    serverRoles.length,
   ]);
 
   const emojiCatalog = useMemo(() => {
@@ -7059,7 +7087,19 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
             />
           )}
 
-          {textMode && !channelPending && !needsSignIn && (
+          {textMode &&
+            !channelPending &&
+            !needsSignIn &&
+            !canViewActiveChannel && (
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
+              <Lock className="h-10 w-10 text-[#4e5058]" strokeWidth={1.5} />
+              <p className="text-sm font-medium text-white">
+                You don&apos;t have permission to view this channel.
+              </p>
+            </div>
+          )}
+
+          {textMode && !channelPending && !needsSignIn && canViewActiveChannel && (
             <>
               {activeThreadId ? (
                 <div className="messenger-header flex shrink-0 items-center gap-2 bg-[var(--ms-sidebar)] px-4 py-2">

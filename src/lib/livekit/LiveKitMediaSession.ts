@@ -194,6 +194,20 @@ export class LiveKitMediaSession {
     return [...this.knownPeers];
   }
 
+  /** Reliable peer speaking outlines when mic RMS / Supabase broadcast is quiet. */
+  publishSpeaking(speaking: boolean) {
+    const room = this.room;
+    if (!room || room.state !== "connected") return;
+    try {
+      const data = new TextEncoder().encode(
+        JSON.stringify({ t: "spk", s: speaking }),
+      );
+      void room.localParticipant.publishData(data, { reliable: true });
+    } catch {
+      /* room may be tearing down */
+    }
+  }
+
   async connect(args: { url: string; token: string; identity: string }) {
     if (this.closed) return;
     await this.disconnect({ silent: true });
@@ -820,6 +834,20 @@ export class LiveKitMediaSession {
       // Kept for optional consumers; outline uses client RMS (more sensitive).
       this.opts.onActiveSpeakers?.(speakers.map((s) => s.identity));
     });
+    room.on(
+      lk.RoomEvent.DataReceived,
+      (payload: Uint8Array, participant?: Participant) => {
+        if (!participant?.identity) return;
+        try {
+          const raw = new TextDecoder().decode(payload);
+          const msg = JSON.parse(raw) as { t?: string; s?: boolean };
+          if (msg?.t !== "spk") return;
+          this.setSpeaking(participant.identity, Boolean(msg.s));
+        } catch {
+          /* ignore non-JSON payloads */
+        }
+      },
+    );
     room.on(lk.RoomEvent.Disconnected, () => {
       this.opts.onDisconnected?.();
     });

@@ -37,6 +37,7 @@ export function UserAvatar({
       <img
         src={avatarUrl}
         alt=""
+        data-speaking={speaking ? "true" : undefined}
         className={`${sizeClasses[size]} shrink-0 rounded-full object-cover ${speakingClass} ${className}`}
       />
     );
@@ -48,6 +49,7 @@ export function UserAvatar({
         fallbackColor ? "text-white" : "bg-surface-raised text-accent"
       } ${sizeClasses[size]} ${speakingClass} ${className}`}
       style={fallbackColor ? { backgroundColor: fallbackColor } : undefined}
+      data-speaking={speaking ? "true" : undefined}
       aria-hidden
     >
       {avatarLetter(username)}
