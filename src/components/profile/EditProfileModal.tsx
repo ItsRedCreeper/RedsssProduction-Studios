@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { ImagePlus, Trash2, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { uploadProfileAsset, type FriendProfile } from "@/lib/friends";
 import {
   BIO_MAX,
@@ -91,17 +92,8 @@ export function EditProfileModal({
     onClose();
   }
 
-  useEffect(() => {
-    if (!open) return;
-    function onKey(event: KeyboardEvent) {
-      if (event.key !== "Escape" || saving || uploading || crop) return;
-      event.preventDefault();
-      requestClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- close uses latest dirty/saving
-  }, [open, saving, uploading, crop, dirty, onClose]);
+  // Stacked Escape — crop modal (z higher) registers later when open.
+  useEscapeToClose(open && !crop, requestClose);
 
   if (!open) return null;
 

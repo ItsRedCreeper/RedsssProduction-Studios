@@ -15,6 +15,7 @@ import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { useBlockedUsers } from "@/hooks/useBlockedUsers";
 import { useIgnoredUsers } from "@/hooks/useIgnoredUsers";
 import { useFriendNicknames } from "@/hooks/useFriendNicknames";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import {
   friendlyBlockDmMessage,
   loadIsBlockedBy,
@@ -745,6 +746,9 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     big && serverMemberRoles
       ? profileNameColorForMember(serverMemberRoles.roles, bigRoleIds)
       : null;
+
+  // Small card Escape — skip when big profile is on top (it registers its own).
+  useEscapeToClose(!!small && !big && !editOpen, () => setSmall(null));
 
   return (
     <ProfileContext.Provider value={value}>

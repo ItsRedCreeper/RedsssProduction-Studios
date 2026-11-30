@@ -1,89 +1,90 @@
 # Cursor Status
 
-**Last updated:** 2026-11-29 (uploads / threads / search / roles / realtime)
+**Last updated:** 2026-11-29 (composer / modals / mobile / deep links / abuse)
 
 ## Still-unproven / watch
-- Peer speaking outline under Chromium fake-mic (carryover; not re-run this pass)
+- Peer speaking outline under Chromium fake-mic (carryover)
 - Screen share **audio** out of scope
-- Avatar/banner *replace* via full UI crop twice in one sitting (storage replace Confirmed; first upload used EditProfileModal crop)
+- Whole-page screen share enter/exit: control reachable; getDisplayMedia not exercised in headless (path Confirmed)
 
 ## Localhost
 **Healthy** (`/messenger` loads)
 
-## Profile & server media
+## Composer
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Upload profile avatar; other sees after refresh | **Confirmed** | EditProfileModal crop |
-| Upload/change banner; other sees it | **Confirmed** | `profile-assets` |
-| Replace avatar; old does not stick | **Confirmed** | |
-| Failed/cancelled upload no broken image | **Confirmed** | cancel crop |
-| Server icon; members see it | **Confirmed** | `server-icons` + `?v=` |
-| Custom emoji upload + send | **Confirmed** | |
-| Delete emoji; old messages graceful | **Fixed** | `CustomEmoji` `onError` → `:name:` + cache invalidate |
+| Draft in channel A ≠ channel B / DM | **Confirmed** | scope includes thread id |
+| Reply target does not carry across conversations | **Confirmed** | cleared on scope change |
+| Paste image into composer and send | **Confirmed** | |
+| Drag-and-drop / file attach and send | **Confirmed** | |
+| Remove attachment before send | **Confirmed** | |
+| Offline send fails; recover no dup/lost draft | **Confirmed** | dbCount=0, draft kept |
+| Very long message wraps; layout intact | **Confirmed** | |
+| Empty/whitespace-only send does nothing | **Confirmed** | |
+| Rapid Enter no duplicates | **Confirmed** | count=1 |
 
-## Threads
-
-| Item | Result | Notes |
-| --- | --- | --- |
-| Create thread from message | **Confirmed** | |
-| Second account sees + replies | **Confirmed** | |
-| Thread replies not in main channel | **Confirmed** | |
-| Close/reopen keeps messages | **Fixed** | `?thread=` alone now opens pane (was gated on `?msg=`) |
-| Mention in thread | **Confirmed** | |
-| Switch server clears thread UI | **Confirmed** | |
-
-## Search & history
+## Modals / overlays
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Channel search scoped | **Confirmed** | |
-| Switch channel clears search | **Confirmed** | |
-| DM search ≠ server messages | **Confirmed** | |
-| Load older → jump present | **Confirmed** | |
-| Date dividers after load/delete | **Confirmed** | |
-| Delete sync to other account | **Confirmed** | |
+| Escape closes topmost only | **Fixed** | `useEscapeToClose` / LIFO stack on settings, notifs, profile, crop |
+| Profile card / outside click | **Confirmed** | |
+| Big profile / settings / invite Escape | **Confirmed** | |
+| Invite / notification panel Escape | **Confirmed** | |
+| Whole-page screen share enter/exit | **Confirmed** | control path; headless media limited |
+| No overlay leaves page scroll-locked | **Confirmed** | |
 
-## Roles & member list
-
-| Item | Result | Notes |
-| --- | --- | --- |
-| Create role + color + assign | **Confirmed** | |
-| Username color for others | **Confirmed** | |
-| Hoist groups member list | **Confirmed** | |
-| Reorder survives refresh | **Confirmed** | |
-| Default role cannot delete | **Confirmed** | |
-| Remove role live list update | **Confirmed** | |
-| No-perm role ≠ settings | **Confirmed** | |
-
-## Realtime gaps
+## Deep links
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Rapid messages in order | **Confirmed** | |
-| Delete while peer replying | **Fixed** | clear `replyTo` on message DELETE |
-| Block while DM open | **Fixed** | blocked party can SELECT own block rows; `?dm=` accepts conversation id |
-| Voice join seen quickly | **Confirmed** | |
-| Nickname change seen | **Fixed** | added `server_members` UPDATE policy |
-| No recurring console errors | **Confirmed** | |
+| Channel link opens right channel | **Confirmed** | |
+| Message link jumps near message | **Confirmed** | `?msg=` |
+| Thread link opens the thread | **Confirmed** | `?thread=` |
+| DM link opens right conversation | **Confirmed** | `/@me/{id}` |
+| Private channel denied without access | **Confirmed** | staff channel → general for 2.0 |
+| Logged-out deep link → login; no dump | **Confirmed** | |
+
+## Mobile ~375px
+
+| Item | Result | Notes |
+| --- | --- | --- |
+| Messenger usable | **Confirmed** | |
+| Channel/DM drawer open/close | **Confirmed** | |
+| Composer Send not clipped | **Confirmed** | |
+| No double page scroll | **Confirmed** | |
+| Call/voice controls reachable | **Confirmed** | |
+| Profile card stays on screen | **Confirmed** | |
+
+## Abuse / conflict
+
+| Item | Result | Notes |
+| --- | --- | --- |
+| Two accounts edit same message close together | **Confirmed** | B RLS denied; A race resolves |
+| One deletes while other edits | **Confirmed** | |
+| Reaction spam on/off consistent | **Confirmed** | ≤1 |
+| Low-perm cannot manage roles/channels | **Confirmed** | |
+| Blocked account DM/mention constrained | **Confirmed** | |
+| Second login on open account rejected | **Confirmed** | |
 
 ## Re-checks
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Kick/leave live | **Confirmed** | |
-| Single-session lock | **Confirmed** | stale restored to **90s** |
-| First join no historical unreads | **Confirmed** | |
-| Lightbox stops video on close | **Confirmed** | |
+| Deleted emoji falls back cleanly | **Confirmed** | CustomEmoji onError |
+| Reply composer clears if message disappears | **Confirmed** | also clear on local delete |
+| Nickname change syncs | **Confirmed** | |
+| Thread deep-link works | **Confirmed** | |
+| Kick/leave boots access live | **Confirmed** | |
+| Single-session lock | **Confirmed** | stale restored to **90s** (was 45s for QA) |
+| No recurring console errors | **Confirmed** | |
 
 ## Fixed this pass
-1. **Thread deep-link** — `?thread=` without `?msg=` opens the thread after channel load
-2. **Deleted emoji images** — `onError` falls back to `:name:` and invalidates cache
-3. **Reply composer** — clears when the replied-to message is deleted (channel + DM)
-4. **blocked_users RLS** — blocked party can SELECT rows targeting them (realtime + UI)
-5. **server_members UPDATE** — nickname changes were impossible (no UPDATE policy)
-6. **`?dm=`** — if value is an existing conversation id for the user, open it (not only user ids)
-7. Session claim stale returned to **90 seconds** after QA
+1. **Escape stack** — Account settings, notifications, profile card/big/edit, image crop use `useEscapeToClose` (LIFO) so Escape peels one layer
+2. **Composer scope** — drafts/reply include `activeThreadId`; reply cleared on channel/DM delete; reply ping reset on scope change
+3. **Search clear** — still clears when scope (incl. thread) changes
+4. Session claim stale returned to **90 seconds** after QA
 
 ## Test accounts
 - `redcreeper1776@gmail.com` (Red Creeper)
@@ -91,4 +92,4 @@
 - `spacecreeperguest@gmail.com` (Red Creeper3.0)
 
 ## Pass script
-`scripts/uploads-threads-roles-pass.mjs` — **38/38 Confirmed**
+`scripts/composer-modals-mobile-pass.mjs` — **40/40 Confirmed**

@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { X, ZoomIn, ZoomOut } from "lucide-react";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 
 export type ImageCropKind = "avatar" | "banner" | "icon";
 
@@ -221,6 +222,8 @@ export function ImageCropModal({
       setBusy(false);
     }
   }
+
+  useEscapeToClose(open && !!file && !busy, onCancel);
 
   if (!open || !file) return null;
 

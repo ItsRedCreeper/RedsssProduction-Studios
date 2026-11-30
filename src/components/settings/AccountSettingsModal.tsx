@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import type { User } from "@supabase/supabase-js";
 import { PasswordInput } from "@/components/ui/PasswordInput";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { PASSWORD_MAX, PASSWORD_MIN } from "@/lib/field-limits";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -64,14 +65,7 @@ export function AccountSettingsModal({
     setUiSoundsOn(areUiSoundsEnabled());
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  useEscapeToClose(open, onClose);
 
   if (!open) return null;
 

@@ -671,7 +671,8 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     isBlocked,
   ]);
 
-  const scope = `${pane}:${activeChannelId ?? ""}:${activeConversationId ?? ""}`;
+  // Include thread so drafts/reply don't leak between main channel and a thread.
+  const scope = `${pane}:${activeChannelId ?? ""}:${activeConversationId ?? ""}:${activeThreadId ?? "main"}`;
   const scopeRef = useRef(scope);
   const draftRef = useRef(draft);
   const draftsByScopeRef = useRef(new Map<string, string>());
@@ -934,6 +935,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     uploadAbortRef.current = null;
     setDraft(draftsByScopeRef.current.get(scope) ?? "");
     setReplyTo(null);
+    setReplyPing(true);
     setPendingFiles((prev) => {
       for (const item of prev) {
         if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
@@ -945,15 +947,6 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     setPinsOpen(false);
     setPinnedExtra([]);
   }, [scope]);
-
-  // Thread open/close keeps the same channel scope but narrows results — clear search.
-  const threadScopeRef = useRef(activeThreadId);
-  useEffect(() => {
-    if (threadScopeRef.current === activeThreadId) return;
-    threadScopeRef.current = activeThreadId;
-    setSearchQuery("");
-    setSearchOpen(false);
-  }, [activeThreadId]);
 
   const loadServers = useCallback(async () => {
     if (!user) {
@@ -5714,10 +5707,12 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
   async function deleteChannel(messageId: string) {
     // Optimistic / failed ghosts never hit the DB — drop locally only.
     if (messageId.startsWith("temp-")) {
+      setReplyTo((prev) => (prev?.id === messageId ? null : prev));
       setMessages((prev) => prev.filter((message) => message.id !== messageId));
       return;
     }
     const snapshotRow = messages.find((message) => message.id === messageId);
+    setReplyTo((prev) => (prev?.id === messageId ? null : prev));
     setMessages((prev) => prev.filter((message) => message.id !== messageId));
     const supabase = createClient();
     const { error: deleteError } = await supabase
@@ -5740,10 +5735,12 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
 
   async function deleteDm(messageId: string) {
     if (messageId.startsWith("temp-")) {
+      setReplyTo((prev) => (prev?.id === messageId ? null : prev));
       setDmMessages((prev) => prev.filter((message) => message.id !== messageId));
       return;
     }
     const snapshotRow = dmMessages.find((message) => message.id === messageId);
+    setReplyTo((prev) => (prev?.id === messageId ? null : prev));
     setDmMessages((prev) => prev.filter((message) => message.id !== messageId));
     const supabase = createClient();
     const { error: deleteError } = await supabase

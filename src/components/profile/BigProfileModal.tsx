@@ -11,6 +11,7 @@ import {
   Star,
   X,
 } from "lucide-react";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { loadFriendNote, saveFriendNote } from "@/lib/friendNotes";
 import {
   loadFavoriteFriendIds,
@@ -113,6 +114,7 @@ export function BigProfileModal({
   onSaveNickname,
 }: BigProfileModalProps) {
   const router = useRouter();
+  useEscapeToClose(true, onClose);
   const restricted = ready.restricted;
   const shownName = displayName || profile.username;
   const feedPresence = useUserPresence(profile.id);
