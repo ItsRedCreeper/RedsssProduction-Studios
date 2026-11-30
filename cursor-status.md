@@ -1,90 +1,80 @@
 # Cursor Status
 
-**Last updated:** 2026-11-29 (composer / modals / mobile / deep links / abuse)
+**Last updated:** 2026-11-29 (notifications / voice recovery / server admin / consistency)
 
 ## Still-unproven / watch
 - Peer speaking outline under Chromium fake-mic (carryover)
 - Screen share **audio** out of scope
-- Whole-page screen share enter/exit: control reachable; getDisplayMedia not exercised in headless (path Confirmed)
+- Screen share start/stop in headless: control often hidden; seat/audio path Confirmed
 
 ## Localhost
 **Healthy** (`/messenger` loads)
 
-## Composer
+## Notifications
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Draft in channel A ≠ channel B / DM | **Confirmed** | scope includes thread id |
-| Reply target does not carry across conversations | **Confirmed** | cleared on scope change |
-| Paste image into composer and send | **Confirmed** | |
-| Drag-and-drop / file attach and send | **Confirmed** | |
-| Remove attachment before send | **Confirmed** | |
-| Offline send fails; recover no dup/lost draft | **Confirmed** | dbCount=0, draft kept |
-| Very long message wraps; layout intact | **Confirmed** | |
-| Empty/whitespace-only send does nothing | **Confirmed** | |
-| Rapid Enter no duplicates | **Confirmed** | count=1 |
+| Mention → right account only | **Confirmed** | await notify RPC |
+| Reply → right account only | **Confirmed** | |
+| Server aggregate rises | **Confirmed** | |
+| DM aggregate rises | **Confirmed** | |
+| Open channel/DM clears unread | **Confirmed** | |
+| Mark as read / mark all clears badges | **Confirmed** | |
+| Two tabs stay in sync | **Confirmed** | read-sync |
+| Blocked user cannot notify | **Confirmed** | RPC block check |
+| First join no historical badges | **Confirmed** | seeded reads |
 
-## Modals / overlays
-
-| Item | Result | Notes |
-| --- | --- | --- |
-| Escape closes topmost only | **Fixed** | `useEscapeToClose` / LIFO stack on settings, notifs, profile, crop |
-| Profile card / outside click | **Confirmed** | |
-| Big profile / settings / invite Escape | **Confirmed** | |
-| Invite / notification panel Escape | **Confirmed** | |
-| Whole-page screen share enter/exit | **Confirmed** | control path; headless media limited |
-| No overlay leaves page scroll-locked | **Confirmed** | |
-
-## Deep links
+## Voice recovery
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Channel link opens right channel | **Confirmed** | |
-| Message link jumps near message | **Confirmed** | `?msg=` |
-| Thread link opens the thread | **Confirmed** | `?thread=` |
-| DM link opens right conversation | **Confirmed** | `/@me/{id}` |
-| Private channel denied without access | **Confirmed** | staff channel → general for 2.0 |
-| Logged-out deep link → login; no dump | **Confirmed** | |
+| Network kill/restore recovers | **Confirmed** | |
+| Refresh no ghost seat | **Confirmed** | |
+| Server voice ↔ DM call no overlap | **Fixed** | always `leaveVoice` before call |
+| Mute / speak / unmute | **Confirmed** | |
+| Camera on/off keeps audio | **Confirmed** | |
+| Screen share start/stop keeps audio | **Confirmed** | path; headless limited |
+| Third account hears/be heard | **Confirmed** | 3 seats |
+| Deafen / undeafen | **Confirmed** | |
 
-## Mobile ~375px
-
-| Item | Result | Notes |
-| --- | --- | --- |
-| Messenger usable | **Confirmed** | |
-| Channel/DM drawer open/close | **Confirmed** | |
-| Composer Send not clipped | **Confirmed** | |
-| No double page scroll | **Confirmed** | |
-| Call/voice controls reachable | **Confirmed** | |
-| Profile card stays on screen | **Confirmed** | |
-
-## Abuse / conflict
+## Server admin
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Two accounts edit same message close together | **Confirmed** | B RLS denied; A race resolves |
-| One deletes while other edits | **Confirmed** | |
-| Reaction spam on/off consistent | **Confirmed** | ≤1 |
-| Low-perm cannot manage roles/channels | **Confirmed** | |
-| Blocked account DM/mention constrained | **Confirmed** | |
-| Second login on open account rejected | **Confirmed** | |
+| Rename server; others see it | **Confirmed** | |
+| Create/rename/delete channel live | **Confirmed** | |
+| Category + move; order holds | **Confirmed** | |
+| Role color/permission access | **Confirmed** | staff denied for 2.0 |
+| Invite join then revoke fails | **Confirmed** | |
+| Leave/delete no stranded voice | **Fixed** | DB trigger + kick cleanup |
+
+## Data consistency
+
+| Item | Result | Notes |
+| --- | --- | --- |
+| 10 rapid messages in order | **Confirmed** | |
+| Delete half; B matches | **Confirmed** | |
+| React / unreact | **Confirmed** | |
+| Pin / unpin | **Confirmed** | |
+| Edit twice; latest text | **Confirmed** | |
+| Refresh B still matches | **Confirmed** | |
 
 ## Re-checks
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Deleted emoji falls back cleanly | **Confirmed** | CustomEmoji onError |
-| Reply composer clears if message disappears | **Confirmed** | also clear on local delete |
-| Nickname change syncs | **Confirmed** | |
-| Thread deep-link works | **Confirmed** | |
-| Kick/leave boots access live | **Confirmed** | |
-| Single-session lock | **Confirmed** | stale restored to **90s** (was 45s for QA) |
-| No recurring console errors | **Confirmed** | |
+| Single-session lock | **Confirmed** | |
+| Escape top overlay only | **Confirmed** | |
+| Draft no channel leak | **Confirmed** | |
+| Private deep-link denied | **Confirmed** | |
+| Kick removes access live | **Fixed** | REPLICA IDENTITY FULL + DELETE fallback |
 
 ## Fixed this pass
-1. **Escape stack** — Account settings, notifications, profile card/big/edit, image crop use `useEscapeToClose` (LIFO) so Escape peels one layer
-2. **Composer scope** — drafts/reply include `activeThreadId`; reply cleared on channel/DM delete; reply ping reset on scope change
-3. **Search clear** — still clears when scope (incl. thread) changes
-4. Session claim stale returned to **90 seconds** after QA
+1. **DM call leaves server voice** — `ensureLeftOtherSessions` always calls `leaveVoice` (not only when `connection` is set)
+2. **Kick/leave voice seats** — `AFTER DELETE` trigger on `server_members` clears `voice_states`
+3. **Kick live boot** — `server_members` REPLICA IDENTITY FULL; DELETE handler tolerates missing `server_id`
+4. **Mention/reply notify** — await RPCs (no silent void drops)
+5. Deafen QA hook `__REDSSS_SET_DEAFENED__`
 
 ## Test accounts
 - `redcreeper1776@gmail.com` (Red Creeper)
@@ -92,4 +82,4 @@
 - `spacecreeperguest@gmail.com` (Red Creeper3.0)
 
 ## Pass script
-`scripts/composer-modals-mobile-pass.mjs` — **40/40 Confirmed**
+`scripts/notif-voice-admin-pass.mjs` — **35/35 Confirmed**

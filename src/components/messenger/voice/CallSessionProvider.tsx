@@ -327,7 +327,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   }, [cleanupMedia, clearRingTimer, removeSelfPresence, stopIncomingAlerts]);
 
   const ensureLeftOtherSessions = useCallback(async () => {
-    if (voice?.connection) {
+    // Always leave server voice when starting a DM call — even if the React
+    // connection object was lost, leaveVoice still clears voice_states.
+    if (voice?.leaveVoice) {
       await voice.leaveVoice();
     }
     if (connectionRef.current || outgoingRef.current) {

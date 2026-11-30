@@ -1049,6 +1049,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       ) => void;
       __REDSSS_LEAVE_VOICE__?: () => void;
       __REDSSS_SET_MUTED__?: (muted: boolean) => void;
+      __REDSSS_SET_DEAFENED__?: (deafened: boolean) => void;
     };
     w.__REDSSS_SET_LOCAL_SPEAKING__ = setLocalSpeaking;
     w.__REDSSS_LEAVE_VOICE__ = () => {
@@ -1057,10 +1058,25 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     w.__REDSSS_SET_MUTED__ = (muted: boolean) => {
       void persistFlags(muted, deafenedRef.current);
     };
+    w.__REDSSS_SET_DEAFENED__ = (deafened: boolean) => {
+      if (deafened) {
+        // Match toggleDeafen: deafen forces mute.
+        muteLinkedRef.current = !mutedRef.current;
+        setMuteLinked(muteLinkedRef.current);
+        void persistFlags(true, true);
+      } else if (muteLinkedRef.current) {
+        muteLinkedRef.current = false;
+        setMuteLinked(false);
+        void persistFlags(false, false);
+      } else {
+        void persistFlags(mutedRef.current, false);
+      }
+    };
     return () => {
       delete w.__REDSSS_SET_LOCAL_SPEAKING__;
       delete w.__REDSSS_LEAVE_VOICE__;
       delete w.__REDSSS_SET_MUTED__;
+      delete w.__REDSSS_SET_DEAFENED__;
     };
   }, [setLocalSpeaking, leaveVoice, persistFlags]);
 

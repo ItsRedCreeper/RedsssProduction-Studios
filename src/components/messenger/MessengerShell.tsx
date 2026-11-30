@@ -2173,13 +2173,20 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
         },
         (payload) => {
           const row = payload.old as { server_id?: string } | null;
-          const serverId = row?.server_id;
-          if (!serverId) return;
-          if (voice.connection?.serverId === serverId) {
+          // Without REPLICA IDENTITY FULL, DELETE payloads may omit server_id.
+          const serverId = row?.server_id ?? activeServerId;
+          if (!serverId) {
+            router.push(messengerHomePath());
+            return;
+          }
+          if (
+            voice.connection?.serverId === serverId ||
+            (!row?.server_id && voice.connection)
+          ) {
             void voice.leaveVoice();
           }
           setServers((prev) => prev.filter((server) => server.id !== serverId));
-          if (activeServerId === serverId) {
+          if (activeServerId === serverId || !row?.server_id) {
             setMembers([]);
             setChannels([]);
             setCategories([]);
@@ -5288,27 +5295,42 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     setLastMessageAt((prev) => ({ ...prev, [channelId]: saved.created_at }));
     lastChannelSendAt.current[channelId] = Date.now();
     playSound("message-send");
+    // Notify from the stored body (`text` / notifyContent), not the raw draft —
+    // and await so a failed RPC is visible instead of silent void drops.
+    const mentionBody = pingReply ? notifyContent : text;
     if (
-      notifyContent.includes("<@") ||
+      mentionBody.includes("<@") ||
       content.includes("@") ||
       (pingReply && replySnapshot)
     ) {
-      void supabase.rpc("notify_message_mentions", {
-        p_message_id: saved.id,
-        p_channel_id: channelId,
-        p_author_id: user.id,
-        p_content: pingReply ? notifyContent : text,
-      });
+      const { error: mentionNotifyError } = await supabase.rpc(
+        "notify_message_mentions",
+        {
+          p_message_id: saved.id,
+          p_channel_id: channelId,
+          p_author_id: user.id,
+          p_content: mentionBody,
+        },
+      );
+      if (mentionNotifyError) {
+        console.warn("notify_message_mentions", mentionNotifyError.message);
+      }
     }
     if (pingReply && replySnapshot) {
-      void supabase.rpc("notify_message_reply", {
-        p_message_id: saved.id,
-        p_author_id: user.id,
-        p_reply_to_id: replySnapshot.id,
-        p_content: text,
-        p_channel_id: channelId,
-        p_conversation_id: null,
-      });
+      const { error: replyNotifyError } = await supabase.rpc(
+        "notify_message_reply",
+        {
+          p_message_id: saved.id,
+          p_author_id: user.id,
+          p_reply_to_id: replySnapshot.id,
+          p_content: text,
+          p_channel_id: channelId,
+          p_conversation_id: null,
+        },
+      );
+      if (replyNotifyError) {
+        console.warn("notify_message_reply", replyNotifyError.message);
+      }
     }
     sendingRef.current = false;
     sendingRef.current = false;
@@ -5553,14 +5575,20 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     // DM unread aggregates come from user_dm_reads — no per-message inbox spam.
     playSound("message-send");
     if (replyPing && replySnapshot) {
-      void supabase.rpc("notify_message_reply", {
-        p_message_id: data.id,
-        p_author_id: user.id,
-        p_reply_to_id: replySnapshot.id,
-        p_content: text,
-        p_channel_id: null,
-        p_conversation_id: conversationId,
-      });
+      const { error: dmReplyNotifyError } = await supabase.rpc(
+        "notify_message_reply",
+        {
+          p_message_id: data.id,
+          p_author_id: user.id,
+          p_reply_to_id: replySnapshot.id,
+          p_content: text,
+          p_channel_id: null,
+          p_conversation_id: conversationId,
+        },
+      );
+      if (dmReplyNotifyError) {
+        console.warn("notify_message_reply(dm)", dmReplyNotifyError.message);
+      }
     }
     sendingRef.current = false;
     sendingRef.current = false;
@@ -5643,12 +5671,18 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
       activeChannelId &&
       contentHasMentionSignal(nextContent)
     ) {
-      void supabase.rpc("notify_message_mentions", {
-        p_message_id: messageId,
-        p_channel_id: activeChannelId,
-        p_author_id: user.id,
-        p_content: nextContent,
-      });
+      const { error: editMentionError } = await supabase.rpc(
+        "notify_message_mentions",
+        {
+          p_message_id: messageId,
+          p_channel_id: activeChannelId,
+          p_author_id: user.id,
+          p_content: nextContent,
+        },
+      );
+      if (editMentionError) {
+        console.warn("notify_message_mentions(edit)", editMentionError.message);
+      }
     }
     return true;
   }
