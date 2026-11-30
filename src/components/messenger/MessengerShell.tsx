@@ -5895,6 +5895,11 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     if (message.is_system) return;
     const next = !message.pinned;
     const isDm = pane === "home" || dmMode;
+    // Discord: channel pins require Manage Messages (DM participants may pin).
+    if (!isDm && !canManageMessages && !isServerOwner && !myPerms.ADMINISTRATOR) {
+      setError("You don't have permission to pin messages.");
+      return;
+    }
     if (next && pane === "server" && activeChannelId) {
       const pinnedCount = [
         ...messages.filter((item) => item.pinned && item.channel_id === activeChannelId),
@@ -6111,11 +6116,54 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     allowMultiple: boolean;
   }) {
     if (!user || !activeChannelId || !canSendMessages) return;
+    if (viewAsRoleId) {
+      setError("Exit role preview to send messages.");
+      return;
+    }
+    const me = members.find((member) => member.user_id === user.id);
+    if (
+      me?.timed_out_until &&
+      Date.parse(me.timed_out_until) > Date.now() &&
+      !isServerOwner &&
+      !myPerms.ADMINISTRATOR
+    ) {
+      setError(
+        `You are timed out until ${new Date(me.timed_out_until).toLocaleString()}.`,
+      );
+      return;
+    }
+    const slowmode = activeChannel?.slowmode_seconds ?? 0;
+    if (
+      slowmode > 0 &&
+      !isServerOwner &&
+      !myPerms.ADMINISTRATOR &&
+      !myPerms.MANAGE_CHANNELS &&
+      !myPerms.MANAGE_MESSAGES
+    ) {
+      const last = lastChannelSendAt.current[activeChannelId] ?? 0;
+      const waitMs = slowmode * 1000 - (Date.now() - last);
+      if (waitMs > 0) {
+        setError(
+          `Slowmode is on — wait ${Math.ceil(waitMs / 1000)}s before sending again.`,
+        );
+        return;
+      }
+    }
+    const channelId = activeChannelId;
     const supabase = createClient();
+    if (
+      slowmode > 0 &&
+      !isServerOwner &&
+      !myPerms.ADMINISTRATOR &&
+      !myPerms.MANAGE_CHANNELS &&
+      !myPerms.MANAGE_MESSAGES
+    ) {
+      lastChannelSendAt.current[channelId] = Date.now();
+    }
     const { data, error: insertError } = await supabase
       .from("messages")
       .insert({
-        channel_id: activeChannelId,
+        channel_id: channelId,
         user_id: user.id,
         content: poll.question,
         message_kind: "poll",
@@ -6125,9 +6173,11 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
       .select("*")
       .single();
     if (insertError || !data) {
+      delete lastChannelSendAt.current[channelId];
       setError(insertError?.message ?? "Could not create poll.");
       return;
     }
+    lastChannelSendAt.current[channelId] = Date.now();
     setMessages((prev) => [
       ...prev,
       {
