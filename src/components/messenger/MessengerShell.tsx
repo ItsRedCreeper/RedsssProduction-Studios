@@ -894,9 +894,10 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
         },
       )
       .subscribe();
+    // Backup when realtime is delayed; primary path is postgres_changes above.
     const poll = window.setInterval(() => {
       void refreshBlockedByThem();
-    }, 15_000);
+    }, 4_000);
     return () => {
       cancelled = true;
       window.clearInterval(poll);
@@ -1471,9 +1472,23 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
   useEffect(() => {
     if (!user || !dmParam || pane !== "home") return;
     let cancelled = false;
-    void openDm(dmParam).then((id) => {
+    void (async () => {
+      // ?dm= may be a user id (profile CTA) or an existing conversation id.
+      const supabase = createClient();
+      const { data: asConvo } = await supabase
+        .from("dm_participants")
+        .select("conversation_id")
+        .eq("user_id", user.id)
+        .eq("conversation_id", dmParam)
+        .maybeSingle();
+      if (cancelled) return;
+      if (asConvo?.conversation_id) {
+        router.replace(messengerDmPath(asConvo.conversation_id));
+        return;
+      }
+      const id = await openDm(dmParam);
       if (!cancelled && id) router.replace(messengerDmPath(id));
-    });
+    })();
     return () => {
       cancelled = true;
     };
@@ -2899,6 +2914,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
           if (!stillCurrent()) return;
           const row = payload.old as { id?: string };
           if (!row.id) return;
+          setReplyTo((prev) => (prev?.id === row.id ? null : prev));
           setMessages((prev) =>
             prev
               .filter((message) => message.id !== row.id)
@@ -3258,6 +3274,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
           if (!stillCurrent()) return;
           const row = payload.old as { id?: string };
           if (!row.id) return;
+          setReplyTo((prev) => (prev?.id === row.id ? null : prev));
           setDmMessages((prev) =>
             prev
               .filter((message) => message.id !== row.id)
@@ -4902,16 +4919,23 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
   const deepLinkHandledRef = useRef<string | null>(null);
 
   // Deep-link ?msg= / ?thread= from copied message links.
+  // Thread-only (?thread= without ?msg=) must still open the thread pane —
+  // channel/server loads clear activeThreadId, so re-apply after chrome is ready.
   useEffect(() => {
     const msgId = searchParams.get("msg");
     const threadId = searchParams.get("thread");
-    if (!msgId || loadingChannels || loadingChannelMessages) return;
-    const handleKey = `${activeChannelId ?? activeConversationId ?? ""}:${msgId}:${threadId ?? ""}`;
-    if (deepLinkHandledRef.current === handleKey) return;
+    if (!threadId && !msgId) return;
+    if (loadingChannels || loadingChannelMessages) return;
+
     if (threadId && threadId !== activeThreadId) {
       setActiveThreadId(threadId);
-      return;
+      if (!msgId) return;
     }
+
+    if (!msgId) return;
+
+    const handleKey = `${activeChannelId ?? activeConversationId ?? ""}:${msgId}:${threadId ?? ""}`;
+    if (deepLinkHandledRef.current === handleKey) return;
     let cancelled = false;
     let timer = 0;
     let pages = 0;

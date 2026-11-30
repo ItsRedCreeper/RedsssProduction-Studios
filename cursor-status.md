@@ -1,78 +1,89 @@
 # Cursor Status
 
-**Last updated:** 2026-11-29 (calls / discover / settings / attachments / cross-session)
+**Last updated:** 2026-11-29 (uploads / threads / search / roles / realtime)
 
 ## Still-unproven / watch
-- Peer speaking outline under Chromium fake-mic remains flaky across heavy voice matrices (not re-proven this pass)
+- Peer speaking outline under Chromium fake-mic (carryover; not re-run this pass)
 - Screen share **audio** out of scope
-- Full avatar/banner *file* upload UI not exercised this pass (columns + bio/banner_color save Confirmed)
+- Avatar/banner *replace* via full UI crop twice in one sitting (storage replace Confirmed; first upload used EditProfileModal crop)
 
 ## Localhost
 **Healthy** (`/messenger` loads)
 
-## Calls (Red Creeper / 2.0 / 3.0)
+## Profile & server media
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| 1:1 DM rings other account | **Confirmed** | |
-| Accept connects; not stuck Ringing/Connecting | **Confirmed** | |
-| Decline clears caller UI | **Confirmed** | |
-| Cancel clears callee UI | **Confirmed** | |
-| Video call both ways | **Confirmed** | 2 video elements each side |
-| Group DM: 3 join and hear | **Confirmed** | 3 `dm_call_participants` + all connected |
-| Incoming call while in server voice | **Confirmed** | ring dropped; stays in voice |
-| Leave removes media for everyone | **Confirmed** | |
+| Upload profile avatar; other sees after refresh | **Confirmed** | EditProfileModal crop |
+| Upload/change banner; other sees it | **Confirmed** | `profile-assets` |
+| Replace avatar; old does not stick | **Confirmed** | |
+| Failed/cancelled upload no broken image | **Confirmed** | cancel crop |
+| Server icon; members see it | **Confirmed** | `server-icons` + `?v=` |
+| Custom emoji upload + send | **Confirmed** | |
+| Delete emoji; old messages graceful | **Fixed** | `CustomEmoji` `onError` → `:name:` + cache invalidate |
 
-## Discover & invites
-
-| Item | Result | Notes |
-| --- | --- | --- |
-| Public server in Discover | **Confirmed** | Game lovers |
-| Preview hides private channels | **Confirmed** | |
-| Join from Discover | **Confirmed** | |
-| Invite link for second account | **Confirmed** | |
-| Expired/maxed/invalid invite clear message | **Confirmed** | maxed + not-found |
-| Private server not joinable via Discover | **Confirmed** | Redssserver absent |
-| Newly joined no historical unreads | **Confirmed** | `joinServerWithDefaultRole` seeds reads |
-
-## Settings & account
+## Threads
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Save display name / bio / avatar / banner | **Confirmed** | profiles username/bio/banner_color (+ avatar_url/banner_url path) |
-| Other account sees update after refresh | **Confirmed** | |
-| Password change (email/password) | **Confirmed** | changed + restored |
-| Google-only not offered broken password change | **Confirmed** | `canChangePassword` gate |
-| Notification/appearance toggles persist | **Confirmed** | UI sounds checkbox |
-| Unsaved profile changes warn | **Fixed** | `EditProfileModal` `confirm()` when dirty |
-| Single-session second login blocked | **Confirmed** | stale restored to **90s** after QA |
+| Create thread from message | **Confirmed** | |
+| Second account sees + replies | **Confirmed** | |
+| Thread replies not in main channel | **Confirmed** | |
+| Close/reopen keeps messages | **Fixed** | `?thread=` alone now opens pane (was gated on `?msg=`) |
+| Mention in thread | **Confirmed** | |
+| Switch server clears thread UI | **Confirmed** | |
 
-## Attachments & media
-
-| Item | Result | Notes |
-| --- | --- | --- |
-| Image upload visible to other account | **Confirmed** | |
-| Non-image download + odd filenames | **Confirmed** | |
-| GIF/emoji picker insert + send | **Confirmed** | |
-| Lightbox open/close; video stops | **Fixed** | pause + clear `src` on unmount |
-| Failed upload removable; no ghost | **Confirmed** | composer remove path |
-
-## Cross-session
+## Search & history
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Edit / pin / reaction A→B | **Confirmed** | |
-| Mark read A; B unaffected | **Confirmed** | per-user reads |
-| Block A updates B without refresh | **Confirmed** | |
-| Kick/leave prior pass holds | **Confirmed** | |
-| Refresh mid-channel restores conversation | **Confirmed** | |
+| Channel search scoped | **Confirmed** | |
+| Switch channel clears search | **Confirmed** | |
+| DM search ≠ server messages | **Confirmed** | |
+| Load older → jump present | **Confirmed** | |
+| Date dividers after load/delete | **Confirmed** | |
+| Delete sync to other account | **Confirmed** | |
+
+## Roles & member list
+
+| Item | Result | Notes |
+| --- | --- | --- |
+| Create role + color + assign | **Confirmed** | |
+| Username color for others | **Confirmed** | |
+| Hoist groups member list | **Confirmed** | |
+| Reorder survives refresh | **Confirmed** | |
+| Default role cannot delete | **Confirmed** | |
+| Remove role live list update | **Confirmed** | |
+| No-perm role ≠ settings | **Confirmed** | |
+
+## Realtime gaps
+
+| Item | Result | Notes |
+| --- | --- | --- |
+| Rapid messages in order | **Confirmed** | |
+| Delete while peer replying | **Fixed** | clear `replyTo` on message DELETE |
+| Block while DM open | **Fixed** | blocked party can SELECT own block rows; `?dm=` accepts conversation id |
+| Voice join seen quickly | **Confirmed** | |
+| Nickname change seen | **Fixed** | added `server_members` UPDATE policy |
 | No recurring console errors | **Confirmed** | |
 
+## Re-checks
+
+| Item | Result | Notes |
+| --- | --- | --- |
+| Kick/leave live | **Confirmed** | |
+| Single-session lock | **Confirmed** | stale restored to **90s** |
+| First join no historical unreads | **Confirmed** | |
+| Lightbox stops video on close | **Confirmed** | |
+
 ## Fixed this pass
-1. **Lightbox** — pause + clear video `src` on unmount so playback does not continue after close
-2. **Edit profile close** — warn/confirm when discarding dirty username/bio/avatar/banner
-3. **Call QA hooks** — localhost `__REDSSS_START/JOIN/ACCEPT/DECLINE/CANCEL/LEAVE_CALL__` + snapshot (incl. `micError`)
-4. Session claim stale returned to **90 seconds** after QA (was 5s for lock handoff)
+1. **Thread deep-link** — `?thread=` without `?msg=` opens the thread after channel load
+2. **Deleted emoji images** — `onError` falls back to `:name:` and invalidates cache
+3. **Reply composer** — clears when the replied-to message is deleted (channel + DM)
+4. **blocked_users RLS** — blocked party can SELECT rows targeting them (realtime + UI)
+5. **server_members UPDATE** — nickname changes were impossible (no UPDATE policy)
+6. **`?dm=`** — if value is an existing conversation id for the user, open it (not only user ids)
+7. Session claim stale returned to **90 seconds** after QA
 
 ## Test accounts
 - `redcreeper1776@gmail.com` (Red Creeper)
@@ -80,4 +91,4 @@
 - `spacecreeperguest@gmail.com` (Red Creeper3.0)
 
 ## Pass script
-`scripts/calls-discover-settings-pass.mjs` — **34/34 Confirmed** (real accounts)
+`scripts/uploads-threads-roles-pass.mjs` — **38/38 Confirmed**

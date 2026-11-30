@@ -5,6 +5,7 @@ import type { ServerEmoji } from "@/lib/emoji";
 import { parseCustomEmojiToken } from "@/lib/emoji";
 import {
   getCachedEmoji,
+  invalidateEmojiCache,
   resolveServerEmojiById,
 } from "@/lib/emoji-resolve";
 
@@ -41,6 +42,11 @@ export function CustomEmoji({
     if (fromCatalog?.url || emoji?.url) return true;
     return getCachedEmoji(id) !== undefined;
   });
+  /** Storage deleted / 404 — fall back to :name: instead of a broken img. */
+  const [imageBroken, setImageBroken] = useState(false);
+  useEffect(() => {
+    setImageBroken(false);
+  }, [id, fromCatalog?.url, emoji?.url, fetched?.url]);
 
   useEffect(() => {
     if (!id) {
@@ -100,9 +106,9 @@ export function CustomEmoji({
   const tip =
     title === undefined ? `:${resolved.name}:` : title || undefined;
 
-  if (!resolved.url) {
+  if (!resolved.url || imageBroken) {
     // Keep layout while fetching; avoid flashing raw <:name:id> tokens.
-    if (!lookupDone) {
+    if (!lookupDone && !imageBroken) {
       return (
         <span
           className={`inline-block align-middle ${className}`}
@@ -146,6 +152,10 @@ export function CustomEmoji({
           : { width: size, height: size, ...style }
       }
       draggable={false}
+      onError={() => {
+        setImageBroken(true);
+        if (id) invalidateEmojiCache(id);
+      }}
     />
   );
 }
