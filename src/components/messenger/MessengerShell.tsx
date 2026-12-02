@@ -209,7 +209,7 @@ import {
 import { roleColorForMember } from "@/lib/roles";
 import {
   contentHasMentionSignal,
-  displayMentionText,
+  displayUserFacingText,
   encodeMentions,
   stripUnauthorizedEveryoneMentions,
   type MentionMaps,
@@ -5564,7 +5564,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
           thread.id === conversationId
             ? {
                 ...thread,
-                preview: text.slice(0, 120),
+                preview: displayUserFacingText(text, mentionMaps).slice(0, 120),
                 previewAt: data.created_at,
               }
             : thread,
@@ -6032,7 +6032,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
       return;
     }
     const name =
-      message.content.trim().slice(0, 80) ||
+      displayUserFacingText(message.content, mentionMaps).trim().slice(0, 80) ||
       `thread-${message.id.slice(0, 6)}`;
     const supabase = createClient();
     const { data, error: insertError } = await supabase
@@ -7120,7 +7120,9 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
                           {message.profiles?.username ?? "Unknown"}
                         </p>
                         <p className="truncate text-sm text-[var(--ms-text)]">
-                          {message.content || "Attachment"}
+                          {message.content
+                            ? displayUserFacingText(message.content, mentionMaps)
+                            : "Attachment"}
                         </p>
                       </button>
                     ))
@@ -7437,7 +7439,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
                   replyTo
                     ? isMessageHidden(replyTo.user_id)
                       ? "Blocked message"
-                      : displayMentionText(replyTo.content, mentionMaps)
+                      : displayUserFacingText(replyTo.content, mentionMaps)
                     : null
                 }
                 replyPing={replyPing}
@@ -7620,7 +7622,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
                   replyTo
                     ? isMessageHidden(replyTo.user_id)
                       ? "Blocked message"
-                      : displayMentionText(replyTo.content, mentionMaps)
+                      : displayUserFacingText(replyTo.content, mentionMaps)
                     : null
                 }
                 replyPing={replyPing}
@@ -7756,7 +7758,11 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
 
       <ForwardMessageModal
         open={!!forwardMessage}
-        preview={forwardMessage?.content ?? ""}
+        preview={
+          forwardMessage?.content
+            ? displayUserFacingText(forwardMessage.content, mentionMaps)
+            : ""
+        }
         servers={servers}
         channelsByServer={channelsByServerForForward}
         threads={threads}

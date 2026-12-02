@@ -133,4 +133,20 @@ export function displayMentionText(content: string, maps?: MentionMaps | null): 
   });
 }
 
+/**
+ * User-visible message preview / edit draft text: mentions as @Name and
+ * custom emoji as `:name:` (never raw `<:name:uuid>` storage tokens).
+ */
+export function displayUserFacingText(
+  content: string,
+  maps?: MentionMaps | null,
+): string {
+  if (!content) return content;
+  // Inline colon conversion (same as toColonEmojiText) to avoid import cycles.
+  return displayMentionText(content, maps).replace(
+    /<(a?):([a-zA-Z0-9_]{2,32}):[0-9a-f-]{36}>/gi,
+    ":$2:",
+  );
+}
+
 export { TOKEN_RE as MENTION_TOKEN_RE };

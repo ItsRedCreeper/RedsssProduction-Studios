@@ -7,7 +7,6 @@ import {
   Bell,
   Check,
   CheckCheck,
-  Mail,
   AtSign,
   Reply,
   Trash2,
@@ -27,6 +26,35 @@ import {
   messengerDmPath,
 } from "@/lib/messenger-routes";
 import { avatarLetter } from "@/lib/avatar";
+import { toColonEmojiText } from "@/lib/emoji";
+
+function isFriendNotification(type: string) {
+  return type.startsWith("friend");
+}
+
+function friendActorFromNotification(item: AppNotification): {
+  name: string;
+  avatarUrl: string | null;
+} {
+  const meta = item.meta ?? {};
+  const metaName =
+    typeof meta.actor_name === "string" ? meta.actor_name.trim() : "";
+  const metaAvatar =
+    typeof meta.actor_avatar_url === "string" ? meta.actor_avatar_url : null;
+  if (metaName) {
+    return { name: metaName, avatarUrl: metaAvatar };
+  }
+  const parsed = item.title.match(
+    /^(.+?) (sent you a friend request|sent a friend request|accepted your friend request|declined your friend request|removed you as a friend)/i,
+  );
+  return { name: parsed?.[1]?.trim() || "Someone", avatarUrl: null };
+}
+
+function notificationBodyText(item: AppNotification): string | null {
+  if (!item.body) return null;
+  if (isFriendNotification(item.type)) return null;
+  return toColonEmojiText(item.body);
+}
 
 type FriendsOpenTab = "friends" | "pending" | "add" | "blocked";
 
@@ -256,14 +284,17 @@ export function NotificationsPanel({
   function NotifIcon({ type }: { type: string }) {
     if (type === "mention") return <AtSign className="h-4 w-4" strokeWidth={2} />;
     if (type === "reply") return <Reply className="h-4 w-4" strokeWidth={2} />;
-    if (type.startsWith("friend")) {
-      return <Mail className="h-4 w-4" strokeWidth={2} />;
-    }
     return <Bell className="h-4 w-4" strokeWidth={2} />;
   }
 
   function Row({ entry }: { entry: PanelItem }) {
     const canDelete = entry.kind === "notif";
+    const friendActor =
+      entry.kind === "notif" && isFriendNotification(entry.item.type)
+        ? friendActorFromNotification(entry.item)
+        : null;
+    const notifBody =
+      entry.kind === "notif" ? notificationBodyText(entry.item) : null;
     return (
       <li>
         <div
@@ -295,6 +326,13 @@ export function NotificationsPanel({
             <UserAvatar
               username={entry.title}
               avatarUrl={entry.avatarUrl}
+              size="sm"
+              className="!h-9 !w-9"
+            />
+          ) : friendActor ? (
+            <UserAvatar
+              username={friendActor.name}
+              avatarUrl={friendActor.avatarUrl}
               size="sm"
               className="!h-9 !w-9"
             />
@@ -331,9 +369,9 @@ export function NotificationsPanel({
                 <span className="block text-sm font-semibold text-white">
                   {entry.item.title}
                 </span>
-                {entry.item.body ? (
+                {notifBody ? (
                   <span className="mt-0.5 line-clamp-2 block text-xs text-[#b5bac1]">
-                    {entry.item.body}
+                    {notifBody}
                   </span>
                 ) : null}
               </>

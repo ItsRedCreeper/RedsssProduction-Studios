@@ -1,3 +1,5 @@
+import { toColonEmojiText } from "@/lib/emoji";
+
 /**
  * Structured DM system payload for unanswered calls.
  * Avoid `__…__` — that collides with Discord-style underline markdown.
@@ -59,7 +61,9 @@ export function previewMissedCallContent(
 ): string | null {
   if (!content) return null;
   const missed = formatMissedCallLabel(content, opts);
-  return missed?.text ?? (isMissedCallPayload(content) ? "Missed call" : content);
+  if (missed?.text) return missed.text;
+  if (isMissedCallPayload(content)) return "Missed call";
+  return toColonEmojiText(content);
 }
 
 /**

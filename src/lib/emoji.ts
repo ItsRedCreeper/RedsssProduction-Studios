@@ -14,6 +14,18 @@ export const CUSTOM_EMOJI_RE = /<(a?):([a-zA-Z0-9_]{2,32}):([0-9a-f-]{36})>/gi;
 /** Typed shortcode `:name:` — not already inside a <:name:id> token. */
 export const EMOJI_SHORTCODE_RE = /(?<![<a]):([a-zA-Z0-9_]{2,32}):/g;
 
+/**
+ * User-facing text: turn stored `<:name:id>` / `<a:name:id>` into `:name:`.
+ * Mentions and other tokens are left alone — pair with displayMentionText.
+ */
+export function toColonEmojiText(content: string): string {
+  if (!content) return content;
+  return content.replace(
+    /<(a?):([a-zA-Z0-9_]{2,32}):[0-9a-f-]{36}>/gi,
+    ":$2:",
+  );
+}
+
 export function customEmojiToken(emoji: Pick<ServerEmoji, "id" | "name" | "animated">) {
   return `<${emoji.animated ? "a" : ""}:${emoji.name}:${emoji.id}>`;
 }

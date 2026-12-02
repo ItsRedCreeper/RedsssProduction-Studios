@@ -334,15 +334,21 @@ export async function declineOrCancelFriendRequest(requestId: string) {
   if (declining && requesterId !== user.id) {
     const { data: me } = await supabase
       .from("profiles")
-      .select("username")
+      .select("username, avatar_url")
       .eq("id", user.id)
       .maybeSingle();
+    const actorName = me?.username ?? "Someone";
     await supabase.rpc("create_notification", {
       p_user_id: requesterId,
       p_type: "friend_declined",
-      p_title: `${me?.username ?? "Someone"} declined your friend request`,
-      p_body: "You can send another request from Add Friend.",
+      p_title: `${actorName} declined your friend request`,
+      p_body: null,
       p_link: "/messenger/channels/@me?friends=add",
+      p_meta: {
+        actor_id: user.id,
+        actor_name: actorName,
+        actor_avatar_url: me?.avatar_url ?? null,
+      },
     });
   }
 
@@ -395,15 +401,21 @@ export async function removeFriendship(edgeId: string) {
   if (row.status === "accepted" && otherId !== user.id) {
     const { data: me } = await supabase
       .from("profiles")
-      .select("username")
+      .select("username, avatar_url")
       .eq("id", user.id)
       .maybeSingle();
+    const actorName = me?.username ?? "Someone";
     await supabase.rpc("create_notification", {
       p_user_id: otherId,
       p_type: "friend_removed",
-      p_title: `${me?.username ?? "Someone"} removed you as a friend`,
-      p_body: "Open Friends to manage your friends list.",
+      p_title: `${actorName} removed you as a friend`,
+      p_body: null,
       p_link: "/messenger/channels/@me?friends=friends",
+      p_meta: {
+        actor_id: user.id,
+        actor_name: actorName,
+        actor_avatar_url: me?.avatar_url ?? null,
+      },
     });
   }
 

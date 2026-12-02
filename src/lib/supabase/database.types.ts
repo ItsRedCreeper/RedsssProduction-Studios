@@ -711,6 +711,7 @@ export type Database = {
           p_title: string;
           p_body?: string | null;
           p_link?: string | null;
+          p_meta?: Record<string, unknown> | null;
         }
         Returns: string
       }

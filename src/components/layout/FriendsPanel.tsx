@@ -354,8 +354,6 @@ export function FriendsPanel({
     });
   }, [sortedFriends, presenceFeed]);
 
-  const activeNowFriends = onlineFriends.slice(0, 8);
-
   useEffect(() => {
     if (!open) return;
     presenceFeed?.watchMany(friends.map((edge) => edge.other.id));
@@ -1136,64 +1134,6 @@ export function FriendsPanel({
           )}
         </div>
 
-        {(tab === "friends" || tab === "online") && (
-          <aside className="hidden w-56 shrink-0 overflow-y-auto border-l border-[var(--ms-border)] px-3 py-3 xl:block">
-            <p className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--ms-text-muted)]">
-              Active Now
-            </p>
-            {activeNowFriends.length === 0 ? (
-              <p className="px-1 text-xs text-[var(--ms-text-faint)]">
-                No friends online.
-              </p>
-            ) : (
-              <ul className="space-y-2">
-                {activeNowFriends.map((edge) => {
-                  const name =
-                    profileUi?.nicknameFor(edge.other.id) ||
-                    edge.other.username;
-                  return (
-                    <li key={edge.id}>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          profileUi?.openBigProfile(edge.other.id)
-                        }
-                        className="messenger-account-dock flex w-full items-center gap-2 px-2 py-1.5 text-left"
-                      >
-                        <span className="relative shrink-0">
-                          <UserAvatar
-                            username={edge.other.username}
-                            avatarUrl={edge.other.avatar_url}
-                            size="sm"
-                          />
-                          <LiveStatusDot
-                            userId={edge.other.id}
-                            status={edge.other.status}
-                            lastSeenAt={edge.other.last_seen_at}
-                            ringClassName="ring-[#232428]"
-                          />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block truncate text-xs font-semibold text-white">
-                            {name}
-                          </span>
-                          <span className="block truncate text-[10px] text-[var(--ms-text-muted)]">
-                            {statusLabel(
-                              resolveDisplayStatus(
-                                edge.other.status,
-                                edge.other.last_seen_at,
-                              ),
-                            )}
-                          </span>
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </aside>
-        )}
         </div>
 
         {toast ? (

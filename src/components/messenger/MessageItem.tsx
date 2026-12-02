@@ -51,7 +51,7 @@ const EmojiPicker = dynamic(
 );
 import { ReactionInfoTip } from "@/components/messenger/EmojiInfo";
 import { useOptionalProfileUi } from "@/components/profile/ProfileProvider";
-import { displayMentionText, type MentionMaps } from "@/lib/mentions";
+import { displayUserFacingText, type MentionMaps } from "@/lib/mentions";
 import { MESSAGE_MAX, MESSAGE_MAX_REACHED } from "@/lib/field-limits";
 import {
   isEmojiOnlyMessage,
@@ -215,7 +215,11 @@ export function MessageItem({
   const [menuOpen, setMenuOpen] = useState(false);
   const [fullPickerOpen, setFullPickerOpen] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [editDraft, setEditDraft] = useState(message.content);
+  const editFacingText = () =>
+    displayUserFacingText(message.content, mentionMaps);
+  const [editDraft, setEditDraft] = useState(() =>
+    displayUserFacingText(message.content, mentionMaps),
+  );
   const [editError, setEditError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -256,7 +260,7 @@ export function MessageItem({
   useEffect(() => {
     if (readOnly || !isOwn || message.is_system) return;
     if (requestEditMessageId !== message.id) return;
-    setEditDraft(message.content);
+    setEditDraft(displayUserFacingText(message.content, mentionMaps));
     setEditError(null);
     setEditing(true);
     onRequestEditConsumed?.();
@@ -267,6 +271,7 @@ export function MessageItem({
     message.is_system,
     isOwn,
     readOnly,
+    mentionMaps,
     onRequestEditConsumed,
   ]);
 
@@ -306,9 +311,9 @@ export function MessageItem({
 
   async function saveEdit() {
     const next = editDraft.trim();
-    if (!next || next === message.content) {
+    if (!next || next === editFacingText()) {
       setEditing(false);
-      setEditDraft(message.content);
+      setEditDraft(editFacingText());
       setEditError(null);
       return;
     }
@@ -326,10 +331,7 @@ export function MessageItem({
   async function copyText() {
     // Prefer display form (@Name / #channel / :emoji:) over raw storage tokens.
     let value = message.content
-      ? displayMentionText(message.content, mentionMaps).replace(
-          /<a?:([a-zA-Z0-9_]+):[0-9a-f-]{36}>/gi,
-          ":$1:",
-        )
+      ? displayUserFacingText(message.content, mentionMaps)
       : "";
     if (!value.trim()) value = message.attachment_url || "";
     try {
@@ -517,7 +519,7 @@ export function MessageItem({
               </span>
               <span className="min-w-0 truncate text-xs text-[var(--ms-text-muted)]">
                 {reply.content
-                  ? displayMentionText(reply.content, mentionMaps)
+                  ? displayUserFacingText(reply.content, mentionMaps)
                   : "Attachment"}
               </span>
             </button>
@@ -572,7 +574,7 @@ export function MessageItem({
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
                   setEditing(false);
-                  setEditDraft(message.content);
+                  setEditDraft(editFacingText());
                   setEditError(null);
                 }
                 if (event.key === "Enter" && !event.shiftKey) {
@@ -597,7 +599,7 @@ export function MessageItem({
                 disabled={saving}
                 onClick={() => {
                   setEditing(false);
-                  setEditDraft(message.content);
+                  setEditDraft(editFacingText());
                 }}
                 className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-[var(--ms-text-muted)] hover:bg-surface-hover hover:text-foreground"
               >
@@ -810,7 +812,7 @@ export function MessageItem({
               <button
                 type="button"
                 onClick={() => {
-                  setEditDraft(message.content);
+                  setEditDraft(editFacingText());
                   setEditing(true);
                   setMenuOpen(false);
                   setFullPickerOpen(false);
@@ -940,7 +942,7 @@ export function MessageItem({
                 <button
                   type="button"
                   onClick={() => {
-                    setEditDraft(message.content);
+                    setEditDraft(editFacingText());
                     setEditing(true);
                     setMenuOpen(false);
                   }}
