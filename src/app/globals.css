@@ -243,3 +243,22 @@ body::before {
 .messenger-shell--mini [data-member-list] {
   display: none !important;
 }
+
+/* Home news banner — progress bar resets per slide; pauses via play-state. */
+@keyframes home-news-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.home-news-progress {
+  transform-origin: left center;
+  animation: home-news-progress var(--home-news-interval, 7s) linear forwards;
+}
+
+.home-news-progress.is-paused {
+  animation-play-state: paused;
+}

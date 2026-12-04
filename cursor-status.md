@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-03 (home cards + footer flow)
+**Last updated:** 2026-12-03 (home news slideshow)
 
 ## Still-unproven / watch
 - Peer speaking outline under Chromium fake-mic (carryover)
@@ -9,24 +9,26 @@
 - Mini panel title shows generic “Channel/Server” unless voice is connected
 - DM-call speaking ring uses `micLevel` (no `selfSpeaking` on CallSession yet)
 
-## This pass — Home cards + footer document flow
+## This pass — Home news slideshow banner
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Feature cards overlap on narrow | **Fixed** | Single column until `lg`; `min-w-0`, no hover lift |
-| Horizontal overflow / title wrap | **Fixed** | `break-words` / `min-w-0` on hero + status |
-| Footer pinned to viewport | **Fixed** | Removed `mt-auto`; normal flow after page content |
-| Footer still hidden on `/messenger*` | **Kept** | AppShell `!lockViewport` gate |
-| Online status strip narrow layout | **Done** | Stacks + wrapping text |
+| Editable slides data | **Done** | `src/data/home-news.ts` (4 placeholders) |
+| Auto-advance ~7s | **Done** | Interval cleaned up on unmount / pause |
+| Pause on hover / focus | **Done** | |
+| Cross-fade + progress + dots | **Done** | Hover arrows on `sm+` |
+| Placement under hero | **Done** | Before online-status strip |
+| Mobile height / overflow | **Done** | 260 → 320 → 380px |
 
-## Prior — Live Home status + site footer (`41753a8`)
+## Prior — Home cards + footer flow (`bd31d55`)
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Live online-friends count | **Done** | |
-| SiteFooter in AppShell | **Done** | Flow fixed this pass |
+| Cards stack until `lg` | **Done** | |
+| Footer document flow | **Done** | |
 
 ## Known limitations
+- Slides use gradient panels until real news images exist (`imageSrc` optional)
 - Games / Reports / Funding pages remain placeholders
 
 ## Test accounts

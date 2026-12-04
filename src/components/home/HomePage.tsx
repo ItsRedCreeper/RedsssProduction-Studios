@@ -8,6 +8,7 @@ import {
   Users,
 } from "lucide-react";
 import { SiteLogo } from "@/components/layout/SiteLogo";
+import { HomeNewsBanner } from "@/components/home/HomeNewsBanner";
 import { HomeOnlineStatus } from "@/components/home/HomeOnlineStatus";
 import { useProfileUi } from "@/components/profile/ProfileProvider";
 
@@ -78,6 +79,8 @@ export function HomePage() {
             </Link>
           </div>
         </section>
+
+        <HomeNewsBanner />
 
         <HomeOnlineStatus />
 

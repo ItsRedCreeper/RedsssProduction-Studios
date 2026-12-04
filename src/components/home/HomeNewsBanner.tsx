@@ -1,0 +1,198 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useState,
+  type CSSProperties,
+} from "react";
+import Link from "next/link";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  HOME_NEWS_INTERVAL_MS,
+  HOME_NEWS_SLIDES,
+  type HomeNewsSlide,
+} from "@/data/home-news";
+
+type HomeNewsBannerProps = {
+  slides?: HomeNewsSlide[];
+  intervalMs?: number;
+};
+
+export function HomeNewsBanner({
+  slides = HOME_NEWS_SLIDES,
+  intervalMs = HOME_NEWS_INTERVAL_MS,
+}: HomeNewsBannerProps) {
+  const count = slides.length;
+  const [index, setIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [progressKey, setProgressKey] = useState(0);
+
+  const goTo = useCallback(
+    (next: number) => {
+      if (count <= 0) return;
+      setIndex(((next % count) + count) % count);
+      setProgressKey((key) => key + 1);
+    },
+    [count],
+  );
+
+  const pause = useCallback(() => setPaused(true), []);
+  const resume = useCallback(() => {
+    setPaused(false);
+    setProgressKey((key) => key + 1);
+  }, []);
+
+  useEffect(() => {
+    if (paused || count <= 1) return;
+    const timer = window.setInterval(() => {
+      setIndex((prev) => (prev + 1) % count);
+      setProgressKey((key) => key + 1);
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [paused, count, intervalMs, index]);
+
+  if (count === 0) return null;
+
+  const active = slides[index] ?? slides[0];
+
+  return (
+    <section
+      className="group/banner relative mt-10 min-w-0 sm:mt-12"
+      aria-roledescription="carousel"
+      aria-label="Latest news"
+      onMouseEnter={pause}
+      onMouseLeave={resume}
+      onFocusCapture={pause}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          resume();
+        }
+      }}
+    >
+      <div className="relative h-[260px] overflow-hidden rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] sm:h-[320px] lg:h-[380px]">
+        {slides.map((slide, i) => {
+          const isActive = i === index;
+          return (
+            <article
+              key={slide.id}
+              aria-hidden={!isActive}
+              className={`absolute inset-0 transition-opacity duration-700 ease-out ${
+                isActive ? "opacity-100" : "pointer-events-none opacity-0"
+              }`}
+            >
+              <div
+                className="absolute inset-0"
+                style={{
+                  background: `
+                    radial-gradient(ellipse at 85% 20%, ${slide.accent ?? "rgba(220,38,38,0.22)"} 0%, transparent 55%),
+                    linear-gradient(135deg, #1a1b1e 0%, #2b2d31 48%, #232428 100%)
+                  `,
+                }}
+              />
+              {slide.imageSrc ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={slide.imageSrc}
+                  alt=""
+                  className="absolute inset-0 h-full w-full object-cover opacity-35"
+                />
+              ) : null}
+              <div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/45 to-black/20" />
+
+              <div className="relative flex h-full min-w-0 flex-col justify-end p-5 pb-14 sm:p-7 sm:pb-14 lg:max-w-2xl lg:p-8 lg:pb-16">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-accent">
+                  News
+                </p>
+                <div
+                  aria-hidden
+                  className="mt-2 h-px w-12 bg-gradient-to-r from-accent to-transparent"
+                />
+                <h2 className="mt-3 text-balance break-words text-xl font-semibold tracking-tight text-white sm:text-2xl lg:text-3xl">
+                  {slide.headline}
+                </h2>
+                <p className="mt-2 max-w-xl text-sm leading-relaxed text-[var(--ms-text-muted,#949ba4)] sm:text-base">
+                  {slide.body}
+                </p>
+                {slide.cta ? (
+                  <Link
+                    href={slide.cta.href}
+                    tabIndex={isActive ? 0 : -1}
+                    className="mt-4 inline-flex w-fit items-center rounded-md bg-accent px-3.5 py-2 text-sm font-semibold text-white transition-colors hover:bg-accent-hover"
+                  >
+                    {slide.cta.label}
+                  </Link>
+                ) : null}
+              </div>
+            </article>
+          );
+        })}
+
+        {count > 1 ? (
+          <>
+            <button
+              type="button"
+              aria-label="Previous slide"
+              onClick={() => goTo(index - 1)}
+              className="absolute left-2 top-1/2 z-10 hidden h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md border border-white/10 bg-black/40 text-white opacity-0 backdrop-blur-sm transition-opacity hover:bg-black/55 group-hover/banner:opacity-100 sm:left-3 sm:flex"
+            >
+              <ChevronLeft className="h-4 w-4" strokeWidth={2} />
+            </button>
+            <button
+              type="button"
+              aria-label="Next slide"
+              onClick={() => goTo(index + 1)}
+              className="absolute right-2 top-1/2 z-10 hidden h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md border border-white/10 bg-black/40 text-white opacity-0 backdrop-blur-sm transition-opacity hover:bg-black/55 group-hover/banner:opacity-100 sm:right-3 sm:flex"
+            >
+              <ChevronRight className="h-4 w-4" strokeWidth={2} />
+            </button>
+          </>
+        ) : null}
+
+        <div className="absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/55 to-transparent px-5 pb-3 pt-8 sm:px-7 lg:px-8">
+          <div className="mb-2.5 h-0.5 w-full overflow-hidden rounded-full bg-white/10">
+            <div
+              key={progressKey}
+              className={`home-news-progress h-full w-full bg-accent ${
+                paused ? "is-paused" : ""
+              }`}
+              style={
+                {
+                  "--home-news-interval": `${intervalMs}ms`,
+                } as CSSProperties
+              }
+            />
+          </div>
+          <div
+            className="flex items-center gap-1.5"
+            role="tablist"
+            aria-label="Slides"
+          >
+            {slides.map((slide, i) => {
+              const selected = i === index;
+              return (
+                <button
+                  key={slide.id}
+                  type="button"
+                  role="tab"
+                  aria-label={`Show slide ${i + 1}: ${slide.headline}`}
+                  aria-selected={selected}
+                  onClick={() => goTo(i)}
+                  className={`h-1.5 rounded-full transition-all ${
+                    selected
+                      ? "w-5 bg-accent"
+                      : "w-1.5 bg-white/35 hover:bg-white/55"
+                  }`}
+                />
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      <p className="sr-only" aria-live="polite">
+        {active.headline}
+      </p>
+    </section>
+  );
+}
