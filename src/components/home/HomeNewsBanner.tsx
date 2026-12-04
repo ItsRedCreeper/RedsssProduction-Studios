@@ -20,6 +20,41 @@ type HomeNewsBannerProps = {
   intervalMs?: number;
 };
 
+function isExternalHref(href: string) {
+  return /^https?:\/\//i.test(href);
+}
+
+function SlideCta({
+  cta,
+  tabIndex,
+}: {
+  cta: NonNullable<HomeNewsSlide["cta"]>;
+  tabIndex: number;
+}) {
+  const className =
+    "mt-4 inline-flex w-fit items-center rounded-md bg-accent px-3.5 py-2 text-sm font-semibold text-white transition-colors hover:bg-accent-hover";
+
+  if (isExternalHref(cta.href)) {
+    return (
+      <a
+        href={cta.href}
+        tabIndex={tabIndex}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={className}
+      >
+        {cta.label}
+      </a>
+    );
+  }
+
+  return (
+    <Link href={cta.href} tabIndex={tabIndex} className={className}>
+      {cta.label}
+    </Link>
+  );
+}
+
 export function HomeNewsBanner({
   slides = HOME_NEWS_SLIDES,
   intervalMs = HOME_NEWS_INTERVAL_MS,
@@ -74,7 +109,7 @@ export function HomeNewsBanner({
     <section
       className="group/banner relative mt-10 min-w-0 sm:mt-12"
       aria-roledescription="carousel"
-      aria-label="Latest news"
+      aria-label="Latest updates"
       onMouseEnter={pause}
       onMouseLeave={resume}
       onFocusCapture={pause}
@@ -87,6 +122,7 @@ export function HomeNewsBanner({
       <div className="relative h-[260px] overflow-hidden rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] sm:h-[320px] lg:h-[380px]">
         {slides.map((slide, i) => {
           const isActive = i === index;
+          const containImage = slide.imageFit === "contain";
           return (
             <article
               key={slide.id}
@@ -95,47 +131,54 @@ export function HomeNewsBanner({
                 isActive ? "opacity-100" : "pointer-events-none opacity-0"
               }`}
             >
-              <div
-                className="absolute inset-0"
-                style={{
-                  background: `
-                    radial-gradient(ellipse at 85% 20%, ${slide.accent ?? "rgba(220,38,38,0.22)"} 0%, transparent 55%),
-                    linear-gradient(135deg, #1a1b1e 0%, #2b2d31 48%, #232428 100%)
-                  `,
-                }}
-              />
-              {slide.imageSrc ? (
+              {slide.solidBlack ? (
+                <div className="absolute inset-0 bg-black" />
+              ) : (
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    background: `
+                      radial-gradient(ellipse at 85% 20%, ${slide.accent ?? "rgba(220,38,38,0.22)"} 0%, transparent 55%),
+                      linear-gradient(135deg, #1a1b1e 0%, #2b2d31 48%, #232428 100%)
+                    `,
+                  }}
+                />
+              )}
+              {slide.imageSrc && !slide.solidBlack ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={slide.imageSrc}
                   alt=""
-                  className="absolute inset-0 h-full w-full object-cover opacity-35"
+                  className={
+                    containImage
+                      ? "absolute inset-0 h-full w-full object-contain object-right p-6 opacity-90 sm:p-10"
+                      : "absolute inset-0 h-full w-full object-cover opacity-55"
+                  }
                 />
               ) : null}
-              <div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/45 to-black/20" />
+              <div
+                className={`absolute inset-0 ${
+                  slide.solidBlack
+                    ? "bg-gradient-to-r from-black via-black/80 to-black/40"
+                    : "bg-gradient-to-r from-black/80 via-black/55 to-black/25"
+                }`}
+              />
 
               <div className="relative flex h-full min-w-0 flex-col justify-end p-5 pb-14 sm:p-7 sm:pb-14 lg:max-w-2xl lg:p-8 lg:pb-16">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-accent">
-                  News
-                </p>
                 <div
                   aria-hidden
-                  className="mt-2 h-px w-12 bg-gradient-to-r from-accent to-transparent"
+                  className="h-px w-12 bg-gradient-to-r from-accent to-transparent"
                 />
                 <h2 className="mt-3 text-balance break-words text-xl font-semibold tracking-tight text-white sm:text-2xl lg:text-3xl">
                   {slide.headline}
                 </h2>
-                <p className="mt-2 max-w-xl text-sm leading-relaxed text-[var(--ms-text-muted,#949ba4)] sm:text-base">
-                  {slide.body}
-                </p>
+                {slide.body ? (
+                  <p className="mt-2 max-w-xl text-sm leading-relaxed text-[var(--ms-text-muted,#949ba4)] sm:text-base">
+                    {slide.body}
+                  </p>
+                ) : null}
                 {slide.cta ? (
-                  <Link
-                    href={slide.cta.href}
-                    tabIndex={isActive ? 0 : -1}
-                    className="mt-4 inline-flex w-fit items-center rounded-md bg-accent px-3.5 py-2 text-sm font-semibold text-white transition-colors hover:bg-accent-hover"
-                  >
-                    {slide.cta.label}
-                  </Link>
+                  <SlideCta cta={slide.cta} tabIndex={isActive ? 0 : -1} />
                 ) : null}
               </div>
             </article>
