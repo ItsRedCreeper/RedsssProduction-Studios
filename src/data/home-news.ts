@@ -70,7 +70,7 @@ export const HOME_NEWS_SLIDES: HomeNewsSlide[] = [
   {
     id: "redsss-engine",
     headline: "New game engine RedsssEngine is going to begin development here soon",
-    body: "A custom engine built for games on RedsssProduction Studios.",
+    body: "Our own game engine we'll use to make all our realistic 3D games on RedsssProduction Studios.",
     solidBlack: true,
   },
 ];
