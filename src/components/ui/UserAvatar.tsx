@@ -26,9 +26,9 @@ export function UserAvatar({
   speaking = false,
   fallbackColor = null,
 }: UserAvatarProps) {
-  // Solid green ring for the navbar speaking indicator.
+  // Soft green speaking ring — box-shadow so it doesn't clip the avatar.
   const speakingClass = speaking
-    ? "shadow-[0_0_0_3px_#23a559] transition-shadow duration-100"
+    ? "shadow-[0_0_0_2px_var(--ms-rail,#1a1b1e),0_0_0_4px_#23a559] transition-shadow duration-100"
     : "";
 
   if (avatarUrl) {

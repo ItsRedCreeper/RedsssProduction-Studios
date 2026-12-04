@@ -12,7 +12,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { SiteLogo } from "@/components/layout/SiteLogo";
 import type { FriendListItem } from "@/components/layout/FriendsPanel";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
@@ -20,6 +20,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useOptionalVoiceSession } from "@/components/messenger/voice/voiceSessionContext";
 import { useOptionalCallSession } from "@/components/messenger/voice/callSessionContext";
 import { useOptionalMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
+import { NavVoiceMenu } from "@/components/messenger/mini/NavVoiceMenu";
 import { useProfileUi } from "@/components/profile/ProfileProvider";
 import { NAV_LINKS } from "@/lib/nav";
 import { messengerDmPath, messengerHomePath } from "@/lib/messenger-routes";
@@ -65,10 +66,23 @@ export function Navbar() {
   const call = useOptionalCallSession();
   const mini = useOptionalMiniMessenger();
   const profileUi = useProfileUi();
-  const speaking = !!voice?.selfSpeaking;
   const voiceConnected = !!voice?.connection || !!call?.connection;
+  // Prefer live speaking flags; for DM calls fall back to mic level while unmuted.
+  const speaking = (() => {
+    if (voice?.connection) {
+      if (voice.muted || voice.deafened) return false;
+      return !!voice.selfSpeaking || voice.micLevel > 0.08;
+    }
+    if (call?.connection) {
+      if (call.muted || call.deafened) return false;
+      return call.micLevel > 0.08;
+    }
+    return false;
+  })();
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
+  const [voiceMenuOpen, setVoiceMenuOpen] = useState(false);
+  const messengerBtnRef = useRef<HTMLButtonElement | null>(null);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const unreadFeed = useOptionalUnread();
   const bellCount = unreadFeed?.bellCount ?? unreadNotifications;
@@ -77,7 +91,12 @@ export function Navbar() {
 
   useEffect(() => {
     setNavOpen(false);
+    setVoiceMenuOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!voiceConnected) setVoiceMenuOpen(false);
+  }, [voiceConnected]);
 
   useEffect(() => {
     if (!toast) return;
@@ -194,27 +213,52 @@ export function Navbar() {
 
           <div className="ml-auto flex min-w-0 shrink-0 items-center gap-0.5 sm:gap-2">
             {mini?.allowed && user ? (
-              <HoverTip label="Messenger">
-                <button
-                  type="button"
-                  className={`relative rounded-md p-2 transition-colors ${
-                    mini.open
-                      ? "bg-accent-muted text-accent"
-                      : "text-muted hover:bg-surface-hover hover:text-foreground"
-                  }`}
-                  aria-label="Open messenger"
-                  aria-expanded={mini.open}
-                  onClick={() => mini.togglePanel()}
+              <div className="relative">
+                <HoverTip
+                  label={voiceConnected ? "Voice controls" : "Messenger"}
                 >
-                  <MessagesSquare className="h-5 w-5" strokeWidth={1.75} />
-                  {voiceConnected ? (
-                    <span
-                      className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[var(--ms-connected,#23a559)] ring-2 ring-[var(--ms-rail,#1a1b1e)]"
-                      aria-label="Connected to voice"
-                    />
-                  ) : null}
-                </button>
-              </HoverTip>
+                  <button
+                    ref={messengerBtnRef}
+                    type="button"
+                    className={`relative rounded-md p-2 transition-colors ${
+                      mini.open || voiceMenuOpen
+                        ? "bg-accent-muted text-accent"
+                        : "text-muted hover:bg-surface-hover hover:text-foreground"
+                    }`}
+                    aria-label={
+                      voiceConnected
+                        ? "Voice controls"
+                        : "Open messenger"
+                    }
+                    aria-expanded={voiceConnected ? voiceMenuOpen : mini.open}
+                    aria-haspopup={voiceConnected ? "menu" : undefined}
+                    onClick={() => {
+                      if (voiceConnected) {
+                        setVoiceMenuOpen((open) => !open);
+                        return;
+                      }
+                      mini.togglePanel();
+                    }}
+                  >
+                    <MessagesSquare className="h-5 w-5" strokeWidth={1.75} />
+                    {voiceConnected ? (
+                      <span
+                        className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[var(--ms-connected,#23a559)] ring-2 ring-[var(--ms-rail,#1a1b1e)]"
+                        aria-label="Connected to voice"
+                      />
+                    ) : null}
+                  </button>
+                </HoverTip>
+                <NavVoiceMenu
+                  open={voiceMenuOpen}
+                  anchorRef={messengerBtnRef}
+                  onClose={() => setVoiceMenuOpen(false)}
+                  onOpenMessenger={() => {
+                    setVoiceMenuOpen(false);
+                    mini.openPanel();
+                  }}
+                />
+              </div>
             ) : null}
             <HoverTip label="Notifications">
               <button
