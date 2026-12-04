@@ -93,17 +93,19 @@ export function HomeOnlineStatus() {
 
   return (
     <section className="mt-10 sm:mt-12">
-      <div className="flex flex-col gap-3 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5">
+        <div className="flex min-w-0 items-start gap-2.5 sm:items-center">
           <span
-            className={`h-2 w-2 shrink-0 rounded-full ${
+            className={`mt-1.5 h-2 w-2 shrink-0 rounded-full sm:mt-0 ${
               showGreenDot
                 ? "bg-[var(--ms-connected,#23a559)]"
                 : "bg-[var(--ms-text-faint,#6d6f78)]"
             }`}
             aria-hidden
           />
-          <p className="text-sm text-[var(--ms-text-muted,#949ba4)]">{line}</p>
+          <p className="min-w-0 break-words text-sm text-[var(--ms-text-muted,#949ba4)]">
+            {line}
+          </p>
         </div>
         <Link
           href="/messenger"

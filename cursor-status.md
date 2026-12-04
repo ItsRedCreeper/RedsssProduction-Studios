@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-03 (live home status + site footer)
+**Last updated:** 2026-12-03 (home cards + footer flow)
 
 ## Still-unproven / watch
 - Peer speaking outline under Chromium fake-mic (carryover)
@@ -9,26 +9,25 @@
 - Mini panel title shows generic “Channel/Server” unless voice is connected
 - DM-call speaking ring uses `micLevel` (no `selfSpeaking` on CallSession yet)
 
-## This pass — Live Home status + site-wide footer
+## This pass — Home cards + footer document flow
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Home online-friends count | **Done** | Same rules as friends panel (`resolveDisplayStatus` + `isPresenceOnline`) |
-| 0 / 1 / N copy | **Done** | Fallback: “Friends are online in the messenger” on query failure |
-| PresenceFeed watch + friends realtime | **Done** | |
-| Site footer on non-messenger pages | **Done** | `SiteFooter` in AppShell when `!lockViewport` |
-| Hidden on `/messenger*` | **Done** | Full-height messenger unchanged |
-| Footer links | **Done** | Home · Games · RedsssMessenger · Reports · Funding |
+| Feature cards overlap on narrow | **Fixed** | Single column until `lg`; `min-w-0`, no hover lift |
+| Horizontal overflow / title wrap | **Fixed** | `break-words` / `min-w-0` on hero + status |
+| Footer pinned to viewport | **Fixed** | Removed `mt-auto`; normal flow after page content |
+| Footer still hidden on `/messenger*` | **Kept** | AppShell `!lockViewport` gate |
+| Online status strip narrow layout | **Done** | Stacks + wrapping text |
 
-## Prior — Home page front door (`ead8ccc`)
+## Prior — Live Home status + site footer (`41753a8`)
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Hero / features / CTAs | **Done** | Footer moved to AppShell this pass |
+| Live online-friends count | **Done** | |
+| SiteFooter in AppShell | **Done** | Flow fixed this pass |
 
 ## Known limitations
 - Games / Reports / Funding pages remain placeholders
-- Home count can briefly show fallback until friends edges load
 
 ## Test accounts
 - `redcreeper1776@gmail.com` (Red Creeper)
