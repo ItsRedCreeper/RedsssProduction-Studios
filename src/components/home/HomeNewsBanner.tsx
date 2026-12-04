@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   type CSSProperties,
 } from "react";
@@ -27,29 +28,42 @@ export function HomeNewsBanner({
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const [progressKey, setProgressKey] = useState(0);
+  const remainingRef = useRef(intervalMs);
+  const deadlineRef = useRef(0);
 
   const goTo = useCallback(
     (next: number) => {
       if (count <= 0) return;
+      remainingRef.current = intervalMs;
       setIndex(((next % count) + count) % count);
       setProgressKey((key) => key + 1);
     },
-    [count],
+    [count, intervalMs],
   );
 
-  const pause = useCallback(() => setPaused(true), []);
+  const pause = useCallback(() => {
+    remainingRef.current = Math.max(0, deadlineRef.current - Date.now());
+    setPaused(true);
+  }, []);
+
   const resume = useCallback(() => {
     setPaused(false);
-    setProgressKey((key) => key + 1);
   }, []);
 
   useEffect(() => {
+    remainingRef.current = intervalMs;
+  }, [intervalMs]);
+
+  useEffect(() => {
     if (paused || count <= 1) return;
-    const timer = window.setInterval(() => {
+    const ms = Math.max(16, remainingRef.current || intervalMs);
+    deadlineRef.current = Date.now() + ms;
+    const timer = window.setTimeout(() => {
+      remainingRef.current = intervalMs;
       setIndex((prev) => (prev + 1) % count);
       setProgressKey((key) => key + 1);
-    }, intervalMs);
-    return () => window.clearInterval(timer);
+    }, ms);
+    return () => window.clearTimeout(timer);
   }, [paused, count, intervalMs, index]);
 
   if (count === 0) return null;
