@@ -10,6 +10,7 @@ import {
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { Navbar } from "@/components/layout/Navbar";
+import { SiteFooter } from "@/components/layout/SiteFooter";
 import { AccountSessionGuard } from "@/components/auth/AccountSessionGuard";
 import { ProfileProvider } from "@/components/profile/ProfileProvider";
 import { PresenceController } from "@/components/presence/PresenceController";
@@ -162,6 +163,8 @@ function AppShellInner({ children }: { children: ReactNode }) {
         }`}
       >
         {children}
+        {/* Messenger stays full-height; every other app page gets the site footer. */}
+        {!lockViewport ? <SiteFooter /> : null}
       </main>
       {/* Floating mini panel — only mounts shell when open off /messenger. */}
       {VoiceStack ? <MiniMessengerHost /> : null}

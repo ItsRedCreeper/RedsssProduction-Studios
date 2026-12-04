@@ -8,8 +8,8 @@ import {
   Users,
 } from "lucide-react";
 import { SiteLogo } from "@/components/layout/SiteLogo";
+import { HomeOnlineStatus } from "@/components/home/HomeOnlineStatus";
 import { useProfileUi } from "@/components/profile/ProfileProvider";
-import { NAV_LINKS } from "@/lib/nav";
 
 const FEATURES = [
   {
@@ -76,26 +76,7 @@ export function HomePage() {
           </div>
         </section>
 
-        {/* Live / status strip */}
-        <section className="mt-10 sm:mt-12">
-          <div className="flex flex-col gap-3 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span
-                className="h-2 w-2 shrink-0 rounded-full bg-[var(--ms-connected,#23a559)]"
-                aria-hidden
-              />
-              <p className="text-sm text-[var(--ms-text-muted,#949ba4)]">
-                Friends are online in the messenger
-              </p>
-            </div>
-            <Link
-              href="/messenger"
-              className="shrink-0 text-sm font-medium text-accent transition-colors hover:text-accent-hover"
-            >
-              Open Messenger
-            </Link>
-          </div>
-        </section>
+        <HomeOnlineStatus />
 
         {/* Feature row */}
         <section className="mt-10 grid grid-cols-1 gap-4 sm:mt-12 sm:grid-cols-2 lg:grid-cols-3 lg:gap-5">
@@ -145,37 +126,6 @@ export function HomePage() {
           </article>
         </section>
       </div>
-
-      {/* Footer */}
-      <footer className="relative mt-auto border-t border-[var(--ms-border,#1e1f22)] bg-[var(--ms-rail,#1a1b1e)]">
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-5 py-8 sm:px-8 sm:py-10">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2.5">
-              <SiteLogo size={28} className="rounded-md" />
-              <span className="text-sm font-medium text-white">
-                RedsssProduction Studios
-              </span>
-            </div>
-            <nav
-              className="flex flex-wrap gap-x-4 gap-y-2"
-              aria-label="Footer"
-            >
-              {NAV_LINKS.map((link) => (
-                <Link
-                  key={link.href}
-                  href={link.href}
-                  className="text-sm text-[var(--ms-text-muted,#949ba4)] transition-colors hover:text-accent"
-                >
-                  {link.label === "RedsssMessenger" ? "Messenger" : link.label}
-                </Link>
-              ))}
-            </nav>
-          </div>
-          <p className="text-xs text-[var(--ms-text-faint,#6d6f78)]">
-            Built for friends.
-          </p>
-        </div>
-      </footer>
     </div>
   );
 }
