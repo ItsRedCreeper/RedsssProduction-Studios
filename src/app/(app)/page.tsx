@@ -1,13 +1,13 @@
-import { PlaceholderPage } from "@/components/ui/PlaceholderPage";
+import type { Metadata } from "next";
+import { HomePage } from "@/components/home/HomePage";
+
+export const metadata: Metadata = {
+  title: "Home",
+};
 
 /** AppShell mounts chrome client-side; home is intentionally non-instant. */
 export const instant = false;
 
-export default function HomePage() {
-  return (
-    <PlaceholderPage
-      title="Home"
-      description="Home page – content coming soon"
-    />
-  );
+export default function Page() {
+  return <HomePage />;
 }

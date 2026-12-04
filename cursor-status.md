@@ -1,45 +1,37 @@
 # Cursor Status
 
-**Last updated:** 2026-12-03 (voice survives entering /messenger)
+**Last updated:** 2026-12-03 (Home page front door)
 
 ## Still-unproven / watch
 - Peer speaking outline under Chromium fake-mic (carryover)
 - Screen share **audio** out of scope
 - Mini-messenger on very narrow mobile uses a near-full-screen sheet — polish TBD
-- Mini panel title shows generic “Channel/Server” unless voice is connected (channel name lives inside the shell header)
+- Mini panel title shows generic “Channel/Server” unless voice is connected
 - DM-call speaking ring uses `micLevel` (no `selfSpeaking` on CallSession yet)
-- Live join + screenshare + navigate smoke not run in-browser this pass (fix is soft entry hop)
+- Home status strip is static copy (no online-friend count wired yet)
 
-## This pass — Entering `/messenger` must not kill voice
-
-| Item | Result | Notes |
-| --- | --- | --- |
-| Nav → `/messenger` drops voice/screenshare | **Fixed** | `MessengerEntry` used `window.location.replace` (full document nav) |
-| Soft client hop into last channel / home | **Done** | `router.replace(target)` keeps AppShell + VoiceCallProviders mounted |
-| Mini panel closes on `/messenger*` | **Kept** | Desired; only voice/call session must stay |
-| Leave `/messenger` → Home/Games | **Confirmed** | Prior `fcd5fda` removed pathname `leaveVoice`/`leaveCall` |
-| Explicit disconnect / sign-out / tab close | **Kept** | Unmount + SIGNED_OUT + UI leave only |
-
-## Prior — Persist off `/messenger` (`fcd5fda`)
+## This pass — Home page (`/`)
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Pathname leave on non-messenger routes | **Fixed** | |
-| Screen/camera collateral of leave | **Fixed** | |
-| AppShell VoiceStack stay-mounted | **Confirmed** | Not the remount culprit |
+| Replace placeholder home | **Done** | `HomePage` under existing `(app)` shell / nav |
+| Hero: logo + brand + subtitle + CTAs | **Done** | Open Messenger / Browse Games |
+| Status strip | **Done** | Static “Friends are online…” + link (no fake counts) |
+| Feature cards (Messenger / Games / Friends) | **Done** | Friends opens existing `openFriends` panel |
+| Activity section | **Skipped** | Would need new queries |
+| Footer | **Done** | Logo, nav links, “Built for friends.” |
+| Messenger visual language | **Done** | `--ms-*` tokens, red accent sparingly, Lucide only |
 
-## Prior — Voice menu + nav speaking ring (`063816d`)
+## Prior — Voice survives `/messenger` entry (`b7f7ec3`)
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| In-voice nav quick menu | **Done** | |
-| Green speaking outline on nav avatar | **Done** | |
+| Soft `router.replace` entry hop | **Done** | |
+| Outbound leave already fixed | **Done** | `fcd5fda` |
 
 ## Known limitations
-- Opening mini mounts a second messenger data stack vs full `/messenger` (never both at once)
-- Member list hidden in mini
-- On `/messenger` the floating button is hidden (full page owns UX); avatar speaking ring still works
-- Bare `/messenger` still shows a brief “Opening messenger…” hop before soft replace
+- Home does not show live friend/voice counts yet
+- Games / Reports / Funding pages remain placeholders
 
 ## Test accounts
 - `redcreeper1776@gmail.com` (Red Creeper)
