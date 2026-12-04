@@ -8,7 +8,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { usePathname } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { useBlockedUsers } from "@/hooks/useBlockedUsers";
@@ -80,7 +79,6 @@ function writeSkipChannels(channels: Set<string>) {
 }
 
 export function VoiceSessionProvider({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
   const { user } = useCurrentProfile();
   const { blockedIds } = useBlockedUsers();
   const devices = useAudioDevices();
@@ -908,17 +906,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per user id
   }, [user?.id]);
 
-  useEffect(() => {
-    if (pathname.startsWith("/messenger")) {
-      cancelPendingLeave();
-      return;
-    }
-    if (!connectionRef.current) return;
-    void leaveVoice();
-  }, [pathname, leaveVoice]);
-
-  // If the messenger tree unmounts (navigate to marketing `/`, etc.) before the
-  // pathname leave effect finishes, still drop the voice_states row.
+  // Voice must survive client navigations (Home/Games/etc.). Only tear down on
+  // provider unmount (full app unload) or explicit leave / sign-out.
   useEffect(() => {
     return () => {
       const userId = userIdRef.current;

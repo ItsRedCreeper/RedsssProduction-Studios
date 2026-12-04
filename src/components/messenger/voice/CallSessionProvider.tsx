@@ -8,7 +8,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { usePathname } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { useAudioDevices } from "@/hooks/useAudioDevices";
@@ -110,7 +109,6 @@ type RingtoneHandle = {
 };
 
 export function CallSessionProvider({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
   const { user, profile } = useCurrentProfile();
   const voice = useOptionalVoiceSession();
   const devices = useAudioDevices();
@@ -1135,22 +1133,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Leaving messenger drops DM/group calls (same rule as server voice).
-  // Without this, AppShell keeps CallSessionProvider mounted and audio can
-  // keep playing with no overlay / disconnect chrome.
-  useEffect(() => {
-    if (pathname.startsWith("/messenger")) return;
-    if (
-      !connectionRef.current &&
-      !outgoingRef.current &&
-      !incomingRef.current
-    ) {
-      return;
-    }
-    void leaveCallRef.current();
-  }, [pathname]);
-
-  // Unmount-only teardown. Deps on leaveCall re-ran cleanup and hung up live calls.
+  // Calls survive client navigations (Home/Games/etc.). Nav voice menu + mini
+  // panel provide disconnect chrome off /messenger. Unmount-only teardown —
+  // deps on leaveCall re-ran cleanup and hung up live calls.
   useEffect(() => {
     return () => {
       clearRingTimerRef.current();
