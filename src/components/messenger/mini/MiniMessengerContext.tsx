@@ -1,0 +1,169 @@
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import { usePathname } from "next/navigation";
+import {
+  clampMiniBounds,
+  defaultMiniBounds,
+  readMiniMessengerState,
+  writeMiniMessengerState,
+  type MiniMessengerBounds,
+} from "@/components/messenger/mini/miniMessengerStorage";
+import { messengerHomePath, rememberMessengerPath } from "@/lib/messenger-routes";
+
+type MiniMessengerContextValue = {
+  /** True when the floating panel may show (not on /messenger routes). */
+  allowed: boolean;
+  open: boolean;
+  minimized: boolean;
+  bounds: MiniMessengerBounds;
+  path: string;
+  openPanel: () => void;
+  closePanel: () => void;
+  togglePanel: () => void;
+  setMinimized: (value: boolean) => void;
+  setBounds: (bounds: MiniMessengerBounds) => void;
+  setPath: (path: string, mode?: "push" | "replace") => void;
+};
+
+const MiniMessengerContext = createContext<MiniMessengerContextValue | null>(
+  null,
+);
+
+function isMessengerRoute(pathname: string | null) {
+  return !!pathname && (pathname === "/messenger" || pathname.startsWith("/messenger/"));
+}
+
+export function MiniMessengerProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const allowed = !isMessengerRoute(pathname);
+
+  const [hydrated, setHydrated] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [minimized, setMinimized] = useState(false);
+  const [bounds, setBoundsState] = useState<MiniMessengerBounds>(() =>
+    defaultMiniBounds(),
+  );
+  const [path, setPathState] = useState(messengerHomePath());
+
+  useEffect(() => {
+    const saved = readMiniMessengerState();
+    setOpen(saved.open);
+    setMinimized(saved.minimized);
+    setBoundsState(saved.bounds);
+    setPathState(saved.path);
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    writeMiniMessengerState({ open, minimized, bounds, path });
+  }, [hydrated, open, minimized, bounds, path]);
+
+  // Leaving /messenger: keep last page path for the floating panel.
+  useEffect(() => {
+    if (isMessengerRoute(pathname) && pathname) {
+      rememberMessengerPath(pathname);
+      setPathState(pathname);
+      // Full messenger owns the experience — hide floating shell to avoid
+      // double realtime subscriptions.
+      setOpen(false);
+    }
+  }, [pathname]);
+
+  useEffect(() => {
+    function onResize() {
+      setBoundsState((prev) => clampMiniBounds(prev));
+    }
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const openPanel = useCallback(() => {
+    if (!allowed) return;
+    setOpen(true);
+    setMinimized(false);
+  }, [allowed]);
+
+  const closePanel = useCallback(() => {
+    setOpen(false);
+    setMinimized(false);
+  }, []);
+
+  const togglePanel = useCallback(() => {
+    if (!allowed) return;
+    setOpen((prev) => {
+      if (prev) {
+        setMinimized(false);
+        return false;
+      }
+      setMinimized(false);
+      return true;
+    });
+  }, [allowed]);
+
+  const setBounds = useCallback((next: MiniMessengerBounds) => {
+    setBoundsState(clampMiniBounds(next));
+  }, []);
+
+  const setPath = useCallback((next: string, _mode: "push" | "replace" = "push") => {
+    const normalized =
+      next.startsWith("/messenger") ? next : messengerHomePath();
+    setPathState(normalized);
+    rememberMessengerPath(normalized.split("?")[0] ?? normalized);
+  }, []);
+
+  const value = useMemo<MiniMessengerContextValue>(
+    () => ({
+      allowed,
+      open: allowed && open,
+      minimized,
+      bounds,
+      path,
+      openPanel,
+      closePanel,
+      togglePanel,
+      setMinimized,
+      setBounds,
+      setPath,
+    }),
+    [
+      allowed,
+      open,
+      minimized,
+      bounds,
+      path,
+      openPanel,
+      closePanel,
+      togglePanel,
+      setBounds,
+      setPath,
+    ],
+  );
+
+  return (
+    <MiniMessengerContext.Provider value={value}>
+      {children}
+    </MiniMessengerContext.Provider>
+  );
+}
+
+export function useMiniMessenger() {
+  const value = useContext(MiniMessengerContext);
+  if (!value) {
+    throw new Error("useMiniMessenger must be used within MiniMessengerProvider");
+  }
+  return value;
+}
+
+export function useOptionalMiniMessenger() {
+  return useContext(MiniMessengerContext);
+}

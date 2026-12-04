@@ -46,7 +46,10 @@ export function ServerRail({
   onDiscover,
 }: ServerRailProps) {
   return (
-    <aside className="flex w-16 shrink-0 flex-col items-stretch gap-1 overflow-x-hidden overflow-y-auto border-r border-[var(--ms-border)] bg-[var(--ms-rail,#1a1b1e)] py-2.5">
+    <aside
+      data-server-rail
+      className="flex w-16 shrink-0 flex-col items-stretch gap-1 overflow-x-hidden overflow-y-auto border-r border-[var(--ms-border)] bg-[var(--ms-rail,#1a1b1e)] py-2.5"
+    >
       <ServerRailButton
         label="Home"
         active={homeActive}

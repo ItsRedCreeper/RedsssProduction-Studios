@@ -223,3 +223,23 @@ body::before {
   border-radius: 0.75rem;
   background: var(--ms-elevated);
 }
+
+/* Floating mini-messenger: tighter panes, hide wide chrome */
+.messenger-shell--mini {
+  --mini-sidebar: 168px;
+}
+
+.messenger-shell--mini [data-server-rail] {
+  width: 52px;
+  min-width: 52px;
+}
+
+.messenger-shell--mini [data-channel-sidebar],
+.messenger-shell--mini aside[aria-label="Resize channel sidebar"],
+.messenger-shell--mini .resizable-sidebar {
+  max-width: var(--mini-sidebar);
+}
+
+.messenger-shell--mini [data-member-list] {
+  display: none !important;
+}

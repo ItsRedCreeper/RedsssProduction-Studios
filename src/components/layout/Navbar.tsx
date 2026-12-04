@@ -3,7 +3,15 @@
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Bell, LogOut, Menu, Settings, Users, X } from "lucide-react";
+import {
+  Bell,
+  LogOut,
+  Menu,
+  MessagesSquare,
+  Settings,
+  Users,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { SiteLogo } from "@/components/layout/SiteLogo";
 import type { FriendListItem } from "@/components/layout/FriendsPanel";
@@ -11,6 +19,7 @@ import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { createClient } from "@/lib/supabase/client";
 import { useOptionalVoiceSession } from "@/components/messenger/voice/voiceSessionContext";
 import { useOptionalCallSession } from "@/components/messenger/voice/callSessionContext";
+import { useOptionalMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
 import { useProfileUi } from "@/components/profile/ProfileProvider";
 import { NAV_LINKS } from "@/lib/nav";
 import { messengerDmPath, messengerHomePath } from "@/lib/messenger-routes";
@@ -54,8 +63,10 @@ export function Navbar() {
   const { user } = useCurrentProfile();
   const voice = useOptionalVoiceSession();
   const call = useOptionalCallSession();
+  const mini = useOptionalMiniMessenger();
   const profileUi = useProfileUi();
   const speaking = !!voice?.selfSpeaking;
+  const voiceConnected = !!voice?.connection || !!call?.connection;
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
@@ -79,12 +90,20 @@ export function Navbar() {
       profileUi.closeFriends();
       void (async () => {
         const { conversationId } = await ensureDmConversation(friend.id);
-        router.push(
-          conversationId ? messengerDmPath(conversationId) : messengerHomePath(),
-        );
+        const href = conversationId
+          ? messengerDmPath(conversationId)
+          : messengerHomePath();
+        // Prefer floating messenger when available so Friends → Message
+        // doesn't yank the user off Games/Home/etc.
+        if (mini?.allowed) {
+          mini.setPath(href);
+          mini.openPanel();
+          return;
+        }
+        router.push(href);
       })();
     },
-    [profileUi, router],
+    [profileUi, router, mini],
   );
 
   async function handleSignOut() {
@@ -174,6 +193,29 @@ export function Navbar() {
           </nav>
 
           <div className="ml-auto flex min-w-0 shrink-0 items-center gap-0.5 sm:gap-2">
+            {mini?.allowed && user ? (
+              <HoverTip label="Messenger">
+                <button
+                  type="button"
+                  className={`relative rounded-md p-2 transition-colors ${
+                    mini.open
+                      ? "bg-accent-muted text-accent"
+                      : "text-muted hover:bg-surface-hover hover:text-foreground"
+                  }`}
+                  aria-label="Open messenger"
+                  aria-expanded={mini.open}
+                  onClick={() => mini.togglePanel()}
+                >
+                  <MessagesSquare className="h-5 w-5" strokeWidth={1.75} />
+                  {voiceConnected ? (
+                    <span
+                      className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[var(--ms-connected,#23a559)] ring-2 ring-[var(--ms-rail,#1a1b1e)]"
+                      aria-label="Connected to voice"
+                    />
+                  ) : null}
+                </button>
+              </HoverTip>
+            ) : null}
             <HoverTip label="Notifications">
               <button
                 type="button"

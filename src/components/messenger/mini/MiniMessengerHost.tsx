@@ -1,0 +1,79 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import { useMemo } from "react";
+import { useMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
+import { FloatingMessengerPanel } from "@/components/messenger/mini/FloatingMessengerPanel";
+import { useOptionalVoiceSession } from "@/components/messenger/voice/voiceSessionContext";
+import { MESSENGER_ME } from "@/lib/messenger-routes";
+
+const MessengerShell = dynamic(
+  () =>
+    import("@/components/messenger/MessengerShell").then((m) => ({
+      default: m.MessengerShell,
+    })),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-full items-center justify-center bg-[var(--ms-chat)] text-sm text-[var(--ms-text-muted)]">
+        Loading messenger…
+      </div>
+    ),
+  },
+);
+
+function titleFromPath(path: string): string {
+  const [pathname] = path.split("?");
+  const parts = (pathname ?? "").split("/").filter(Boolean);
+  if (parts[0] !== "messenger") return "Messenger";
+  if (parts[1] === "discover") return "Discover";
+  if (parts[1] === "channels") {
+    const serverId = parts[2] ? decodeURIComponent(parts[2]) : null;
+    const channelId = parts[3] ? decodeURIComponent(parts[3]) : null;
+    if (serverId === MESSENGER_ME) {
+      return channelId ? "Direct Messages" : "Home";
+    }
+    if (serverId && channelId) return "Channel";
+    if (serverId) return "Server";
+  }
+  return "Messenger";
+}
+
+/**
+ * Site-wide floating messenger. Mount once in the app shell.
+ * Skips rendering on /messenger routes (provider sets open=false / allowed=false).
+ */
+export function MiniMessengerHost() {
+  const mini = useMiniMessenger();
+  const voice = useOptionalVoiceSession();
+
+  const title = useMemo(() => {
+    if (voice?.connection) {
+      return `${voice.connection.channelName} · ${voice.connection.serverName}`;
+    }
+    return titleFromPath(mini.path);
+  }, [mini.path, voice?.connection]);
+
+  if (!mini.allowed || !mini.open) return null;
+
+  // Voice stack may still be loading on first open outside /messenger.
+  if (!voice) {
+    return (
+      <FloatingMessengerPanel title="Messenger">
+        <div className="flex h-full items-center justify-center bg-[var(--ms-chat)] px-4 text-center text-sm text-[var(--ms-text-muted)]">
+          Starting voice services…
+        </div>
+      </FloatingMessengerPanel>
+    );
+  }
+
+  return (
+    <FloatingMessengerPanel title={title}>
+      <MessengerShell
+        variant="mini"
+        controlledPath={mini.path}
+        onPathChange={mini.setPath}
+      />
+    </FloatingMessengerPanel>
+  );
+}

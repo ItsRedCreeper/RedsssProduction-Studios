@@ -339,11 +339,51 @@ function pickFallbackChannel(channels: Channel[], serverId: string): Channel | n
   );
 }
 
-export function MessengerShell({ discover = false }: { discover?: boolean }) {
+type MessengerShellProps = {
+  discover?: boolean;
+  /** Floating site-wide panel — uses controlled path instead of Next routes. */
+  variant?: "page" | "mini";
+  controlledPath?: string;
+  onPathChange?: (path: string, mode?: "push" | "replace") => void;
+};
+
+export function MessengerShell({
+  discover = false,
+  variant = "page",
+  controlledPath,
+  onPathChange,
+}: MessengerShellProps) {
   const router = useRouter();
-  const pathname = usePathname();
+  const nextPathname = usePathname();
   const params = useParams<{ serverId?: string; channelId?: string }>();
-  const searchParams = useSearchParams();
+  const nextSearchParams = useSearchParams();
+  const isMini = variant === "mini";
+
+  const controlled = controlledPath ?? messengerHomePath();
+  const controlledPathname = controlled.split("?")[0] || messengerHomePath();
+  const controlledQuery = controlled.includes("?")
+    ? controlled.slice(controlled.indexOf("?") + 1)
+    : "";
+  const miniSearchParams = useMemo(
+    () => new URLSearchParams(controlledQuery),
+    [controlledQuery],
+  );
+
+  const pathname = isMini ? controlledPathname : nextPathname;
+  const searchParams = isMini ? miniSearchParams : nextSearchParams;
+
+  const navigate = useCallback(
+    (href: string, mode: "push" | "replace" = "push") => {
+      if (isMini) {
+        onPathChange?.(href, mode);
+        return;
+      }
+      if (mode === "replace") router.replace(href);
+      else router.push(href);
+    },
+    [isMini, onPathChange, router],
+  );
+
   const dmParam = searchParams.get("dm");
   const wantsPreview = searchParams.get("preview") === "1";
   const { user, profile, loading: authLoading } = useCurrentProfile();
@@ -369,15 +409,21 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     : messengerIdsFromPath(pathname);
   const routeServerId = discover
     ? null
-    : (routeParam(params.serverId) ?? pathIds.serverId);
+    : isMini
+      ? pathIds.serverId
+      : (routeParam(params.serverId) ?? pathIds.serverId);
   const routeChannelId = discover
     ? null
-    : (routeParam(params.channelId) ?? pathIds.channelId);
+    : isMini
+      ? pathIds.channelId
+      : (routeParam(params.channelId) ?? pathIds.channelId);
   const pane = discover
     ? "discover"
-    : isMessengerHomeId(routeServerId) || !routeServerId
-      ? "home"
-      : "server";
+    : pathname.startsWith("/messenger/discover")
+      ? "discover"
+      : isMessengerHomeId(routeServerId) || !routeServerId
+        ? "home"
+        : "server";
   const activeServerId = pane === "server" ? routeServerId : null;
   const activeChannelId = pane === "server" ? routeChannelId : null;
   const activeConversationId = pane === "home" ? routeChannelId : null;
@@ -610,7 +656,10 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     }, 1_200);
     return () => window.clearTimeout(timer);
   }, [threads, refreshOpenCalls]);
-  const { width: sidebarWidth, beginResize } = useMessengerSidebarWidth();
+  const { width: sidebarWidthRaw, beginResize } = useMessengerSidebarWidth();
+  const sidebarWidth = isMini
+    ? Math.min(sidebarWidthRaw, 180)
+    : sidebarWidthRaw;
   const {
     width: voiceChatWidth,
     beginResize: beginVoiceChatResize,
@@ -985,7 +1034,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
         !previewModeRef.current &&
         !previewInUrl
       ) {
-        router.replace(messengerHomePath());
+        navigate(messengerHomePath(), "replace");
       }
       return;
     }
@@ -1010,11 +1059,11 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
         !previewModeRef.current &&
         !previewInUrl
       ) {
-        router.replace(messengerHomePath());
+        navigate(messengerHomePath(), "replace");
       }
     }
     setLoadingServers(false);
-  }, [user, router]);
+  }, [user, navigate]);
 
   useEffect(() => {
     void loadServers();
@@ -1476,16 +1525,16 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
         .maybeSingle();
       if (cancelled) return;
       if (asConvo?.conversation_id) {
-        router.replace(messengerDmPath(asConvo.conversation_id));
+        navigate(messengerDmPath(asConvo.conversation_id), "replace");
         return;
       }
       const id = await openDm(dmParam);
-      if (!cancelled && id) router.replace(messengerDmPath(id));
+      if (!cancelled && id) navigate(messengerDmPath(id), "replace");
     })();
     return () => {
       cancelled = true;
     };
-  }, [user, dmParam, pane, openDm, router]);
+  }, [user, dmParam, pane, openDm, navigate]);
 
   useEffect(() => {
     if (!user) return;
@@ -1646,7 +1695,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     if (msg) keep.set("msg", msg);
     if (thread) keep.set("thread", thread);
     const qs = keep.toString();
-    router.replace(qs ? `${path}?${qs}` : path);
+    navigate(qs ? `${path}?${qs}` : path, "replace");
   }, [
     wantsPreview,
     loadingServers,
@@ -2037,15 +2086,16 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     const bareKey = `${routeServerId}:bare`;
     if (!routeChannelId && bareServerRedirectRef.current === bareKey) {
       bareServerRedirectRef.current = null;
-      router.replace(messengerHomePath());
+      navigate(messengerHomePath(), "replace");
       return;
     }
     if (!routeChannelId) bareServerRedirectRef.current = bareKey;
-    router.replace(
+    navigate(
       withPreviewQuery(
         messengerChannelPath(routeServerId, target.id),
         previewMode,
       ),
+    "replace",
     );
   }, [
     pane,
@@ -2176,7 +2226,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
           // Without REPLICA IDENTITY FULL, DELETE payloads may omit server_id.
           const serverId = row?.server_id ?? activeServerId;
           if (!serverId) {
-            router.push(messengerHomePath());
+            navigate(messengerHomePath());
             return;
           }
           if (
@@ -2192,7 +2242,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
             setCategories([]);
             setPreviewServer(null);
             setSettingsOpen(false);
-            router.push(messengerHomePath());
+            navigate(messengerHomePath());
           }
         },
       );
@@ -3960,17 +4010,19 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     }
     const target = pickFallbackChannel(visibleChannels, routeServerId);
     if (!target) {
-      router.replace(
+      navigate(
         withPreviewQuery(messengerServerPath(routeServerId), previewMode),
+      "replace",
       );
       return;
     }
     if (target.id === activeChannelId) return;
-    router.replace(
+    navigate(
       withPreviewQuery(
         messengerChannelPath(routeServerId, target.id),
         previewMode,
       ),
+    "replace",
     );
   }, [
     pane,
@@ -4665,12 +4717,12 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
 
   function selectHome() {
     setLeaveOpen(false);
-    router.push(messengerHomePath());
+    navigate(messengerHomePath());
   }
 
   function selectDiscover() {
     setLeaveOpen(false);
-    router.push(messengerDiscoverPath());
+    navigate(messengerDiscoverPath());
   }
 
   function selectServer(serverId: string) {
@@ -4678,15 +4730,15 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     if (serverId === activeServerId && !previewMode) return;
     const recalled = recallServerChannel(serverId);
     if (recalled) {
-      router.push(messengerChannelPath(serverId, recalled));
+      navigate(messengerChannelPath(serverId, recalled));
       return;
     }
-    router.push(messengerServerPath(serverId));
+    navigate(messengerServerPath(serverId));
   }
 
   function selectPreviewServer(serverId: string) {
     setLeaveOpen(false);
-    router.push(messengerServerPreviewPath(serverId));
+    navigate(messengerServerPreviewPath(serverId));
   }
 
   async function joinPreviewServer() {
@@ -4721,10 +4773,11 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     setPreviewServer(null);
     setJoiningPreview(false);
     setToast("Joined server");
-    router.replace(
+    navigate(
       channelId
         ? messengerChannelPath(serverId, channelId)
         : messengerServerPath(serverId),
+    "replace",
     );
   }
 
@@ -4732,7 +4785,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     if (!activeServerId) return;
     if (previewMode) {
       if (channelId === activeChannelId) return;
-      router.push(messengerServerPreviewPath(activeServerId, channelId));
+      navigate(messengerServerPreviewPath(activeServerId, channelId));
       return;
     }
     const target = channels.find((channel) => channel.id === channelId);
@@ -4745,7 +4798,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
       });
       if (!allowed) {
         setError("You don't have permission to connect to voice.");
-        router.push(messengerChannelPath(activeServerId, channelId));
+        navigate(messengerChannelPath(activeServerId, channelId));
         return;
       }
       // Explicit click joins / switches voice; clear any prior leave skip.
@@ -4758,7 +4811,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
       });
     }
     if (channelId === activeChannelId) return;
-    router.push(messengerChannelPath(activeServerId, channelId));
+    navigate(messengerChannelPath(activeServerId, channelId));
   }
 
   function openCreateChannel(options?: {
@@ -4842,7 +4895,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
       }
       const id = await openDm(otherUserId);
       if (id) {
-        router.push(messengerDmPath(id));
+        navigate(messengerDmPath(id));
         return;
       }
       // openDm already set a friendly error when blocked; don't fall through.
@@ -4851,7 +4904,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
 
   function selectThread(threadId: string) {
     if (threadId === activeConversationId) return;
-    router.push(messengerDmPath(threadId));
+    navigate(messengerDmPath(threadId));
   }
 
   async function closeThread(threadId: string) {
@@ -4868,7 +4921,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     }
     setThreads((prev) => prev.filter((thread) => thread.id !== threadId));
     if (activeConversationId === threadId) {
-      router.push(messengerHomePath());
+      navigate(messengerHomePath());
     }
   }
 
@@ -6089,7 +6142,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
       setToast("Message forwarded");
       setForwardMessage(null);
       if (target.serverId) {
-        router.push(messengerChannelPath(target.serverId, target.id));
+        navigate(messengerChannelPath(target.serverId, target.id));
       }
       return;
     }
@@ -6107,7 +6160,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
     }
     setToast("Message forwarded");
     setForwardMessage(null);
-    router.push(messengerDmPath(target.id));
+    navigate(messengerDmPath(target.id));
   }
 
   async function postPoll(poll: {
@@ -6327,7 +6380,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
       .eq("server_id", activeServer.id);
     setLeaveOpen(false);
     setToast(`Left ${activeServer.name}`);
-    router.push(messengerHomePath());
+    navigate(messengerHomePath());
     void loadServers();
   }
 
@@ -6565,7 +6618,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
         ) {
           return;
         }
-        router.push(messengerChannelPath(connection.serverId, connection.channelId));
+        navigate(messengerChannelPath(connection.serverId, connection.channelId));
       }}
       onToggleMute={() => {
         if (!canSpeakInConnectedChannel && muted) {
@@ -6605,7 +6658,11 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
   const sidebarFooter = voiceFooter;
 
   return (
-    <div className="messenger-shell flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+    <div
+      className={`messenger-shell flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${
+        isMini ? "messenger-shell--mini" : ""
+      }`}
+    >
     <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {call.connection || call.incoming || call.outgoing ? (
         <CallOverlay />
@@ -6653,7 +6710,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
           onJoined={(serverId) => {
             void loadServers();
             setToast("Joined server");
-            router.push(messengerServerPath(serverId));
+            navigate(messengerServerPath(serverId));
           }}
           onOpenServer={selectServer}
           onPreviewServer={selectPreviewServer}
@@ -6919,7 +6976,9 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
             chatOpen={voiceChatOpen}
             showSearch={(textMode || dmMode) && !channelPending}
             showPins={(textMode || dmMode) && !channelPending && !previewMode}
-            showMembers={textMode && !!activeServer && !channelPending}
+            showMembers={
+              textMode && !!activeServer && !channelPending && !isMini
+            }
             showChat={voiceMode && !channelPending && !previewMode}
             showCall={
               dmMode &&
@@ -7508,7 +7567,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
             onClick={() => setVoiceChatOpen(false)}
           />
         )}
-        {textMode && membersOpen ? (
+        {textMode && membersOpen && !isMini ? (
           <MemberList
             members={visibleMembers}
             roles={serverRoles}
@@ -7674,7 +7733,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
           onClose={() => setCreateOpen(false)}
           onCreated={(serverId) => {
             void loadServers();
-            router.push(messengerServerPath(serverId));
+            navigate(messengerServerPath(serverId));
           }}
         />
       )}
@@ -7714,7 +7773,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
               ...prev,
               [channel.id]: activeServer.id,
             }));
-            router.push(messengerChannelPath(activeServer.id, channel.id));
+            navigate(messengerChannelPath(activeServer.id, channel.id));
           }}
         />
       )}
@@ -7779,7 +7838,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
           onCreated={(conversationId) => {
             setGroupDmOpen(false);
             void refreshThreads();
-            router.push(messengerDmPath(conversationId));
+            navigate(messengerDmPath(conversationId));
           }}
         />
       )}
@@ -7822,7 +7881,7 @@ export function MessengerShell({ discover = false }: { discover?: boolean }) {
               void voice.leaveVoice();
             }
             setServers((prev) => prev.filter((server) => server.id !== serverId));
-            router.push(messengerHomePath());
+            navigate(messengerHomePath());
           }}
           onChannelsChanged={(nextChannels, nextCategories) => {
             setChannels(nextChannels);

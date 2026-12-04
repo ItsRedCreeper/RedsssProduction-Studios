@@ -15,6 +15,18 @@ import { ProfileProvider } from "@/components/profile/ProfileProvider";
 import { PresenceController } from "@/components/presence/PresenceController";
 import { PresenceFeedProvider } from "@/components/presence/PresenceFeed";
 import { UnreadProvider } from "@/components/notifications/UnreadProvider";
+import {
+  MiniMessengerProvider,
+  useOptionalMiniMessenger,
+} from "@/components/messenger/mini/MiniMessengerContext";
+
+const MiniMessengerHost = dynamic(
+  () =>
+    import("@/components/messenger/mini/MiniMessengerHost").then((m) => ({
+      default: m.MiniMessengerHost,
+    })),
+  { ssr: false },
+);
 
 const SiteActivityTracker = dynamic(
   () =>
@@ -55,15 +67,17 @@ function AppShellFrame({
   );
 }
 
-export function AppShell({ children }: { children: ReactNode }) {
+function AppShellInner({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const mini = useOptionalMiniMessenger();
   const lockViewport =
     pathname === "/messenger" || pathname.startsWith("/messenger/");
+  const miniNeedsVoice = !!mini?.open && !!mini?.allowed;
   const [mounted, setMounted] = useState(false);
   // Messenger boot: delay unread/presence network so channel loads win the pool.
   const [secondaryReady, setSecondaryReady] = useState(!lockViewport);
-  // Voice/call ~3k lines + WebRTC — keep out of the home bundle; load on messenger
-  // immediately, otherwise after idle. Once loaded, stay mounted for call continuity.
+  // Voice/call ~3k lines + WebRTC — load on messenger / mini-panel immediately,
+  // otherwise after idle. Once loaded, stay mounted for voice continuity site-wide.
   const [VoiceStack, setVoiceStack] = useState<ComponentType<VoiceStackProps> | null>(
     null,
   );
@@ -82,7 +96,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         },
       );
     };
-    if (lockViewport) {
+    if (lockViewport || miniNeedsVoice) {
       load();
       return () => {
         cancelled = true;
@@ -96,7 +110,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       if (ric != null) window.cancelIdleCallback?.(ric);
       if (timer != null) window.clearTimeout(timer);
     };
-  }, [VoiceStack, lockViewport]);
+  }, [VoiceStack, lockViewport, miniNeedsVoice]);
 
   useEffect(() => {
     if (!lockViewport) {
@@ -149,6 +163,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       >
         {children}
       </main>
+      {/* Floating mini panel — only mounts shell when open off /messenger. */}
+      {VoiceStack ? <MiniMessengerHost /> : null}
     </AppShellFrame>
   );
 
@@ -169,4 +185,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   return withProfile;
+}
+
+export function AppShell({ children }: { children: ReactNode }) {
+  return (
+    <MiniMessengerProvider>
+      <AppShellInner>{children}</AppShellInner>
+    </MiniMessengerProvider>
+  );
 }
