@@ -665,28 +665,66 @@ export type Database = {
           id: string
           created_at: string
           user_id: string
-          type: string
-          title: string | null
+          type: string | null
+          title: string
           description: string
           extra: Json
-          status: string
+          status: "open" | "in_progress" | "done" | "closed" | "wontfix" | string
+          visibility: "public" | "private" | string
         }
         Insert: {
           id?: string
           created_at?: string
           user_id: string
-          type: "bug" | "player" | "idea" | string
-          title?: string | null
+          type?: string | null
+          title: string
           description: string
           extra?: Json
-          status?: string
+          status?: "open" | "in_progress" | "done" | "closed" | "wontfix" | string
+          visibility?: "public" | "private" | string
         }
         Update: Partial<Database["public"]["Tables"]["reports"]["Insert"]>
+        Relationships: []
+      }
+      report_votes: {
+        Row: {
+          report_id: string
+          user_id: string
+          created_at: string
+        }
+        Insert: {
+          report_id: string
+          user_id: string
+          created_at?: string
+        }
+        Update: Partial<Database["public"]["Tables"]["report_votes"]["Insert"]>
+        Relationships: []
+      }
+      report_comments: {
+        Row: {
+          id: string
+          report_id: string
+          user_id: string
+          body: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          report_id: string
+          user_id: string
+          body: string
+          created_at?: string
+        }
+        Update: Partial<Database["public"]["Tables"]["report_comments"]["Insert"]>
         Relationships: []
       }
     }
     Views: Record<string, never>
     Functions: {
+      is_reports_owner: {
+        Args: Record<string, never>
+        Returns: boolean
+      }
       accept_friend_request: {
         Args: { request_id: string }
         Returns: string

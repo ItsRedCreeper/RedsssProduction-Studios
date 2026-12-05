@@ -1,19 +1,38 @@
 "use client";
 
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   ArrowLeft,
-  Bug,
-  CheckCircle2,
-  Lightbulb,
-  ShieldAlert,
+  ChevronUp,
+  Lock,
+  MessageSquare,
+  Plus,
 } from "lucide-react";
-import { submitReport, type ReportType } from "@/lib/reports";
+import { useCurrentProfile } from "@/hooks/useCurrentProfile";
+import {
+  REPORT_STATUS_LABELS,
+  REPORT_STATUSES,
+  addReportComment,
+  createReport,
+  isReportsOwnerUsername,
+  loadReportDetail,
+  loadReports,
+  toggleReportUpvote,
+  updateReportStatus,
+  type ReportComment,
+  type ReportListItem,
+  type ReportStatus,
+  type ReportVisibility,
+} from "@/lib/reports";
 
-type View = "menu" | ReportType | "success";
+type View =
+  | { kind: "list" }
+  | { kind: "new" }
+  | { kind: "detail"; id: string };
 
-const CARD_CLASS =
-  "group flex min-w-0 flex-col rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 text-left transition-[border-color] duration-150 hover:border-[#3f4147] sm:p-6";
+type VisibilityFilter = "all" | ReportVisibility;
+type StatusFilter = "all" | ReportStatus;
+type SortMode = "newest" | "upvotes";
 
 const FIELD =
   "w-full rounded-md border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-input,#383a40)] px-3 py-2.5 text-sm text-[var(--ms-text,#dbdee1)] outline-none transition placeholder:text-[var(--ms-text-faint,#6d6f78)] focus:border-accent/60 focus:ring-1 focus:ring-accent-ring";
@@ -21,554 +40,612 @@ const FIELD =
 const LABEL =
   "text-xs font-medium uppercase tracking-wide text-[var(--ms-text-muted,#949ba4)]";
 
-const CARDS: {
-  type: ReportType;
-  title: string;
-  description: string;
-  icon: typeof Bug;
-}[] = [
-  {
-    type: "bug",
-    title: "Report a Bug",
-    description: "Something broken or not working as expected.",
-    icon: Bug,
-  },
-  {
-    type: "player",
-    title: "Report a Player",
-    description: "Report harassment, cheating, spam, or other issues.",
-    icon: ShieldAlert,
-  },
-  {
-    type: "idea",
-    title: "Suggest an Idea",
-    description: "Share a feature or improvement you'd like to see.",
-    icon: Lightbulb,
-  },
-];
+function formatDate(iso: string) {
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
 
-function FieldLabel({
-  children,
-  htmlFor,
-  required,
-}: {
-  children: ReactNode;
-  htmlFor: string;
-  required?: boolean;
-}) {
+function StatusBadge({ status }: { status: ReportStatus }) {
+  const styles: Record<ReportStatus, string> = {
+    open: "bg-accent/15 text-accent ring-accent/30",
+    in_progress: "bg-amber-500/15 text-amber-300 ring-amber-500/30",
+    done: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30",
+    closed: "bg-white/10 text-[var(--ms-text-muted,#949ba4)] ring-white/10",
+    wontfix: "bg-white/5 text-[var(--ms-text-faint,#6d6f78)] ring-white/10",
+  };
   return (
-    <label htmlFor={htmlFor} className="block space-y-1.5">
-      <span className={LABEL}>
-        {children}
-        {required ? <span className="text-accent"> *</span> : null}
+    <span
+      className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ring-1 ${styles[status]}`}
+    >
+      {REPORT_STATUS_LABELS[status]}
+    </span>
+  );
+}
+
+function VisibilityBadge({ visibility }: { visibility: ReportVisibility }) {
+  if (visibility === "private") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-md bg-white/5 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--ms-text-muted,#949ba4)] ring-1 ring-white/10">
+        <Lock className="h-3 w-3" strokeWidth={2} />
+        Private
       </span>
-    </label>
+    );
+  }
+  return (
+    <span className="inline-flex items-center rounded-md bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-sky-300 ring-1 ring-sky-500/25">
+      Public
+    </span>
   );
 }
 
 export function ReportsPage() {
-  const [view, setView] = useState<View>("menu");
-  const [lastType, setLastType] = useState<ReportType | null>(null);
+  const { user, profile, loading: profileLoading } = useCurrentProfile();
+  const isOwner = isReportsOwnerUsername(profile?.username);
+  const [view, setView] = useState<View>({ kind: "list" });
+  const [reports, setReports] = useState<ReportListItem[]>([]);
+  const [listError, setListError] = useState<string | null>(null);
+  const [listLoading, setListLoading] = useState(true);
+
+  const [visibilityFilter, setVisibilityFilter] =
+    useState<VisibilityFilter>("all");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [sortMode, setSortMode] = useState<SortMode>("newest");
+
+  const [detail, setDetail] = useState<ReportListItem | null>(null);
+  const [comments, setComments] = useState<ReportComment[]>([]);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  const [newTitle, setNewTitle] = useState("");
+  const [newDescription, setNewDescription] = useState("");
+  const [newVisibility, setNewVisibility] =
+    useState<ReportVisibility>("public");
+  const [newError, setNewError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  // Bug
-  const [bugTitle, setBugTitle] = useState("");
-  const [bugDescription, setBugDescription] = useState("");
-  const [bugSteps, setBugSteps] = useState("");
-  const [bugWhere, setBugWhere] = useState("");
-  const [bugSeverity, setBugSeverity] = useState("");
+  const [commentBody, setCommentBody] = useState("");
+  const [commentError, setCommentError] = useState<string | null>(null);
+  const [commentBusy, setCommentBusy] = useState(false);
+  const [statusBusy, setStatusBusy] = useState(false);
+  const [voteBusy, setVoteBusy] = useState(false);
 
-  // Player
-  const [playerTarget, setPlayerTarget] = useState("");
-  const [playerReason, setPlayerReason] = useState("");
-  const [playerDescription, setPlayerDescription] = useState("");
-  const [playerEvidence, setPlayerEvidence] = useState("");
-
-  // Idea
-  const [ideaTitle, setIdeaTitle] = useState("");
-  const [ideaDescription, setIdeaDescription] = useState("");
-  const [ideaCategory, setIdeaCategory] = useState("");
-
-  const heading = useMemo(() => {
-    if (view === "success") return "Report submitted";
-    if (view === "bug") return "Report a Bug";
-    if (view === "player") return "Report a Player";
-    if (view === "idea") return "Suggest an Idea";
-    return "Reports";
-  }, [view]);
-
-  function openForm(type: ReportType) {
-    setFormError(null);
-    setFieldErrors({});
-    setLastType(type);
-    setView(type);
-  }
-
-  function backToMenu() {
-    setFormError(null);
-    setFieldErrors({});
-    setView("menu");
-  }
-
-  async function handleBug(event: FormEvent) {
-    event.preventDefault();
-    const errors: Record<string, string> = {};
-    if (!bugTitle.trim()) errors.title = "Title is required.";
-    if (!bugDescription.trim()) errors.description = "Description is required.";
-    setFieldErrors(errors);
-    if (Object.keys(errors).length) return;
-
-    setSubmitting(true);
-    setFormError(null);
-    const { error } = await submitReport({
-      type: "bug",
-      title: bugTitle,
-      description: bugDescription,
-      extra: {
-        steps: bugSteps.trim() || undefined,
-        where: bugWhere || undefined,
-        severity: bugSeverity || undefined,
-      },
-    });
-    setSubmitting(false);
-    if (error) {
-      setFormError(error);
+  const refreshList = useCallback(async () => {
+    if (!user) {
+      setReports([]);
+      setListLoading(false);
       return;
     }
-    setView("success");
-  }
-
-  async function handlePlayer(event: FormEvent) {
-    event.preventDefault();
-    const errors: Record<string, string> = {};
-    if (!playerTarget.trim()) errors.target = "Username or user ID is required.";
-    if (!playerReason) errors.reason = "Reason is required.";
-    if (!playerDescription.trim())
-      errors.description = "Description is required.";
-    setFieldErrors(errors);
-    if (Object.keys(errors).length) return;
-
-    setSubmitting(true);
-    setFormError(null);
-    const { error } = await submitReport({
-      type: "player",
-      title: playerTarget.trim(),
-      description: playerDescription,
-      extra: {
-        target_username: playerTarget.trim(),
-        reason: playerReason,
-        evidence_link: playerEvidence.trim() || undefined,
-      },
+    setListLoading(true);
+    setListError(null);
+    const { reports: next, error } = await loadReports({
+      viewerId: user.id,
+      visibility: visibilityFilter,
+      status: statusFilter,
+      sort: sortMode,
     });
-    setSubmitting(false);
+    setListLoading(false);
     if (error) {
-      setFormError(error);
+      setListError(error);
+      setReports([]);
       return;
     }
-    setView("success");
-  }
+    setReports(next);
+  }, [user, visibilityFilter, statusFilter, sortMode]);
 
-  async function handleIdea(event: FormEvent) {
+  useEffect(() => {
+    void refreshList();
+  }, [refreshList]);
+
+  const openDetail = useCallback(
+    async (id: string) => {
+      if (!user) return;
+      setView({ kind: "detail", id });
+      setDetailLoading(true);
+      setDetailError(null);
+      setCommentBody("");
+      setCommentError(null);
+      const { report, comments: nextComments, error } = await loadReportDetail(
+        id,
+        user.id,
+      );
+      setDetailLoading(false);
+      if (error || !report) {
+        setDetail(null);
+        setComments([]);
+        setDetailError(error ?? "Report not found.");
+        return;
+      }
+      setDetail(report);
+      setComments(nextComments);
+    },
+    [user],
+  );
+
+  async function handleCreate(event: FormEvent) {
     event.preventDefault();
-    const errors: Record<string, string> = {};
-    if (!ideaTitle.trim()) errors.title = "Title is required.";
-    if (!ideaDescription.trim())
-      errors.description = "Description is required.";
-    setFieldErrors(errors);
-    if (Object.keys(errors).length) return;
-
     setSubmitting(true);
-    setFormError(null);
-    const { error } = await submitReport({
-      type: "idea",
-      title: ideaTitle,
-      description: ideaDescription,
-      extra: {
-        category: ideaCategory || undefined,
-      },
+    setNewError(null);
+    const { id, error } = await createReport({
+      title: newTitle,
+      description: newDescription,
+      visibility: newVisibility,
     });
     setSubmitting(false);
-    if (error) {
-      setFormError(error);
+    if (error || !id) {
+      setNewError(error ?? "Could not create report.");
       return;
     }
-    setView("success");
+    setNewTitle("");
+    setNewDescription("");
+    setNewVisibility("public");
+    await refreshList();
+    await openDetail(id);
   }
 
-  function clearCurrentForm() {
-    if (lastType === "bug") {
-      setBugTitle("");
-      setBugDescription("");
-      setBugSteps("");
-      setBugWhere("");
-      setBugSeverity("");
-    } else if (lastType === "player") {
-      setPlayerTarget("");
-      setPlayerReason("");
-      setPlayerDescription("");
-      setPlayerEvidence("");
-    } else if (lastType === "idea") {
-      setIdeaTitle("");
-      setIdeaDescription("");
-      setIdeaCategory("");
+  async function handleStatusChange(status: ReportStatus) {
+    if (!detail || !isOwner) return;
+    setStatusBusy(true);
+    const { error } = await updateReportStatus(detail.id, status);
+    setStatusBusy(false);
+    if (error) {
+      setDetailError(error);
+      return;
     }
+    setDetail({ ...detail, status });
+    setReports((prev) =>
+      prev.map((row) => (row.id === detail.id ? { ...row, status } : row)),
+    );
+  }
+
+  async function handleToggleVote() {
+    if (!detail || detail.visibility !== "public" || voteBusy) return;
+    setVoteBusy(true);
+    const next = !detail.viewer_upvoted;
+    const { error } = await toggleReportUpvote(detail.id, detail.viewer_upvoted);
+    setVoteBusy(false);
+    if (error) {
+      setDetailError(error);
+      return;
+    }
+    const upvote_count = Math.max(
+      0,
+      detail.upvote_count + (next ? 1 : -1),
+    );
+    const updated = {
+      ...detail,
+      viewer_upvoted: next,
+      upvote_count,
+    };
+    setDetail(updated);
+    setReports((prev) =>
+      prev.map((row) => (row.id === detail.id ? { ...updated } : row)),
+    );
+  }
+
+  async function handleComment(event: FormEvent) {
+    event.preventDefault();
+    if (!detail) return;
+    setCommentBusy(true);
+    setCommentError(null);
+    const { error } = await addReportComment(detail.id, commentBody);
+    setCommentBusy(false);
+    if (error) {
+      setCommentError(error);
+      return;
+    }
+    setCommentBody("");
+    await openDetail(detail.id);
+    await refreshList();
+  }
+
+  if (profileLoading) {
+    return (
+      <div className="flex flex-1 items-center justify-center bg-[var(--ms-rail,#1a1b1e)] text-sm text-[var(--ms-text-muted,#949ba4)]">
+        Loading…
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="flex flex-1 items-center justify-center bg-[var(--ms-rail,#1a1b1e)] px-6 text-center text-sm text-[var(--ms-text-muted,#949ba4)]">
+        Sign in to view and submit reports.
+      </div>
+    );
   }
 
   return (
     <div className="relative flex w-full min-w-0 flex-1 flex-col bg-[var(--ms-rail,#1a1b1e)] text-[var(--ms-text,#dbdee1)]">
-      <div className="mx-auto flex w-full max-w-5xl min-w-0 flex-col px-5 py-10 sm:px-8 sm:py-14">
-        <header className="mx-auto max-w-2xl text-center">
-          <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-            {heading}
-          </h1>
-          {view === "menu" ? (
-            <p className="mt-3 text-sm leading-relaxed text-[var(--ms-text-muted,#949ba4)] sm:text-base">
-              Report bugs, players, or suggest ideas.
-            </p>
-          ) : view === "success" ? (
-            <p className="mt-3 text-sm leading-relaxed text-[var(--ms-text-muted,#949ba4)] sm:text-base">
-              Report submitted. Thank you.
-            </p>
-          ) : (
-            <p className="mt-3 text-sm leading-relaxed text-[var(--ms-text-muted,#949ba4)] sm:text-base">
-              Fill out the form below. Required fields are marked.
-            </p>
-          )}
-        </header>
-
-        {view === "menu" ? (
-          <section className="mt-10 grid grid-cols-1 gap-4 sm:mt-12 lg:grid-cols-3 lg:gap-5">
-            {CARDS.map((card) => {
-              const Icon = card.icon;
-              return (
-                <button
-                  key={card.type}
-                  type="button"
-                  onClick={() => openForm(card.type)}
-                  className={CARD_CLASS}
-                >
-                  <div className="mb-4 flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-[var(--ms-elevated,#232428)] text-[var(--ms-text-muted,#949ba4)] ring-1 ring-white/5 transition-colors group-hover:text-accent">
-                    <Icon className="h-7 w-7" strokeWidth={1.75} />
-                  </div>
-                  <h2 className="text-base font-semibold text-white">
-                    {card.title}
-                  </h2>
-                  <p className="mt-2 text-sm leading-relaxed text-[var(--ms-text-muted,#949ba4)]">
-                    {card.description}
-                  </p>
-                </button>
-              );
-            })}
-          </section>
-        ) : null}
-
-        {view === "success" ? (
-          <section className="mx-auto mt-10 w-full max-w-lg rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-6 text-center sm:mt-12 sm:p-8">
-            <CheckCircle2
-              className="mx-auto h-12 w-12 text-[var(--ms-connected,#23a559)]"
-              strokeWidth={1.5}
-            />
-            <p className="mt-4 text-sm text-[var(--ms-text-muted,#949ba4)]">
-              Your report was saved. The site owner will review it.
-            </p>
-            <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:justify-center">
+      <div className="mx-auto flex w-full max-w-5xl min-w-0 flex-1 flex-col px-5 py-8 sm:px-8 sm:py-10">
+        {view.kind === "list" ? (
+          <>
+            <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+                  Reports
+                </h1>
+                <p className="mt-2 text-sm text-[var(--ms-text-muted,#949ba4)]">
+                  Track bugs, ideas, and feedback.
+                  {isOwner ? " You have owner access." : null}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => {
-                  clearCurrentForm();
-                  setFormError(null);
-                  setFieldErrors({});
-                  setView("menu");
+                  setNewError(null);
+                  setView({ kind: "new" });
                 }}
-                className="inline-flex h-11 items-center justify-center rounded-md bg-accent px-5 text-sm font-semibold text-white transition-colors hover:bg-accent-hover"
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-hover"
               >
-                Submit another
+                <Plus className="h-4 w-4" strokeWidth={2} />
+                New Report
               </button>
-              <button
-                type="button"
-                onClick={backToMenu}
-                className="inline-flex h-11 items-center justify-center rounded-md border border-[var(--ms-border-soft,rgba(255,255,255,0.06))] bg-[var(--ms-elevated,#232428)] px-5 text-sm font-semibold text-[var(--ms-text,#dbdee1)] transition-colors hover:bg-[var(--ms-active,#3a3c43)]"
-              >
-                Back to Reports
-              </button>
+            </header>
+
+            <div className="mt-6 flex flex-col gap-3 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4 sm:p-4">
+              <label className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-[11rem]">
+                <span className={LABEL}>Type</span>
+                <select
+                  value={visibilityFilter}
+                  onChange={(e) =>
+                    setVisibilityFilter(e.target.value as VisibilityFilter)
+                  }
+                  className={FIELD}
+                >
+                  <option value="all">All</option>
+                  <option value="public">Public</option>
+                  <option value="private">Private</option>
+                </select>
+              </label>
+              <label className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-[12rem]">
+                <span className={LABEL}>Status</span>
+                <select
+                  value={statusFilter}
+                  onChange={(e) =>
+                    setStatusFilter(e.target.value as StatusFilter)
+                  }
+                  className={FIELD}
+                >
+                  <option value="all">All</option>
+                  {REPORT_STATUSES.map((status) => (
+                    <option key={status} value={status}>
+                      {REPORT_STATUS_LABELS[status]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-[12rem]">
+                <span className={LABEL}>Sort</span>
+                <select
+                  value={sortMode}
+                  onChange={(e) => setSortMode(e.target.value as SortMode)}
+                  className={FIELD}
+                >
+                  <option value="newest">Newest</option>
+                  <option value="upvotes">Most upvoted</option>
+                </select>
+              </label>
             </div>
-          </section>
+
+            <div className="mt-6 flex flex-col gap-3">
+              {listLoading ? (
+                <p className="text-sm text-[var(--ms-text-muted,#949ba4)]">
+                  Loading reports…
+                </p>
+              ) : null}
+              {listError ? (
+                <p className="text-sm text-[#ed4245]">{listError}</p>
+              ) : null}
+              {!listLoading && !listError && reports.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)]/60 px-5 py-10 text-center">
+                  <p className="text-sm text-[var(--ms-text-muted,#949ba4)]">
+                    No reports match these filters.
+                  </p>
+                </div>
+              ) : null}
+              {reports.map((report) => (
+                <button
+                  key={report.id}
+                  type="button"
+                  onClick={() => void openDetail(report.id)}
+                  className="rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-4 text-left transition-colors hover:border-[#3f4147] sm:p-5"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <VisibilityBadge visibility={report.visibility} />
+                    <StatusBadge status={report.status} />
+                  </div>
+                  <h2 className="mt-3 text-base font-semibold text-white">
+                    {report.title}
+                  </h2>
+                  <p className="mt-1 line-clamp-2 text-sm text-[var(--ms-text-muted,#949ba4)]">
+                    {report.description}
+                  </p>
+                  <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[var(--ms-text-faint,#6d6f78)]">
+                    <span>{report.author?.username ?? "Unknown"}</span>
+                    <span>{formatDate(report.created_at)}</span>
+                    {report.visibility === "public" ? (
+                      <span className="inline-flex items-center gap-1">
+                        <ChevronUp className="h-3.5 w-3.5" strokeWidth={2} />
+                        {report.upvote_count}
+                      </span>
+                    ) : null}
+                    <span className="inline-flex items-center gap-1">
+                      <MessageSquare className="h-3.5 w-3.5" strokeWidth={2} />
+                      {report.comment_count}
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </>
         ) : null}
 
-        {view === "bug" || view === "player" || view === "idea" ? (
-          <section className="mx-auto mt-10 w-full max-w-xl sm:mt-12">
+        {view.kind === "new" ? (
+          <section className="mx-auto w-full max-w-xl">
             <button
               type="button"
-              onClick={backToMenu}
+              onClick={() => setView({ kind: "list" })}
               className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-[var(--ms-text-muted,#949ba4)] transition-colors hover:text-accent"
             >
               <ArrowLeft className="h-4 w-4" strokeWidth={2} />
               Back
             </button>
-
-            <div className="rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 sm:p-6">
-              {view === "bug" ? (
-                <form onSubmit={(e) => void handleBug(e)} className="space-y-4" noValidate>
-                  <div>
-                    <FieldLabel htmlFor="bug-title" required>
-                      Title
-                    </FieldLabel>
-                    <input
-                      id="bug-title"
-                      value={bugTitle}
-                      onChange={(e) => setBugTitle(e.target.value)}
-                      className={`${FIELD} mt-1.5`}
-                      placeholder="Short summary of the bug"
-                      maxLength={120}
-                    />
-                    {fieldErrors.title ? (
-                      <p className="mt-1.5 text-xs text-[#ed4245]">
-                        {fieldErrors.title}
-                      </p>
-                    ) : null}
-                  </div>
-                  <div>
-                    <FieldLabel htmlFor="bug-description" required>
-                      Description
-                    </FieldLabel>
-                    <textarea
-                      id="bug-description"
-                      value={bugDescription}
-                      onChange={(e) => setBugDescription(e.target.value)}
-                      className={`${FIELD} mt-1.5 min-h-[120px] resize-y`}
-                      placeholder="What went wrong?"
-                      maxLength={4000}
-                    />
-                    {fieldErrors.description ? (
-                      <p className="mt-1.5 text-xs text-[#ed4245]">
-                        {fieldErrors.description}
-                      </p>
-                    ) : null}
-                  </div>
-                  <div>
-                    <FieldLabel htmlFor="bug-steps">
-                      Steps to reproduce
-                    </FieldLabel>
-                    <textarea
-                      id="bug-steps"
-                      value={bugSteps}
-                      onChange={(e) => setBugSteps(e.target.value)}
-                      className={`${FIELD} mt-1.5 min-h-[96px] resize-y`}
-                      placeholder="Optional steps to reproduce"
-                      maxLength={4000}
-                    />
-                  </div>
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div>
-                      <FieldLabel htmlFor="bug-where">
-                        Where did it happen?
-                      </FieldLabel>
-                      <select
-                        id="bug-where"
-                        value={bugWhere}
-                        onChange={(e) => setBugWhere(e.target.value)}
-                        className={`${FIELD} mt-1.5`}
+            <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
+              New Report
+            </h1>
+            <form
+              onSubmit={(e) => void handleCreate(e)}
+              className="mt-6 space-y-4 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 sm:p-6"
+              noValidate
+            >
+              <div>
+                <label htmlFor="report-title" className={`block ${LABEL}`}>
+                  Title <span className="text-accent">*</span>
+                </label>
+                <input
+                  id="report-title"
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  className={`${FIELD} mt-1.5`}
+                  maxLength={120}
+                  placeholder="Short summary"
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor="report-description" className={`block ${LABEL}`}>
+                  Description <span className="text-accent">*</span>
+                </label>
+                <textarea
+                  id="report-description"
+                  value={newDescription}
+                  onChange={(e) => setNewDescription(e.target.value)}
+                  className={`${FIELD} mt-1.5 min-h-[140px] resize-y`}
+                  maxLength={4000}
+                  placeholder="What should we know?"
+                  required
+                />
+              </div>
+              <fieldset>
+                <legend className={LABEL}>Type</legend>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      {
+                        value: "public" as const,
+                        title: "Public",
+                        body: "Visible to everyone. Can be upvoted.",
+                      },
+                      {
+                        value: "private" as const,
+                        title: "Private",
+                        body: "Only you and the owner can see this.",
+                      },
+                    ] as const
+                  ).map((option) => {
+                    const selected = newVisibility === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => setNewVisibility(option.value)}
+                        className={`rounded-md border px-3 py-3 text-left transition-colors ${
+                          selected
+                            ? "border-accent/60 bg-accent/10"
+                            : "border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] hover:border-[#3f4147]"
+                        }`}
                       >
-                        <option value="">Select…</option>
-                        <option value="Messenger">Messenger</option>
-                        <option value="Home">Home</option>
-                        <option value="Games">Games</option>
-                        <option value="Other">Other</option>
-                      </select>
-                    </div>
-                    <div>
-                      <FieldLabel htmlFor="bug-severity">Severity</FieldLabel>
-                      <select
-                        id="bug-severity"
-                        value={bugSeverity}
-                        onChange={(e) => setBugSeverity(e.target.value)}
-                        className={`${FIELD} mt-1.5`}
+                        <span className="block text-sm font-semibold text-white">
+                          {option.title}
+                        </span>
+                        <span className="mt-1 block text-xs text-[var(--ms-text-muted,#949ba4)]">
+                          {option.body}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+              {newError ? (
+                <p className="text-sm text-[#ed4245]">{newError}</p>
+              ) : null}
+              <button
+                type="submit"
+                disabled={submitting}
+                className="inline-flex h-11 w-full items-center justify-center rounded-md bg-accent px-5 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
+              >
+                {submitting ? "Submitting…" : "Submit report"}
+              </button>
+            </form>
+          </section>
+        ) : null}
+
+        {view.kind === "detail" ? (
+          <section className="mx-auto w-full max-w-2xl">
+            <button
+              type="button"
+              onClick={() => {
+                setView({ kind: "list" });
+                setDetail(null);
+                void refreshList();
+              }}
+              className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-[var(--ms-text-muted,#949ba4)] transition-colors hover:text-accent"
+            >
+              <ArrowLeft className="h-4 w-4" strokeWidth={2} />
+              Back to reports
+            </button>
+
+            {detailLoading ? (
+              <p className="text-sm text-[var(--ms-text-muted,#949ba4)]">
+                Loading…
+              </p>
+            ) : null}
+            {detailError ? (
+              <p className="text-sm text-[#ed4245]">{detailError}</p>
+            ) : null}
+
+            {detail ? (
+              <div className="space-y-6">
+                <div className="rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 sm:p-6">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <VisibilityBadge visibility={detail.visibility} />
+                    <StatusBadge status={detail.status} />
+                  </div>
+                  <h1 className="mt-3 text-2xl font-semibold tracking-tight text-white">
+                    {detail.title}
+                  </h1>
+                  <p className="mt-2 text-xs text-[var(--ms-text-faint,#6d6f78)]">
+                    {detail.author?.username ?? "Unknown"} ·{" "}
+                    {formatDate(detail.created_at)}
+                  </p>
+                  <p className="mt-5 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ms-text,#dbdee1)]">
+                    {detail.description}
+                  </p>
+
+                  <div className="mt-6 flex flex-col gap-3 border-t border-[var(--ms-border,#1e1f22)] pt-5 sm:flex-row sm:items-center sm:justify-between">
+                    {detail.visibility === "public" ? (
+                      <button
+                        type="button"
+                        disabled={voteBusy}
+                        onClick={() => void handleToggleVote()}
+                        className={`inline-flex h-10 items-center gap-2 rounded-md border px-3 text-sm font-semibold transition-colors disabled:opacity-60 ${
+                          detail.viewer_upvoted
+                            ? "border-accent/50 bg-accent/15 text-accent"
+                            : "border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] text-[var(--ms-text,#dbdee1)] hover:border-[#3f4147]"
+                        }`}
                       >
-                        <option value="">Select…</option>
-                        <option value="Low">Low</option>
-                        <option value="Medium">Medium</option>
-                        <option value="High">High</option>
-                      </select>
-                    </div>
-                  </div>
-                  {formError ? (
-                    <p className="text-sm text-[#ed4245]">{formError}</p>
-                  ) : null}
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="inline-flex h-11 w-full items-center justify-center rounded-md bg-accent px-5 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
-                  >
-                    {submitting ? "Submitting…" : "Submit bug report"}
-                  </button>
-                </form>
-              ) : null}
+                        <ChevronUp className="h-4 w-4" strokeWidth={2} />
+                        {detail.upvote_count}
+                        <span className="font-medium">
+                          {detail.viewer_upvoted ? "Upvoted" : "Upvote"}
+                        </span>
+                      </button>
+                    ) : (
+                      <span className="text-xs text-[var(--ms-text-faint,#6d6f78)]">
+                        Private reports are not upvoted.
+                      </span>
+                    )}
 
-              {view === "player" ? (
-                <form
-                  onSubmit={(e) => void handlePlayer(e)}
-                  className="space-y-4"
-                  noValidate
-                >
-                  <div>
-                    <FieldLabel htmlFor="player-target" required>
-                      Username or user ID
-                    </FieldLabel>
-                    <input
-                      id="player-target"
-                      value={playerTarget}
-                      onChange={(e) => setPlayerTarget(e.target.value)}
-                      className={`${FIELD} mt-1.5`}
-                      placeholder="Who are you reporting?"
-                      maxLength={120}
-                    />
-                    {fieldErrors.target ? (
-                      <p className="mt-1.5 text-xs text-[#ed4245]">
-                        {fieldErrors.target}
-                      </p>
+                    {isOwner ? (
+                      <label className="flex items-center gap-2 text-sm">
+                        <span className={LABEL}>Status</span>
+                        <select
+                          value={detail.status}
+                          disabled={statusBusy}
+                          onChange={(e) =>
+                            void handleStatusChange(
+                              e.target.value as ReportStatus,
+                            )
+                          }
+                          className={`${FIELD} w-auto min-w-[9rem]`}
+                        >
+                          {REPORT_STATUSES.map((status) => (
+                            <option key={status} value={status}>
+                              {REPORT_STATUS_LABELS[status]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
                     ) : null}
                   </div>
-                  <div>
-                    <FieldLabel htmlFor="player-reason" required>
-                      Reason
-                    </FieldLabel>
-                    <select
-                      id="player-reason"
-                      value={playerReason}
-                      onChange={(e) => setPlayerReason(e.target.value)}
-                      className={`${FIELD} mt-1.5`}
-                    >
-                      <option value="">Select…</option>
-                      <option value="Harassment">Harassment</option>
-                      <option value="Cheating">Cheating</option>
-                      <option value="Spam">Spam</option>
-                      <option value="Inappropriate content">
-                        Inappropriate content
-                      </option>
-                      <option value="Other">Other</option>
-                    </select>
-                    {fieldErrors.reason ? (
-                      <p className="mt-1.5 text-xs text-[#ed4245]">
-                        {fieldErrors.reason}
-                      </p>
-                    ) : null}
-                  </div>
-                  <div>
-                    <FieldLabel htmlFor="player-description" required>
-                      Description
-                    </FieldLabel>
-                    <textarea
-                      id="player-description"
-                      value={playerDescription}
-                      onChange={(e) => setPlayerDescription(e.target.value)}
-                      className={`${FIELD} mt-1.5 min-h-[120px] resize-y`}
-                      placeholder="What happened?"
-                      maxLength={4000}
-                    />
-                    {fieldErrors.description ? (
-                      <p className="mt-1.5 text-xs text-[#ed4245]">
-                        {fieldErrors.description}
-                      </p>
-                    ) : null}
-                  </div>
-                  <div>
-                    <FieldLabel htmlFor="player-evidence">
-                      Evidence link
-                    </FieldLabel>
-                    <input
-                      id="player-evidence"
-                      value={playerEvidence}
-                      onChange={(e) => setPlayerEvidence(e.target.value)}
-                      className={`${FIELD} mt-1.5`}
-                      placeholder="Link to screenshot or message"
-                      maxLength={500}
-                    />
-                  </div>
-                  {formError ? (
-                    <p className="text-sm text-[#ed4245]">{formError}</p>
-                  ) : null}
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="inline-flex h-11 w-full items-center justify-center rounded-md bg-accent px-5 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
-                  >
-                    {submitting ? "Submitting…" : "Submit player report"}
-                  </button>
-                </form>
-              ) : null}
+                </div>
 
-              {view === "idea" ? (
-                <form
-                  onSubmit={(e) => void handleIdea(e)}
-                  className="space-y-4"
-                  noValidate
-                >
-                  <div>
-                    <FieldLabel htmlFor="idea-title" required>
-                      Title
-                    </FieldLabel>
-                    <input
-                      id="idea-title"
-                      value={ideaTitle}
-                      onChange={(e) => setIdeaTitle(e.target.value)}
-                      className={`${FIELD} mt-1.5`}
-                      placeholder="Short name for your idea"
-                      maxLength={120}
-                    />
-                    {fieldErrors.title ? (
-                      <p className="mt-1.5 text-xs text-[#ed4245]">
-                        {fieldErrors.title}
+                <div className="rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 sm:p-6">
+                  <h2 className="text-sm font-semibold text-white">
+                    Comments ({comments.length})
+                  </h2>
+                  <div className="mt-4 space-y-3">
+                    {comments.length === 0 ? (
+                      <p className="text-sm text-[var(--ms-text-muted,#949ba4)]">
+                        No comments yet.
                       </p>
                     ) : null}
+                    {comments.map((comment) => (
+                      <article
+                        key={comment.id}
+                        className={`rounded-md border px-3 py-3 ${
+                          comment.is_owner_comment
+                            ? "border-accent/35 bg-accent/10"
+                            : "border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)]"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span
+                            className={`font-semibold ${
+                              comment.is_owner_comment
+                                ? "text-accent"
+                                : "text-white"
+                            }`}
+                          >
+                            {comment.author?.username ?? "Unknown"}
+                            {comment.is_owner_comment ? " · Owner" : ""}
+                          </span>
+                          <span className="text-[var(--ms-text-faint,#6d6f78)]">
+                            {formatDate(comment.created_at)}
+                          </span>
+                        </div>
+                        <p className="mt-2 whitespace-pre-wrap text-sm text-[var(--ms-text,#dbdee1)]">
+                          {comment.body}
+                        </p>
+                      </article>
+                    ))}
                   </div>
-                  <div>
-                    <FieldLabel htmlFor="idea-description" required>
-                      Description
-                    </FieldLabel>
-                    <textarea
-                      id="idea-description"
-                      value={ideaDescription}
-                      onChange={(e) => setIdeaDescription(e.target.value)}
-                      className={`${FIELD} mt-1.5 min-h-[120px] resize-y`}
-                      placeholder="Describe the feature or improvement"
-                      maxLength={4000}
-                    />
-                    {fieldErrors.description ? (
-                      <p className="mt-1.5 text-xs text-[#ed4245]">
-                        {fieldErrors.description}
-                      </p>
-                    ) : null}
-                  </div>
-                  <div>
-                    <FieldLabel htmlFor="idea-category">Category</FieldLabel>
-                    <select
-                      id="idea-category"
-                      value={ideaCategory}
-                      onChange={(e) => setIdeaCategory(e.target.value)}
-                      className={`${FIELD} mt-1.5`}
-                    >
-                      <option value="">Select…</option>
-                      <option value="Messenger">Messenger</option>
-                      <option value="Games">Games</option>
-                      <option value="Site">Site</option>
-                      <option value="Other">Other</option>
-                    </select>
-                  </div>
-                  {formError ? (
-                    <p className="text-sm text-[#ed4245]">{formError}</p>
-                  ) : null}
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="inline-flex h-11 w-full items-center justify-center rounded-md bg-accent px-5 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
+
+                  <form
+                    onSubmit={(e) => void handleComment(e)}
+                    className="mt-5 space-y-3 border-t border-[var(--ms-border,#1e1f22)] pt-5"
                   >
-                    {submitting ? "Submitting…" : "Submit idea"}
-                  </button>
-                </form>
-              ) : null}
-            </div>
+                    <label htmlFor="report-comment" className={`block ${LABEL}`}>
+                      Add a comment
+                    </label>
+                    <textarea
+                      id="report-comment"
+                      value={commentBody}
+                      onChange={(e) => setCommentBody(e.target.value)}
+                      className={`${FIELD} min-h-[88px] resize-y`}
+                      maxLength={4000}
+                      placeholder="Write a comment…"
+                    />
+                    {commentError ? (
+                      <p className="text-sm text-[#ed4245]">{commentError}</p>
+                    ) : null}
+                    <button
+                      type="submit"
+                      disabled={commentBusy || !commentBody.trim()}
+                      className="inline-flex h-10 items-center justify-center rounded-md bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {commentBusy ? "Posting…" : "Post comment"}
+                    </button>
+                  </form>
+                </div>
+              </div>
+            ) : null}
           </section>
         ) : null}
       </div>

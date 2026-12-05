@@ -1,29 +1,9 @@
--- Paste into the Supabase SQL editor if migrations aren't applied automatically.
--- Same contents as supabase/migrations/20260304230000_create_reports.sql
+-- Canonical reports schema (see supabase/migrations/20261205240000_*.sql).
+-- Owner = profiles.username exactly 'Red Creeper' via is_reports_owner().
 
-create table if not exists public.reports (
-  id uuid primary key default gen_random_uuid(),
-  created_at timestamptz not null default now(),
-  user_id uuid not null references auth.users (id) on delete cascade,
-  type text not null check (type in ('bug', 'player', 'idea')),
-  title text,
-  description text not null,
-  extra jsonb not null default '{}'::jsonb,
-  status text not null default 'open' check (status in ('open', 'reviewed', 'closed'))
-);
+-- Prefer applying the migration file above. This file documents the target shape.
 
-create index if not exists reports_created_at_idx on public.reports (created_at desc);
-create index if not exists reports_type_status_idx on public.reports (type, status);
-create index if not exists reports_user_id_idx on public.reports (user_id);
-
-alter table public.reports enable row level security;
-
-drop policy if exists "Users can insert their own reports" on public.reports;
-create policy "Users can insert their own reports"
-  on public.reports
-  for insert
-  to authenticated
-  with check ((select auth.uid()) = user_id);
-
-grant insert on table public.reports to authenticated;
-grant select, insert, update, delete on table public.reports to service_role;
+-- public.reports: id, created_at, user_id, title, description, visibility
+--   (public|private), status (open|in_progress|done|closed|wontfix), type (legacy nullable)
+-- public.report_votes: (report_id, user_id) PK — public reports only
+-- public.report_comments: id, report_id, user_id, body, created_at
