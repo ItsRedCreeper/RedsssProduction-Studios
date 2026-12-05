@@ -1,4 +1,4 @@
-# Installs PAT-based Supabase MCP auth (bypasses broken OAuth DCR).
+﻿# Installs PAT-based Supabase MCP auth (bypasses broken OAuth DCR).
 #
 # Usage:
 #   .\scripts\install-supabase-mcp-pat.ps1
@@ -31,6 +31,8 @@ if (-not $token) { throw "Empty token" }
 [Environment]::SetEnvironmentVariable("SUPABASE_ACCESS_TOKEN", $token, "User")
 $env:SUPABASE_ACCESS_TOKEN = $token
 
+# Cursor interpolates ${env:NAME}. Bare ${SUPABASE_ACCESS_TOKEN} is sent literally
+# and overrides a successful OAuth access token → immediate 401 after callback.
 $template = @'
 {
   "mcpServers": {
@@ -38,7 +40,7 @@ $template = @'
       "type": "http",
       "url": "https://mcp.supabase.com/mcp?project_ref=nxgpwlcxakcoknbvujym&features=database,docs&skip_elicitations=execute_sql,apply_migration",
       "headers": {
-        "Authorization": "Bearer ${SUPABASE_ACCESS_TOKEN}"
+        "Authorization": "Bearer ${env:SUPABASE_ACCESS_TOKEN}"
       }
     }
   }
