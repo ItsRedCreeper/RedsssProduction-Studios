@@ -162,7 +162,15 @@ function AppShellInner({ children }: { children: ReactNode }) {
           lockViewport ? "overflow-hidden border-t-0" : "overflow-y-auto"
         }`}
       >
-        {children}
+        {/* flex-1 grows short pages so the footer sits on the viewport bottom;
+            tall pages still expand normally and scroll inside main. */}
+        <div
+          className={`flex min-h-0 min-w-0 flex-1 flex-col ${
+            lockViewport ? "overflow-hidden" : ""
+          }`}
+        >
+          {children}
+        </div>
         {/* Messenger stays full-height; every other app page gets the site footer. */}
         {!lockViewport ? <SiteFooter /> : null}
       </main>
