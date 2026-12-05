@@ -42,6 +42,8 @@ export type ReportListItem = {
   visibility: ReportVisibility;
   status: ReportStatus;
   author: ReportAuthor | null;
+  /** True when the submitter's username is the reports owner. */
+  authored_by_owner: boolean;
   upvote_count: number;
   comment_count: number;
   viewer_upvoted: boolean;
@@ -155,6 +157,7 @@ export async function loadReports(opts: {
 
   let reports: ReportListItem[] = rows.map((row) => {
     const visibility = asVisibility(String(row.visibility));
+    const author = authors.get(row.user_id) ?? null;
     return {
       id: row.id,
       created_at: row.created_at,
@@ -163,7 +166,8 @@ export async function loadReports(opts: {
       description: row.description,
       visibility,
       status: asStatus(String(row.status)),
-      author: authors.get(row.user_id) ?? null,
+      author,
+      authored_by_owner: isReportsOwnerUsername(author?.username),
       upvote_count: visibility === "public" ? (upvoteCounts.get(row.id) ?? 0) : 0,
       comment_count: commentCounts.get(row.id) ?? 0,
       viewer_upvoted: myVoteSet.has(row.id),
@@ -223,6 +227,7 @@ export async function loadReportDetail(
   const allAuthors = await loadAuthorsByIds([data.user_id, ...commentAuthorIds]);
 
   const visibility = asVisibility(String(data.visibility));
+  const author = allAuthors.get(data.user_id) ?? null;
   const report: ReportListItem = {
     id: data.id,
     created_at: data.created_at,
@@ -231,7 +236,8 @@ export async function loadReportDetail(
     description: data.description,
     visibility,
     status: asStatus(String(data.status)),
-    author: allAuthors.get(data.user_id) ?? null,
+    author,
+    authored_by_owner: isReportsOwnerUsername(author?.username),
     upvote_count: visibility === "public" ? (upvoteCount ?? 0) : 0,
     comment_count: (commentRows ?? []).length,
     viewer_upvoted: !!myVote,
@@ -294,6 +300,39 @@ export async function updateReportStatus(
     .from("reports")
     .update({ status })
     .eq("id", reportId);
+  return { error: error?.message ?? null };
+}
+
+export async function updateReportContent(
+  reportId: string,
+  input: {
+    title: string;
+    description: string;
+    visibility: ReportVisibility;
+  },
+): Promise<{ error: string | null }> {
+  const title = input.title.trim();
+  const description = input.description.trim();
+  if (!title) return { error: "Title is required." };
+  if (!description) return { error: "Description is required." };
+
+  const supabase = createClient();
+  const { error } = await supabase
+    .from("reports")
+    .update({
+      title,
+      description,
+      visibility: input.visibility,
+    })
+    .eq("id", reportId);
+  return { error: error?.message ?? null };
+}
+
+export async function deleteReport(
+  reportId: string,
+): Promise<{ error: string | null }> {
+  const supabase = createClient();
+  const { error } = await supabase.from("reports").delete().eq("id", reportId);
   return { error: error?.message ?? null };
 }
 

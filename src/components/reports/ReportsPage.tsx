@@ -6,7 +6,9 @@ import {
   ChevronUp,
   Lock,
   MessageSquare,
+  Pencil,
   Plus,
+  Trash2,
 } from "lucide-react";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import {
@@ -14,10 +16,12 @@ import {
   REPORT_STATUSES,
   addReportComment,
   createReport,
+  deleteReport,
   isReportsOwnerUsername,
   loadReportDetail,
   loadReports,
   toggleReportUpvote,
+  updateReportContent,
   updateReportStatus,
   type ReportComment,
   type ReportListItem,
@@ -84,6 +88,14 @@ function VisibilityBadge({ visibility }: { visibility: ReportVisibility }) {
   );
 }
 
+function OwnerAuthoredBadge() {
+  return (
+    <span className="inline-flex items-center rounded-md bg-accent/15 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-accent ring-1 ring-accent/35">
+      Owner
+    </span>
+  );
+}
+
 export function ReportsPage() {
   const { user, profile, loading: profileLoading } = useCurrentProfile();
   const isOwner = isReportsOwnerUsername(profile?.username);
@@ -114,6 +126,16 @@ export function ReportsPage() {
   const [commentBusy, setCommentBusy] = useState(false);
   const [statusBusy, setStatusBusy] = useState(false);
   const [voteBusy, setVoteBusy] = useState(false);
+
+  const [editing, setEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editVisibility, setEditVisibility] =
+    useState<ReportVisibility>("public");
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editBusy, setEditBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const refreshList = useCallback(async () => {
     if (!user) {
@@ -150,6 +172,9 @@ export function ReportsPage() {
       setDetailError(null);
       setCommentBody("");
       setCommentError(null);
+      setEditing(false);
+      setEditError(null);
+      setConfirmDelete(false);
       const { report, comments: nextComments, error } = await loadReportDetail(
         id,
         user.id,
@@ -163,9 +188,65 @@ export function ReportsPage() {
       }
       setDetail(report);
       setComments(nextComments);
+      setEditTitle(report.title);
+      setEditDescription(report.description);
+      setEditVisibility(report.visibility);
     },
     [user],
   );
+
+  function canManageReport(report: ReportListItem) {
+    // Authors manage their own; owner has full moderation on any report.
+    return report.user_id === user?.id || isOwner;
+  }
+
+  function startEdit() {
+    if (!detail) return;
+    setEditTitle(detail.title);
+    setEditDescription(detail.description);
+    setEditVisibility(detail.visibility);
+    setEditError(null);
+    setConfirmDelete(false);
+    setEditing(true);
+  }
+
+  async function handleSaveEdit(event: FormEvent) {
+    event.preventDefault();
+    if (!detail) return;
+    setEditBusy(true);
+    setEditError(null);
+    const { error } = await updateReportContent(detail.id, {
+      title: editTitle,
+      description: editDescription,
+      visibility: editVisibility,
+    });
+    setEditBusy(false);
+    if (error) {
+      setEditError(error);
+      return;
+    }
+    setEditing(false);
+    await openDetail(detail.id);
+    await refreshList();
+  }
+
+  async function handleDelete() {
+    if (!detail) return;
+    setDeleteBusy(true);
+    setDetailError(null);
+    const { error } = await deleteReport(detail.id);
+    setDeleteBusy(false);
+    if (error) {
+      setDetailError(error);
+      setConfirmDelete(false);
+      return;
+    }
+    setConfirmDelete(false);
+    setDetail(null);
+    setEditing(false);
+    setView({ kind: "list" });
+    await refreshList();
+  }
 
   async function handleCreate(event: FormEvent) {
     event.preventDefault();
@@ -359,6 +440,7 @@ export function ReportsPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <VisibilityBadge visibility={report.visibility} />
                     <StatusBadge status={report.status} />
+                    {report.authored_by_owner ? <OwnerAuthoredBadge /> : null}
                   </div>
                   <h2 className="mt-3 text-base font-semibold text-white">
                     {report.title}
@@ -516,64 +598,211 @@ export function ReportsPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <VisibilityBadge visibility={detail.visibility} />
                     <StatusBadge status={detail.status} />
+                    {detail.authored_by_owner ? <OwnerAuthoredBadge /> : null}
                   </div>
-                  <h1 className="mt-3 text-2xl font-semibold tracking-tight text-white">
-                    {detail.title}
-                  </h1>
-                  <p className="mt-2 text-xs text-[var(--ms-text-faint,#6d6f78)]">
-                    {detail.author?.username ?? "Unknown"} ·{" "}
-                    {formatDate(detail.created_at)}
-                  </p>
-                  <p className="mt-5 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ms-text,#dbdee1)]">
-                    {detail.description}
-                  </p>
 
-                  <div className="mt-6 flex flex-col gap-3 border-t border-[var(--ms-border,#1e1f22)] pt-5 sm:flex-row sm:items-center sm:justify-between">
-                    {detail.visibility === "public" ? (
-                      <button
-                        type="button"
-                        disabled={voteBusy}
-                        onClick={() => void handleToggleVote()}
-                        className={`inline-flex h-10 items-center gap-2 rounded-md border px-3 text-sm font-semibold transition-colors disabled:opacity-60 ${
-                          detail.viewer_upvoted
-                            ? "border-accent/50 bg-accent/15 text-accent"
-                            : "border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] text-[var(--ms-text,#dbdee1)] hover:border-[#3f4147]"
-                        }`}
-                      >
-                        <ChevronUp className="h-4 w-4" strokeWidth={2} />
-                        {detail.upvote_count}
-                        <span className="font-medium">
-                          {detail.viewer_upvoted ? "Upvoted" : "Upvote"}
-                        </span>
-                      </button>
-                    ) : (
-                      <span className="text-xs text-[var(--ms-text-faint,#6d6f78)]">
-                        Private reports are not upvoted.
-                      </span>
-                    )}
-
-                    {isOwner ? (
-                      <label className="flex items-center gap-2 text-sm">
-                        <span className={LABEL}>Status</span>
-                        <select
-                          value={detail.status}
-                          disabled={statusBusy}
-                          onChange={(e) =>
-                            void handleStatusChange(
-                              e.target.value as ReportStatus,
-                            )
-                          }
-                          className={`${FIELD} w-auto min-w-[9rem]`}
+                  {editing ? (
+                    <form
+                      onSubmit={(e) => void handleSaveEdit(e)}
+                      className="mt-4 space-y-4"
+                      noValidate
+                    >
+                      <div>
+                        <label htmlFor="edit-title" className={`block ${LABEL}`}>
+                          Title
+                        </label>
+                        <input
+                          id="edit-title"
+                          value={editTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                          className={`${FIELD} mt-1.5`}
+                          maxLength={120}
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="edit-description"
+                          className={`block ${LABEL}`}
                         >
-                          {REPORT_STATUSES.map((status) => (
-                            <option key={status} value={status}>
-                              {REPORT_STATUS_LABELS[status]}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    ) : null}
-                  </div>
+                          Description
+                        </label>
+                        <textarea
+                          id="edit-description"
+                          value={editDescription}
+                          onChange={(e) => setEditDescription(e.target.value)}
+                          className={`${FIELD} mt-1.5 min-h-[140px] resize-y`}
+                          maxLength={4000}
+                          required
+                        />
+                      </div>
+                      <fieldset>
+                        <legend className={LABEL}>Type</legend>
+                        <div className="mt-2 grid grid-cols-2 gap-2">
+                          {(
+                            [
+                              { value: "public" as const, title: "Public" },
+                              { value: "private" as const, title: "Private" },
+                            ] as const
+                          ).map((option) => {
+                            const selected = editVisibility === option.value;
+                            return (
+                              <button
+                                key={option.value}
+                                type="button"
+                                onClick={() => setEditVisibility(option.value)}
+                                className={`rounded-md border px-3 py-2.5 text-left text-sm font-semibold transition-colors ${
+                                  selected
+                                    ? "border-accent/60 bg-accent/10 text-white"
+                                    : "border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] text-[var(--ms-text-muted,#949ba4)] hover:border-[#3f4147]"
+                                }`}
+                              >
+                                {option.title}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </fieldset>
+                      {editError ? (
+                        <p className="text-sm text-[#ed4245]">{editError}</p>
+                      ) : null}
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="submit"
+                          disabled={editBusy}
+                          className="inline-flex h-10 items-center justify-center rounded-md bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-60"
+                        >
+                          {editBusy ? "Saving…" : "Save changes"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={editBusy}
+                          onClick={() => {
+                            setEditing(false);
+                            setEditError(null);
+                          }}
+                          className="inline-flex h-10 items-center justify-center rounded-md border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] px-4 text-sm font-semibold text-[var(--ms-text,#dbdee1)] transition-colors hover:border-[#3f4147] disabled:opacity-60"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      <h1 className="mt-3 text-2xl font-semibold tracking-tight text-white">
+                        {detail.title}
+                      </h1>
+                      <p className="mt-2 text-xs text-[var(--ms-text-faint,#6d6f78)]">
+                        {detail.author?.username ?? "Unknown"} ·{" "}
+                        {formatDate(detail.created_at)}
+                      </p>
+                      <p className="mt-5 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ms-text,#dbdee1)]">
+                        {detail.description}
+                      </p>
+                    </>
+                  )}
+
+                  {!editing ? (
+                    <div className="mt-6 flex flex-col gap-3 border-t border-[var(--ms-border,#1e1f22)] pt-5">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        {detail.visibility === "public" ? (
+                          <button
+                            type="button"
+                            disabled={voteBusy}
+                            onClick={() => void handleToggleVote()}
+                            className={`inline-flex h-10 items-center gap-2 rounded-md border px-3 text-sm font-semibold transition-colors disabled:opacity-60 ${
+                              detail.viewer_upvoted
+                                ? "border-accent/50 bg-accent/15 text-accent"
+                                : "border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] text-[var(--ms-text,#dbdee1)] hover:border-[#3f4147]"
+                            }`}
+                          >
+                            <ChevronUp className="h-4 w-4" strokeWidth={2} />
+                            {detail.upvote_count}
+                            <span className="font-medium">
+                              {detail.viewer_upvoted ? "Upvoted" : "Upvote"}
+                            </span>
+                          </button>
+                        ) : (
+                          <span className="text-xs text-[var(--ms-text-faint,#6d6f78)]">
+                            Private reports are not upvoted.
+                          </span>
+                        )}
+
+                        {isOwner ? (
+                          <label className="flex items-center gap-2 text-sm">
+                            <span className={LABEL}>Status</span>
+                            <select
+                              value={detail.status}
+                              disabled={statusBusy}
+                              onChange={(e) =>
+                                void handleStatusChange(
+                                  e.target.value as ReportStatus,
+                                )
+                              }
+                              className={`${FIELD} w-auto min-w-[9rem]`}
+                            >
+                              {REPORT_STATUSES.map((status) => (
+                                <option key={status} value={status}>
+                                  {REPORT_STATUS_LABELS[status]}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        ) : null}
+                      </div>
+
+                      {canManageReport(detail) ? (
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={startEdit}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] px-3 text-sm font-medium text-[var(--ms-text,#dbdee1)] transition-colors hover:border-[#3f4147]"
+                          >
+                            <Pencil className="h-3.5 w-3.5" strokeWidth={2} />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDelete(true)}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-[#ed4245]/40 bg-[#ed4245]/10 px-3 text-sm font-medium text-[#ed4245] transition-colors hover:bg-[#ed4245]/15"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />
+                            Delete
+                          </button>
+                        </div>
+                      ) : null}
+
+                      {confirmDelete ? (
+                        <div className="rounded-md border border-[#ed4245]/35 bg-[#ed4245]/10 p-4">
+                          <p className="text-sm font-medium text-white">
+                            Delete this report?
+                          </p>
+                          <p className="mt-1 text-xs text-[var(--ms-text-muted,#949ba4)]">
+                            This removes the report, its votes, and its
+                            comments. This cannot be undone.
+                          </p>
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={deleteBusy}
+                              onClick={() => void handleDelete()}
+                              className="inline-flex h-9 items-center justify-center rounded-md bg-[#ed4245] px-3 text-sm font-semibold text-white transition-colors hover:bg-[#c03537] disabled:opacity-60"
+                            >
+                              {deleteBusy ? "Deleting…" : "Delete report"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deleteBusy}
+                              onClick={() => setConfirmDelete(false)}
+                              className="inline-flex h-9 items-center justify-center rounded-md border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] px-3 text-sm font-semibold text-[var(--ms-text,#dbdee1)] transition-colors hover:border-[#3f4147] disabled:opacity-60"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 sm:p-6">
