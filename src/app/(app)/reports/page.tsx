@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { PlaceholderPage } from "@/components/ui/PlaceholderPage";
+import { ReportsPage } from "@/components/reports/ReportsPage";
 
 export const metadata: Metadata = {
   title: "Reports",
@@ -7,11 +7,6 @@ export const metadata: Metadata = {
 
 export const instant = false;
 
-export default function ReportsPage() {
-  return (
-    <PlaceholderPage
-      title="Reports"
-      description="Reports – coming soon"
-    />
-  );
+export default function Page() {
+  return <ReportsPage />;
 }

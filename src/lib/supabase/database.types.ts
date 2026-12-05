@@ -660,6 +660,30 @@ export type Database = {
         Update: Partial<Database["public"]["Tables"]["notifications"]["Insert"]>
         Relationships: []
       }
+      reports: {
+        Row: {
+          id: string
+          created_at: string
+          user_id: string
+          type: string
+          title: string | null
+          description: string
+          extra: Json
+          status: string
+        }
+        Insert: {
+          id?: string
+          created_at?: string
+          user_id: string
+          type: "bug" | "player" | "idea" | string
+          title?: string | null
+          description: string
+          extra?: Json
+          status?: string
+        }
+        Update: Partial<Database["public"]["Tables"]["reports"]["Insert"]>
+        Relationships: []
+      }
     }
     Views: Record<string, never>
     Functions: {

@@ -1,29 +1,34 @@
 # Cursor Status
 
-**Last updated:** 2026-12-03 (real home news slides)
+**Last updated:** 2026-03-04 (Reports page)
 
 ## Still-unproven / watch
 - Peer speaking outline under Chromium fake-mic (carryover)
 - Screen share **audio** out of scope
-- Mini-messenger on very narrow mobile uses a near-full-screen sheet — polish TBD
-- Mini panel title shows generic “Channel/Server” unless voice is connected
-- DM-call speaking ring uses `micLevel` (no `selfSpeaking` on CallSession yet)
-- Messenger-button slide art is a tiny crop (`contain`); replace with a fuller screenshot anytime
+- Mini-messenger polish TBD
+- **Reports table must be created in Supabase** — run `sql/create_reports.sql` in the SQL editor (no access token in this env to apply migrations remotely)
 
-## This pass — Real Home news slides
+## This pass — Reports page
 
 | Item | Result | Notes |
 | --- | --- | --- |
-| Five real slides in `home-news.ts` | **Done** | Home / Messenger btn / Dev site / Funding / Engine |
-| Images in `public/home-news/` | **Done** | Copied from dropped root PNGs |
-| RedsssEngine solid black | **Done** | `solidBlack: true`, no image |
-| Removed “News” label | **Done** | Thin accent line kept |
-| External CTAs new tab | **Done** | View updates / Open spreadsheet |
-| Timer resume-on-unpause | **Kept** | `97c0e56` |
+| `/reports` three-card entry | **Done** | Bug / Player / Idea |
+| Inline forms + Back | **Done** | Validation, submitting state, keep typed data on error |
+| Success state | **Done** | Submit another / Back to Reports |
+| `reports` table SQL + RLS | **Done** | Insert-only for authenticated; review via dashboard |
+| Types + `submitReport` helper | **Done** | |
+| Migration applied to hosted DB | **Blocked** | Needs `sql/create_reports.sql` run once |
+
+## Prior — Home news real slides (`9aa4ab6` / `94a8169`)
+
+| Item | Result | Notes |
+| --- | --- | --- |
+| Five real slides + images | **Done** | |
+| Engine copy update | **Done** | |
 
 ## Known limitations
-- Games / Reports / Funding pages remain placeholders
-- Root copies of slideshow PNGs (spaced filenames) left untracked; serve from `public/home-news/`
+- Games / Funding pages remain placeholders
+- Until the SQL runs, submits show a setup error pointing at `sql/create_reports.sql`
 
 ## Test accounts
 - `redcreeper1776@gmail.com` (Red Creeper)
