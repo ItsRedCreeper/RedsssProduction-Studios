@@ -157,23 +157,22 @@ function AppShellInner({ children }: { children: ReactNode }) {
         <Navbar />
       </Suspense>
       {secondaryReady ? <SiteActivityTracker /> : null}
-      <main
-        className={`relative z-10 flex min-h-0 min-w-0 flex-1 flex-col ${
-          lockViewport ? "overflow-hidden border-t-0" : "overflow-y-auto"
-        }`}
-      >
-        {/* flex-1 grows short pages so the footer sits on the viewport bottom;
-            tall pages still expand normally and scroll inside main. */}
-        <div
-          className={`flex min-h-0 min-w-0 flex-1 flex-col ${
-            lockViewport ? "overflow-hidden" : ""
-          }`}
-        >
+      {lockViewport ? (
+        <main className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-t-0">
           {children}
-        </div>
-        {/* Messenger stays full-height; every other app page gets the site footer. */}
-        {!lockViewport ? <SiteFooter /> : null}
-      </main>
+        </main>
+      ) : (
+        <main className="relative z-10 min-h-0 min-w-0 flex-1 overflow-y-auto">
+          {/* min-h-full = at least the scrollport; grows with tall content.
+              flex-1 on the page fills short pages so the footer pins to the
+              bottom. Never use min-h-0 here — that crushes tall pages and
+              lets overflowing content paint over the footer (Home bug). */}
+          <div className="flex min-h-full min-w-0 flex-col">
+            <div className="flex min-w-0 flex-1 flex-col">{children}</div>
+            <SiteFooter />
+          </div>
+        </main>
+      )}
       {/* Floating mini panel — only mounts shell when open off /messenger. */}
       {VoiceStack ? <MiniMessengerHost /> : null}
     </AppShellFrame>

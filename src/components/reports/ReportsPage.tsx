@@ -217,7 +217,7 @@ export function ReportsPage() {
   }
 
   return (
-    <div className="relative flex w-full min-h-0 min-w-0 flex-1 flex-col bg-[var(--ms-rail,#1a1b1e)] text-[var(--ms-text,#dbdee1)]">
+    <div className="relative flex w-full min-w-0 flex-1 flex-col bg-[var(--ms-rail,#1a1b1e)] text-[var(--ms-text,#dbdee1)]">
       <div className="mx-auto flex w-full max-w-5xl min-w-0 flex-col px-5 py-10 sm:px-8 sm:py-14">
         <header className="mx-auto max-w-2xl text-center">
           <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">
