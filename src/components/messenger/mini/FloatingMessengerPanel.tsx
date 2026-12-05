@@ -204,7 +204,9 @@ export function FloatingMessengerPanel({
       ) : null}
 
       <div
-        className="flex shrink-0 cursor-grab items-center gap-2 border-b border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-2.5 py-2 active:cursor-grabbing"
+        className={`flex shrink-0 items-center gap-2 border-b border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-2.5 py-2 ${
+          isMobile ? "" : "cursor-grab active:cursor-grabbing"
+        }`}
         onPointerDown={(event) => beginDrag(event, "move")}
       >
         <span

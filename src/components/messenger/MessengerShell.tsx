@@ -1560,10 +1560,20 @@ export function MessengerShell({
         setDmReadAt((prev) => ({ ...map, ...prev }));
       });
 
-    function applyChannelRead(channelId: string, at: string) {
+    function applyChannelRead(
+      channelId: string,
+      at: string,
+      opts?: { allowBackdate?: boolean },
+    ) {
       setReadAt((prev) => {
         const current = prev[channelId];
-        if (current && Date.parse(current) >= Date.parse(at)) return prev;
+        if (
+          !opts?.allowBackdate &&
+          current &&
+          Date.parse(current) >= Date.parse(at)
+        ) {
+          return prev;
+        }
         return { ...prev, [channelId]: at };
       });
     }
@@ -1608,6 +1618,15 @@ export function MessengerShell({
     function onReadSync(payload: ReadSyncPayload) {
       if (payload.type === "channel") {
         applyChannelRead(payload.channelId, payload.at);
+      } else if (payload.type === "channel-unread") {
+        applyChannelRead(payload.channelId, payload.at, {
+          allowBackdate: true,
+        });
+        setDividerFloor({ key: `channel:${payload.channelId}`, at: payload.at });
+        if (payload.channelId === activeChannelRef.current) {
+          setShowUnreadDivider(true);
+          suppressAutoMarkRef.current[payload.channelId] = true;
+        }
       } else if (payload.type === "dm") {
         applyDmRead(payload.conversationId, payload.at);
       } else if (payload.type === "mark-all") {
@@ -3402,13 +3421,16 @@ export function MessengerShell({
   }, [dividerFloor, showUnreadDivider, readAt, dmReadAt]);
 
   // Auto-mark channel as read after a short delay. Divider stays until scroll.
+  // Skip while a thread pane is focused — thread viewing must not clear
+  // channel-wide unread. Skip while suppressAutoMark is set (manual unread).
   useEffect(() => {
     if (
       !user ||
       pane !== "server" ||
       !activeChannelId ||
       activeChannel?.type !== "text" ||
-      !activeLast
+      !activeLast ||
+      activeThreadId
     ) {
       return;
     }
@@ -3435,6 +3457,7 @@ export function MessengerShell({
     activeChannelId,
     activeChannel?.type,
     activeLast,
+    activeThreadId,
   ]);
 
   function applyTypingBroadcast(
@@ -4584,15 +4607,18 @@ export function MessengerShell({
   );
 
   // Auto-mark DM as read after a short delay (after messages are loaded).
+  // Depend on the latest timestamp only — a new message resets the timer,
+  // but re-renders that keep the same latest message do not.
+  const activeDmLatestAt =
+    pane === "home" && unblockedDmMessages.length > 0
+      ? unblockedDmMessages[unblockedDmMessages.length - 1]?.created_at ?? null
+      : null;
   useEffect(() => {
-    if (!user || pane !== "home" || !activeConversationId) return;
+    if (!user || pane !== "home" || !activeConversationId || !activeDmLatestAt) {
+      return;
+    }
     const conversationId = activeConversationId;
-    const latest =
-      unblockedDmMessages.length > 0
-        ? unblockedDmMessages[unblockedDmMessages.length - 1]?.created_at
-        : null;
-    if (!latest) return;
-    const at = latest;
+    const at = activeDmLatestAt;
     const timer = window.setTimeout(() => {
       setDmReadAt((prev) => {
         const current = prev[conversationId];
@@ -4602,16 +4628,16 @@ export function MessengerShell({
       void unreadFeedRef.current?.markDmRead(conversationId, at);
     }, 1600);
     return () => window.clearTimeout(timer);
-  }, [user, pane, activeConversationId, unblockedDmMessages]);
+  }, [user, pane, activeConversationId, activeDmLatestAt]);
 
-  // Allow auto-mark again after leaving a channel that was manually marked unread.
-  useEffect(() => {
-    return () => {
-      if (activeChannelId) {
-        delete suppressAutoMarkRef.current[activeChannelId];
-      }
-    };
-  }, [activeChannelId]);
+  // Keep suppressAutoMark across leave/re-enter until the unread divider is
+  // dismissed (user scrolled) or the channel is explicitly marked read.
+  function dismissUnreadDivider() {
+    setShowUnreadDivider(false);
+    if (activeChannelId) {
+      delete suppressAutoMarkRef.current[activeChannelId];
+    }
+  }
 
   const firstUnreadMessageId = useMemo(() => {
     if (!user || !dividerFloor || !showUnreadDivider) return null;
@@ -6053,10 +6079,10 @@ export function MessengerShell({
     setDividerFloor({ key: `channel:${activeChannelId}`, at });
     setShowUnreadDivider(true);
     await saveChannelRead(user.id, activeChannelId, at);
-    // Do not call markChannelRead — that clears the channel from the unread
-    // feed. Publish the lowered cursor and refresh summary so badges return.
+    // Do not call markChannelRead / type:"channel" — those wipe bell rows.
+    // channel-unread backdates cursors on other tabs without clearing notifs.
     publishReadSync({
-      type: "channel",
+      type: "channel-unread",
       channelId: activeChannelId,
       at,
     });
@@ -7236,7 +7262,7 @@ export function MessengerShell({
               firstUnreadMessageId={
                 searchNeedle ? null : firstUnreadMessageId
               }
-              onUnreadDividerDismiss={() => setShowUnreadDivider(false)}
+              onUnreadDividerDismiss={dismissUnreadDivider}
               onReply={setReplyTo}
               onEdit={editDm}
               onDelete={deleteDm}
@@ -7324,7 +7350,7 @@ export function MessengerShell({
                 firstUnreadMessageId={
                   searchNeedle || previewMode ? null : firstUnreadMessageId
                 }
-                onUnreadDividerDismiss={() => setShowUnreadDivider(false)}
+                onUnreadDividerDismiss={dismissUnreadDivider}
                 pollVotesByMessage={pollVotesByMessage}
                 onReply={setReplyTo}
                 onEdit={editChannel}

@@ -5,6 +5,8 @@ export const READ_SYNC_CHANNEL = "redsss-reads";
 
 export type ReadSyncPayload =
   | { type: "channel"; channelId: string; at: string }
+  /** Manual mark-unread: backdate cursor without clearing bell rows. */
+  | { type: "channel-unread"; channelId: string; at: string }
   | { type: "dm"; conversationId: string; at: string }
   | { type: "mark-all"; at: string; channelIds: string[]; dmIds: string[] };
 

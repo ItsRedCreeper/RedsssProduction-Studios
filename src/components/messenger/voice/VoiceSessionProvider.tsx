@@ -712,46 +712,24 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const screenSharePendingRef = useRef(false);
 
   const toggleScreenShare = useCallback(async () => {
-    console.info("[screenshare] UI toggleScreenShare click", {
-      hasSession: !!sessionRef.current,
-      hasConnection: !!connectionRef.current,
-      alreadySharing: screenSharingRef.current,
-      pending: screenSharePendingRef.current,
-    });
     const session = sessionRef.current;
-    if (!session || !connectionRef.current) {
-      console.info("[screenshare] early return: no session/connection");
-      return;
-    }
+    if (!session || !connectionRef.current) return;
     if (screenSharingRef.current) {
-      console.info("[screenshare] UI stopping existing share");
       playSound("screenshare-stop");
       await session.setScreenShareEnabled(false);
       await persistMediaFlags(cameraOnRef.current, false);
       return;
     }
-    if (screenSharePendingRef.current) {
-      console.info("[screenshare] early return: UI pending lock");
-      return;
-    }
+    if (screenSharePendingRef.current) return;
     screenSharePendingRef.current = true;
     try {
-      console.info("[screenshare] UI calling setScreenShareEnabled(true)");
       const stream = await session.setScreenShareEnabled(true, {
         quality: mediaQualityRef.current.screenQuality,
       });
-      console.info("[screenshare] UI setScreenShareEnabled returned", {
-        ok: !!stream,
-        tracks: stream?.getTracks().length ?? 0,
-      });
-      if (!stream) {
-        console.info("[screenshare] early return: null stream (cancel or fail)");
-        return;
-      }
+      if (!stream) return;
       playSound("screenshare-start");
       setMicError(null);
       await persistMediaFlags(cameraOnRef.current, true);
-      console.info("[screenshare] UI share start complete");
     } finally {
       screenSharePendingRef.current = false;
     }

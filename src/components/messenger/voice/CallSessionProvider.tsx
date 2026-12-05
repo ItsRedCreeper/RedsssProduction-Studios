@@ -222,13 +222,23 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   }, [stopIncomingAlerts]);
 
   // Drop a pending ring modal if the user seats into server voice instead.
+  // Notify the caller with decline so they are not left ringing until timeout.
   useEffect(() => {
     if (!voice?.connection) return;
-    if (incomingRef.current) {
-      stopIncomingAlerts();
-      setIncoming(null);
+    const invite = incomingRef.current;
+    if (!invite) return;
+    stopIncomingAlerts();
+    if (user) {
+      const declinePayload: CtrlPayload = {
+        kind: "decline",
+        from: user.id,
+        conversationId: invite.conversationId,
+      };
+      void broadcastCtrl(invite.conversationId, declinePayload);
+      void broadcastInbox(invite.fromUserId, declinePayload);
     }
-  }, [voice?.connection, stopIncomingAlerts]);
+    setIncoming(null);
+  }, [voice?.connection, stopIncomingAlerts, user]);
 
   const upsertPresence = useCallback(
     async (
@@ -821,32 +831,18 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const screenSharePendingRef = useRef(false);
 
   const toggleScreenShare = useCallback(async () => {
-    console.info("[screenshare] call UI toggleScreenShare click", {
-      hasSession: !!sessionRef.current,
-      alreadySharing: screenSharingRef.current,
-      pending: screenSharePendingRef.current,
-    });
-    if (!sessionRef.current) {
-      console.info("[screenshare] early return: no call session");
-      return;
-    }
+    if (!sessionRef.current) return;
     if (screenSharingRef.current) {
       playSound("screenshare-stop");
       await sessionRef.current.setScreenShareEnabled(false);
       await persistMediaFlags(cameraOnRef.current, false);
       return;
     }
-    if (screenSharePendingRef.current) {
-      console.info("[screenshare] early return: call UI pending lock");
-      return;
-    }
+    if (screenSharePendingRef.current) return;
     screenSharePendingRef.current = true;
     try {
       const stream = await sessionRef.current.setScreenShareEnabled(true, {
         quality: mediaQualityRef.current.screenQuality,
-      });
-      console.info("[screenshare] call UI setScreenShareEnabled returned", {
-        ok: !!stream,
       });
       if (!stream) return;
       playSound("screenshare-start");

@@ -295,8 +295,8 @@ export function ChatTimeline({
         `[data-unread-anchor="${firstUnreadMessageId}"]`,
       ) as HTMLElement | null;
       if (anchor) {
-        // Hold ignore longer so the initial pin does not dismiss the divider.
-        beginIgnoreScroll(120);
+        // Hold ignore longer so pin/resize layout settles before dismiss.
+        beginIgnoreScroll(500);
         const elRect = el.getBoundingClientRect();
         const anchorRect = anchor.getBoundingClientRect();
         const delta = anchorRect.top - elRect.top + el.scrollTop - 8;

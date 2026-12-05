@@ -185,11 +185,11 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     setLoading(false);
   }, [user]);
 
-  const scheduleRefresh = useCallback(() => {
+  const scheduleRefresh = useCallback((delayMs = 120) => {
     if (refreshTimer.current) clearTimeout(refreshTimer.current);
     refreshTimer.current = setTimeout(() => {
       void refresh();
-    }, 120);
+    }, delayMs);
   }, [refresh]);
 
   useEffect(() => {
@@ -210,6 +210,11 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     if (!user) return;
 
     function apply(payload: ReadSyncPayload) {
+      // Manual mark-unread only refreshes summary later — never wipe bell rows.
+      if (payload.type === "channel-unread") {
+        pendingChannelReadsRef.current.delete(payload.channelId);
+        return;
+      }
       if (payload.type === "channel") {
         pendingChannelReadsRef.current.set(payload.channelId, payload.at);
         setChannels((prev) =>
@@ -326,12 +331,13 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "messages" },
-        () => scheduleRefresh(),
+        // Busy servers fire many INSERTs — coalesce harder than read-state sync.
+        () => scheduleRefresh(600),
       )
       .on(
         "postgres_changes",
         { event: "INSERT", schema: "public", table: "dm_messages" },
-        () => scheduleRefresh(),
+        () => scheduleRefresh(600),
       )
       .subscribe();
     return () => {
