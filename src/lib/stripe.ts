@@ -6,8 +6,10 @@ import Stripe from "stripe";
  *
  *   NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_live_...
  *   STRIPE_SECRET_KEY=rk_live_...   (or sk_live_...)
+ *   STRIPE_WEBHOOK_SECRET=whsec_...  (Checkout webhook)
+ *   SUPABASE_SERVICE_ROLE_KEY=...    (record contributions server-side)
  *
- * Hosted Checkout only needs the secret key on the server.
+ * Hosted Checkout needs the secret key on the server.
  * The publishable key is available for future client-side Stripe.js use.
  */
 

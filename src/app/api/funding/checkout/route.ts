@@ -5,6 +5,7 @@ import {
   parseFundingAmountUsd,
 } from "@/lib/stripe";
 import { publicRequestOrigin } from "@/lib/request-origin";
+import { createClient } from "@/lib/supabase/server";
 
 type Body = {
   amountUsd?: unknown;
@@ -20,8 +21,7 @@ export async function GET() {
 /**
  * Creates a Stripe Checkout session for a one-time contribution.
  * Body: { amountUsd: number } — dollars, min $1, max $10,000.
- *
- * Uses STRIPE_SECRET_KEY from the environment (supports sk_live_ / rk_live_).
+ * Requires a signed-in user; user_id is stored in session metadata for the webhook.
  */
 export async function POST(request: Request) {
   const stripe = getStripe();
@@ -31,6 +31,23 @@ export async function POST(request: Request) {
       { status: 503 },
     );
   }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    return NextResponse.json(
+      { error: "Sign in required to contribute online." },
+      { status: 401 },
+    );
+  }
+
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("username")
+    .eq("id", user.id)
+    .maybeSingle();
 
   let body: Body;
   try {
@@ -64,6 +81,7 @@ export async function POST(request: Request) {
         },
       },
       billing_address_collection: "auto",
+      client_reference_id: user.id,
       line_items: [
         {
           quantity: 1,
@@ -83,6 +101,8 @@ export async function POST(request: Request) {
       metadata: {
         purpose: "project_funding",
         amount_usd: String(amountUsd),
+        user_id: user.id,
+        username: profile?.username ?? "",
       },
     });
 

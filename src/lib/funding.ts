@@ -279,17 +279,4 @@ export async function addCashContribution(input: {
   };
 }
 
-/**
- * Shape for a future Stripe webhook / success handler (service role):
- * insert { user_id, amount, method: 'online', created_by } into
- * funding_contributions so the public last-funders RPC picks it up with
- * avatar + username from profiles.
- */
-export type OnlineContributionInsert = {
-  user_id: string;
-  amount: number;
-  method: "online";
-  name?: string | null;
-  note?: string | null;
-  created_by: string;
-};
+/** Online contributions are recorded via Stripe webhook / confirm (see funding-online). */

@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
@@ -11,6 +12,7 @@ import { useSearchParams } from "next/navigation";
 import { CheckCircle2, Search, XCircle } from "lucide-react";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { createClient } from "@/lib/supabase/client";
 import {
   addCashContribution,
   clearFundingGoal,
@@ -54,6 +56,7 @@ export function FundingPage() {
 
   const success = searchParams.get("success") === "true";
   const canceled = searchParams.get("canceled") === "true";
+  const checkoutSessionId = searchParams.get("session_id");
 
   const [mode, setMode] = useState<AmountMode>(10);
   const [customValue, setCustomValue] = useState("");
@@ -123,6 +126,57 @@ export function FundingPage() {
 
   useEffect(() => {
     void refreshFundingStats();
+  }, [refreshFundingStats]);
+
+  // After Stripe success redirect: confirm (idempotent backup) + refresh list.
+  useEffect(() => {
+    if (!success || !checkoutSessionId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        await fetch("/api/funding/confirm", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sessionId: checkoutSessionId }),
+        });
+      } catch {
+        // Webhook is primary; ignore confirm network errors.
+      }
+      if (!cancelled) await refreshFundingStats();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [success, checkoutSessionId, refreshFundingStats]);
+
+  // Live last-funders when another contribution lands (webhook or cash).
+  const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    const supabase = createClient();
+    const scheduleRefresh = () => {
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      realtimeTimerRef.current = setTimeout(() => {
+        void refreshFundingStats();
+      }, 400);
+    };
+
+    const channel = supabase
+      .channel("funding-contributions-live")
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "funding_contributions",
+        },
+        scheduleRefresh,
+      )
+      .subscribe();
+
+    return () => {
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      void supabase.removeChannel(channel);
+    };
   }, [refreshFundingStats]);
 
   useEffect(() => {

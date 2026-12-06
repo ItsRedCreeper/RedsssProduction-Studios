@@ -1,15 +1,14 @@
 /**
- * Temporary site-wide auth gate switch.
- * Set to `true` to require login for non-public routes again.
- * Login, Supabase auth, and session refresh stay active either way.
+ * Site-wide auth gate. When enabled, logged-out visitors only reach /login
+ * (plus auth callbacks). Login, Supabase auth, and session refresh stay active.
  */
-export const AUTH_GATE_ENABLED = false;
+export const AUTH_GATE_ENABLED = true;
 
 /**
- * When the gate is on, only these app routes are open without a session.
- * Ignored while AUTH_GATE_ENABLED is false (entire site is public).
+ * App routes open without a session while the gate is on.
+ * Empty = full forced sign-in (login page only).
  */
-export const AUTH_GATE_PUBLIC_PATHS = ["/", "/funding"] as const;
+export const AUTH_GATE_PUBLIC_PATHS = [] as const;
 
 export function isAuthGatePublicPath(pathname: string): boolean {
   return (AUTH_GATE_PUBLIC_PATHS as readonly string[]).includes(pathname);

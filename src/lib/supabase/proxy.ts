@@ -79,8 +79,7 @@ export async function updateSession(request: NextRequest) {
     return supabaseResponse;
   }
 
-  // TEMP: AUTH_GATE_ENABLED is false — entire site is open without login.
-  // Flip the flag in src/lib/auth-gate.ts to restore enforcement.
+  // Forced sign-in: unauthenticated users only reach /login (and auth routes).
   if (
     AUTH_GATE_ENABLED &&
     !user &&
