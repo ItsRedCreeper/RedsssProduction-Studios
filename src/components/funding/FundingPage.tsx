@@ -419,22 +419,30 @@ export function FundingPage() {
           <button
             type="submit"
             disabled={
-              busy || selectedAmount == null || onlineAvailable === false
+              busy ||
+              selectedAmount == null ||
+              onlineAvailable === false ||
+              onlineAvailable === null
             }
             className="mt-5 inline-flex h-11 w-full items-center justify-center rounded-md bg-accent px-5 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
             {busy
-              ? "Redirecting…"
+              ? "Opening Stripe Checkout…"
               : onlineAvailable === false
                 ? "Online payment unavailable"
-                : selectedAmount != null
-                  ? `Contribute ${formatUsd(selectedAmount)}`
-                  : "Contribute"}
+                : onlineAvailable === null
+                  ? "Checking payment…"
+                  : selectedAmount != null
+                    ? `Contribute ${formatUsd(selectedAmount)}`
+                    : "Contribute"}
           </button>
 
           <p className="mt-4 text-center text-xs leading-relaxed text-[var(--ms-text-faint,#6d6f78)]">
             This is voluntary funding for the project, not a purchase of goods
             or services.
+            {onlineAvailable
+              ? " You will complete payment securely on Stripe."
+              : null}
           </p>
         </form>
 

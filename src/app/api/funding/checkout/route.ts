@@ -18,8 +18,10 @@ export async function GET() {
 }
 
 /**
- * Creates a Stripe Checkout session for a voluntary contribution.
+ * Creates a Stripe Checkout session for a one-time contribution.
  * Body: { amountUsd: number } — dollars, min $1, max $10,000.
+ *
+ * Uses STRIPE_SECRET_KEY from the environment (supports sk_live_ / rk_live_).
  */
 export async function POST(request: Request) {
   const stripe = getStripe();
@@ -52,6 +54,13 @@ export async function POST(request: Request) {
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
       submit_type: "donate",
+      // Required name on Checkout (Dashboard settings still apply for other fields).
+      name_collection: {
+        individual: {
+          enabled: true,
+          optional: false,
+        },
+      },
       billing_address_collection: "auto",
       line_items: [
         {
@@ -67,7 +76,7 @@ export async function POST(request: Request) {
           },
         },
       ],
-      success_url: `${origin}/funding?success=true`,
+      success_url: `${origin}/funding?success=true&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${origin}/funding?canceled=true`,
       metadata: {
         purpose: "project_funding",
@@ -86,6 +95,17 @@ export async function POST(request: Request) {
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Could not create Checkout session.";
-    return NextResponse.json({ error: message }, { status: 502 });
+    console.error("[funding/checkout]", message);
+    return NextResponse.json(
+      {
+        error: message.includes("Invalid API Key")
+          ? ONLINE_UNAVAILABLE
+          : message,
+        code: message.includes("Invalid API Key")
+          ? "stripe_unavailable"
+          : "stripe_error",
+      },
+      { status: 502 },
+    );
   }
 }
