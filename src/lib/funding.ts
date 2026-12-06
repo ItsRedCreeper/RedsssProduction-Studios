@@ -29,6 +29,12 @@ export type FundingContribution = {
   avatar_url: string | null;
 };
 
+export type FundingGoal = {
+  target_amount: number;
+  description: string;
+  updated_at: string;
+};
+
 export function isFundingOwnerUserId(userId: string | null | undefined) {
   return !!userId && userId === FUNDING_OWNER_USER_ID;
 }
@@ -64,6 +70,119 @@ export async function loadRecentFundingContributions(
     })),
     error: null,
   };
+}
+
+export async function loadFundingTotalRaised(): Promise<{
+  total: number;
+  error: string | null;
+}> {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc("get_funding_total_raised");
+  if (error) return { total: 0, error: error.message };
+  const total =
+    typeof data === "number" ? data : Number.parseFloat(String(data ?? 0));
+  return {
+    total: Number.isFinite(total) ? total : 0,
+    error: null,
+  };
+}
+
+export async function loadFundingGoal(): Promise<{
+  goal: FundingGoal | null;
+  error: string | null;
+}> {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("funding_goals")
+    .select("target_amount, description, updated_at")
+    .eq("id", true)
+    .maybeSingle();
+
+  if (error) return { goal: null, error: error.message };
+  if (!data) return { goal: null, error: null };
+
+  return {
+    goal: {
+      target_amount:
+        typeof data.target_amount === "number"
+          ? data.target_amount
+          : Number(data.target_amount),
+      description: data.description,
+      updated_at: data.updated_at,
+    },
+    error: null,
+  };
+}
+
+export async function saveFundingGoal(input: {
+  targetAmount: number | string;
+  description: string;
+}): Promise<{ goal: FundingGoal | null; error: string | null }> {
+  const user = await getClientUser();
+  if (!user) return { goal: null, error: "You must be signed in." };
+  if (!isFundingOwnerUserId(user.id)) {
+    return { goal: null, error: "Only the owner can set the funding goal." };
+  }
+
+  const targetNum =
+    typeof input.targetAmount === "number"
+      ? input.targetAmount
+      : Number.parseFloat(String(input.targetAmount).trim());
+  if (!Number.isFinite(targetNum) || targetNum < 1 || targetNum > 1_000_000) {
+    return {
+      goal: null,
+      error: "Enter a target between $1 and $1,000,000.",
+    };
+  }
+
+  const description = input.description.trim();
+  if (!description) return { goal: null, error: "Description is required." };
+  if (description.length > 280) {
+    return { goal: null, error: "Description is too long." };
+  }
+
+  const rounded = Math.round(targetNum * 100) / 100;
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("funding_goals")
+    .upsert(
+      {
+        id: true,
+        target_amount: rounded,
+        description,
+        updated_at: new Date().toISOString(),
+        updated_by: user.id,
+      },
+      { onConflict: "id" },
+    )
+    .select("target_amount, description, updated_at")
+    .single();
+
+  if (error) return { goal: null, error: error.message };
+
+  return {
+    goal: {
+      target_amount:
+        typeof data.target_amount === "number"
+          ? data.target_amount
+          : Number(data.target_amount),
+      description: data.description,
+      updated_at: data.updated_at,
+    },
+    error: null,
+  };
+}
+
+export async function clearFundingGoal(): Promise<{ error: string | null }> {
+  const user = await getClientUser();
+  if (!user) return { error: "You must be signed in." };
+  if (!isFundingOwnerUserId(user.id)) {
+    return { error: "Only the owner can clear the funding goal." };
+  }
+
+  const supabase = createClient();
+  const { error } = await supabase.from("funding_goals").delete().eq("id", true);
+  return { error: error?.message ?? null };
 }
 
 /** All site profiles for the owner cash picker (authenticated). */

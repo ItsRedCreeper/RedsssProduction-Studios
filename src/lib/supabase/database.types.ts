@@ -770,9 +770,31 @@ export type Database = {
         Update: Partial<Database["public"]["Tables"]["funding_contributions"]["Insert"]>
         Relationships: []
       }
+      funding_goals: {
+        Row: {
+          id: boolean
+          target_amount: number
+          description: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          id?: boolean
+          target_amount: number
+          description: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: Partial<Database["public"]["Tables"]["funding_goals"]["Insert"]>
+        Relationships: []
+      }
     }
     Views: Record<string, never>
     Functions: {
+      get_funding_total_raised: {
+        Args: Record<string, never>
+        Returns: number
+      }
       list_recent_funding_contributions: {
         Args: { lim?: number }
         Returns: {

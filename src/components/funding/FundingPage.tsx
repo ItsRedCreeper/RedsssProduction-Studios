@@ -13,11 +13,16 @@ import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import {
   addCashContribution,
+  clearFundingGoal,
   isFundingOwnerUserId,
+  loadFundingGoal,
   loadFundingPickerUsers,
+  loadFundingTotalRaised,
   loadRecentFundingContributions,
+  saveFundingGoal,
   type FundingContribution,
   type FundingFunderProfile,
+  type FundingGoal,
 } from "@/lib/funding";
 import {
   FUNDING_MAX_USD,
@@ -58,6 +63,8 @@ export function FundingPage() {
 
   const [contributions, setContributions] = useState<FundingContribution[]>([]);
   const [listError, setListError] = useState<string | null>(null);
+  const [totalRaised, setTotalRaised] = useState(0);
+  const [goal, setGoal] = useState<FundingGoal | null>(null);
 
   const [pickerUsers, setPickerUsers] = useState<FundingFunderProfile[]>([]);
   const [pickerError, setPickerError] = useState<string | null>(null);
@@ -68,6 +75,12 @@ export function FundingPage() {
   const [cashBusy, setCashBusy] = useState(false);
   const [cashError, setCashError] = useState<string | null>(null);
   const [cashOk, setCashOk] = useState<string | null>(null);
+
+  const [goalTarget, setGoalTarget] = useState("");
+  const [goalDescription, setGoalDescription] = useState("");
+  const [goalBusy, setGoalBusy] = useState(false);
+  const [goalError, setGoalError] = useState<string | null>(null);
+  const [goalOk, setGoalOk] = useState<string | null>(null);
 
   const selectedAmount = useMemo(() => {
     if (mode === "custom") return parseFundingAmountUsd(customValue);
@@ -85,20 +98,32 @@ export function FundingPage() {
     [pickerUsers, selectedUserId],
   );
 
-  const refreshContributions = useCallback(async () => {
-    const { contributions: next, error: loadError } =
-      await loadRecentFundingContributions(8);
-    if (loadError) {
-      setListError(loadError);
-      return;
+  const refreshFundingStats = useCallback(async () => {
+    const [listResult, totalResult, goalResult] = await Promise.all([
+      loadRecentFundingContributions(8),
+      loadFundingTotalRaised(),
+      loadFundingGoal(),
+    ]);
+
+    if (listResult.error) setListError(listResult.error);
+    else {
+      setListError(null);
+      setContributions(listResult.contributions);
     }
-    setListError(null);
-    setContributions(next);
+
+    if (!totalResult.error) setTotalRaised(totalResult.total);
+    if (!goalResult.error) {
+      setGoal(goalResult.goal);
+      if (goalResult.goal) {
+        setGoalTarget(String(goalResult.goal.target_amount));
+        setGoalDescription(goalResult.goal.description);
+      }
+    }
   }, []);
 
   useEffect(() => {
-    void refreshContributions();
-  }, [refreshContributions]);
+    void refreshFundingStats();
+  }, [refreshFundingStats]);
 
   useEffect(() => {
     let cancelled = false;
@@ -206,7 +231,41 @@ export function FundingPage() {
     setCashOk(
       `Recorded ${contribution.username} · ${formatUsd(contribution.amount)}`,
     );
-    await refreshContributions();
+    await refreshFundingStats();
+  }
+
+  async function handleGoalSave(event: FormEvent) {
+    event.preventDefault();
+    setGoalError(null);
+    setGoalOk(null);
+    setGoalBusy(true);
+    const { goal: next, error: saveError } = await saveFundingGoal({
+      targetAmount: goalTarget,
+      description: goalDescription,
+    });
+    setGoalBusy(false);
+    if (saveError || !next) {
+      setGoalError(saveError ?? "Could not save goal.");
+      return;
+    }
+    setGoal(next);
+    setGoalOk("Goal updated.");
+  }
+
+  async function handleGoalClear() {
+    setGoalError(null);
+    setGoalOk(null);
+    setGoalBusy(true);
+    const { error: clearError } = await clearFundingGoal();
+    setGoalBusy(false);
+    if (clearError) {
+      setGoalError(clearError);
+      return;
+    }
+    setGoal(null);
+    setGoalTarget("");
+    setGoalDescription("");
+    setGoalOk("Goal cleared.");
   }
 
   return (
@@ -256,9 +315,23 @@ export function FundingPage() {
           </div>
         ) : null}
 
+        <section className="mt-8 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 text-center sm:p-6">
+          <p className={LABEL}>Total raised</p>
+          <p className="mt-2 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+            {goal
+              ? `${formatUsd(totalRaised)} of ${formatUsd(goal.target_amount)}`
+              : formatUsd(totalRaised)}
+          </p>
+          {goal ? (
+            <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--ms-text-muted,#949ba4)]">
+              {goal.description}
+            </p>
+          ) : null}
+        </section>
+
         <form
           onSubmit={(e) => void startCheckout(e)}
-          className="mt-8 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 sm:p-6"
+          className="mt-4 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 sm:p-6"
           noValidate
         >
           <fieldset>
@@ -382,6 +455,84 @@ export function FundingPage() {
             Email me
           </a>
         </section>
+
+        {!profileLoading && isOwner ? (
+          <form
+            onSubmit={(e) => void handleGoalSave(e)}
+            className="mt-4 rounded-lg border border-accent/30 bg-[var(--ms-sidebar,#2b2d31)] p-5 sm:p-6"
+            noValidate
+          >
+            <h2 className="text-sm font-semibold text-white">
+              Set funding goal
+            </h2>
+            <p className="mt-1 text-xs text-[var(--ms-text-muted,#949ba4)]">
+              Owner only — one active goal at a time.
+            </p>
+            <div className="mt-4 space-y-3">
+              <div>
+                <label htmlFor="goal-target" className={`block ${LABEL}`}>
+                  Target amount (USD)
+                </label>
+                <div className="relative mt-1.5">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-[var(--ms-text-faint,#6d6f78)]">
+                    $
+                  </span>
+                  <input
+                    id="goal-target"
+                    type="number"
+                    inputMode="decimal"
+                    min={1}
+                    max={1_000_000}
+                    step="0.01"
+                    value={goalTarget}
+                    onChange={(e) => setGoalTarget(e.target.value)}
+                    className={`${FIELD} pl-7`}
+                    required
+                  />
+                </div>
+              </div>
+              <div>
+                <label htmlFor="goal-description" className={`block ${LABEL}`}>
+                  Description
+                </label>
+                <input
+                  id="goal-description"
+                  value={goalDescription}
+                  onChange={(e) => setGoalDescription(e.target.value)}
+                  className={`${FIELD} mt-1.5`}
+                  maxLength={280}
+                  placeholder="What this goal is for"
+                  required
+                />
+              </div>
+            </div>
+            {goalError ? (
+              <p className="mt-3 text-sm text-[#ed4245]">{goalError}</p>
+            ) : null}
+            {goalOk ? (
+              <p className="mt-3 text-sm text-emerald-300">{goalOk}</p>
+            ) : null}
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                type="submit"
+                disabled={goalBusy}
+                className="inline-flex h-10 items-center justify-center rounded-md bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-60"
+              >
+                {goalBusy ? "Saving…" : goal ? "Update goal" : "Set goal"}
+              </button>
+              {goal ? (
+                <button
+                  type="button"
+                  disabled={goalBusy}
+                  onClick={() => void handleGoalClear()}
+                  className="inline-flex h-10 items-center justify-center rounded-md border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] px-4 text-sm font-semibold text-[var(--ms-text,#dbdee1)] transition-colors hover:border-[#3f4147] disabled:opacity-60"
+                >
+                  Clear goal
+                </button>
+              ) : null}
+            </div>
+          </form>
+        ) : null}
 
         {!profileLoading && isOwner ? (
           <form
