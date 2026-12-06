@@ -746,9 +746,35 @@ export type Database = {
         Update: Partial<Database["public"]["Tables"]["report_attachments"]["Insert"]>
         Relationships: []
       }
+      funding_contributions: {
+        Row: {
+          id: string
+          name: string
+          amount: number
+          method: "cash" | "online" | string
+          note: string | null
+          created_at: string
+          created_by: string | null
+        }
+        Insert: {
+          id?: string
+          name: string
+          amount: number
+          method: "cash" | "online" | string
+          note?: string | null
+          created_at?: string
+          created_by?: string | null
+        }
+        Update: Partial<Database["public"]["Tables"]["funding_contributions"]["Insert"]>
+        Relationships: []
+      }
     }
     Views: Record<string, never>
     Functions: {
+      is_funding_owner: {
+        Args: Record<string, never>
+        Returns: boolean
+      }
       is_reports_owner: {
         Args: Record<string, never>
         Returns: boolean

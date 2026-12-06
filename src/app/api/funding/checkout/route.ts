@@ -10,6 +10,13 @@ type Body = {
   amountUsd?: unknown;
 };
 
+const ONLINE_UNAVAILABLE = "Online payment not currently working yet.";
+
+/** Whether Stripe Checkout is ready (secret key present). */
+export async function GET() {
+  return NextResponse.json({ available: !!getStripe() });
+}
+
 /**
  * Creates a Stripe Checkout session for a voluntary contribution.
  * Body: { amountUsd: number } — dollars, min $1, max $10,000.
@@ -18,10 +25,7 @@ export async function POST(request: Request) {
   const stripe = getStripe();
   if (!stripe) {
     return NextResponse.json(
-      {
-        error:
-          "Stripe is not configured. Add STRIPE_SECRET_KEY to the environment.",
-      },
+      { error: ONLINE_UNAVAILABLE, code: "stripe_unavailable" },
       { status: 503 },
     );
   }
