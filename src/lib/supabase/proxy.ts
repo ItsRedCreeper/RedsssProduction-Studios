@@ -1,5 +1,9 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import {
+  AUTH_GATE_ENABLED,
+  isAuthGatePublicPath,
+} from "@/lib/auth-gate";
 import { publicRequestOrigin } from "@/lib/request-origin";
 
 function getSupabaseKey() {
@@ -61,9 +65,6 @@ export async function updateSession(request: NextRequest) {
     path === "/login" ||
     path.startsWith("/login/") ||
     path.startsWith("/auth/");
-  // Marketing / browse pages that logged-out visitors can open.
-  // Everything else in the app shell still requires auth.
-  const isPublicAppRoute = path === "/" || path === "/funding";
   // UI sounds + other public static files must not HTML-redirect to /login —
   // Audio()/fetch follow that as a 200 login page and playback silently fails.
   const isPublicStatic =
@@ -78,8 +79,14 @@ export async function updateSession(request: NextRequest) {
     return supabaseResponse;
   }
 
-  // Unauthenticated: auth screens + public app routes only.
-  if (!user && !isAuthRoute && !isPublicAppRoute) {
+  // TEMP: AUTH_GATE_ENABLED is false — entire site is open without login.
+  // Flip the flag in src/lib/auth-gate.ts to restore enforcement.
+  if (
+    AUTH_GATE_ENABLED &&
+    !user &&
+    !isAuthRoute &&
+    !isAuthGatePublicPath(path)
+  ) {
     const next = path === "/" ? "/" : path;
     const loginUrl = new URL("/login", `${origin}/`);
     loginUrl.searchParams.set("next", next);
