@@ -671,6 +671,7 @@ export type Database = {
           extra: Json
           status: "open" | "in_progress" | "done" | "closed" | "wontfix" | string
           visibility: "public" | "private" | string
+          category: "bug" | "feature" | "player" | string
         }
         Insert: {
           id?: string
@@ -682,6 +683,7 @@ export type Database = {
           extra?: Json
           status?: "open" | "in_progress" | "done" | "closed" | "wontfix" | string
           visibility?: "public" | "private" | string
+          category?: "bug" | "feature" | "player" | string
         }
         Update: Partial<Database["public"]["Tables"]["reports"]["Insert"]>
         Relationships: []
@@ -691,11 +693,13 @@ export type Database = {
           report_id: string
           user_id: string
           created_at: string
+          direction: number
         }
         Insert: {
           report_id: string
           user_id: string
           created_at?: string
+          direction?: number
         }
         Update: Partial<Database["public"]["Tables"]["report_votes"]["Insert"]>
         Relationships: []
@@ -716,6 +720,30 @@ export type Database = {
           created_at?: string
         }
         Update: Partial<Database["public"]["Tables"]["report_comments"]["Insert"]>
+        Relationships: []
+      }
+      report_attachments: {
+        Row: {
+          id: string
+          report_id: string
+          user_id: string
+          storage_path: string
+          mime_type: string
+          byte_size: number | null
+          sort_order: number
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          report_id: string
+          user_id: string
+          storage_path: string
+          mime_type?: string
+          byte_size?: number | null
+          sort_order?: number
+          created_at?: string
+        }
+        Update: Partial<Database["public"]["Tables"]["report_attachments"]["Insert"]>
         Relationships: []
       }
     }

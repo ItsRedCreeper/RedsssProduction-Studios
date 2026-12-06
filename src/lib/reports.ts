@@ -1,7 +1,11 @@
 import { createClient } from "@/lib/supabase/client";
 import { getClientUser } from "@/lib/supabase/auth-user";
+import type { Json } from "@/lib/supabase/database.types";
 
 export const REPORTS_OWNER_USERNAME = "Red Creeper";
+export const REPORT_ATTACHMENT_BUCKET = "report-attachments";
+export const REPORT_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
+export const REPORT_ATTACHMENT_MAX_COUNT = 8;
 
 export type ReportVisibility = "public" | "private";
 export type ReportStatus =
@@ -10,6 +14,13 @@ export type ReportStatus =
   | "done"
   | "closed"
   | "wontfix";
+export type ReportCategory = "bug" | "feature" | "player";
+export type ReportVoteDirection = 1 | -1;
+export type ReportSortMode =
+  | "newest"
+  | "upvotes"
+  | "downvotes"
+  | "score";
 
 export const REPORT_STATUSES: ReportStatus[] = [
   "open",
@@ -27,10 +38,52 @@ export const REPORT_STATUS_LABELS: Record<ReportStatus, string> = {
   wontfix: "Wontfix",
 };
 
+export const REPORT_CATEGORIES: ReportCategory[] = [
+  "bug",
+  "feature",
+  "player",
+];
+
+export const REPORT_CATEGORY_LABELS: Record<ReportCategory, string> = {
+  bug: "Bug",
+  feature: "Feature",
+  player: "Player",
+};
+
+export type BugDetails = {
+  steps: string;
+  expected: string;
+  actual: string;
+  location: string;
+};
+
+export type PlayerDetails = {
+  reported_username: string;
+  what_happened: string;
+  context: string;
+};
+
+export type FeatureDetails = Record<string, never>;
+
+export type ReportDetails =
+  | { category: "bug"; fields: BugDetails }
+  | { category: "feature"; fields: FeatureDetails }
+  | { category: "player"; fields: PlayerDetails };
+
 export type ReportAuthor = {
   id: string;
   username: string;
   avatar_url: string | null;
+};
+
+export type ReportAttachment = {
+  id: string;
+  report_id: string;
+  storage_path: string;
+  mime_type: string;
+  byte_size: number | null;
+  sort_order: number;
+  url: string | null;
 };
 
 export type ReportListItem = {
@@ -41,12 +94,17 @@ export type ReportListItem = {
   description: string;
   visibility: ReportVisibility;
   status: ReportStatus;
+  category: ReportCategory;
+  details: BugDetails | PlayerDetails | FeatureDetails;
   author: ReportAuthor | null;
   /** True when the submitter's username is the reports owner. */
   authored_by_owner: boolean;
   upvote_count: number;
+  downvote_count: number;
+  score: number;
   comment_count: number;
-  viewer_upvoted: boolean;
+  viewer_vote: ReportVoteDirection | null;
+  attachment_count: number;
 };
 
 export type ReportComment = {
@@ -80,6 +138,103 @@ function asStatus(value: string): ReportStatus {
   return "open";
 }
 
+function asCategory(value: string): ReportCategory {
+  if (value === "bug" || value === "feature" || value === "player") {
+    return value;
+  }
+  return "feature";
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  return {};
+}
+
+function asString(value: unknown) {
+  return typeof value === "string" ? value : "";
+}
+
+export function emptyBugDetails(): BugDetails {
+  return { steps: "", expected: "", actual: "", location: "" };
+}
+
+export function emptyPlayerDetails(): PlayerDetails {
+  return { reported_username: "", what_happened: "", context: "" };
+}
+
+export function parseReportDetails(
+  category: ReportCategory,
+  extra: unknown,
+): BugDetails | PlayerDetails | FeatureDetails {
+  const raw = asRecord(extra);
+  if (category === "bug") {
+    return {
+      steps: asString(raw.steps),
+      expected: asString(raw.expected),
+      actual: asString(raw.actual),
+      location: asString(raw.location),
+    };
+  }
+  if (category === "player") {
+    return {
+      reported_username: asString(raw.reported_username),
+      what_happened: asString(raw.what_happened),
+      context: asString(raw.context),
+    };
+  }
+  return {};
+}
+
+export function serializeReportDetails(
+  category: ReportCategory,
+  details: BugDetails | PlayerDetails | FeatureDetails,
+): Json {
+  if (category === "bug") {
+    const d = details as BugDetails;
+    return {
+      steps: d.steps.trim(),
+      expected: d.expected.trim(),
+      actual: d.actual.trim(),
+      location: d.location.trim(),
+    };
+  }
+  if (category === "player") {
+    const d = details as PlayerDetails;
+    return {
+      reported_username: d.reported_username.trim(),
+      what_happened: d.what_happened.trim(),
+      context: d.context.trim(),
+    };
+  }
+  return {};
+}
+
+export function validateCategoryDetails(
+  category: ReportCategory,
+  details: BugDetails | PlayerDetails | FeatureDetails,
+): string | null {
+  if (category === "bug") {
+    const d = details as BugDetails;
+    if (!d.steps.trim()) return "Steps to reproduce are required.";
+    if (!d.expected.trim()) return "Expected behavior is required.";
+    if (!d.actual.trim()) return "Actual behavior is required.";
+    if (!d.location.trim()) return "Location is required.";
+    return null;
+  }
+  if (category === "player") {
+    const d = details as PlayerDetails;
+    if (!d.reported_username.trim()) {
+      return "Username of the person being reported is required.";
+    }
+    if (!d.what_happened.trim()) return "What happened is required.";
+    if (!d.context.trim()) return "Where / context is required.";
+    return null;
+  }
+  return null;
+}
+
 async function loadAuthorsByIds(ids: string[]) {
   const unique = [...new Set(ids.filter(Boolean))];
   const map = new Map<string, ReportAuthor>();
@@ -99,19 +254,61 @@ async function loadAuthorsByIds(ids: string[]) {
   return map;
 }
 
+type VoteRow = { report_id: string; direction: number };
+
+function tallyVotes(votes: VoteRow[] | null) {
+  const up = new Map<string, number>();
+  const down = new Map<string, number>();
+  for (const vote of votes ?? []) {
+    if (vote.direction === 1) {
+      up.set(vote.report_id, (up.get(vote.report_id) ?? 0) + 1);
+    } else if (vote.direction === -1) {
+      down.set(vote.report_id, (down.get(vote.report_id) ?? 0) + 1);
+    }
+  }
+  return { up, down };
+}
+
+function safeFileName(name: string) {
+  return name.replace(/[^\w.\-]+/g, "_").slice(0, 80) || "image";
+}
+
+async function signAttachmentPaths(
+  paths: string[],
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  if (paths.length === 0) return map;
+  const supabase = createClient();
+  const { data } = await supabase.storage
+    .from(REPORT_ATTACHMENT_BUCKET)
+    .createSignedUrls(paths, 60 * 60);
+  for (const row of data ?? []) {
+    if (row.path && row.signedUrl) {
+      map.set(row.path, row.signedUrl);
+    }
+  }
+  return map;
+}
+
 export async function loadReports(opts: {
   viewerId: string;
   visibility?: "all" | ReportVisibility;
+  category?: "all" | ReportCategory;
   status?: "all" | ReportStatus;
-  sort?: "newest" | "upvotes";
+  sort?: ReportSortMode;
 }): Promise<{ reports: ReportListItem[]; error: string | null }> {
   const supabase = createClient();
   let query = supabase
     .from("reports")
-    .select("id, created_at, user_id, title, description, visibility, status");
+    .select(
+      "id, created_at, user_id, title, description, visibility, status, category, extra",
+    );
 
   if (opts.visibility === "public" || opts.visibility === "private") {
     query = query.eq("visibility", opts.visibility);
+  }
+  if (opts.category && opts.category !== "all") {
+    query = query.eq("category", opts.category);
   }
   if (opts.status && opts.status !== "all") {
     query = query.eq("status", opts.status);
@@ -128,24 +325,27 @@ export async function loadReports(opts: {
 
   const authors = await loadAuthorsByIds(rows.map((row) => row.user_id));
 
-  const [{ data: votes }, { data: comments }, { data: myVotes }] =
+  const [{ data: votes }, { data: comments }, { data: myVotes }, { data: atts }] =
     await Promise.all([
-      supabase.from("report_votes").select("report_id").in("report_id", ids),
+      supabase
+        .from("report_votes")
+        .select("report_id, direction")
+        .in("report_id", ids),
       supabase.from("report_comments").select("report_id").in("report_id", ids),
       supabase
         .from("report_votes")
-        .select("report_id")
+        .select("report_id, direction")
         .eq("user_id", opts.viewerId)
+        .in("report_id", ids),
+      supabase
+        .from("report_attachments")
+        .select("report_id")
         .in("report_id", ids),
     ]);
 
-  const upvoteCounts = new Map<string, number>();
-  for (const vote of votes ?? []) {
-    upvoteCounts.set(
-      vote.report_id,
-      (upvoteCounts.get(vote.report_id) ?? 0) + 1,
-    );
-  }
+  const { up: upvoteCounts, down: downvoteCounts } = tallyVotes(
+    (votes ?? []) as VoteRow[],
+  );
   const commentCounts = new Map<string, number>();
   for (const comment of comments ?? []) {
     commentCounts.set(
@@ -153,11 +353,28 @@ export async function loadReports(opts: {
       (commentCounts.get(comment.report_id) ?? 0) + 1,
     );
   }
-  const myVoteSet = new Set((myVotes ?? []).map((row) => row.report_id));
+  const attachmentCounts = new Map<string, number>();
+  for (const att of atts ?? []) {
+    attachmentCounts.set(
+      att.report_id,
+      (attachmentCounts.get(att.report_id) ?? 0) + 1,
+    );
+  }
+  const myVoteMap = new Map<string, ReportVoteDirection>();
+  for (const vote of myVotes ?? []) {
+    if (vote.direction === 1 || vote.direction === -1) {
+      myVoteMap.set(vote.report_id, vote.direction);
+    }
+  }
 
   let reports: ReportListItem[] = rows.map((row) => {
     const visibility = asVisibility(String(row.visibility));
+    const category = asCategory(String(row.category));
     const author = authors.get(row.user_id) ?? null;
+    const upvote_count =
+      visibility === "public" ? (upvoteCounts.get(row.id) ?? 0) : 0;
+    const downvote_count =
+      visibility === "public" ? (downvoteCounts.get(row.id) ?? 0) : 0;
     return {
       id: row.id,
       created_at: row.created_at,
@@ -166,11 +383,16 @@ export async function loadReports(opts: {
       description: row.description,
       visibility,
       status: asStatus(String(row.status)),
+      category,
+      details: parseReportDetails(category, row.extra),
       author,
       authored_by_owner: isReportsOwnerUsername(author?.username),
-      upvote_count: visibility === "public" ? (upvoteCounts.get(row.id) ?? 0) : 0,
+      upvote_count,
+      downvote_count,
+      score: upvote_count - downvote_count,
       comment_count: commentCounts.get(row.id) ?? 0,
-      viewer_upvoted: myVoteSet.has(row.id),
+      viewer_vote: myVoteMap.get(row.id) ?? null,
+      attachment_count: attachmentCounts.get(row.id) ?? 0,
     };
   });
 
@@ -179,6 +401,18 @@ export async function loadReports(opts: {
       if (b.upvote_count !== a.upvote_count) {
         return b.upvote_count - a.upvote_count;
       }
+      return Date.parse(b.created_at) - Date.parse(a.created_at);
+    });
+  } else if (opts.sort === "downvotes") {
+    reports = [...reports].sort((a, b) => {
+      if (b.downvote_count !== a.downvote_count) {
+        return b.downvote_count - a.downvote_count;
+      }
+      return Date.parse(b.created_at) - Date.parse(a.created_at);
+    });
+  } else if (opts.sort === "score") {
+    reports = [...reports].sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
       return Date.parse(b.created_at) - Date.parse(a.created_at);
     });
   }
@@ -192,42 +426,80 @@ export async function loadReportDetail(
 ): Promise<{
   report: ReportListItem | null;
   comments: ReportComment[];
+  attachments: ReportAttachment[];
   error: string | null;
 }> {
   const supabase = createClient();
   const { data, error } = await supabase
     .from("reports")
-    .select("id, created_at, user_id, title, description, visibility, status")
+    .select(
+      "id, created_at, user_id, title, description, visibility, status, category, extra",
+    )
     .eq("id", reportId)
     .maybeSingle();
 
-  if (error) return { report: null, comments: [], error: error.message };
-  if (!data) return { report: null, comments: [], error: "Report not found." };
+  if (error) {
+    return { report: null, comments: [], attachments: [], error: error.message };
+  }
+  if (!data) {
+    return {
+      report: null,
+      comments: [],
+      attachments: [],
+      error: "Report not found.",
+    };
+  }
 
-  const [{ count: upvoteCount }, { data: myVote }, { data: commentRows }] =
-    await Promise.all([
-      supabase
-        .from("report_votes")
-        .select("*", { count: "exact", head: true })
-        .eq("report_id", reportId),
-      supabase
-        .from("report_votes")
-        .select("report_id")
-        .eq("report_id", reportId)
-        .eq("user_id", viewerId)
-        .maybeSingle(),
-      supabase
-        .from("report_comments")
-        .select("id, report_id, user_id, body, created_at")
-        .eq("report_id", reportId)
-        .order("created_at", { ascending: true }),
-    ]);
+  const [
+    { data: voteRows },
+    { data: myVote },
+    { data: commentRows },
+    { data: attachmentRows },
+  ] = await Promise.all([
+    supabase
+      .from("report_votes")
+      .select("direction")
+      .eq("report_id", reportId),
+    supabase
+      .from("report_votes")
+      .select("direction")
+      .eq("report_id", reportId)
+      .eq("user_id", viewerId)
+      .maybeSingle(),
+    supabase
+      .from("report_comments")
+      .select("id, report_id, user_id, body, created_at")
+      .eq("report_id", reportId)
+      .order("created_at", { ascending: true }),
+    supabase
+      .from("report_attachments")
+      .select("id, report_id, storage_path, mime_type, byte_size, sort_order")
+      .eq("report_id", reportId)
+      .order("sort_order", { ascending: true })
+      .order("created_at", { ascending: true }),
+  ]);
 
   const commentAuthorIds = (commentRows ?? []).map((row) => row.user_id);
-  const allAuthors = await loadAuthorsByIds([data.user_id, ...commentAuthorIds]);
+  const allAuthors = await loadAuthorsByIds([
+    data.user_id,
+    ...commentAuthorIds,
+  ]);
+
+  let upvote_count = 0;
+  let downvote_count = 0;
+  for (const vote of voteRows ?? []) {
+    if (vote.direction === 1) upvote_count += 1;
+    else if (vote.direction === -1) downvote_count += 1;
+  }
 
   const visibility = asVisibility(String(data.visibility));
+  const category = asCategory(String(data.category));
   const author = allAuthors.get(data.user_id) ?? null;
+  const viewer_vote =
+    myVote?.direction === 1 || myVote?.direction === -1
+      ? (myVote.direction as ReportVoteDirection)
+      : null;
+
   const report: ReportListItem = {
     id: data.id,
     created_at: data.created_at,
@@ -236,33 +508,53 @@ export async function loadReportDetail(
     description: data.description,
     visibility,
     status: asStatus(String(data.status)),
+    category,
+    details: parseReportDetails(category, data.extra),
     author,
     authored_by_owner: isReportsOwnerUsername(author?.username),
-    upvote_count: visibility === "public" ? (upvoteCount ?? 0) : 0,
+    upvote_count: visibility === "public" ? upvote_count : 0,
+    downvote_count: visibility === "public" ? downvote_count : 0,
+    score: visibility === "public" ? upvote_count - downvote_count : 0,
     comment_count: (commentRows ?? []).length,
-    viewer_upvoted: !!myVote,
+    viewer_vote: visibility === "public" ? viewer_vote : null,
+    attachment_count: (attachmentRows ?? []).length,
   };
 
   const comments: ReportComment[] = (commentRows ?? []).map((row) => {
-    const author = allAuthors.get(row.user_id) ?? null;
+    const commentAuthor = allAuthors.get(row.user_id) ?? null;
     return {
       id: row.id,
       report_id: row.report_id,
       user_id: row.user_id,
       body: row.body,
       created_at: row.created_at,
-      author,
-      is_owner_comment: isReportsOwnerUsername(author?.username),
+      author: commentAuthor,
+      is_owner_comment: isReportsOwnerUsername(commentAuthor?.username),
     };
   });
 
-  return { report, comments, error: null };
+  const paths = (attachmentRows ?? []).map((row) => row.storage_path);
+  const signed = await signAttachmentPaths(paths);
+  const attachments: ReportAttachment[] = (attachmentRows ?? []).map((row) => ({
+    id: row.id,
+    report_id: row.report_id,
+    storage_path: row.storage_path,
+    mime_type: row.mime_type,
+    byte_size: row.byte_size,
+    sort_order: row.sort_order,
+    url: signed.get(row.storage_path) ?? null,
+  }));
+
+  return { report, comments, attachments, error: null };
 }
 
 export async function createReport(input: {
   title: string;
   description: string;
   visibility: ReportVisibility;
+  category: ReportCategory;
+  details: BugDetails | PlayerDetails | FeatureDetails;
+  files?: File[];
 }): Promise<{ id: string | null; error: string | null }> {
   const user = await getClientUser();
   if (!user) return { id: null, error: "You must be signed in." };
@@ -271,6 +563,17 @@ export async function createReport(input: {
   const description = input.description.trim();
   if (!title) return { id: null, error: "Title is required." };
   if (!description) return { id: null, error: "Description is required." };
+
+  const detailsError = validateCategoryDetails(input.category, input.details);
+  if (detailsError) return { id: null, error: detailsError };
+
+  const files = input.files ?? [];
+  if (files.length > REPORT_ATTACHMENT_MAX_COUNT) {
+    return {
+      id: null,
+      error: `You can attach up to ${REPORT_ATTACHMENT_MAX_COUNT} images.`,
+    };
+  }
 
   const supabase = createClient();
   const { data, error } = await supabase
@@ -281,13 +584,25 @@ export async function createReport(input: {
       description,
       visibility: input.visibility,
       status: "open",
+      category: input.category,
       type: null,
-      extra: {},
+      extra: serializeReportDetails(input.category, input.details),
     })
     .select("id")
     .single();
 
   if (error) return { id: null, error: error.message };
+
+  if (files.length > 0) {
+    const uploadError = await uploadReportAttachments(data.id, files);
+    if (uploadError) {
+      return {
+        id: data.id,
+        error: `Report created, but some images failed: ${uploadError}`,
+      };
+    }
+  }
+
   return { id: data.id, error: null };
 }
 
@@ -309,12 +624,17 @@ export async function updateReportContent(
     title: string;
     description: string;
     visibility: ReportVisibility;
+    category: ReportCategory;
+    details: BugDetails | PlayerDetails | FeatureDetails;
   },
 ): Promise<{ error: string | null }> {
   const title = input.title.trim();
   const description = input.description.trim();
   if (!title) return { error: "Title is required." };
   if (!description) return { error: "Description is required." };
+
+  const detailsError = validateCategoryDetails(input.category, input.details);
+  if (detailsError) return { error: detailsError };
 
   const supabase = createClient();
   const { error } = await supabase
@@ -323,6 +643,8 @@ export async function updateReportContent(
       title,
       description,
       visibility: input.visibility,
+      category: input.category,
+      extra: serializeReportDetails(input.category, input.details),
     })
     .eq("id", reportId);
   return { error: error?.message ?? null };
@@ -332,19 +654,33 @@ export async function deleteReport(
   reportId: string,
 ): Promise<{ error: string | null }> {
   const supabase = createClient();
+
+  const { data: attachments } = await supabase
+    .from("report_attachments")
+    .select("storage_path")
+    .eq("report_id", reportId);
+
+  const paths = (attachments ?? []).map((row) => row.storage_path);
+  if (paths.length > 0) {
+    await supabase.storage.from(REPORT_ATTACHMENT_BUCKET).remove(paths);
+  }
+
   const { error } = await supabase.from("reports").delete().eq("id", reportId);
   return { error: error?.message ?? null };
 }
 
-export async function toggleReportUpvote(
+export async function setReportVote(
   reportId: string,
-  currentlyUpvoted: boolean,
+  direction: ReportVoteDirection,
+  current: ReportVoteDirection | null,
 ): Promise<{ error: string | null }> {
   const user = await getClientUser();
   if (!user) return { error: "You must be signed in." };
 
   const supabase = createClient();
-  if (currentlyUpvoted) {
+
+  // Clicking the same vote again clears it.
+  if (current === direction) {
     const { error } = await supabase
       .from("report_votes")
       .delete()
@@ -353,10 +689,20 @@ export async function toggleReportUpvote(
     return { error: error?.message ?? null };
   }
 
-  const { error } = await supabase.from("report_votes").insert({
-    report_id: reportId,
-    user_id: user.id,
-  });
+  if (current == null) {
+    const { error } = await supabase.from("report_votes").insert({
+      report_id: reportId,
+      user_id: user.id,
+      direction,
+    });
+    return { error: error?.message ?? null };
+  }
+
+  const { error } = await supabase
+    .from("report_votes")
+    .update({ direction })
+    .eq("report_id", reportId)
+    .eq("user_id", user.id);
   return { error: error?.message ?? null };
 }
 
@@ -376,5 +722,90 @@ export async function addReportComment(
     user_id: user.id,
     body: trimmed,
   });
+  return { error: error?.message ?? null };
+}
+
+export async function uploadReportAttachments(
+  reportId: string,
+  files: File[],
+): Promise<string | null> {
+  if (files.length === 0) return null;
+  const user = await getClientUser();
+  if (!user) return "You must be signed in.";
+
+  const supabase = createClient();
+  const { count } = await supabase
+    .from("report_attachments")
+    .select("*", { count: "exact", head: true })
+    .eq("report_id", reportId);
+
+  const existing = count ?? 0;
+  if (existing + files.length > REPORT_ATTACHMENT_MAX_COUNT) {
+    return `You can attach up to ${REPORT_ATTACHMENT_MAX_COUNT} images.`;
+  }
+
+  const { fitImageToMaxBytes } = await import("@/lib/compress-image");
+  const errors: string[] = [];
+
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i];
+    if (!file.type.startsWith("image/")) {
+      errors.push(`${file.name}: images only`);
+      continue;
+    }
+
+    const fitted = await fitImageToMaxBytes(
+      file,
+      REPORT_ATTACHMENT_MAX_BYTES,
+      { maxEdge: 4096 },
+    );
+    if (fitted.error) {
+      errors.push(`${file.name}: ${fitted.error}`);
+      continue;
+    }
+
+    const uploadFile = fitted.file;
+    const path = `${reportId}/${crypto.randomUUID()}-${safeFileName(uploadFile.name)}`;
+    const { error: uploadError } = await supabase.storage
+      .from(REPORT_ATTACHMENT_BUCKET)
+      .upload(path, uploadFile, {
+        contentType: uploadFile.type || "image/jpeg",
+        upsert: false,
+      });
+    if (uploadError) {
+      errors.push(`${file.name}: ${uploadError.message}`);
+      continue;
+    }
+
+    const { error: rowError } = await supabase
+      .from("report_attachments")
+      .insert({
+        report_id: reportId,
+        user_id: user.id,
+        storage_path: path,
+        mime_type: uploadFile.type || "image/jpeg",
+        byte_size: uploadFile.size,
+        sort_order: existing + i,
+      });
+    if (rowError) {
+      await supabase.storage.from(REPORT_ATTACHMENT_BUCKET).remove([path]);
+      errors.push(`${file.name}: ${rowError.message}`);
+    }
+  }
+
+  return errors.length > 0 ? errors.join("; ") : null;
+}
+
+export async function deleteReportAttachment(
+  attachment: Pick<ReportAttachment, "id" | "storage_path">,
+): Promise<{ error: string | null }> {
+  const supabase = createClient();
+  await supabase.storage
+    .from(REPORT_ATTACHMENT_BUCKET)
+    .remove([attachment.storage_path]);
+  const { error } = await supabase
+    .from("report_attachments")
+    .delete()
+    .eq("id", attachment.id);
   return { error: error?.message ?? null };
 }

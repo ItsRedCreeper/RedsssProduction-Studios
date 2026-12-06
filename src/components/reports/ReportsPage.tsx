@@ -1,32 +1,54 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useState,
+  type FormEvent,
+  type ChangeEvent,
+} from "react";
 import {
   ArrowLeft,
+  ChevronDown,
   ChevronUp,
+  ImagePlus,
   Lock,
   MessageSquare,
   Pencil,
   Plus,
   Trash2,
+  X,
 } from "lucide-react";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import {
+  REPORT_ATTACHMENT_MAX_COUNT,
+  REPORT_CATEGORIES,
+  REPORT_CATEGORY_LABELS,
   REPORT_STATUS_LABELS,
   REPORT_STATUSES,
   addReportComment,
   createReport,
   deleteReport,
+  deleteReportAttachment,
+  emptyBugDetails,
+  emptyPlayerDetails,
   isReportsOwnerUsername,
   loadReportDetail,
   loadReports,
-  toggleReportUpvote,
+  setReportVote,
   updateReportContent,
   updateReportStatus,
+  uploadReportAttachments,
+  type BugDetails,
+  type PlayerDetails,
+  type ReportAttachment,
+  type ReportCategory,
   type ReportComment,
   type ReportListItem,
+  type ReportSortMode,
   type ReportStatus,
   type ReportVisibility,
+  type ReportVoteDirection,
 } from "@/lib/reports";
 
 type View =
@@ -35,8 +57,8 @@ type View =
   | { kind: "detail"; id: string };
 
 type VisibilityFilter = "all" | ReportVisibility;
+type CategoryFilter = "all" | ReportCategory;
 type StatusFilter = "all" | ReportStatus;
-type SortMode = "newest" | "upvotes";
 
 const FIELD =
   "w-full rounded-md border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-input,#383a40)] px-3 py-2.5 text-sm text-[var(--ms-text,#dbdee1)] outline-none transition placeholder:text-[var(--ms-text-faint,#6d6f78)] focus:border-accent/60 focus:ring-1 focus:ring-accent-ring";
@@ -72,6 +94,21 @@ function StatusBadge({ status }: { status: ReportStatus }) {
   );
 }
 
+function CategoryBadge({ category }: { category: ReportCategory }) {
+  const styles: Record<ReportCategory, string> = {
+    bug: "bg-rose-500/15 text-rose-300 ring-rose-500/30",
+    feature: "bg-violet-500/15 text-violet-300 ring-violet-500/30",
+    player: "bg-orange-500/15 text-orange-300 ring-orange-500/30",
+  };
+  return (
+    <span
+      className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ring-1 ${styles[category]}`}
+    >
+      {REPORT_CATEGORY_LABELS[category]}
+    </span>
+  );
+}
+
 function VisibilityBadge({ visibility }: { visibility: ReportVisibility }) {
   if (visibility === "private") {
     return (
@@ -96,6 +133,252 @@ function OwnerAuthoredBadge() {
   );
 }
 
+function CategoryFields({
+  category,
+  bug,
+  player,
+  onBugChange,
+  onPlayerChange,
+}: {
+  category: ReportCategory;
+  bug: BugDetails;
+  player: PlayerDetails;
+  onBugChange: (next: BugDetails) => void;
+  onPlayerChange: (next: PlayerDetails) => void;
+}) {
+  if (category === "feature") return null;
+
+  if (category === "bug") {
+    return (
+      <div className="space-y-4">
+        <div>
+          <label className={`block ${LABEL}`}>
+            Steps to reproduce <span className="text-accent">*</span>
+          </label>
+          <textarea
+            value={bug.steps}
+            onChange={(e) => onBugChange({ ...bug, steps: e.target.value })}
+            className={`${FIELD} mt-1.5 min-h-[88px] resize-y`}
+            maxLength={4000}
+            required
+          />
+        </div>
+        <div>
+          <label className={`block ${LABEL}`}>
+            Expected behavior <span className="text-accent">*</span>
+          </label>
+          <textarea
+            value={bug.expected}
+            onChange={(e) => onBugChange({ ...bug, expected: e.target.value })}
+            className={`${FIELD} mt-1.5 min-h-[72px] resize-y`}
+            maxLength={2000}
+            required
+          />
+        </div>
+        <div>
+          <label className={`block ${LABEL}`}>
+            Actual behavior <span className="text-accent">*</span>
+          </label>
+          <textarea
+            value={bug.actual}
+            onChange={(e) => onBugChange({ ...bug, actual: e.target.value })}
+            className={`${FIELD} mt-1.5 min-h-[72px] resize-y`}
+            maxLength={2000}
+            required
+          />
+        </div>
+        <div>
+          <label className={`block ${LABEL}`}>
+            Location <span className="text-accent">*</span>
+          </label>
+          <input
+            value={bug.location}
+            onChange={(e) => onBugChange({ ...bug, location: e.target.value })}
+            className={`${FIELD} mt-1.5`}
+            maxLength={200}
+            placeholder="Page, route, or area"
+            required
+          />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <label className={`block ${LABEL}`}>
+          Username reported <span className="text-accent">*</span>
+        </label>
+        <input
+          value={player.reported_username}
+          onChange={(e) =>
+            onPlayerChange({ ...player, reported_username: e.target.value })
+          }
+          className={`${FIELD} mt-1.5`}
+          maxLength={64}
+          required
+        />
+      </div>
+      <div>
+        <label className={`block ${LABEL}`}>
+          What happened <span className="text-accent">*</span>
+        </label>
+        <textarea
+          value={player.what_happened}
+          onChange={(e) =>
+            onPlayerChange({ ...player, what_happened: e.target.value })
+          }
+          className={`${FIELD} mt-1.5 min-h-[100px] resize-y`}
+          maxLength={4000}
+          required
+        />
+      </div>
+      <div>
+        <label className={`block ${LABEL}`}>
+          Where / context <span className="text-accent">*</span>
+        </label>
+        <input
+          value={player.context}
+          onChange={(e) =>
+            onPlayerChange({ ...player, context: e.target.value })
+          }
+          className={`${FIELD} mt-1.5`}
+          maxLength={200}
+          placeholder="Server, channel, page…"
+          required
+        />
+      </div>
+    </div>
+  );
+}
+
+function DetailFields({ report }: { report: ReportListItem }) {
+  if (report.category === "bug") {
+    const d = report.details as BugDetails;
+    return (
+      <dl className="mt-5 space-y-4 border-t border-[var(--ms-border,#1e1f22)] pt-5">
+        <div>
+          <dt className={LABEL}>Steps to reproduce</dt>
+          <dd className="mt-1.5 whitespace-pre-wrap text-sm text-[var(--ms-text,#dbdee1)]">
+            {d.steps || "—"}
+          </dd>
+        </div>
+        <div>
+          <dt className={LABEL}>Expected behavior</dt>
+          <dd className="mt-1.5 whitespace-pre-wrap text-sm text-[var(--ms-text,#dbdee1)]">
+            {d.expected || "—"}
+          </dd>
+        </div>
+        <div>
+          <dt className={LABEL}>Actual behavior</dt>
+          <dd className="mt-1.5 whitespace-pre-wrap text-sm text-[var(--ms-text,#dbdee1)]">
+            {d.actual || "—"}
+          </dd>
+        </div>
+        <div>
+          <dt className={LABEL}>Location</dt>
+          <dd className="mt-1.5 text-sm text-[var(--ms-text,#dbdee1)]">
+            {d.location || "—"}
+          </dd>
+        </div>
+      </dl>
+    );
+  }
+
+  if (report.category === "player") {
+    const d = report.details as PlayerDetails;
+    return (
+      <dl className="mt-5 space-y-4 border-t border-[var(--ms-border,#1e1f22)] pt-5">
+        <div>
+          <dt className={LABEL}>Username reported</dt>
+          <dd className="mt-1.5 text-sm font-medium text-white">
+            {d.reported_username || "—"}
+          </dd>
+        </div>
+        <div>
+          <dt className={LABEL}>What happened</dt>
+          <dd className="mt-1.5 whitespace-pre-wrap text-sm text-[var(--ms-text,#dbdee1)]">
+            {d.what_happened || "—"}
+          </dd>
+        </div>
+        <div>
+          <dt className={LABEL}>Where / context</dt>
+          <dd className="mt-1.5 text-sm text-[var(--ms-text,#dbdee1)]">
+            {d.context || "—"}
+          </dd>
+        </div>
+      </dl>
+    );
+  }
+
+  return null;
+}
+
+function ImagePicker({
+  files,
+  onChange,
+  remaining,
+}: {
+  files: File[];
+  onChange: (files: File[]) => void;
+  remaining: number;
+}) {
+  function handleFiles(event: ChangeEvent<HTMLInputElement>) {
+    const picked = Array.from(event.target.files ?? []).filter((f) =>
+      f.type.startsWith("image/"),
+    );
+    event.target.value = "";
+    if (picked.length === 0) return;
+    const next = [...files, ...picked].slice(0, remaining + files.length);
+    onChange(next.slice(0, REPORT_ATTACHMENT_MAX_COUNT));
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] px-3 text-sm font-medium text-[var(--ms-text,#dbdee1)] transition-colors hover:border-[#3f4147]">
+          <ImagePlus className="h-3.5 w-3.5" strokeWidth={2} />
+          Add images
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            multiple
+            className="hidden"
+            onChange={handleFiles}
+            disabled={remaining <= 0}
+          />
+        </label>
+        <span className="text-xs text-[var(--ms-text-faint,#6d6f78)]">
+          {remaining} remaining · up to {REPORT_ATTACHMENT_MAX_COUNT}
+        </span>
+      </div>
+      {files.length > 0 ? (
+        <ul className="flex flex-wrap gap-2">
+          {files.map((file, index) => (
+            <li
+              key={`${file.name}-${index}`}
+              className="flex items-center gap-2 rounded-md border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] px-2 py-1.5 text-xs text-[var(--ms-text-muted,#949ba4)]"
+            >
+              <span className="max-w-[10rem] truncate">{file.name}</span>
+              <button
+                type="button"
+                aria-label="Remove image"
+                onClick={() =>
+                  onChange(files.filter((_, i) => i !== index))
+                }
+                className="rounded p-0.5 text-[var(--ms-text-faint,#6d6f78)] hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={2} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 export function ReportsPage() {
   const { user, profile, loading: profileLoading } = useCurrentProfile();
   const isOwner = isReportsOwnerUsername(profile?.username);
@@ -106,18 +389,26 @@ export function ReportsPage() {
 
   const [visibilityFilter, setVisibilityFilter] =
     useState<VisibilityFilter>("all");
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [sortMode, setSortMode] = useState<SortMode>("newest");
+  const [sortMode, setSortMode] = useState<ReportSortMode>("newest");
 
   const [detail, setDetail] = useState<ReportListItem | null>(null);
   const [comments, setComments] = useState<ReportComment[]>([]);
+  const [attachments, setAttachments] = useState<ReportAttachment[]>([]);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
   const [newTitle, setNewTitle] = useState("");
   const [newDescription, setNewDescription] = useState("");
   const [newVisibility, setNewVisibility] =
     useState<ReportVisibility>("public");
+  const [newCategory, setNewCategory] = useState<ReportCategory>("bug");
+  const [newBug, setNewBug] = useState<BugDetails>(emptyBugDetails());
+  const [newPlayer, setNewPlayer] =
+    useState<PlayerDetails>(emptyPlayerDetails());
+  const [newFiles, setNewFiles] = useState<File[]>([]);
   const [newError, setNewError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -132,6 +423,11 @@ export function ReportsPage() {
   const [editDescription, setEditDescription] = useState("");
   const [editVisibility, setEditVisibility] =
     useState<ReportVisibility>("public");
+  const [editCategory, setEditCategory] = useState<ReportCategory>("bug");
+  const [editBug, setEditBug] = useState<BugDetails>(emptyBugDetails());
+  const [editPlayer, setEditPlayer] =
+    useState<PlayerDetails>(emptyPlayerDetails());
+  const [editFiles, setEditFiles] = useState<File[]>([]);
   const [editError, setEditError] = useState<string | null>(null);
   const [editBusy, setEditBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -148,6 +444,7 @@ export function ReportsPage() {
     const { reports: next, error } = await loadReports({
       viewerId: user.id,
       visibility: visibilityFilter,
+      category: categoryFilter,
       status: statusFilter,
       sort: sortMode,
     });
@@ -158,7 +455,7 @@ export function ReportsPage() {
       return;
     }
     setReports(next);
-  }, [user, visibilityFilter, statusFilter, sortMode]);
+  }, [user, visibilityFilter, categoryFilter, statusFilter, sortMode]);
 
   useEffect(() => {
     void refreshList();
@@ -174,29 +471,45 @@ export function ReportsPage() {
       setCommentError(null);
       setEditing(false);
       setEditError(null);
+      setEditFiles([]);
       setConfirmDelete(false);
-      const { report, comments: nextComments, error } = await loadReportDetail(
-        id,
-        user.id,
-      );
+      setLightboxUrl(null);
+      const {
+        report,
+        comments: nextComments,
+        attachments: nextAttachments,
+        error,
+      } = await loadReportDetail(id, user.id);
       setDetailLoading(false);
       if (error || !report) {
         setDetail(null);
         setComments([]);
+        setAttachments([]);
         setDetailError(error ?? "Report not found.");
         return;
       }
       setDetail(report);
       setComments(nextComments);
+      setAttachments(nextAttachments);
       setEditTitle(report.title);
       setEditDescription(report.description);
       setEditVisibility(report.visibility);
+      setEditCategory(report.category);
+      setEditBug(
+        report.category === "bug"
+          ? (report.details as BugDetails)
+          : emptyBugDetails(),
+      );
+      setEditPlayer(
+        report.category === "player"
+          ? (report.details as PlayerDetails)
+          : emptyPlayerDetails(),
+      );
     },
     [user],
   );
 
   function canManageReport(report: ReportListItem) {
-    // Authors manage their own; owner has full moderation on any report.
     return report.user_id === user?.id || isOwner;
   }
 
@@ -205,9 +518,56 @@ export function ReportsPage() {
     setEditTitle(detail.title);
     setEditDescription(detail.description);
     setEditVisibility(detail.visibility);
+    setEditCategory(detail.category);
+    setEditBug(
+      detail.category === "bug"
+        ? (detail.details as BugDetails)
+        : emptyBugDetails(),
+    );
+    setEditPlayer(
+      detail.category === "player"
+        ? (detail.details as PlayerDetails)
+        : emptyPlayerDetails(),
+    );
+    setEditFiles([]);
     setEditError(null);
     setConfirmDelete(false);
     setEditing(true);
+  }
+
+  async function handleCreate(event: FormEvent) {
+    event.preventDefault();
+    setSubmitting(true);
+    setNewError(null);
+    const details =
+      newCategory === "bug"
+        ? newBug
+        : newCategory === "player"
+          ? newPlayer
+          : {};
+    const { id, error } = await createReport({
+      title: newTitle,
+      description: newDescription,
+      visibility: newVisibility,
+      category: newCategory,
+      details,
+      files: newFiles,
+    });
+    setSubmitting(false);
+    if (!id) {
+      setNewError(error ?? "Could not create report.");
+      return;
+    }
+    if (error) setNewError(error);
+    setNewTitle("");
+    setNewDescription("");
+    setNewVisibility("public");
+    setNewCategory("bug");
+    setNewBug(emptyBugDetails());
+    setNewPlayer(emptyPlayerDetails());
+    setNewFiles([]);
+    await refreshList();
+    await openDetail(id);
   }
 
   async function handleSaveEdit(event: FormEvent) {
@@ -215,19 +575,50 @@ export function ReportsPage() {
     if (!detail) return;
     setEditBusy(true);
     setEditError(null);
+    const details =
+      editCategory === "bug"
+        ? editBug
+        : editCategory === "player"
+          ? editPlayer
+          : {};
     const { error } = await updateReportContent(detail.id, {
       title: editTitle,
       description: editDescription,
       visibility: editVisibility,
+      category: editCategory,
+      details,
     });
+    if (error) {
+      setEditBusy(false);
+      setEditError(error);
+      return;
+    }
+    if (editFiles.length > 0) {
+      const uploadError = await uploadReportAttachments(detail.id, editFiles);
+      if (uploadError) {
+        setEditBusy(false);
+        setEditError(uploadError);
+        await openDetail(detail.id);
+        await refreshList();
+        return;
+      }
+    }
+    setEditBusy(false);
+    setEditing(false);
+    setEditFiles([]);
+    await openDetail(detail.id);
+    await refreshList();
+  }
+
+  async function handleRemoveAttachment(attachment: ReportAttachment) {
+    setEditBusy(true);
+    const { error } = await deleteReportAttachment(attachment);
     setEditBusy(false);
     if (error) {
       setEditError(error);
       return;
     }
-    setEditing(false);
-    await openDetail(detail.id);
-    await refreshList();
+    if (detail) await openDetail(detail.id);
   }
 
   async function handleDelete() {
@@ -243,30 +634,10 @@ export function ReportsPage() {
     }
     setConfirmDelete(false);
     setDetail(null);
+    setAttachments([]);
     setEditing(false);
     setView({ kind: "list" });
     await refreshList();
-  }
-
-  async function handleCreate(event: FormEvent) {
-    event.preventDefault();
-    setSubmitting(true);
-    setNewError(null);
-    const { id, error } = await createReport({
-      title: newTitle,
-      description: newDescription,
-      visibility: newVisibility,
-    });
-    setSubmitting(false);
-    if (error || !id) {
-      setNewError(error ?? "Could not create report.");
-      return;
-    }
-    setNewTitle("");
-    setNewDescription("");
-    setNewVisibility("public");
-    await refreshList();
-    await openDetail(id);
   }
 
   async function handleStatusChange(status: ReportStatus) {
@@ -284,24 +655,44 @@ export function ReportsPage() {
     );
   }
 
-  async function handleToggleVote() {
+  async function handleVote(direction: ReportVoteDirection) {
     if (!detail || detail.visibility !== "public" || voteBusy) return;
     setVoteBusy(true);
-    const next = !detail.viewer_upvoted;
-    const { error } = await toggleReportUpvote(detail.id, detail.viewer_upvoted);
+    const current = detail.viewer_vote;
+    const { error } = await setReportVote(detail.id, direction, current);
     setVoteBusy(false);
     if (error) {
       setDetailError(error);
       return;
     }
-    const upvote_count = Math.max(
-      0,
-      detail.upvote_count + (next ? 1 : -1),
-    );
+
+    let upvote_count = detail.upvote_count;
+    let downvote_count = detail.downvote_count;
+    let viewer_vote: ReportVoteDirection | null = direction;
+
+    if (current === direction) {
+      viewer_vote = null;
+      if (direction === 1) upvote_count = Math.max(0, upvote_count - 1);
+      else downvote_count = Math.max(0, downvote_count - 1);
+    } else if (current == null) {
+      if (direction === 1) upvote_count += 1;
+      else downvote_count += 1;
+    } else {
+      if (direction === 1) {
+        upvote_count += 1;
+        downvote_count = Math.max(0, downvote_count - 1);
+      } else {
+        downvote_count += 1;
+        upvote_count = Math.max(0, upvote_count - 1);
+      }
+    }
+
     const updated = {
       ...detail,
-      viewer_upvoted: next,
       upvote_count,
+      downvote_count,
+      score: upvote_count - downvote_count,
+      viewer_vote,
     };
     setDetail(updated);
     setReports((prev) =>
@@ -352,7 +743,7 @@ export function ReportsPage() {
                   Reports
                 </h1>
                 <p className="mt-2 text-sm text-[var(--ms-text-muted,#949ba4)]">
-                  Track bugs, ideas, and feedback.
+                  Bugs, features, and player reports.
                   {isOwner ? " You have owner access." : null}
                 </p>
               </div>
@@ -370,7 +761,7 @@ export function ReportsPage() {
             </header>
 
             <div className="mt-6 flex flex-col gap-3 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4 sm:p-4">
-              <label className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-[11rem]">
+              <label className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-[10rem]">
                 <span className={LABEL}>Type</span>
                 <select
                   value={visibilityFilter}
@@ -384,7 +775,24 @@ export function ReportsPage() {
                   <option value="private">Private</option>
                 </select>
               </label>
-              <label className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-[12rem]">
+              <label className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-[10rem]">
+                <span className={LABEL}>Category</span>
+                <select
+                  value={categoryFilter}
+                  onChange={(e) =>
+                    setCategoryFilter(e.target.value as CategoryFilter)
+                  }
+                  className={FIELD}
+                >
+                  <option value="all">All</option>
+                  {REPORT_CATEGORIES.map((category) => (
+                    <option key={category} value={category}>
+                      {REPORT_CATEGORY_LABELS[category]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-[11rem]">
                 <span className={LABEL}>Status</span>
                 <select
                   value={statusFilter}
@@ -405,11 +813,15 @@ export function ReportsPage() {
                 <span className={LABEL}>Sort</span>
                 <select
                   value={sortMode}
-                  onChange={(e) => setSortMode(e.target.value as SortMode)}
+                  onChange={(e) =>
+                    setSortMode(e.target.value as ReportSortMode)
+                  }
                   className={FIELD}
                 >
                   <option value="newest">Newest</option>
                   <option value="upvotes">Most upvoted</option>
+                  <option value="downvotes">Most downvoted</option>
+                  <option value="score">Highest score</option>
                 </select>
               </label>
             </div>
@@ -438,6 +850,7 @@ export function ReportsPage() {
                   className="rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-4 text-left transition-colors hover:border-[#3f4147] sm:p-5"
                 >
                   <div className="flex flex-wrap items-center gap-2">
+                    <CategoryBadge category={report.category} />
                     <VisibilityBadge visibility={report.visibility} />
                     <StatusBadge status={report.status} />
                     {report.authored_by_owner ? <OwnerAuthoredBadge /> : null}
@@ -452,9 +865,18 @@ export function ReportsPage() {
                     <span>{report.author?.username ?? "Unknown"}</span>
                     <span>{formatDate(report.created_at)}</span>
                     {report.visibility === "public" ? (
-                      <span className="inline-flex items-center gap-1">
-                        <ChevronUp className="h-3.5 w-3.5" strokeWidth={2} />
-                        {report.upvote_count}
+                      <span className="inline-flex items-center gap-2">
+                        <span className="inline-flex items-center gap-0.5">
+                          <ChevronUp className="h-3.5 w-3.5" strokeWidth={2} />
+                          {report.upvote_count}
+                        </span>
+                        <span className="inline-flex items-center gap-0.5">
+                          <ChevronDown
+                            className="h-3.5 w-3.5"
+                            strokeWidth={2}
+                          />
+                          {report.downvote_count}
+                        </span>
                       </span>
                     ) : null}
                     <span className="inline-flex items-center gap-1">
@@ -508,12 +930,44 @@ export function ReportsPage() {
                   id="report-description"
                   value={newDescription}
                   onChange={(e) => setNewDescription(e.target.value)}
-                  className={`${FIELD} mt-1.5 min-h-[140px] resize-y`}
+                  className={`${FIELD} mt-1.5 min-h-[120px] resize-y`}
                   maxLength={4000}
                   placeholder="What should we know?"
                   required
                 />
               </div>
+
+              <fieldset>
+                <legend className={LABEL}>Category</legend>
+                <div className="mt-2 grid grid-cols-3 gap-2">
+                  {REPORT_CATEGORIES.map((category) => {
+                    const selected = newCategory === category;
+                    return (
+                      <button
+                        key={category}
+                        type="button"
+                        onClick={() => setNewCategory(category)}
+                        className={`rounded-md border px-3 py-2.5 text-sm font-semibold transition-colors ${
+                          selected
+                            ? "border-accent/60 bg-accent/10 text-white"
+                            : "border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] text-[var(--ms-text-muted,#949ba4)] hover:border-[#3f4147]"
+                        }`}
+                      >
+                        {REPORT_CATEGORY_LABELS[category]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              <CategoryFields
+                category={newCategory}
+                bug={newBug}
+                player={newPlayer}
+                onBugChange={setNewBug}
+                onPlayerChange={setNewPlayer}
+              />
+
               <fieldset>
                 <legend className={LABEL}>Type</legend>
                 <div className="mt-2 grid grid-cols-2 gap-2">
@@ -522,7 +976,7 @@ export function ReportsPage() {
                       {
                         value: "public" as const,
                         title: "Public",
-                        body: "Visible to everyone. Can be upvoted.",
+                        body: "Visible to everyone. Can be voted on.",
                       },
                       {
                         value: "private" as const,
@@ -554,6 +1008,18 @@ export function ReportsPage() {
                   })}
                 </div>
               </fieldset>
+
+              <div>
+                <span className={`block ${LABEL}`}>Images</span>
+                <div className="mt-2">
+                  <ImagePicker
+                    files={newFiles}
+                    onChange={setNewFiles}
+                    remaining={REPORT_ATTACHMENT_MAX_COUNT - newFiles.length}
+                  />
+                </div>
+              </div>
+
               {newError ? (
                 <p className="text-sm text-[#ed4245]">{newError}</p>
               ) : null}
@@ -596,6 +1062,7 @@ export function ReportsPage() {
               <div className="space-y-6">
                 <div className="rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 sm:p-6">
                   <div className="flex flex-wrap items-center gap-2">
+                    <CategoryBadge category={detail.category} />
                     <VisibilityBadge visibility={detail.visibility} />
                     <StatusBadge status={detail.status} />
                     {detail.authored_by_owner ? <OwnerAuthoredBadge /> : null}
@@ -631,11 +1098,43 @@ export function ReportsPage() {
                           id="edit-description"
                           value={editDescription}
                           onChange={(e) => setEditDescription(e.target.value)}
-                          className={`${FIELD} mt-1.5 min-h-[140px] resize-y`}
+                          className={`${FIELD} mt-1.5 min-h-[120px] resize-y`}
                           maxLength={4000}
                           required
                         />
                       </div>
+
+                      <fieldset>
+                        <legend className={LABEL}>Category</legend>
+                        <div className="mt-2 grid grid-cols-3 gap-2">
+                          {REPORT_CATEGORIES.map((category) => {
+                            const selected = editCategory === category;
+                            return (
+                              <button
+                                key={category}
+                                type="button"
+                                onClick={() => setEditCategory(category)}
+                                className={`rounded-md border px-3 py-2.5 text-sm font-semibold transition-colors ${
+                                  selected
+                                    ? "border-accent/60 bg-accent/10 text-white"
+                                    : "border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] text-[var(--ms-text-muted,#949ba4)] hover:border-[#3f4147]"
+                                }`}
+                              >
+                                {REPORT_CATEGORY_LABELS[category]}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </fieldset>
+
+                      <CategoryFields
+                        category={editCategory}
+                        bug={editBug}
+                        player={editPlayer}
+                        onBugChange={setEditBug}
+                        onPlayerChange={setEditPlayer}
+                      />
+
                       <fieldset>
                         <legend className={LABEL}>Type</legend>
                         <div className="mt-2 grid grid-cols-2 gap-2">
@@ -663,6 +1162,57 @@ export function ReportsPage() {
                           })}
                         </div>
                       </fieldset>
+
+                      <div>
+                        <span className={`block ${LABEL}`}>Images</span>
+                        {attachments.length > 0 ? (
+                          <ul className="mt-2 flex flex-wrap gap-2">
+                            {attachments.map((att) => (
+                              <li
+                                key={att.id}
+                                className="relative h-20 w-20 overflow-hidden rounded-md border border-[var(--ms-border,#1e1f22)]"
+                              >
+                                {att.url ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={att.url}
+                                    alt=""
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <div className="flex h-full items-center justify-center text-[10px] text-[var(--ms-text-faint,#6d6f78)]">
+                                    …
+                                  </div>
+                                )}
+                                <button
+                                  type="button"
+                                  aria-label="Remove attachment"
+                                  disabled={editBusy}
+                                  onClick={() =>
+                                    void handleRemoveAttachment(att)
+                                  }
+                                  className="absolute right-1 top-1 rounded bg-black/70 p-0.5 text-white"
+                                >
+                                  <X className="h-3 w-3" strokeWidth={2} />
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                        <div className="mt-2">
+                          <ImagePicker
+                            files={editFiles}
+                            onChange={setEditFiles}
+                            remaining={Math.max(
+                              0,
+                              REPORT_ATTACHMENT_MAX_COUNT -
+                                attachments.length -
+                                editFiles.length,
+                            )}
+                          />
+                        </div>
+                      </div>
+
                       {editError ? (
                         <p className="text-sm text-[#ed4245]">{editError}</p>
                       ) : null}
@@ -680,6 +1230,7 @@ export function ReportsPage() {
                           onClick={() => {
                             setEditing(false);
                             setEditError(null);
+                            setEditFiles([]);
                           }}
                           className="inline-flex h-10 items-center justify-center rounded-md border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] px-4 text-sm font-semibold text-[var(--ms-text,#dbdee1)] transition-colors hover:border-[#3f4147] disabled:opacity-60"
                         >
@@ -699,6 +1250,37 @@ export function ReportsPage() {
                       <p className="mt-5 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ms-text,#dbdee1)]">
                         {detail.description}
                       </p>
+                      <DetailFields report={detail} />
+
+                      {attachments.length > 0 ? (
+                        <div className="mt-5 border-t border-[var(--ms-border,#1e1f22)] pt-5">
+                          <h2 className={`mb-3 ${LABEL}`}>Attachments</h2>
+                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                            {attachments.map((att) =>
+                              att.url ? (
+                                <button
+                                  key={att.id}
+                                  type="button"
+                                  onClick={() => setLightboxUrl(att.url)}
+                                  className="aspect-square overflow-hidden rounded-md border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)]"
+                                >
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={att.url}
+                                    alt=""
+                                    className="h-full w-full object-cover"
+                                  />
+                                </button>
+                              ) : (
+                                <div
+                                  key={att.id}
+                                  className="aspect-square rounded-md border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)]"
+                                />
+                              ),
+                            )}
+                          </div>
+                        </div>
+                      ) : null}
                     </>
                   )}
 
@@ -706,25 +1288,43 @@ export function ReportsPage() {
                     <div className="mt-6 flex flex-col gap-3 border-t border-[var(--ms-border,#1e1f22)] pt-5">
                       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                         {detail.visibility === "public" ? (
-                          <button
-                            type="button"
-                            disabled={voteBusy}
-                            onClick={() => void handleToggleVote()}
-                            className={`inline-flex h-10 items-center gap-2 rounded-md border px-3 text-sm font-semibold transition-colors disabled:opacity-60 ${
-                              detail.viewer_upvoted
-                                ? "border-accent/50 bg-accent/15 text-accent"
-                                : "border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] text-[var(--ms-text,#dbdee1)] hover:border-[#3f4147]"
-                            }`}
-                          >
-                            <ChevronUp className="h-4 w-4" strokeWidth={2} />
-                            {detail.upvote_count}
-                            <span className="font-medium">
-                              {detail.viewer_upvoted ? "Upvoted" : "Upvote"}
+                          <div className="inline-flex items-center gap-1 rounded-md border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] p-1">
+                            <button
+                              type="button"
+                              disabled={voteBusy}
+                              onClick={() => void handleVote(1)}
+                              className={`inline-flex h-9 items-center gap-1 rounded px-2.5 text-sm font-semibold transition-colors disabled:opacity-60 ${
+                                detail.viewer_vote === 1
+                                  ? "bg-accent/20 text-accent"
+                                  : "text-[var(--ms-text,#dbdee1)] hover:bg-white/5"
+                              }`}
+                            >
+                              <ChevronUp className="h-4 w-4" strokeWidth={2} />
+                              {detail.upvote_count}
+                            </button>
+                            <span className="px-1 text-xs font-medium text-[var(--ms-text-faint,#6d6f78)]">
+                              {detail.score}
                             </span>
-                          </button>
+                            <button
+                              type="button"
+                              disabled={voteBusy}
+                              onClick={() => void handleVote(-1)}
+                              className={`inline-flex h-9 items-center gap-1 rounded px-2.5 text-sm font-semibold transition-colors disabled:opacity-60 ${
+                                detail.viewer_vote === -1
+                                  ? "bg-white/10 text-white"
+                                  : "text-[var(--ms-text,#dbdee1)] hover:bg-white/5"
+                              }`}
+                            >
+                              <ChevronDown
+                                className="h-4 w-4"
+                                strokeWidth={2}
+                              />
+                              {detail.downvote_count}
+                            </button>
+                          </div>
                         ) : (
                           <span className="text-xs text-[var(--ms-text-faint,#6d6f78)]">
-                            Private reports are not upvoted.
+                            Private reports are not voted on.
                           </span>
                         )}
 
@@ -778,8 +1378,8 @@ export function ReportsPage() {
                             Delete this report?
                           </p>
                           <p className="mt-1 text-xs text-[var(--ms-text-muted,#949ba4)]">
-                            This removes the report, its votes, and its
-                            comments. This cannot be undone.
+                            This removes the report, votes, comments, and
+                            images. This cannot be undone.
                           </p>
                           <div className="mt-3 flex flex-wrap gap-2">
                             <button
@@ -878,6 +1478,31 @@ export function ReportsPage() {
           </section>
         ) : null}
       </div>
+
+      {lightboxUrl ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setLightboxUrl(null)}
+        >
+          <button
+            type="button"
+            aria-label="Close"
+            className="absolute right-4 top-4 rounded-md bg-black/50 p-2 text-white"
+            onClick={() => setLightboxUrl(null)}
+          >
+            <X className="h-5 w-5" strokeWidth={2} />
+          </button>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={lightboxUrl}
+            alt=""
+            className="max-h-full max-w-full rounded-md object-contain"
+            onClick={(e) => e.stopPropagation()}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
