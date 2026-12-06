@@ -1,15 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
 import { useSearchParams } from "next/navigation";
-import { CheckCircle2, XCircle } from "lucide-react";
+import { CheckCircle2, Search, XCircle } from "lucide-react";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
+import { UserAvatar } from "@/components/ui/UserAvatar";
 import {
   addCashContribution,
-  formatFundingMethod,
   isFundingOwnerUserId,
+  loadFundingPickerUsers,
   loadRecentFundingContributions,
   type FundingContribution,
+  type FundingFunderProfile,
 } from "@/lib/funding";
 import {
   FUNDING_MAX_USD,
@@ -34,17 +42,6 @@ function formatUsd(amount: number) {
   }).format(amount);
 }
 
-function formatWhen(iso: string) {
-  try {
-    return new Intl.DateTimeFormat(undefined, {
-      dateStyle: "medium",
-      timeStyle: "short",
-    }).format(new Date(iso));
-  } catch {
-    return iso;
-  }
-}
-
 export function FundingPage() {
   const searchParams = useSearchParams();
   const { user, loading: profileLoading } = useCurrentProfile();
@@ -62,7 +59,10 @@ export function FundingPage() {
   const [contributions, setContributions] = useState<FundingContribution[]>([]);
   const [listError, setListError] = useState<string | null>(null);
 
-  const [cashName, setCashName] = useState("");
+  const [pickerUsers, setPickerUsers] = useState<FundingFunderProfile[]>([]);
+  const [pickerError, setPickerError] = useState<string | null>(null);
+  const [pickerQuery, setPickerQuery] = useState("");
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [cashAmount, setCashAmount] = useState("");
   const [cashNote, setCashNote] = useState("");
   const [cashBusy, setCashBusy] = useState(false);
@@ -73,6 +73,17 @@ export function FundingPage() {
     if (mode === "custom") return parseFundingAmountUsd(customValue);
     return mode;
   }, [mode, customValue]);
+
+  const filteredPickerUsers = useMemo(() => {
+    const q = pickerQuery.trim().toLowerCase();
+    if (!q) return pickerUsers;
+    return pickerUsers.filter((u) => u.username.toLowerCase().includes(q));
+  }, [pickerUsers, pickerQuery]);
+
+  const selectedUser = useMemo(
+    () => pickerUsers.find((u) => u.id === selectedUserId) ?? null,
+    [pickerUsers, selectedUserId],
+  );
 
   const refreshContributions = useCallback(async () => {
     const { contributions: next, error: loadError } =
@@ -103,6 +114,27 @@ export function FundingPage() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!isOwner) {
+      setPickerUsers([]);
+      return;
+    }
+    let cancelled = false;
+    void loadFundingPickerUsers().then(({ users, error: loadError }) => {
+      if (cancelled) return;
+      if (loadError) {
+        setPickerError(loadError);
+        setPickerUsers([]);
+        return;
+      }
+      setPickerError(null);
+      setPickerUsers(users);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOwner]);
 
   async function startCheckout(event?: FormEvent) {
     event?.preventDefault();
@@ -152,9 +184,13 @@ export function FundingPage() {
     event.preventDefault();
     setCashError(null);
     setCashOk(null);
+    if (!selectedUserId) {
+      setCashError("Select a user.");
+      return;
+    }
     setCashBusy(true);
     const { contribution, error: saveError } = await addCashContribution({
-      name: cashName,
+      userId: selectedUserId,
       amountUsd: cashAmount,
       note: cashNote,
     });
@@ -163,10 +199,13 @@ export function FundingPage() {
       setCashError(saveError ?? "Could not save contribution.");
       return;
     }
-    setCashName("");
     setCashAmount("");
     setCashNote("");
-    setCashOk(`Recorded ${contribution.name} · ${formatUsd(contribution.amount)}`);
+    setSelectedUserId(null);
+    setPickerQuery("");
+    setCashOk(
+      `Recorded ${contribution.username} · ${formatUsd(contribution.amount)}`,
+    );
     await refreshContributions();
   }
 
@@ -217,7 +256,6 @@ export function FundingPage() {
           </div>
         ) : null}
 
-        {/* Online contribution */}
         <form
           onSubmit={(e) => void startCheckout(e)}
           className="mt-8 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 sm:p-6"
@@ -327,7 +365,6 @@ export function FundingPage() {
           </p>
         </form>
 
-        {/* Cash note — public */}
         <section className="mt-4 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 sm:p-6">
           <h2 className="text-sm font-semibold text-white">
             Prefer to pay with cash?
@@ -346,7 +383,6 @@ export function FundingPage() {
           </a>
         </section>
 
-        {/* Owner-only cash entry */}
         {!profileLoading && isOwner ? (
           <form
             onSubmit={(e) => void handleCashSubmit(e)}
@@ -357,24 +393,81 @@ export function FundingPage() {
               Add cash contribution
             </h2>
             <p className="mt-1 text-xs text-[var(--ms-text-muted,#949ba4)]">
-              Owner only — records a cash payment for the public last-funders
-              list.
+              Owner only — pick a user and record their cash payment.
             </p>
 
             <div className="mt-4 space-y-3">
               <div>
-                <label htmlFor="cash-name" className={`block ${LABEL}`}>
-                  Contributor name
+                <label htmlFor="cash-user-search" className={`block ${LABEL}`}>
+                  Select user
                 </label>
-                <input
-                  id="cash-name"
-                  value={cashName}
-                  onChange={(e) => setCashName(e.target.value)}
-                  className={`${FIELD} mt-1.5`}
-                  maxLength={120}
-                  required
-                />
+                <div className="relative mt-1.5">
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ms-text-faint,#6d6f78)]"
+                    strokeWidth={2}
+                  />
+                  <input
+                    id="cash-user-search"
+                    type="search"
+                    value={pickerQuery}
+                    onChange={(e) => setPickerQuery(e.target.value)}
+                    placeholder="Search usernames…"
+                    className={`${FIELD} pl-9`}
+                  />
+                </div>
+
+                {selectedUser ? (
+                  <p className="mt-2 text-xs text-[var(--ms-text-muted,#949ba4)]">
+                    Selected:{" "}
+                    <span className="font-semibold text-white">
+                      {selectedUser.username}
+                    </span>
+                  </p>
+                ) : null}
+
+                {pickerError ? (
+                  <p className="mt-2 text-sm text-[#ed4245]">{pickerError}</p>
+                ) : (
+                  <ul className="mt-2 max-h-56 overflow-y-auto rounded-md border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)]">
+                    {filteredPickerUsers.length === 0 ? (
+                      <li className="px-3 py-3 text-sm text-[var(--ms-text-muted,#949ba4)]">
+                        No users match.
+                      </li>
+                    ) : (
+                      filteredPickerUsers.map((person) => {
+                        const selected = person.id === selectedUserId;
+                        return (
+                          <li key={person.id}>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedUserId(person.id)}
+                              className={`flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors ${
+                                selected
+                                  ? "bg-accent/15"
+                                  : "hover:bg-white/5"
+                              }`}
+                            >
+                              <UserAvatar
+                                username={person.username}
+                                avatarUrl={person.avatar_url}
+                                size="sm"
+                              />
+                              <span
+                                className={`min-w-0 truncate text-sm font-medium ${
+                                  selected ? "text-white" : "text-[var(--ms-text,#dbdee1)]"
+                                }`}
+                              >
+                                {person.username}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })
+                    )}
+                  </ul>
+                )}
               </div>
+
               <div>
                 <label htmlFor="cash-amount" className={`block ${LABEL}`}>
                   Amount (USD)
@@ -397,9 +490,10 @@ export function FundingPage() {
                   />
                 </div>
               </div>
+
               <div>
                 <label htmlFor="cash-note" className={`block ${LABEL}`}>
-                  Note (optional)
+                  Note (optional, owner only)
                 </label>
                 <input
                   id="cash-note"
@@ -421,15 +515,14 @@ export function FundingPage() {
 
             <button
               type="submit"
-              disabled={cashBusy}
-              className="mt-4 inline-flex h-10 items-center justify-center rounded-md bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-60"
+              disabled={cashBusy || !selectedUserId}
+              className="mt-4 inline-flex h-10 items-center justify-center rounded-md bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
             >
               {cashBusy ? "Saving…" : "Save cash contribution"}
             </button>
           </form>
         ) : null}
 
-        {/* Last funders — bottom */}
         <section className="mt-4 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 sm:p-6">
           <h2 className={LABEL}>Last funders</h2>
           {listError ? (
@@ -443,19 +536,21 @@ export function FundingPage() {
               {contributions.map((row) => (
                 <li
                   key={row.id}
-                  className="flex items-start justify-between gap-3 border-b border-[var(--ms-border,#1e1f22)] pb-3 last:border-b-0 last:pb-0"
+                  className="flex items-center justify-between gap-3"
                 >
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-white">
-                      {row.name}
-                    </p>
-                    <p className="mt-0.5 text-xs text-[var(--ms-text-faint,#6d6f78)]">
-                      {formatWhen(row.created_at)}
-                    </p>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <UserAvatar
+                      username={row.username}
+                      avatarUrl={row.avatar_url}
+                      size="sm"
+                    />
+                    <span className="min-w-0 truncate text-sm font-medium text-white">
+                      {row.username}
+                    </span>
                   </div>
-                  <p className="shrink-0 text-sm text-[var(--ms-text-muted,#949ba4)]">
-                    {formatUsd(row.amount)} · {formatFundingMethod(row.method)}
-                  </p>
+                  <span className="shrink-0 text-sm font-medium text-[var(--ms-text-muted,#949ba4)]">
+                    {formatUsd(row.amount)}
+                  </span>
                 </li>
               ))}
             </ul>

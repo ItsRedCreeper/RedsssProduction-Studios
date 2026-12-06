@@ -13,14 +13,20 @@ export const FUNDING_OWNER_USERNAME = "Red Creeper";
 
 export type FundingMethod = "cash" | "online";
 
+export type FundingFunderProfile = {
+  id: string;
+  username: string;
+  avatar_url: string | null;
+};
+
 export type FundingContribution = {
   id: string;
-  name: string;
+  user_id: string;
   amount: number;
   method: FundingMethod;
-  note: string | null;
   created_at: string;
-  created_by: string | null;
+  username: string;
+  avatar_url: string | null;
 };
 
 export function isFundingOwnerUserId(userId: string | null | undefined) {
@@ -35,63 +41,76 @@ function asMethod(value: string): FundingMethod {
   return value === "online" ? "online" : "cash";
 }
 
-function mapRow(row: {
-  id: string;
-  name: string;
-  amount: number | string;
-  method: string;
-  note: string | null;
-  created_at: string;
-  created_by: string | null;
-}): FundingContribution {
-  return {
-    id: row.id,
-    name: row.name,
-    amount: typeof row.amount === "number" ? row.amount : Number(row.amount),
-    method: asMethod(row.method),
-    note: row.note,
-    created_at: row.created_at,
-    created_by: row.created_by,
-  };
-}
-
 export async function loadRecentFundingContributions(
   limit = 8,
 ): Promise<{ contributions: FundingContribution[]; error: string | null }> {
   const supabase = createClient();
-  const { data, error } = await supabase
-    .from("funding_contributions")
-    .select("id, name, amount, method, note, created_at, created_by")
-    .order("created_at", { ascending: false })
-    .limit(limit);
+  const { data, error } = await supabase.rpc(
+    "list_recent_funding_contributions",
+    { lim: limit },
+  );
 
   if (error) return { contributions: [], error: error.message };
+
   return {
-    contributions: (data ?? []).map(mapRow),
+    contributions: (data ?? []).map((row) => ({
+      id: row.id,
+      user_id: row.user_id,
+      amount: typeof row.amount === "number" ? row.amount : Number(row.amount),
+      method: asMethod(String(row.method)),
+      created_at: row.created_at,
+      username: row.username,
+      avatar_url: row.avatar_url,
+    })),
+    error: null,
+  };
+}
+
+/** All site profiles for the owner cash picker (authenticated). */
+export async function loadFundingPickerUsers(): Promise<{
+  users: FundingFunderProfile[];
+  error: string | null;
+}> {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("id, username, avatar_url")
+    .order("username", { ascending: true });
+
+  if (error) return { users: [], error: error.message };
+  return {
+    users: (data ?? []).map((row) => ({
+      id: row.id,
+      username: row.username,
+      avatar_url: row.avatar_url,
+    })),
     error: null,
   };
 }
 
 export async function addCashContribution(input: {
-  name: string;
+  userId: string;
   amountUsd: number | string;
   note?: string;
 }): Promise<{ contribution: FundingContribution | null; error: string | null }> {
   const user = await getClientUser();
   if (!user) return { contribution: null, error: "You must be signed in." };
   if (!isFundingOwnerUserId(user.id)) {
-    return { contribution: null, error: "Only the owner can add cash contributions." };
+    return {
+      contribution: null,
+      error: "Only the owner can add cash contributions.",
+    };
   }
 
-  const name = input.name.trim();
-  if (!name) return { contribution: null, error: "Name is required." };
-  if (name.length > 120) {
-    return { contribution: null, error: "Name is too long." };
-  }
+  const userId = input.userId.trim();
+  if (!userId) return { contribution: null, error: "Select a user." };
 
   const amount = parseFundingAmountUsd(input.amountUsd);
   if (amount == null) {
-    return { contribution: null, error: "Enter an amount between $1 and $10,000." };
+    return {
+      contribution: null,
+      error: "Enter an amount between $1 and $10,000.",
+    };
   }
 
   const note = input.note?.trim() || null;
@@ -100,22 +119,58 @@ export async function addCashContribution(input: {
   }
 
   const supabase = createClient();
+
+  // Confirm the contributor profile exists and grab display fields.
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("id, username, avatar_url")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (profileError || !profile) {
+    return { contribution: null, error: "That user could not be found." };
+  }
+
   const { data, error } = await supabase
     .from("funding_contributions")
     .insert({
-      name,
+      user_id: userId,
+      name: profile.username,
       amount,
       method: "cash",
       note,
       created_by: user.id,
     })
-    .select("id, name, amount, method, note, created_at, created_by")
+    .select("id, user_id, amount, method, created_at")
     .single();
 
   if (error) return { contribution: null, error: error.message };
-  return { contribution: mapRow(data), error: null };
+
+  return {
+    contribution: {
+      id: data.id,
+      user_id: data.user_id,
+      amount: typeof data.amount === "number" ? data.amount : Number(data.amount),
+      method: asMethod(String(data.method)),
+      created_at: data.created_at,
+      username: profile.username,
+      avatar_url: profile.avatar_url,
+    },
+    error: null,
+  };
 }
 
-export function formatFundingMethod(method: FundingMethod) {
-  return method === "online" ? "Online" : "Cash";
-}
+/**
+ * Shape for a future Stripe webhook / success handler (service role):
+ * insert { user_id, amount, method: 'online', created_by } into
+ * funding_contributions so the public last-funders RPC picks it up with
+ * avatar + username from profiles.
+ */
+export type OnlineContributionInsert = {
+  user_id: string;
+  amount: number;
+  method: "online";
+  name?: string | null;
+  note?: string | null;
+  created_by: string;
+};

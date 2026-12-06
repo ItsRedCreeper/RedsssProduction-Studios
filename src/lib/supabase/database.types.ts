@@ -749,21 +749,23 @@ export type Database = {
       funding_contributions: {
         Row: {
           id: string
-          name: string
+          name: string | null
           amount: number
           method: "cash" | "online" | string
           note: string | null
           created_at: string
           created_by: string | null
+          user_id: string
         }
         Insert: {
           id?: string
-          name: string
+          name?: string | null
           amount: number
           method: "cash" | "online" | string
           note?: string | null
           created_at?: string
           created_by?: string | null
+          user_id: string
         }
         Update: Partial<Database["public"]["Tables"]["funding_contributions"]["Insert"]>
         Relationships: []
@@ -771,6 +773,18 @@ export type Database = {
     }
     Views: Record<string, never>
     Functions: {
+      list_recent_funding_contributions: {
+        Args: { lim?: number }
+        Returns: {
+          id: string
+          user_id: string
+          amount: number
+          method: string
+          created_at: string
+          username: string
+          avatar_url: string | null
+        }[]
+      }
       is_funding_owner: {
         Args: Record<string, never>
         Returns: boolean
