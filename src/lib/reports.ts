@@ -121,6 +121,33 @@ export function isReportsOwnerUsername(username: string | null | undefined) {
   return username === REPORTS_OWNER_USERNAME;
 }
 
+/** Flatten searchable text from a report (title, description, category extras). */
+export function reportSearchHaystack(report: ReportListItem): string {
+  const parts: string[] = [
+    report.title,
+    report.description,
+    REPORT_CATEGORY_LABELS[report.category],
+  ];
+  if (report.category === "bug") {
+    const d = report.details as BugDetails;
+    parts.push(d.steps, d.expected, d.actual, d.location);
+  } else if (report.category === "player") {
+    const d = report.details as PlayerDetails;
+    parts.push(d.reported_username, d.what_happened, d.context);
+  }
+  return parts.filter(Boolean).join("\n").toLowerCase();
+}
+
+export function reportMatchesSearch(
+  report: ReportListItem,
+  query: string,
+): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const haystack = reportSearchHaystack(report);
+  return q.split(/\s+/).every((token) => haystack.includes(token));
+}
+
 function asVisibility(value: string): ReportVisibility {
   return value === "public" ? "public" : "private";
 }

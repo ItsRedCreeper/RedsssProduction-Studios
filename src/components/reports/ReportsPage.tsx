@@ -3,6 +3,8 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
+  useRef,
   useState,
   type FormEvent,
   type ChangeEvent,
@@ -16,10 +18,12 @@ import {
   MessageSquare,
   Pencil,
   Plus,
+  Search,
   Trash2,
   X,
 } from "lucide-react";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
+import { createClient } from "@/lib/supabase/client";
 import {
   REPORT_ATTACHMENT_MAX_COUNT,
   REPORT_CATEGORIES,
@@ -35,6 +39,7 @@ import {
   isReportsOwnerUsername,
   loadReportDetail,
   loadReports,
+  reportMatchesSearch,
   setReportVote,
   updateReportContent,
   updateReportStatus,
@@ -392,6 +397,7 @@ export function ReportsPage() {
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [sortMode, setSortMode] = useState<ReportSortMode>("newest");
+  const [searchQuery, setSearchQuery] = useState("");
 
   const [detail, setDetail] = useState<ReportListItem | null>(null);
   const [comments, setComments] = useState<ReportComment[]>([]);
@@ -399,6 +405,9 @@ export function ReportsPage() {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const detailIdRef = useRef<string | null>(null);
+  const editingRef = useRef(false);
+  const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [newTitle, setNewTitle] = useState("");
   const [newDescription, setNewDescription] = useState("");
@@ -433,37 +442,112 @@ export function ReportsPage() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
-  const refreshList = useCallback(async () => {
-    if (!user) {
-      setReports([]);
-      setListLoading(false);
-      return;
-    }
-    setListLoading(true);
-    setListError(null);
-    const { reports: next, error } = await loadReports({
-      viewerId: user.id,
-      visibility: visibilityFilter,
-      category: categoryFilter,
-      status: statusFilter,
-      sort: sortMode,
-    });
-    setListLoading(false);
-    if (error) {
-      setListError(error);
-      setReports([]);
-      return;
-    }
-    setReports(next);
-  }, [user, visibilityFilter, categoryFilter, statusFilter, sortMode]);
+  editingRef.current = editing;
+
+  const refreshList = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!user) {
+        setReports([]);
+        setListLoading(false);
+        return;
+      }
+      if (!opts?.silent) {
+        setListLoading(true);
+        setListError(null);
+      }
+      const { reports: next, error } = await loadReports({
+        viewerId: user.id,
+        visibility: visibilityFilter,
+        category: categoryFilter,
+        status: statusFilter,
+        sort: sortMode,
+      });
+      if (!opts?.silent) setListLoading(false);
+      if (error) {
+        if (!opts?.silent) {
+          setListError(error);
+          setReports([]);
+        }
+        return;
+      }
+      setReports(next);
+    },
+    [user, visibilityFilter, categoryFilter, statusFilter, sortMode],
+  );
 
   useEffect(() => {
     void refreshList();
   }, [refreshList]);
 
+  const applyDetailPayload = useCallback(
+    (
+      report: ReportListItem,
+      nextComments: ReportComment[],
+      nextAttachments: ReportAttachment[],
+      opts?: { resetEditor?: boolean },
+    ) => {
+      setDetail(report);
+      setComments(nextComments);
+      setAttachments(nextAttachments);
+      setDetailError(null);
+      if (opts?.resetEditor) {
+        setEditTitle(report.title);
+        setEditDescription(report.description);
+        setEditVisibility(report.visibility);
+        setEditCategory(report.category);
+        setEditBug(
+          report.category === "bug"
+            ? (report.details as BugDetails)
+            : emptyBugDetails(),
+        );
+        setEditPlayer(
+          report.category === "player"
+            ? (report.details as PlayerDetails)
+            : emptyPlayerDetails(),
+        );
+      }
+    },
+    [],
+  );
+
+  const syncDetail = useCallback(
+    async (id: string, opts?: { quiet?: boolean; resetEditor?: boolean }) => {
+      if (!user) return;
+      if (!opts?.quiet) setDetailLoading(true);
+      const {
+        report,
+        comments: nextComments,
+        attachments: nextAttachments,
+        error,
+      } = await loadReportDetail(id, user.id);
+      if (!opts?.quiet) setDetailLoading(false);
+
+      if (error || !report) {
+        // Deleted or no longer visible.
+        if (detailIdRef.current === id) {
+          detailIdRef.current = null;
+          setDetail(null);
+          setComments([]);
+          setAttachments([]);
+          setEditing(false);
+          setView({ kind: "list" });
+          setDetailError(null);
+        }
+        return;
+      }
+
+      if (detailIdRef.current !== id) return;
+      applyDetailPayload(report, nextComments, nextAttachments, {
+        resetEditor: opts?.resetEditor ?? !editingRef.current,
+      });
+    },
+    [user, applyDetailPayload],
+  );
+
   const openDetail = useCallback(
     async (id: string) => {
       if (!user) return;
+      detailIdRef.current = id;
       setView({ kind: "detail", id });
       setDetailLoading(true);
       setDetailError(null);
@@ -481,6 +565,7 @@ export function ReportsPage() {
         error,
       } = await loadReportDetail(id, user.id);
       setDetailLoading(false);
+      if (detailIdRef.current !== id) return;
       if (error || !report) {
         setDetail(null);
         setComments([]);
@@ -488,26 +573,84 @@ export function ReportsPage() {
         setDetailError(error ?? "Report not found.");
         return;
       }
-      setDetail(report);
-      setComments(nextComments);
-      setAttachments(nextAttachments);
-      setEditTitle(report.title);
-      setEditDescription(report.description);
-      setEditVisibility(report.visibility);
-      setEditCategory(report.category);
-      setEditBug(
-        report.category === "bug"
-          ? (report.details as BugDetails)
-          : emptyBugDetails(),
-      );
-      setEditPlayer(
-        report.category === "player"
-          ? (report.details as PlayerDetails)
-          : emptyPlayerDetails(),
-      );
+      applyDetailPayload(report, nextComments, nextAttachments, {
+        resetEditor: true,
+      });
     },
-    [user],
+    [user, applyDetailPayload],
   );
+
+  const visibleReports = useMemo(
+    () => reports.filter((report) => reportMatchesSearch(report, searchQuery)),
+    [reports, searchQuery],
+  );
+
+  // Live updates via Supabase Realtime (RLS filters what this client receives).
+  useEffect(() => {
+    if (!user) return;
+    const supabase = createClient();
+
+    const scheduleLiveRefresh = (reportId?: string | null) => {
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      realtimeTimerRef.current = setTimeout(() => {
+        void refreshList({ silent: true });
+        const openId = detailIdRef.current;
+        if (!openId) return;
+        if (reportId && reportId !== openId) return;
+        void syncDetail(openId, {
+          quiet: true,
+          resetEditor: !editingRef.current,
+        });
+      }, 250);
+    };
+
+    const channel = supabase
+      .channel(`reports-live:${user.id}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "reports" },
+        (payload) => {
+          const row = (payload.new ?? payload.old) as { id?: string } | null;
+          scheduleLiveRefresh(row?.id ?? null);
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "report_votes" },
+        (payload) => {
+          const row = (payload.new ?? payload.old) as {
+            report_id?: string;
+          } | null;
+          scheduleLiveRefresh(row?.report_id ?? null);
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "report_comments" },
+        (payload) => {
+          const row = (payload.new ?? payload.old) as {
+            report_id?: string;
+          } | null;
+          scheduleLiveRefresh(row?.report_id ?? null);
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "report_attachments" },
+        (payload) => {
+          const row = (payload.new ?? payload.old) as {
+            report_id?: string;
+          } | null;
+          scheduleLiveRefresh(row?.report_id ?? null);
+        },
+      )
+      .subscribe();
+
+    return () => {
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      void supabase.removeChannel(channel);
+    };
+  }, [user, refreshList, syncDetail]);
 
   function canManageReport(report: ReportListItem) {
     return report.user_id === user?.id || isOwner;
@@ -633,6 +776,7 @@ export function ReportsPage() {
       return;
     }
     setConfirmDelete(false);
+    detailIdRef.current = null;
     setDetail(null);
     setAttachments([]);
     setEditing(false);
@@ -760,70 +904,96 @@ export function ReportsPage() {
               </button>
             </header>
 
-            <div className="mt-6 flex flex-col gap-3 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4 sm:p-4">
-              <label className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-[10rem]">
-                <span className={LABEL}>Type</span>
-                <select
-                  value={visibilityFilter}
-                  onChange={(e) =>
-                    setVisibilityFilter(e.target.value as VisibilityFilter)
-                  }
-                  className={FIELD}
-                >
-                  <option value="all">All</option>
-                  <option value="public">Public</option>
-                  <option value="private">Private</option>
-                </select>
+            <div className="mt-6 space-y-3 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-3 sm:p-4">
+              <label className="relative block">
+                <span className="sr-only">Search reports</span>
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ms-text-faint,#6d6f78)]"
+                  strokeWidth={2}
+                />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search title, description, steps, usernames…"
+                  className={`${FIELD} pl-9 pr-10`}
+                />
+                {searchQuery.trim() ? (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-[var(--ms-text-faint,#6d6f78)] transition-colors hover:text-white"
+                  >
+                    <X className="h-4 w-4" strokeWidth={2} />
+                  </button>
+                ) : null}
               </label>
-              <label className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-[10rem]">
-                <span className={LABEL}>Category</span>
-                <select
-                  value={categoryFilter}
-                  onChange={(e) =>
-                    setCategoryFilter(e.target.value as CategoryFilter)
-                  }
-                  className={FIELD}
-                >
-                  <option value="all">All</option>
-                  {REPORT_CATEGORIES.map((category) => (
-                    <option key={category} value={category}>
-                      {REPORT_CATEGORY_LABELS[category]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-[11rem]">
-                <span className={LABEL}>Status</span>
-                <select
-                  value={statusFilter}
-                  onChange={(e) =>
-                    setStatusFilter(e.target.value as StatusFilter)
-                  }
-                  className={FIELD}
-                >
-                  <option value="all">All</option>
-                  {REPORT_STATUSES.map((status) => (
-                    <option key={status} value={status}>
-                      {REPORT_STATUS_LABELS[status]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-[12rem]">
-                <span className={LABEL}>Sort</span>
-                <select
-                  value={sortMode}
-                  onChange={(e) =>
-                    setSortMode(e.target.value as ReportSortMode)
-                  }
-                  className={FIELD}
-                >
-                  <option value="newest">Newest</option>
-                  <option value="upvotes">Most upvoted</option>
-                  <option value="downvotes">Most downvoted</option>
-                  <option value="score">Highest score</option>
-                </select>
-              </label>
+              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
+                <label className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-[10rem]">
+                  <span className={LABEL}>Type</span>
+                  <select
+                    value={visibilityFilter}
+                    onChange={(e) =>
+                      setVisibilityFilter(e.target.value as VisibilityFilter)
+                    }
+                    className={FIELD}
+                  >
+                    <option value="all">All</option>
+                    <option value="public">Public</option>
+                    <option value="private">Private</option>
+                  </select>
+                </label>
+                <label className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-[10rem]">
+                  <span className={LABEL}>Category</span>
+                  <select
+                    value={categoryFilter}
+                    onChange={(e) =>
+                      setCategoryFilter(e.target.value as CategoryFilter)
+                    }
+                    className={FIELD}
+                  >
+                    <option value="all">All</option>
+                    {REPORT_CATEGORIES.map((category) => (
+                      <option key={category} value={category}>
+                        {REPORT_CATEGORY_LABELS[category]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-[11rem]">
+                  <span className={LABEL}>Status</span>
+                  <select
+                    value={statusFilter}
+                    onChange={(e) =>
+                      setStatusFilter(e.target.value as StatusFilter)
+                    }
+                    className={FIELD}
+                  >
+                    <option value="all">All</option>
+                    {REPORT_STATUSES.map((status) => (
+                      <option key={status} value={status}>
+                        {REPORT_STATUS_LABELS[status]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex min-w-0 flex-1 flex-col gap-1.5 sm:max-w-[12rem]">
+                  <span className={LABEL}>Sort</span>
+                  <select
+                    value={sortMode}
+                    onChange={(e) =>
+                      setSortMode(e.target.value as ReportSortMode)
+                    }
+                    className={FIELD}
+                  >
+                    <option value="newest">Newest</option>
+                    <option value="upvotes">Most upvoted</option>
+                    <option value="downvotes">Most downvoted</option>
+                    <option value="score">Highest score</option>
+                  </select>
+                </label>
+              </div>
             </div>
 
             <div className="mt-6 flex flex-col gap-3">
@@ -835,14 +1005,16 @@ export function ReportsPage() {
               {listError ? (
                 <p className="text-sm text-[#ed4245]">{listError}</p>
               ) : null}
-              {!listLoading && !listError && reports.length === 0 ? (
+              {!listLoading && !listError && visibleReports.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)]/60 px-5 py-10 text-center">
                   <p className="text-sm text-[var(--ms-text-muted,#949ba4)]">
-                    No reports match these filters.
+                    {searchQuery.trim()
+                      ? "No reports match your search."
+                      : "No reports match these filters."}
                   </p>
                 </div>
               ) : null}
-              {reports.map((report) => (
+              {visibleReports.map((report) => (
                 <button
                   key={report.id}
                   type="button"
@@ -894,7 +1066,10 @@ export function ReportsPage() {
           <section className="mx-auto w-full max-w-xl">
             <button
               type="button"
-              onClick={() => setView({ kind: "list" })}
+              onClick={() => {
+                detailIdRef.current = null;
+                setView({ kind: "list" });
+              }}
               className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-[var(--ms-text-muted,#949ba4)] transition-colors hover:text-accent"
             >
               <ArrowLeft className="h-4 w-4" strokeWidth={2} />
@@ -1039,9 +1214,10 @@ export function ReportsPage() {
             <button
               type="button"
               onClick={() => {
+                detailIdRef.current = null;
                 setView({ kind: "list" });
                 setDetail(null);
-                void refreshList();
+                void refreshList({ silent: true });
               }}
               className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-[var(--ms-text-muted,#949ba4)] transition-colors hover:text-accent"
             >

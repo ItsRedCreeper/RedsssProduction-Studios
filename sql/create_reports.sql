@@ -10,3 +10,5 @@
 -- public.report_votes: (report_id, user_id) + direction (+1/-1), public only
 -- public.report_comments: id, report_id, user_id, body, created_at
 -- public.report_attachments + storage bucket report-attachments (private)
+-- Realtime: reports, report_votes, report_comments, report_attachments
+--   are in supabase_realtime with replica identity full.
