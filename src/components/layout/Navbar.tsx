@@ -22,7 +22,7 @@ import { useOptionalCallSession } from "@/components/messenger/voice/callSession
 import { useOptionalMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
 import { NavVoiceMenu } from "@/components/messenger/mini/NavVoiceMenu";
 import { useProfileUi } from "@/components/profile/ProfileProvider";
-import { NAV_LINKS } from "@/lib/nav";
+import { navLinksForViewer } from "@/lib/nav";
 import { messengerDmPath, messengerHomePath } from "@/lib/messenger-routes";
 import { ensureDmConversation } from "@/lib/friends";
 import { HoverTip } from "@/components/ui/HoverTip";
@@ -88,6 +88,7 @@ export function Navbar() {
   const bellCount = unreadFeed?.bellCount ?? unreadNotifications;
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const navLinks = navLinksForViewer(!!user);
 
   useEffect(() => {
     setNavOpen(false);
@@ -189,7 +190,7 @@ export function Navbar() {
             aria-label="Primary"
             suppressHydrationWarning
           >
-            {NAV_LINKS.map((link) => {
+            {navLinks.map((link) => {
               const active = isActive(pathname, link.href);
               return (
                 <Link
@@ -260,65 +261,67 @@ export function Navbar() {
                 />
               </div>
             ) : null}
-            <HoverTip label="Notifications">
-              <button
-                type="button"
-                className={`relative rounded-md p-2 transition-colors ${
-                  notificationsOpen
-                    ? "bg-accent-muted text-accent"
-                    : "text-muted hover:bg-surface-hover hover:text-foreground"
-                }`}
-                aria-label="Notifications"
-                aria-expanded={notificationsOpen}
-                onClick={() => setNotificationsOpen(true)}
-              >
-                <Bell className="h-5 w-5" strokeWidth={1.75} />
-                {bellCount > 0 && (
-                  <span
-                    className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white"
-                    style={{ backgroundColor: UNREAD_BADGE_RED }}
-                  >
-                    {formatUnreadCount(bellCount)}
-                  </span>
-                )}
-              </button>
-            </HoverTip>
-            <HoverTip label="Friends">
-              <button
-                type="button"
-                className={`rounded-md p-2 transition-colors ${
-                  profileUi.friendsOpen
-                    ? "bg-accent-muted text-accent"
-                    : "text-muted hover:bg-surface-hover hover:text-foreground"
-                }`}
-                aria-label="Friends"
-                aria-expanded={profileUi.friendsOpen}
-                onClick={() => profileUi.openFriends("friends")}
-              >
-                <Users className="h-5 w-5" strokeWidth={1.75} />
-              </button>
-            </HoverTip>
-
-            <div className="ml-1 flex items-center gap-1.5 sm:gap-2">
-              {user && (
-                <HoverTip label="Account settings">
+            {user ? (
+              <>
+                <HoverTip label="Notifications">
                   <button
                     type="button"
-                    className={`rounded-md p-2 transition-colors ${
-                      accountSettingsOpen
+                    className={`relative rounded-md p-2 transition-colors ${
+                      notificationsOpen
                         ? "bg-accent-muted text-accent"
                         : "text-muted hover:bg-surface-hover hover:text-foreground"
                     }`}
-                    aria-label="Account settings"
-                    aria-expanded={accountSettingsOpen}
-                    onClick={() => setAccountSettingsOpen(true)}
+                    aria-label="Notifications"
+                    aria-expanded={notificationsOpen}
+                    onClick={() => setNotificationsOpen(true)}
                   >
-                    <Settings className="h-5 w-5" strokeWidth={1.75} />
+                    <Bell className="h-5 w-5" strokeWidth={1.75} />
+                    {bellCount > 0 && (
+                      <span
+                        className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold text-white"
+                        style={{ backgroundColor: UNREAD_BADGE_RED }}
+                      >
+                        {formatUnreadCount(bellCount)}
+                      </span>
+                    )}
                   </button>
                 </HoverTip>
-              )}
+                <HoverTip label="Friends">
+                  <button
+                    type="button"
+                    className={`rounded-md p-2 transition-colors ${
+                      profileUi.friendsOpen
+                        ? "bg-accent-muted text-accent"
+                        : "text-muted hover:bg-surface-hover hover:text-foreground"
+                    }`}
+                    aria-label="Friends"
+                    aria-expanded={profileUi.friendsOpen}
+                    onClick={() => profileUi.openFriends("friends")}
+                  >
+                    <Users className="h-5 w-5" strokeWidth={1.75} />
+                  </button>
+                </HoverTip>
+              </>
+            ) : null}
+
+            <div className="ml-1 flex items-center gap-1.5 sm:gap-2">
               {user ? (
                 <>
+                  <HoverTip label="Account settings">
+                    <button
+                      type="button"
+                      className={`rounded-md p-2 transition-colors ${
+                        accountSettingsOpen
+                          ? "bg-accent-muted text-accent"
+                          : "text-muted hover:bg-surface-hover hover:text-foreground"
+                      }`}
+                      aria-label="Account settings"
+                      aria-expanded={accountSettingsOpen}
+                      onClick={() => setAccountSettingsOpen(true)}
+                    >
+                      <Settings className="h-5 w-5" strokeWidth={1.75} />
+                    </button>
+                  </HoverTip>
                   <UserPresenceBar speaking={speaking} />
                   <HoverTip label="Log Out" delayMs={40}>
                     <button
@@ -340,7 +343,7 @@ export function Navbar() {
                         : ""
                     }`,
                   )}`}
-                  className="rounded-md px-2.5 py-1.5 text-sm font-semibold text-foreground transition-colors hover:bg-surface-hover"
+                  className="rounded-md bg-accent px-2.5 py-1.5 text-sm font-semibold text-white transition-colors hover:bg-accent-hover"
                 >
                   Sign in
                 </Link>
@@ -354,7 +357,7 @@ export function Navbar() {
             className="absolute inset-x-0 top-full z-40 border-b border-[var(--ms-border,#1e1f22)] bg-[var(--ms-rail,#1a1b1e)] py-1 shadow-xl shadow-black/40 lg:hidden"
             aria-label="Primary mobile"
           >
-            {NAV_LINKS.map((link) => {
+            {navLinks.map((link) => {
               const active = isActive(pathname, link.href);
               return (
                 <Link

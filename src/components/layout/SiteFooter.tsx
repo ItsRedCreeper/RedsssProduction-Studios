@@ -1,9 +1,15 @@
+"use client";
+
 import Link from "next/link";
 import { SiteLogo } from "@/components/layout/SiteLogo";
-import { NAV_LINKS } from "@/lib/nav";
+import { useCurrentProfile } from "@/hooks/useCurrentProfile";
+import { navLinksForViewer } from "@/lib/nav";
 
 /** Site-wide footer for non-messenger pages (mounted from AppShell). */
 export function SiteFooter() {
+  const { user } = useCurrentProfile();
+  const links = navLinksForViewer(!!user);
+
   return (
     <footer className="shrink-0 border-t border-[var(--ms-border,#1e1f22)] bg-[var(--ms-rail,#1a1b1e)]">
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-5 py-7 sm:px-8 sm:py-8">
@@ -18,7 +24,7 @@ export function SiteFooter() {
             className="flex flex-wrap gap-x-4 gap-y-2 sm:justify-end"
             aria-label="Footer"
           >
-            {NAV_LINKS.map((link) => (
+            {links.map((link) => (
               <Link
                 key={link.href}
                 href={link.href}

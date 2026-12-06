@@ -87,9 +87,13 @@ export function HomeOnlineStatus() {
     }).length;
   }, [friends, presenceFeed]);
 
-  const line =
-    failed || onlineCount == null ? FALLBACK : labelForCount(onlineCount);
-  const showGreenDot = !failed && onlineCount != null && onlineCount > 0;
+  const line = !user
+    ? "Sign in to see which friends are online"
+    : failed || onlineCount == null
+      ? FALLBACK
+      : labelForCount(onlineCount);
+  const showGreenDot =
+    !!user && !failed && onlineCount != null && onlineCount > 0;
 
   return (
     <section className="mt-10 sm:mt-12">
@@ -108,10 +112,10 @@ export function HomeOnlineStatus() {
           </p>
         </div>
         <Link
-          href="/messenger"
+          href={user ? "/messenger" : "/login?next=%2Fmessenger"}
           className="shrink-0 text-sm font-medium text-accent transition-colors hover:text-accent-hover"
         >
-          Open Messenger
+          {user ? "Open Messenger" : "Sign in"}
         </Link>
       </div>
     </section>

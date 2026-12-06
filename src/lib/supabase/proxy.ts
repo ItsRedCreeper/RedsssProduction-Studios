@@ -61,6 +61,9 @@ export async function updateSession(request: NextRequest) {
     path === "/login" ||
     path.startsWith("/login/") ||
     path.startsWith("/auth/");
+  // Marketing / browse pages that logged-out visitors can open.
+  // Everything else in the app shell still requires auth.
+  const isPublicAppRoute = path === "/" || path === "/funding";
   // UI sounds + other public static files must not HTML-redirect to /login —
   // Audio()/fetch follow that as a 200 login page and playback silently fails.
   const isPublicStatic =
@@ -75,8 +78,8 @@ export async function updateSession(request: NextRequest) {
     return supabaseResponse;
   }
 
-  // Unauthenticated: only auth screens are allowed.
-  if (!user && !isAuthRoute) {
+  // Unauthenticated: auth screens + public app routes only.
+  if (!user && !isAuthRoute && !isPublicAppRoute) {
     const next = path === "/" ? "/" : path;
     const loginUrl = new URL("/login", `${origin}/`);
     loginUrl.searchParams.set("next", next);
