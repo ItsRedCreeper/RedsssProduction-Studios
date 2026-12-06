@@ -337,7 +337,9 @@ export function FundingPage() {
             him directly to arrange a time.
           </p>
           <a
-            href="mailto:liam.wagner@billingsstudents.org?subject=Cash%20contribution%20%E2%80%94%20RedsssProduction%20Studios"
+            href="https://mail.google.com/mail/?view=cm&fs=1&to=liam.wagner%40billingsstudents.org&su=Cash%20contribution%20%E2%80%94%20RedsssProduction%20Studios"
+            target="_blank"
+            rel="noopener noreferrer"
             className="mt-4 inline-flex h-10 items-center justify-center rounded-md border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] px-4 text-sm font-semibold text-[var(--ms-text,#dbdee1)] transition-colors hover:border-accent/50 hover:text-white"
           >
             Email Liam Wagner
