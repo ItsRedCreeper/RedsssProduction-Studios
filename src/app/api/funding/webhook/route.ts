@@ -6,8 +6,6 @@ import {
 } from "@/lib/funding-online";
 import { getStripe } from "@/lib/stripe";
 
-export const runtime = "nodejs";
-
 /**
  * Stripe webhook: checkout.session.completed → record online contribution.
  * Configure in Stripe Dashboard → Developers → Webhooks:
