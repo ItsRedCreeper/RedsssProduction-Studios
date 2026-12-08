@@ -71,8 +71,8 @@ export async function POST(request: Request) {
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
       submit_type: "donate",
-      // Explicit card so Checkout works even if Dashboard dynamic methods aren't set up yet.
-      payment_method_types: ["card"],
+      // Omit payment_method_types so Dashboard dynamic methods apply
+      // (Cards, Apple Pay, Google Pay, Cash App Pay, Link, Amazon Pay, etc.).
       // Required name on Checkout (Dashboard settings still apply for other fields).
       name_collection: {
         individual: {
