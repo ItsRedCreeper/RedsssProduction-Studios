@@ -9,6 +9,7 @@ import {
 import Link from "next/link";
 import {
   Elements,
+  ExpressCheckoutElement,
   PaymentElement,
   useElements,
   useStripe,
@@ -87,6 +88,46 @@ function PaymentInnerForm({ amountUsd, note, onPaid }: InnerFormProps) {
   const elements = useElements();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [expressVisible, setExpressVisible] = useState(false);
+
+  const buildReturnUrl = useCallback(() => {
+    const returnUrl = new URL("/funding/checkout", window.location.origin);
+    returnUrl.searchParams.set("amount", String(amountUsd));
+    if (note.trim()) returnUrl.searchParams.set("note", note.trim());
+    returnUrl.searchParams.set("paid", "1");
+    return returnUrl.toString();
+  }, [amountUsd, note]);
+
+  const confirmWithElements = useCallback(async () => {
+    if (!stripe || !elements) {
+      return { ok: false as const, message: "Payment form is still loading." };
+    }
+
+    const { error: confirmError, paymentIntent } = await stripe.confirmPayment({
+      elements,
+      confirmParams: {
+        return_url: buildReturnUrl(),
+      },
+      redirect: "if_required",
+    });
+
+    if (confirmError) {
+      return {
+        ok: false as const,
+        message: confirmError.message ?? "Payment failed. Try again.",
+      };
+    }
+
+    if (paymentIntent?.status === "succeeded" && paymentIntent.id) {
+      onPaid(paymentIntent.id);
+      return { ok: true as const };
+    }
+
+    return {
+      ok: false as const,
+      message: "Payment did not complete. Try again.",
+    };
+  }, [stripe, elements, buildReturnUrl, onPaid]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -94,45 +135,82 @@ function PaymentInnerForm({ amountUsd, note, onPaid }: InnerFormProps) {
 
     setSubmitting(true);
     setError(null);
+    const result = await confirmWithElements();
+    if (!result.ok) setError(result.message);
+    setSubmitting(false);
+  }
 
-    const returnUrl = new URL("/funding/checkout", window.location.origin);
-    returnUrl.searchParams.set("amount", String(amountUsd));
-    if (note.trim()) returnUrl.searchParams.set("note", note.trim());
-    returnUrl.searchParams.set("paid", "1");
-
-    const { error: confirmError, paymentIntent } = await stripe.confirmPayment({
-      elements,
-      confirmParams: {
-        return_url: returnUrl.toString(),
-      },
-      redirect: "if_required",
-    });
-
-    if (confirmError) {
-      setError(confirmError.message ?? "Payment failed. Try again.");
-      setSubmitting(false);
-      return;
-    }
-
-    if (paymentIntent?.status === "succeeded" && paymentIntent.id) {
-      onPaid(paymentIntent.id);
-      setSubmitting(false);
-      return;
-    }
-
-    setError("Payment did not complete. Try again.");
+  async function handleExpressConfirm() {
+    setSubmitting(true);
+    setError(null);
+    const result = await confirmWithElements();
+    if (!result.ok) setError(result.message);
     setSubmitting(false);
   }
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
+      {/* Express wallets sit outside the bordered card box so buttons are not clipped */}
+      <div className={expressVisible ? "space-y-3" : "hidden"}>
+        <p className={FIELD_LABEL}>Express checkout</p>
+        <div className="min-h-[48px] overflow-visible">
+          <ExpressCheckoutElement
+            options={{
+              buttonType: {
+                applePay: "contribute",
+                googlePay: "donate",
+              },
+              buttonTheme: {
+                applePay: "black",
+                googlePay: "black",
+              },
+              buttonHeight: 48,
+              layout: {
+                maxColumns: 2,
+                maxRows: 1,
+                overflow: "never",
+              },
+              paymentMethodOrder: ["applePay", "googlePay"],
+              paymentMethods: {
+                applePay: "always",
+                googlePay: "always",
+                link: "never",
+                amazonPay: "never",
+                paypal: "never",
+                klarna: "never",
+              },
+            }}
+            onReady={(event) => {
+              const methods = event.availablePaymentMethods;
+              const show = !!(methods?.applePay || methods?.googlePay);
+              setExpressVisible(show);
+            }}
+            onConfirm={() => {
+              void handleExpressConfirm();
+            }}
+          />
+        </div>
+        <div className="flex items-center gap-3 pt-1">
+          <div className="h-px flex-1 bg-[var(--ms-border,#1e1f22)]" />
+          <span className="shrink-0 text-xs font-medium uppercase tracking-wide text-[var(--ms-text-faint,#6d6f78)]">
+            Or pay another way
+          </span>
+          <div className="h-px flex-1 bg-[var(--ms-border,#1e1f22)]" />
+        </div>
+      </div>
+
       <div>
         <p className={FIELD_LABEL}>Payment</p>
-        <div className="mt-2 rounded-md border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] p-3 sm:p-4">
+        <div className="mt-2 overflow-visible rounded-md border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] p-3 sm:p-4">
           <PaymentElement
             options={{
               layout: "tabs",
               paymentMethodOrder: ["card", "link", "cashapp", "amazon_pay"],
+              wallets: {
+                // Shown via Express Checkout Element above when supported.
+                applePay: "never",
+                googlePay: "never",
+              },
               fields: {
                 billingDetails: {
                   name: "auto",
@@ -142,6 +220,10 @@ function PaymentInnerForm({ amountUsd, note, onPaid }: InnerFormProps) {
             }}
           />
         </div>
+        <p className="mt-3 text-xs leading-relaxed text-[var(--ms-text-muted,#949ba4)]">
+          Apple Pay and Google Pay are available on supported devices and
+          browsers.
+        </p>
       </div>
 
       {error ? (
