@@ -201,7 +201,7 @@ function CategoryFields({
             onChange={(e) => onBugChange({ ...bug, location: e.target.value })}
             className={`${FIELD} mt-1.5`}
             maxLength={200}
-            placeholder="Page, route, or area"
+            placeholder="Which page or area?"
             required
           />
         </div>
@@ -355,7 +355,7 @@ function ImagePicker({
           />
         </label>
         <span className="text-xs text-[var(--ms-text-faint,#6d6f78)]">
-          {remaining} remaining · up to {REPORT_ATTACHMENT_MAX_COUNT}
+          {remaining} left · max {REPORT_ATTACHMENT_MAX_COUNT} images
         </span>
       </div>
       {files.length > 0 ? (
@@ -887,8 +887,8 @@ export function ReportsPage() {
                   Reports
                 </h1>
                 <p className="mt-2 text-sm text-[var(--ms-text-muted,#949ba4)]">
-                  Bugs, features, and player reports.
-                  {isOwner ? " You have owner access." : null}
+                  Tell us about a bug, suggest an idea, or flag a player issue.
+                  {isOwner ? " You can manage every report." : null}
                 </p>
               </div>
               <button
@@ -1010,7 +1010,9 @@ export function ReportsPage() {
                   <p className="text-sm text-[var(--ms-text-muted,#949ba4)]">
                     {searchQuery.trim()
                       ? "No reports match your search."
-                      : "No reports match these filters."}
+                      : reports.length === 0
+                        ? "No reports yet. Start one if something needs attention."
+                        : "Nothing matches these filters. Try clearing a filter."}
                   </p>
                 </div>
               ) : null}

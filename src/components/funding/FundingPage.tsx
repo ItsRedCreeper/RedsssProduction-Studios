@@ -266,8 +266,8 @@ export function FundingPage() {
             Support RedsssProduction Studios
           </h1>
           <p className="mx-auto mt-4 max-w-md text-sm leading-relaxed text-[var(--ms-text-muted,#949ba4)] sm:text-base">
-            Contributions help cover hosting, development tools, and continued
-            work on our Discord-style messenger and browser games.
+            Every contribution helps keep hosting online and new features coming
+            for Messenger and Games.
           </p>
         </header>
 
@@ -318,8 +318,8 @@ export function FundingPage() {
             Prefer to pay with cash?
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-[var(--ms-text-muted,#949ba4)]">
-            Meet with Liam Wagner in person to make a cash contribution. Contact
-            him directly to arrange a time.
+            You can also contribute in person. Email Liam Wagner to set up a
+            time.
           </p>
           <a
             href="https://mail.google.com/mail/?view=cm&fs=1&to=liam.wagner%40billingsstudents.org&su=Cash%20contribution%20%E2%80%94%20RedsssProduction%20Studios"
@@ -341,7 +341,7 @@ export function FundingPage() {
               Set funding goal
             </h2>
             <p className="mt-1 text-xs text-[var(--ms-text-muted,#949ba4)]">
-              Owner only — one active goal at a time.
+              Set one funding goal at a time. Only you can edit this.
             </p>
             <div className="mt-4 space-y-3">
               <div>
@@ -419,7 +419,7 @@ export function FundingPage() {
               Add cash contribution
             </h2>
             <p className="mt-1 text-xs text-[var(--ms-text-muted,#949ba4)]">
-              Owner only — pick a user and record their cash payment.
+              Record a cash contribution for a member after you’ve received it.
             </p>
 
             <div className="mt-4 space-y-3">
@@ -555,7 +555,7 @@ export function FundingPage() {
             <p className="mt-3 text-sm text-[#ed4245]">{listError}</p>
           ) : contributions.length === 0 ? (
             <p className="mt-3 text-sm text-[var(--ms-text-muted,#949ba4)]">
-              No contributions yet.
+              Be the first to contribute.
             </p>
           ) : (
             <ul className="mt-4 space-y-3">

@@ -832,6 +832,14 @@ export type Database = {
           stripe_payment_intent_id: string | null
         }
       }
+      grant_funder_profile_tag: {
+        Args: { p_user_id: string }
+        Returns: boolean
+      }
+      resolve_auth_user_id_by_email: {
+        Args: { p_email: string }
+        Returns: string
+      }
       is_funding_owner: {
         Args: Record<string, never>
         Returns: boolean

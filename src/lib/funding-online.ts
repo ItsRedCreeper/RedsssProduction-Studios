@@ -1,6 +1,7 @@
 import type Stripe from "stripe";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { parseFundingAmountUsd } from "@/lib/stripe";
+import { PROFILE_TAG_FUNDER } from "@/lib/profile-tags";
 
 export type RecordedOnlineContribution = {
   id: string;
@@ -9,6 +10,58 @@ export type RecordedOnlineContribution = {
   stripe_checkout_session_id: string | null;
   stripe_payment_intent_id: string | null;
 };
+
+/** Idempotent: adds `funder` to profiles.profile_tags if missing. */
+export async function grantFunderTag(
+  userId: string,
+): Promise<{ granted: boolean; error: string | null }> {
+  if (!userId) return { granted: false, error: "Missing user id." };
+  try {
+    const admin = createAdminClient();
+    const { data, error } = await admin.rpc("grant_funder_profile_tag", {
+      p_user_id: userId,
+    });
+    if (error) return { granted: false, error: error.message };
+    return { granted: data === true, error: null };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Grant failed.";
+    return { granted: false, error: message };
+  }
+}
+
+async function resolveAuthUserIdByEmail(
+  email: string | null | undefined,
+): Promise<string | null> {
+  const trimmed = email?.trim() ?? "";
+  if (!trimmed) return null;
+  try {
+    const admin = createAdminClient();
+    const { data, error } = await admin.rpc("resolve_auth_user_id_by_email", {
+      p_email: trimmed,
+    });
+    if (error || !data) return null;
+    return typeof data === "string" ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveFundingUserId(input: {
+  metadataUserId?: string | null;
+  clientReferenceId?: string | null;
+  customerEmail?: string | null;
+}): Promise<string | null> {
+  const fromMeta = input.metadataUserId?.trim() || "";
+  if (fromMeta) return fromMeta;
+
+  const fromRef =
+    typeof input.clientReferenceId === "string"
+      ? input.clientReferenceId.trim()
+      : "";
+  if (fromRef) return fromRef;
+
+  return resolveAuthUserIdByEmail(input.customerEmail);
+}
 
 async function insertOnlineContribution(input: {
   userId: string;
@@ -37,6 +90,12 @@ async function insertOnlineContribution(input: {
       stripe_checkout_session_id: string | null;
       stripe_payment_intent_id: string | null;
     };
+
+    // Belt-and-suspenders with the INSERT trigger (covers idempotent updates too).
+    const grant = await grantFunderTag(input.userId);
+    if (grant.error) {
+      console.error("[funding] grant funder tag", grant.error, PROFILE_TAG_FUNDER);
+    }
 
     return {
       contribution: {
@@ -74,15 +133,18 @@ export async function recordPaidCheckoutSession(
     return { contribution: null, error: "Missing Checkout Session id." };
   }
 
-  const userId =
-    session.metadata?.user_id?.trim() ||
-    (typeof session.client_reference_id === "string"
-      ? session.client_reference_id.trim()
-      : "");
+  const userId = await resolveFundingUserId({
+    metadataUserId: session.metadata?.user_id,
+    clientReferenceId:
+      typeof session.client_reference_id === "string"
+        ? session.client_reference_id
+        : null,
+    customerEmail: session.customer_details?.email,
+  });
   if (!userId) {
     return {
       contribution: null,
-      error: "Checkout Session is missing user_id metadata.",
+      error: "Checkout Session could not be matched to a user account.",
     };
   }
 
@@ -132,11 +194,14 @@ export async function recordPaidPaymentIntent(
     return { contribution: null, error: "Missing PaymentIntent id." };
   }
 
-  const userId = intent.metadata?.user_id?.trim() || "";
+  const userId = await resolveFundingUserId({
+    metadataUserId: intent.metadata?.user_id,
+    customerEmail: intent.receipt_email,
+  });
   if (!userId) {
     return {
       contribution: null,
-      error: "PaymentIntent is missing user_id metadata.",
+      error: "PaymentIntent could not be matched to a user account.",
     };
   }
 

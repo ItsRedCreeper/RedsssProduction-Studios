@@ -13,6 +13,9 @@
  *
  * Or from the client (service/admin path):
  *   await setProfileTagsByUsername('ItsRed Creeper', ['pioneer', 'funder']);
+ *
+ * Online/cash contributions auto-grant `funder` via
+ * `grant_funder_profile_tag` (and an insert trigger on funding_contributions).
  */
 
 import { createClient } from "@/lib/supabase/client";

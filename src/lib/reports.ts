@@ -35,7 +35,7 @@ export const REPORT_STATUS_LABELS: Record<ReportStatus, string> = {
   in_progress: "In Progress",
   done: "Done",
   closed: "Closed",
-  wontfix: "Wontfix",
+  wontfix: "Won't Fix",
 };
 
 export const REPORT_CATEGORIES: ReportCategory[] = [

@@ -30,24 +30,23 @@ export const HOME_NEWS_INTERVAL_MS = 7_000;
 export const HOME_NEWS_SLIDES: HomeNewsSlide[] = [
   {
     id: "two-working-pages",
-    headline: "There are now two working pages on RedsssProduction Studios!",
-    body: "The Home page has been created.",
+    headline: "Welcome to RedsssProduction Studios",
+    body: "A place to hang out, chat with friends, and keep up with what’s new.",
     imageSrc: "/home-news/home-page.png",
     accent: "rgba(220, 38, 38, 0.22)",
   },
   {
     id: "messenger-button",
-    headline: "New Messenger button lets you access the messenger from any page",
-    body: "Jump into chat from anywhere on the site.",
+    headline: "Messenger is one click away",
+    body: "Open chat from any page whenever you’re ready to talk.",
     imageSrc: "/home-news/messenger-button.png",
     imageFit: "contain",
     accent: "rgba(220, 38, 38, 0.2)",
   },
   {
     id: "public-dev-news",
-    headline:
-      "Check out the latest public news about RedsssProduction Studios Development",
-    body: "Follow public updates on the development site.",
+    headline: "Follow public updates",
+    body: "See the latest news about what’s coming next for the studio.",
     imageSrc: "/home-news/public-dev.png",
     cta: {
       label: "View updates",
@@ -57,20 +56,19 @@ export const HOME_NEWS_SLIDES: HomeNewsSlide[] = [
   },
   {
     id: "funding-status",
-    headline:
-      "Check out the status of the site's funding on the temporary Google Sheets",
-    body: "See current funding progress on the shared spreadsheet.",
+    headline: "Help keep the studio running",
+    body: "Check current funding progress, or contribute on the Funding page.",
     imageSrc: "/home-news/funding-sheets.png",
     cta: {
-      label: "Open spreadsheet",
-      href: "https://docs.google.com/spreadsheets/d/1HIkf6Z4A3DOwsrKn2DLxmdDxKKRTAxx9VdpNJLWIQIU/edit?usp=sharing",
+      label: "View funding progress",
+      href: "/funding",
     },
     accent: "rgba(35, 165, 89, 0.18)",
   },
   {
     id: "redsss-engine",
-    headline: "New game engine RedsssEngine is going to begin development here soon",
-    body: "Our own game engine we'll use to make all our realistic 3D games on RedsssProduction Studios.",
+    headline: "RedsssEngine is on the way",
+    body: "Our own engine for the realistic 3D games we’ll build here.",
     solidBlack: true,
   },
 ];

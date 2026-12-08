@@ -219,8 +219,8 @@ export function FundingContributeForm() {
       </button>
 
       <p className="mt-3 text-center text-xs leading-relaxed text-[var(--ms-text-faint,#6d6f78)]">
-        You’ll continue to Stripe’s secure Checkout. Cards, Apple Pay, Google
-        Pay, Cash App, Link, and Amazon Pay when available.
+        You’ll finish payment securely on Stripe. Card, Apple Pay, Google Pay,
+        and more may appear depending on your device.
       </p>
     </form>
   );
