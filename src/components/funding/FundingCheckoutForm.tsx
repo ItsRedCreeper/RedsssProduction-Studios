@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
@@ -14,8 +15,14 @@ import {
   useElements,
   useStripe,
 } from "@stripe/react-stripe-js";
-import { loadStripe, type Appearance, type Stripe } from "@stripe/stripe-js";
+import {
+  loadStripe,
+  type Appearance,
+  type PaymentRequest,
+  type Stripe,
+} from "@stripe/stripe-js";
 import { ArrowLeft, CheckCircle2 } from "lucide-react";
+import { dollarsToCents } from "@/lib/stripe";
 
 const FIELD_LABEL =
   "text-xs font-medium uppercase tracking-wide text-[var(--ms-text-muted,#949ba4)]";
@@ -77,18 +84,31 @@ const appearance: Appearance = {
   },
 };
 
+const WALLET_BUTTON =
+  "inline-flex h-11 w-full items-center justify-center rounded-md border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] px-3 text-sm font-semibold text-white transition-colors hover:border-[#3f4147] hover:bg-[#2b2d31] disabled:cursor-not-allowed disabled:opacity-60";
+
 type InnerFormProps = {
   amountUsd: number;
   note: string;
+  clientSecret: string;
   onPaid: (paymentIntentId: string) => void;
 };
 
-function PaymentInnerForm({ amountUsd, note, onPaid }: InnerFormProps) {
+function PaymentInnerForm({
+  amountUsd,
+  note,
+  clientSecret,
+  onPaid,
+}: InnerFormProps) {
   const stripe = useStripe();
   const elements = useElements();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expressVisible, setExpressVisible] = useState(false);
+  const [appleAvailable, setAppleAvailable] = useState(false);
+  const [googleAvailable, setGoogleAvailable] = useState(false);
+  const [walletNotice, setWalletNotice] = useState<string | null>(null);
+  const paymentRequestRef = useRef<PaymentRequest | null>(null);
 
   const buildReturnUrl = useCallback(() => {
     const returnUrl = new URL("/funding/checkout", window.location.origin);
@@ -129,12 +149,95 @@ function PaymentInnerForm({ amountUsd, note, onPaid }: InnerFormProps) {
     };
   }, [stripe, elements, buildReturnUrl, onPaid]);
 
+  // Payment Request powers our always-visible buttons when the device supports them.
+  useEffect(() => {
+    if (!stripe) return;
+
+    const pr = stripe.paymentRequest({
+      country: "US",
+      currency: "usd",
+      total: {
+        label: "RedsssProduction Studios contribution",
+        amount: dollarsToCents(amountUsd),
+      },
+      requestPayerName: true,
+      requestPayerEmail: true,
+    });
+    paymentRequestRef.current = pr;
+
+    void pr.canMakePayment().then((result) => {
+      if (!result) return;
+      if (result.applePay) setAppleAvailable(true);
+      if (result.googlePay) setGoogleAvailable(true);
+    });
+
+    pr.on("paymentmethod", async (event) => {
+      setSubmitting(true);
+      setError(null);
+      setWalletNotice(null);
+
+      const { error: confirmError, paymentIntent } =
+        await stripe.confirmCardPayment(
+          clientSecret,
+          { payment_method: event.paymentMethod.id },
+          { handleActions: false },
+        );
+
+      if (confirmError) {
+        event.complete("fail");
+        setError(confirmError.message ?? "Payment failed. Try again.");
+        setSubmitting(false);
+        return;
+      }
+
+      event.complete("success");
+
+      if (paymentIntent?.status === "requires_action") {
+        const { error: actionError, paymentIntent: nextIntent } =
+          await stripe.confirmCardPayment(clientSecret);
+        if (actionError) {
+          setError(actionError.message ?? "Payment failed. Try again.");
+          setSubmitting(false);
+          return;
+        }
+        if (nextIntent?.status === "succeeded" && nextIntent.id) {
+          onPaid(nextIntent.id);
+          setSubmitting(false);
+          return;
+        }
+      }
+
+      if (paymentIntent?.status === "succeeded" && paymentIntent.id) {
+        onPaid(paymentIntent.id);
+        setSubmitting(false);
+        return;
+      }
+
+      setError("Payment did not complete. Try again.");
+      setSubmitting(false);
+    });
+
+    return () => {
+      paymentRequestRef.current = null;
+    };
+  }, [stripe, amountUsd, clientSecret, onPaid]);
+
+  useEffect(() => {
+    paymentRequestRef.current?.update({
+      total: {
+        label: "RedsssProduction Studios contribution",
+        amount: dollarsToCents(amountUsd),
+      },
+    });
+  }, [amountUsd]);
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (!stripe || !elements) return;
 
     setSubmitting(true);
     setError(null);
+    setWalletNotice(null);
     const result = await confirmWithElements();
     if (!result.ok) setError(result.message);
     setSubmitting(false);
@@ -143,14 +246,67 @@ function PaymentInnerForm({ amountUsd, note, onPaid }: InnerFormProps) {
   async function handleExpressConfirm() {
     setSubmitting(true);
     setError(null);
+    setWalletNotice(null);
     const result = await confirmWithElements();
     if (!result.ok) setError(result.message);
     setSubmitting(false);
   }
 
+  function handleWalletButtonClick(wallet: "apple" | "google") {
+    setError(null);
+    const available = wallet === "apple" ? appleAvailable : googleAvailable;
+    const label = wallet === "apple" ? "Apple Pay" : "Google Pay";
+
+    if (!available || !paymentRequestRef.current) {
+      setWalletNotice(
+        `${label} is not supported on this browser or device.`,
+      );
+      return;
+    }
+
+    setWalletNotice(null);
+    try {
+      paymentRequestRef.current.show();
+    } catch {
+      setWalletNotice(
+        `${label} is not supported on this browser or device.`,
+      );
+    }
+  }
+
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4">
-      {/* Express wallets sit outside the bordered card box so buttons are not clipped */}
+      <div className="space-y-3">
+        <p className={FIELD_LABEL}>Wallets</p>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            className={WALLET_BUTTON}
+            disabled={submitting}
+            onClick={() => handleWalletButtonClick("apple")}
+          >
+            Apple Pay
+          </button>
+          <button
+            type="button"
+            className={WALLET_BUTTON}
+            disabled={submitting}
+            onClick={() => handleWalletButtonClick("google")}
+          >
+            Google Pay
+          </button>
+        </div>
+        {walletNotice ? (
+          <div
+            className="rounded-md border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] px-3 py-2.5 text-sm leading-relaxed text-[var(--ms-text-muted,#949ba4)]"
+            role="status"
+          >
+            {walletNotice}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Real Stripe Express buttons — only when the device supports them */}
       <div className={expressVisible ? "space-y-3" : "hidden"}>
         <p className={FIELD_LABEL}>Express checkout</p>
         <div className="min-h-[48px] overflow-visible">
@@ -182,8 +338,9 @@ function PaymentInnerForm({ amountUsd, note, onPaid }: InnerFormProps) {
             }}
             onReady={(event) => {
               const methods = event.availablePaymentMethods;
-              const show = !!(methods?.applePay || methods?.googlePay);
-              setExpressVisible(show);
+              if (methods?.applePay) setAppleAvailable(true);
+              if (methods?.googlePay) setGoogleAvailable(true);
+              setExpressVisible(!!(methods?.applePay || methods?.googlePay));
             }}
             onConfirm={() => {
               void handleExpressConfirm();
@@ -465,6 +622,7 @@ export function FundingCheckoutForm({
           <PaymentInnerForm
             amountUsd={amountUsd}
             note={note}
+            clientSecret={clientSecret}
             onPaid={(id) => void handlePaid(id)}
           />
         </Elements>
