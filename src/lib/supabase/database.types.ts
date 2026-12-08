@@ -757,6 +757,7 @@ export type Database = {
           created_by: string | null
           user_id: string
           stripe_checkout_session_id: string | null
+          stripe_payment_intent_id: string | null
         }
         Insert: {
           id?: string
@@ -768,6 +769,7 @@ export type Database = {
           created_by?: string | null
           user_id: string
           stripe_checkout_session_id?: string | null
+          stripe_payment_intent_id?: string | null
         }
         Update: Partial<Database["public"]["Tables"]["funding_contributions"]["Insert"]>
         Relationships: []
@@ -811,10 +813,11 @@ export type Database = {
       }
       record_online_funding_contribution: {
         Args: {
-          p_stripe_checkout_session_id: string
           p_user_id: string
           p_amount: number
           p_name?: string | null
+          p_stripe_checkout_session_id?: string | null
+          p_stripe_payment_intent_id?: string | null
         }
         Returns: {
           id: string
@@ -826,6 +829,7 @@ export type Database = {
           created_by: string | null
           user_id: string
           stripe_checkout_session_id: string | null
+          stripe_payment_intent_id: string | null
         }
       }
       is_funding_owner: {

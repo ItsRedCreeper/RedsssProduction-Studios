@@ -6,8 +6,54 @@ export type RecordedOnlineContribution = {
   id: string;
   user_id: string;
   amount: number;
-  stripe_checkout_session_id: string;
+  stripe_checkout_session_id: string | null;
+  stripe_payment_intent_id: string | null;
 };
+
+async function insertOnlineContribution(input: {
+  userId: string;
+  amount: number;
+  name?: string | null;
+  checkoutSessionId?: string | null;
+  paymentIntentId?: string | null;
+}): Promise<{ contribution: RecordedOnlineContribution | null; error: string | null }> {
+  try {
+    const admin = createAdminClient();
+    const { data, error } = await admin.rpc("record_online_funding_contribution", {
+      p_user_id: input.userId,
+      p_amount: input.amount,
+      p_name: input.name ?? null,
+      p_stripe_checkout_session_id: input.checkoutSessionId ?? null,
+      p_stripe_payment_intent_id: input.paymentIntentId ?? null,
+    });
+
+    if (error) return { contribution: null, error: error.message };
+    if (!data) return { contribution: null, error: "No contribution returned." };
+
+    const row = data as {
+      id: string;
+      user_id: string;
+      amount: number | string;
+      stripe_checkout_session_id: string | null;
+      stripe_payment_intent_id: string | null;
+    };
+
+    return {
+      contribution: {
+        id: row.id,
+        user_id: row.user_id,
+        amount:
+          typeof row.amount === "number" ? row.amount : Number(row.amount),
+        stripe_checkout_session_id: row.stripe_checkout_session_id,
+        stripe_payment_intent_id: row.stripe_payment_intent_id,
+      },
+      error: null,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Record failed.";
+    return { contribution: null, error: message };
+  }
+}
 
 /**
  * Persist a paid Checkout Session as an online funding contribution.
@@ -50,44 +96,63 @@ export async function recordPaidCheckoutSession(
     return { contribution: null, error: "Could not determine contribution amount." };
   }
 
-  const name =
-    session.customer_details?.name?.trim() ||
-    session.metadata?.username?.trim() ||
-    null;
+  const paymentIntentId =
+    typeof session.payment_intent === "string"
+      ? session.payment_intent
+      : session.payment_intent?.id ?? null;
 
-  try {
-    const admin = createAdminClient();
-    const { data, error } = await admin.rpc("record_online_funding_contribution", {
-      p_stripe_checkout_session_id: sessionId,
-      p_user_id: userId,
-      p_amount: amount,
-      p_name: name,
-    });
+  return insertOnlineContribution({
+    userId,
+    amount,
+    name:
+      session.customer_details?.name?.trim() ||
+      session.metadata?.username?.trim() ||
+      null,
+    checkoutSessionId: sessionId,
+    paymentIntentId,
+  });
+}
 
-    if (error) return { contribution: null, error: error.message };
-    if (!data) return { contribution: null, error: "No contribution returned." };
-
-    const row = data as {
-      id: string;
-      user_id: string;
-      amount: number | string;
-      stripe_checkout_session_id: string | null;
-    };
-
-    return {
-      contribution: {
-        id: row.id,
-        user_id: row.user_id,
-        amount:
-          typeof row.amount === "number" ? row.amount : Number(row.amount),
-        stripe_checkout_session_id: row.stripe_checkout_session_id ?? sessionId,
-      },
-      error: null,
-    };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Record failed.";
-    return { contribution: null, error: message };
+/**
+ * Persist a succeeded PaymentIntent as an online funding contribution.
+ * Idempotent on stripe_payment_intent_id.
+ */
+export async function recordPaidPaymentIntent(
+  intent: Stripe.PaymentIntent,
+): Promise<{ contribution: RecordedOnlineContribution | null; error: string | null }> {
+  if (intent.status !== "succeeded") {
+    return { contribution: null, error: "PaymentIntent is not succeeded." };
   }
+  if (intent.metadata?.purpose !== "project_funding") {
+    return { contribution: null, error: "Not a project funding PaymentIntent." };
+  }
+
+  const intentId = intent.id;
+  if (!intentId) {
+    return { contribution: null, error: "Missing PaymentIntent id." };
+  }
+
+  const userId = intent.metadata?.user_id?.trim() || "";
+  if (!userId) {
+    return {
+      contribution: null,
+      error: "PaymentIntent is missing user_id metadata.",
+    };
+  }
+
+  const fromMeta = parseFundingAmountUsd(intent.metadata?.amount_usd);
+  const fromAmount = parseFundingAmountUsd(intent.amount / 100);
+  const amount = fromMeta ?? fromAmount;
+  if (amount == null) {
+    return { contribution: null, error: "Could not determine contribution amount." };
+  }
+
+  return insertOnlineContribution({
+    userId,
+    amount,
+    name: intent.metadata?.username?.trim() || null,
+    paymentIntentId: intentId,
+  });
 }
 
 export function getStripeWebhookSecret(): string | null {

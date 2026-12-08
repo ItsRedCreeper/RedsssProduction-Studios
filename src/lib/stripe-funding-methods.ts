@@ -1,0 +1,56 @@
+import type Stripe from "stripe";
+
+/**
+ * Defense-in-depth exclusions for Dashboard-managed dynamic methods.
+ * Allowed surface: card (+ Apple Pay / Google Pay wallets), link, cashapp, amazon_pay.
+ * Instant Bank Payments can still surface inside Link (Stripe Link Groups 1–3).
+ */
+export const FUNDING_EXCLUDED_PAYMENT_METHOD_TYPES: Stripe.PaymentIntentCreateParams.ExcludedPaymentMethodType[] =
+  [
+    "us_bank_account",
+    "pay_by_bank",
+    "customer_balance",
+    "acss_debit",
+    "au_becs_debit",
+    "bacs_debit",
+    "nz_bank_account",
+    "sepa_debit",
+    "affirm",
+    "afterpay_clearpay",
+    "klarna",
+    "zip",
+    "alma",
+    "billie",
+    "crypto",
+    "alipay",
+    "wechat_pay",
+    "paypal",
+    "kakao_pay",
+    "naver_pay",
+    "payco",
+    "samsung_pay",
+    "promptpay",
+    "grabpay",
+    "paynow",
+    "pix",
+    "ideal",
+    "bancontact",
+    "eps",
+    "giropay",
+    "p24",
+    "sofort",
+    "blik",
+    "boleto",
+    "konbini",
+    "mb_way",
+    "multibanco",
+    "oxxo",
+    "fpx",
+    "swish",
+    "twint",
+    "kr_card",
+    "revolut_pay",
+    "mobilepay",
+    "satispay",
+    "payto",
+  ];

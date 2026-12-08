@@ -8,10 +8,10 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import { useSearchParams } from "next/navigation";
-import { CheckCircle2, Search, XCircle } from "lucide-react";
+import { Search } from "lucide-react";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { FundingPaymentForm } from "@/components/funding/FundingPaymentForm";
 import { createClient } from "@/lib/supabase/client";
 import {
   addCashContribution,
@@ -29,7 +29,6 @@ import {
 import {
   FUNDING_MAX_USD,
   FUNDING_MIN_USD,
-  FUNDING_PRESETS_USD,
   parseFundingAmountUsd,
 } from "@/lib/stripe";
 
@@ -38,8 +37,6 @@ const FIELD =
 
 const LABEL =
   "text-xs font-medium uppercase tracking-wide text-[var(--ms-text-muted,#949ba4)]";
-
-type AmountMode = number | "custom";
 
 function formatUsd(amount: number) {
   return new Intl.NumberFormat("en-US", {
@@ -50,19 +47,8 @@ function formatUsd(amount: number) {
 }
 
 export function FundingPage() {
-  const searchParams = useSearchParams();
   const { user, loading: profileLoading } = useCurrentProfile();
   const isOwner = isFundingOwnerUserId(user?.id);
-
-  const success = searchParams.get("success") === "true";
-  const canceled = searchParams.get("canceled") === "true";
-  const checkoutSessionId = searchParams.get("session_id");
-
-  const [mode, setMode] = useState<AmountMode>(10);
-  const [customValue, setCustomValue] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [onlineAvailable, setOnlineAvailable] = useState<boolean | null>(null);
 
   const [contributions, setContributions] = useState<FundingContribution[]>([]);
   const [listError, setListError] = useState<string | null>(null);
@@ -84,11 +70,6 @@ export function FundingPage() {
   const [goalBusy, setGoalBusy] = useState(false);
   const [goalError, setGoalError] = useState<string | null>(null);
   const [goalOk, setGoalOk] = useState<string | null>(null);
-
-  const selectedAmount = useMemo(() => {
-    if (mode === "custom") return parseFundingAmountUsd(customValue);
-    return mode;
-  }, [mode, customValue]);
 
   const filteredPickerUsers = useMemo(() => {
     const q = pickerQuery.trim().toLowerCase();
@@ -128,27 +109,6 @@ export function FundingPage() {
     void refreshFundingStats();
   }, [refreshFundingStats]);
 
-  // After Stripe success redirect: confirm (idempotent backup) + refresh list.
-  useEffect(() => {
-    if (!success || !checkoutSessionId) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        await fetch("/api/funding/confirm", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sessionId: checkoutSessionId }),
-        });
-      } catch {
-        // Webhook is primary; ignore confirm network errors.
-      }
-      if (!cancelled) await refreshFundingStats();
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [success, checkoutSessionId, refreshFundingStats]);
-
   // Live last-funders when another contribution lands (webhook or cash).
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
@@ -180,21 +140,6 @@ export function FundingPage() {
   }, [refreshFundingStats]);
 
   useEffect(() => {
-    let cancelled = false;
-    void fetch("/api/funding/checkout")
-      .then((res) => res.json())
-      .then((data: { available?: boolean }) => {
-        if (!cancelled) setOnlineAvailable(!!data.available);
-      })
-      .catch(() => {
-        if (!cancelled) setOnlineAvailable(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
     if (!isOwner) {
       setPickerUsers([]);
       return;
@@ -214,50 +159,6 @@ export function FundingPage() {
       cancelled = true;
     };
   }, [isOwner]);
-
-  async function startCheckout(event?: FormEvent) {
-    event?.preventDefault();
-    setError(null);
-
-    if (onlineAvailable === false) {
-      setError("Online payment not currently working yet.");
-      return;
-    }
-
-    if (selectedAmount == null) {
-      setError(
-        `Enter an amount between $${FUNDING_MIN_USD} and $${FUNDING_MAX_USD.toLocaleString()}.`,
-      );
-      return;
-    }
-
-    setBusy(true);
-    try {
-      const res = await fetch("/api/funding/checkout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amountUsd: selectedAmount }),
-      });
-      const data = (await res.json()) as {
-        url?: string;
-        error?: string;
-        code?: string;
-      };
-      if (!res.ok || !data.url) {
-        setError(
-          data.code === "stripe_unavailable" || res.status === 503
-            ? "Online payment not currently working yet."
-            : (data.error ?? "Could not start Checkout."),
-        );
-        setBusy(false);
-        return;
-      }
-      window.location.assign(data.url);
-    } catch {
-      setError("Network error. Try again in a moment.");
-      setBusy(false);
-    }
-  }
 
   async function handleCashSubmit(event: FormEvent) {
     event.preventDefault();
@@ -343,32 +244,6 @@ export function FundingPage() {
           </p>
         </header>
 
-        {success ? (
-          <div
-            className="mt-6 flex items-start gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200"
-            role="status"
-          >
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2} />
-            <p>
-              Thank you — your contribution was received. It goes directly toward
-              building RedsssProduction Studios.
-            </p>
-          </div>
-        ) : null}
-
-        {canceled ? (
-          <div
-            className="mt-6 flex items-start gap-3 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] px-4 py-3 text-sm text-[var(--ms-text-muted,#949ba4)]"
-            role="status"
-          >
-            <XCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2} />
-            <p>
-              Checkout was canceled. You can choose an amount and try again
-              anytime.
-            </p>
-          </div>
-        ) : null}
-
         <section className="mt-8 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 text-center sm:p-6">
           <p className={LABEL}>Total raised</p>
           <p className="mt-2 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
@@ -383,122 +258,7 @@ export function FundingPage() {
           ) : null}
         </section>
 
-        <form
-          onSubmit={(e) => void startCheckout(e)}
-          className="mt-4 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 sm:p-6"
-          noValidate
-        >
-          <fieldset>
-            <legend className={LABEL}>Choose an amount</legend>
-            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {FUNDING_PRESETS_USD.map((amount) => {
-                const selected = mode === amount;
-                return (
-                  <button
-                    key={amount}
-                    type="button"
-                    onClick={() => {
-                      setMode(amount);
-                      setError(null);
-                    }}
-                    className={`rounded-md border px-3 py-3 text-sm font-semibold transition-colors ${
-                      selected
-                        ? "border-accent/60 bg-accent/15 text-white"
-                        : "border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] text-[var(--ms-text,#dbdee1)] hover:border-[#3f4147]"
-                    }`}
-                  >
-                    {formatUsd(amount)}
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMode("custom");
-                setError(null);
-              }}
-              className={`mt-2 w-full rounded-md border px-3 py-3 text-sm font-semibold transition-colors ${
-                mode === "custom"
-                  ? "border-accent/60 bg-accent/15 text-white"
-                  : "border-[var(--ms-border,#1e1f22)] bg-[var(--ms-elevated,#232428)] text-[var(--ms-text,#dbdee1)] hover:border-[#3f4147]"
-              }`}
-            >
-              Custom amount
-            </button>
-          </fieldset>
-
-          {mode === "custom" ? (
-            <div className="mt-4">
-              <label htmlFor="funding-custom" className={`block ${LABEL}`}>
-                Amount (USD)
-              </label>
-              <div className="relative mt-1.5">
-                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-[var(--ms-text-faint,#6d6f78)]">
-                  $
-                </span>
-                <input
-                  id="funding-custom"
-                  type="number"
-                  inputMode="decimal"
-                  min={FUNDING_MIN_USD}
-                  max={FUNDING_MAX_USD}
-                  step="0.01"
-                  value={customValue}
-                  onChange={(e) => {
-                    setCustomValue(e.target.value);
-                    setError(null);
-                  }}
-                  placeholder="25.00"
-                  className={`${FIELD} pl-7`}
-                  autoFocus
-                />
-              </div>
-            </div>
-          ) : null}
-
-          {onlineAvailable === false ? (
-            <p className="mt-4 text-sm text-[var(--ms-text-muted,#949ba4)]">
-              Online payment not currently working yet.
-            </p>
-          ) : null}
-
-          {error ? (
-            <p className="mt-4 text-sm text-[#ed4245]" role="alert">
-              {error}
-            </p>
-          ) : null}
-
-          <button
-            type="submit"
-            disabled={
-              busy ||
-              selectedAmount == null ||
-              onlineAvailable === false ||
-              onlineAvailable === null
-            }
-            className="mt-5 inline-flex h-11 w-full items-center justify-center rounded-md bg-accent px-5 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {busy
-              ? "Opening Stripe Checkout…"
-              : onlineAvailable === false
-                ? "Online payment unavailable"
-                : onlineAvailable === null
-                  ? "Checking payment…"
-                  : selectedAmount != null
-                    ? `Contribute ${formatUsd(selectedAmount)}`
-                    : "Contribute"}
-          </button>
-
-          <p className="mt-4 text-center text-xs leading-relaxed text-[var(--ms-text-faint,#6d6f78)]">
-            This is voluntary funding for the project, not a purchase of goods
-            or services.
-            {onlineAvailable
-              ? " You’ll pay securely on Stripe with card, Apple Pay, Google Pay, Cash App, Link, or Amazon Pay."
-              : null}
-          </p>
-        </form>
+        <FundingPaymentForm onContributionRecorded={refreshFundingStats} />
 
         <section className="mt-4 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 sm:p-6">
           <h2 className="text-sm font-semibold text-white">
