@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   dollarsToCents,
+  FUNDING_PAYMENT_METHOD_CONFIGURATION,
   getStripe,
   parseFundingAmountUsd,
 } from "@/lib/stripe";
@@ -12,6 +13,71 @@ type Body = {
 };
 
 const ONLINE_UNAVAILABLE = "Online payment not currently working yet.";
+
+/**
+ * Defense-in-depth exclusions for Dashboard-managed dynamic methods.
+ * Allowed surface: card (+ Apple Pay / Google Pay wallets), link, cashapp, amazon_pay.
+ * Instant Bank Payments can still surface inside Link itself (Stripe bundles them
+ * with Link Groups 1–3); that can only be removed by disabling Link entirely.
+ */
+const EXCLUDED_PAYMENT_METHOD_TYPES = [
+  // Bank / transfers
+  "us_bank_account",
+  "pay_by_bank",
+  "customer_balance",
+  "acss_debit",
+  "au_becs_debit",
+  "bacs_debit",
+  "nz_bank_account",
+  "sepa_debit",
+  // BNPL
+  "affirm",
+  "afterpay_clearpay",
+  "klarna",
+  "zip",
+  "alma",
+  "billie",
+  "scalapay",
+  "sequra",
+  // Crypto / other wallets we do not want
+  "crypto",
+  "alipay",
+  "wechat_pay",
+  "paypal",
+  "kakao_pay",
+  "naver_pay",
+  "payco",
+  "samsung_pay",
+  "promptpay",
+  "grabpay",
+  "paynow",
+  "pix",
+  "upi",
+  "ideal",
+  "bancontact",
+  "eps",
+  "giropay",
+  "p24",
+  "sofort",
+  "blik",
+  "boleto",
+  "konbini",
+  "mb_way",
+  "multibanco",
+  "oxxo",
+  "fpx",
+  "swish",
+  "twint",
+  "kr_card",
+  "revolut_pay",
+  "mobilepay",
+  "paypay",
+  "satispay",
+  "sunbit",
+  "bizum",
+  "wero",
+  "payto",
+] as const;
 
 /** Whether Stripe Checkout is ready (secret key present). */
 export async function GET() {
@@ -71,8 +137,22 @@ export async function POST(request: Request) {
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
       submit_type: "donate",
-      // Omit payment_method_types so Dashboard dynamic methods apply
-      // (Cards, Apple Pay, Google Pay, Cash App Pay, Link, Amazon Pay, etc.).
+      // Dynamic Dashboard methods (no hard-coded payment_method_types allow-list).
+      payment_method_configuration: FUNDING_PAYMENT_METHOD_CONFIGURATION,
+      excluded_payment_method_types: [...EXCLUDED_PAYMENT_METHOD_TYPES],
+      // Match site chrome on hosted Checkout.
+      branding_settings: {
+        background_color: "#1a1b1e",
+        button_color: "#dc2626",
+        border_style: "rounded",
+        display_name: "RedsssProduction Studios",
+        font_family: "inter",
+      },
+      custom_text: {
+        submit: {
+          message: "Thank you for supporting RedsssProduction Studios.",
+        },
+      },
       // Required name on Checkout (Dashboard settings still apply for other fields).
       name_collection: {
         individual: {

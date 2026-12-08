@@ -495,7 +495,7 @@ export function FundingPage() {
             This is voluntary funding for the project, not a purchase of goods
             or services.
             {onlineAvailable
-              ? " You will complete payment securely on Stripe."
+              ? " You’ll pay securely on Stripe with card, Apple Pay, Google Pay, Cash App, Link, or Amazon Pay."
               : null}
           </p>
         </form>

@@ -41,6 +41,13 @@ export function getStripe(): Stripe | null {
   return stripeClient;
 }
 
+/**
+ * Stripe Dashboard “Default” payment method configuration.
+ * Only card, Apple Pay, Google Pay, Cash App Pay, Link, and Amazon Pay are on.
+ */
+export const FUNDING_PAYMENT_METHOD_CONFIGURATION =
+  "pmc_1UjTxyHmbRLXCeGsUl0DKEy9";
+
 /** Preset contribution amounts in USD. */
 export const FUNDING_PRESETS_USD = [5, 10, 25, 50] as const;
 
