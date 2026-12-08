@@ -11,7 +11,7 @@ import {
 import { Search } from "lucide-react";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { UserAvatar } from "@/components/ui/UserAvatar";
-import { FundingPaymentForm } from "@/components/funding/FundingPaymentForm";
+import { FundingContributeForm } from "@/components/funding/FundingContributeForm";
 import { createClient } from "@/lib/supabase/client";
 import {
   addCashContribution,
@@ -258,7 +258,7 @@ export function FundingPage() {
           ) : null}
         </section>
 
-        <FundingPaymentForm onContributionRecorded={refreshFundingStats} />
+        <FundingContributeForm />
 
         <section className="mt-4 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 sm:p-6">
           <h2 className="text-sm font-semibold text-white">
