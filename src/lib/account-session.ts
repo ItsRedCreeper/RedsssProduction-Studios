@@ -19,6 +19,20 @@ function newSessionKey() {
 
 const SESSION_KEY_COOKIE = "redsss-account-session-key";
 
+function readSessionKeyCookie(): string | null {
+  if (typeof document === "undefined") return null;
+  try {
+    const match = document.cookie.match(
+      /(?:^|;\s*)redsss-account-session-key=([^;]*)/,
+    );
+    if (!match?.[1]) return null;
+    const key = decodeURIComponent(match[1]).trim();
+    return key.length >= 8 ? key : null;
+  } catch {
+    return null;
+  }
+}
+
 function syncSessionKeyCookie(key: string) {
   try {
     document.cookie = `${SESSION_KEY_COOKIE}=${encodeURIComponent(key)}; path=/; max-age=${60 * 60 * 24 * 400}; samesite=lax`;
@@ -27,9 +41,28 @@ function syncSessionKeyCookie(key: string) {
   }
 }
 
+/**
+ * Prefer the cookie key when present — `/auth/callback` may mint/claim a key
+ * that localStorage does not know about yet. Heartbeating the stale local key
+ * looks like "already in use" and signs the user out immediately.
+ */
+export function adoptAccountSessionKeyFromCookie(): string | null {
+  const cookieKey = readSessionKeyCookie();
+  if (!cookieKey) return null;
+  try {
+    localStorage.setItem(SESSION_KEY_STORAGE, cookieKey);
+  } catch {
+    /* ignore */
+  }
+  return cookieKey;
+}
+
 /** Stable per-browser key so multiple tabs of the same login share one lock. */
 export function getOrCreateAccountSessionKey(): string {
   try {
+    const cookieKey = adoptAccountSessionKeyFromCookie();
+    if (cookieKey) return cookieKey;
+
     const existing = localStorage.getItem(SESSION_KEY_STORAGE);
     if (existing && existing.length >= 8) {
       syncSessionKeyCookie(existing);
@@ -91,13 +124,25 @@ export async function claimOrRejectAccountSession(): Promise<string | null> {
 
 export async function heartbeatAccountSession(): Promise<"ok" | "lost"> {
   const supabase = createClient();
+  // Re-read cookie each tick so OAuth callback keys win over stale localStorage.
   const sessionKey = getOrCreateAccountSessionKey();
   const { data, error } = await supabase.rpc("heartbeat_account_session", {
     p_session_key: sessionKey,
   });
   if (error) return "ok";
   const result = parseClaim(data);
-  if (!result.ok && result.error === "already_in_use") return "lost";
+  if (!result.ok && result.error === "already_in_use") {
+    // One retry after forcing cookie adoption (handles race right after OAuth).
+    const adopted = adoptAccountSessionKeyFromCookie();
+    if (adopted && adopted !== sessionKey) {
+      const retry = await supabase.rpc("heartbeat_account_session", {
+        p_session_key: adopted,
+      });
+      const retryResult = parseClaim(retry.data);
+      if (retryResult.ok) return "ok";
+    }
+    return "lost";
+  }
   return "ok";
 }
 
@@ -105,7 +150,9 @@ export async function releaseAccountSession() {
   const supabase = createClient();
   let sessionKey: string | null = null;
   try {
-    sessionKey = localStorage.getItem(SESSION_KEY_STORAGE);
+    sessionKey =
+      adoptAccountSessionKeyFromCookie() ??
+      localStorage.getItem(SESSION_KEY_STORAGE);
   } catch {
     sessionKey = null;
   }

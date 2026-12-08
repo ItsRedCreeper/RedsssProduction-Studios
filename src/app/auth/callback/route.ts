@@ -5,7 +5,7 @@ import {
   mapOAuthRedirectError,
   profileSeedFromUser,
 } from "@/lib/auth-oauth";
-import { loginUrl } from "@/lib/login-url";
+import { loginUrl, safeNextPath } from "@/lib/login-url";
 import { publicRequestOrigin } from "@/lib/request-origin";
 
 const ACCOUNT_SESSION_COOKIE = "redsss-account-session-key";
@@ -50,8 +50,7 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const origin = publicRequestOrigin(request);
   const code = searchParams.get("code");
-  const next = searchParams.get("next") ?? "/";
-  const safeNext = next.startsWith("/") ? next : "/";
+  const safeNext = safeNextPath(searchParams.get("next"), "/");
 
   const successUrl = new URL(safeNext, `${origin}/`);
   const backToLogin = loginUrl(origin, safeNext);

@@ -4,7 +4,7 @@ import {
   AUTH_GATE_ENABLED,
   isAuthGatePublicPath,
 } from "@/lib/auth-gate";
-import { loginUrl } from "@/lib/login-url";
+import { loginUrl, safeNextPath } from "@/lib/login-url";
 import { publicRequestOrigin } from "@/lib/request-origin";
 
 function getSupabaseKey() {
@@ -80,11 +80,12 @@ export async function updateSession(request: NextRequest) {
     return supabaseResponse;
   }
 
-  // Always keep a `next` on /login so post-auth redirects are stable.
+  // Always keep a safe `next` on /login so post-auth redirects are stable.
   if (!user && path === "/login") {
     const nextParam = request.nextUrl.searchParams.get("next");
-    if (!nextParam || !nextParam.startsWith("/")) {
-      const dest = loginUrl(origin, "/");
+    const normalized = safeNextPath(nextParam, "/");
+    if (!nextParam || nextParam !== normalized) {
+      const dest = loginUrl(origin, normalized);
       request.nextUrl.searchParams.forEach((value, key) => {
         if (key !== "next") dest.searchParams.set(key, value);
       });
@@ -112,8 +113,10 @@ export async function updateSession(request: NextRequest) {
 
   // Authenticated users leave auth screens (Home by default).
   if (user && isAuthRoute && !path.startsWith("/auth/callback")) {
-    const next = request.nextUrl.searchParams.get("next");
-    const safeNext = next && next.startsWith("/") ? next : "/";
+    const safeNext = safeNextPath(
+      request.nextUrl.searchParams.get("next"),
+      "/",
+    );
     const redirect = NextResponse.redirect(new URL(safeNext, `${origin}/`));
     redirect.headers.set("Cache-Control", "private, no-store");
     return withSessionCookies(supabaseResponse, redirect);

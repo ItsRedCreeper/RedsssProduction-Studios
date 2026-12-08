@@ -30,10 +30,12 @@ export function AccountSessionGuard() {
         data: { session },
       } = await supabase.auth.getSession();
       if (cancelled || !session) return;
+      // Cookie from /auth/callback is the source of truth after Google sign-in.
       getOrCreateAccountSessionKey();
       const status = await heartbeatAccountSession();
       if (cancelled) return;
       if (status === "lost") {
+        // Only kick when another browser truly owns the seat — not on key drift.
         await releaseAccountSession();
         clearAccountSessionKey();
         await supabase.auth.signOut();

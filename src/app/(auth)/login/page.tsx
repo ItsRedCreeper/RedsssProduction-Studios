@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AuthForm } from "@/components/auth/AuthForm";
 import { SiteLogo } from "@/components/layout/SiteLogo";
+import { safeNextPath } from "@/lib/login-url";
 
 export const metadata: Metadata = {
   title: "Sign in",
@@ -13,8 +14,7 @@ type LoginFormSlotProps = {
 
 async function LoginFormSlot({ searchParams }: LoginFormSlotProps) {
   const params = await searchParams;
-  const nextPath =
-    params.next && params.next.startsWith("/") ? params.next : "/";
+  const nextPath = safeNextPath(params.next, "/");
 
   return <AuthForm nextPath={nextPath} />;
 }

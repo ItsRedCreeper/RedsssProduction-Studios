@@ -6,6 +6,7 @@ import { PasswordInput } from "@/components/ui/PasswordInput";
 import { messageForAuthError } from "@/lib/auth-oauth";
 import {
   ACCOUNT_ALREADY_IN_USE,
+  adoptAccountSessionKeyFromCookie,
   claimOrRejectAccountSession,
   getOrCreateAccountSessionKey,
 } from "@/lib/account-session";
@@ -70,6 +71,7 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
   }, [searchParams]);
 
   function goAfterAuth() {
+    adoptAccountSessionKeyFromCookie();
     const target = nextPath.startsWith("/") ? nextPath : "/";
     // Full navigation so the proxy reliably reads the new session cookies.
     window.location.assign(target);
@@ -80,6 +82,7 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
     setMessage(null);
     setGoogleLoading(true);
     // Cookie mirrors localStorage so /auth/callback can claim the seat.
+    adoptAccountSessionKeyFromCookie();
     getOrCreateAccountSessionKey();
     const supabase = createClient();
     const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(
