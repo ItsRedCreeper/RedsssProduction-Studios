@@ -8,7 +8,8 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import { Search } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { CheckCircle2, Search, XCircle } from "lucide-react";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { FundingContributeForm } from "@/components/funding/FundingContributeForm";
@@ -47,8 +48,13 @@ function formatUsd(amount: number) {
 }
 
 export function FundingPage() {
+  const searchParams = useSearchParams();
   const { user, loading: profileLoading } = useCurrentProfile();
   const isOwner = isFundingOwnerUserId(user?.id);
+
+  const success = searchParams.get("success") === "true";
+  const canceled = searchParams.get("canceled") === "true";
+  const checkoutSessionId = searchParams.get("session_id");
 
   const [contributions, setContributions] = useState<FundingContribution[]>([]);
   const [listError, setListError] = useState<string | null>(null);
@@ -108,6 +114,27 @@ export function FundingPage() {
   useEffect(() => {
     void refreshFundingStats();
   }, [refreshFundingStats]);
+
+  // After Stripe Checkout success redirect: confirm (idempotent backup) + refresh.
+  useEffect(() => {
+    if (!success || !checkoutSessionId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        await fetch("/api/funding/confirm", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sessionId: checkoutSessionId }),
+        });
+      } catch {
+        // Webhook is primary; ignore confirm network errors.
+      }
+      if (!cancelled) await refreshFundingStats();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [success, checkoutSessionId, refreshFundingStats]);
 
   // Live last-funders when another contribution lands (webhook or cash).
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -243,6 +270,32 @@ export function FundingPage() {
             work on our Discord-style messenger and browser games.
           </p>
         </header>
+
+        {success ? (
+          <div
+            className="mt-6 flex items-start gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200"
+            role="status"
+          >
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2} />
+            <p>
+              Thank you — your contribution was received. It goes directly toward
+              building RedsssProduction Studios.
+            </p>
+          </div>
+        ) : null}
+
+        {canceled ? (
+          <div
+            className="mt-6 flex items-start gap-3 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] px-4 py-3 text-sm text-[var(--ms-text-muted,#949ba4)]"
+            role="status"
+          >
+            <XCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2} />
+            <p>
+              Checkout was canceled. You can choose an amount and try again
+              anytime.
+            </p>
+          </div>
+        ) : null}
 
         <section className="mt-8 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 text-center sm:p-6">
           <p className={LABEL}>Total raised</p>

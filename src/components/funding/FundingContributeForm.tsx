@@ -1,7 +1,6 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   FUNDING_MAX_USD,
   FUNDING_MIN_USD,
@@ -26,18 +25,34 @@ function formatUsd(amount: number) {
 }
 
 export function FundingContributeForm() {
-  const router = useRouter();
   const [mode, setMode] = useState<AmountMode>(10);
   const [customValue, setCustomValue] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [onlineAvailable, setOnlineAvailable] = useState<boolean | null>(null);
 
   const selectedAmount = useMemo(() => {
     if (mode === "custom") return parseFundingAmountUsd(customValue);
     return mode;
   }, [mode, customValue]);
 
-  function handleSubmit(event: FormEvent) {
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/funding/checkout")
+      .then((res) => res.json())
+      .then((data: { available?: boolean }) => {
+        if (!cancelled) setOnlineAvailable(!!data.available);
+      })
+      .catch(() => {
+        if (!cancelled) setOnlineAvailable(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
 
@@ -48,17 +63,47 @@ export function FundingContributeForm() {
       return;
     }
 
-    const params = new URLSearchParams();
-    params.set("amount", String(selectedAmount));
-    const trimmedNote = note.trim();
-    if (trimmedNote) params.set("note", trimmedNote);
+    if (onlineAvailable === false) {
+      setError("Online payment not currently working yet.");
+      return;
+    }
 
-    router.push(`/funding/checkout?${params.toString()}`);
+    setBusy(true);
+    try {
+      const res = await fetch("/api/funding/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amountUsd: selectedAmount,
+          note: note.trim(),
+        }),
+      });
+      const data = (await res.json()) as {
+        url?: string;
+        error?: string;
+        code?: string;
+      };
+
+      if (!res.ok || !data.url) {
+        setError(
+          data.code === "stripe_unavailable" || res.status === 503
+            ? "Online payment not currently working yet."
+            : (data.error ?? "Could not start Checkout."),
+        );
+        setBusy(false);
+        return;
+      }
+
+      window.location.assign(data.url);
+    } catch {
+      setError("Network error. Try again in a moment.");
+      setBusy(false);
+    }
   }
 
   return (
     <form
-      onSubmit={handleSubmit}
+      onSubmit={(e) => void handleSubmit(e)}
       className="mt-4 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 sm:p-6"
       noValidate
     >
@@ -154,16 +199,28 @@ export function FundingContributeForm() {
 
       <button
         type="submit"
-        disabled={selectedAmount == null}
+        disabled={
+          busy ||
+          selectedAmount == null ||
+          onlineAvailable === false ||
+          onlineAvailable === null
+        }
         className="mt-5 inline-flex h-11 w-full items-center justify-center rounded-md bg-accent px-5 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
       >
-        Contribute
-        {selectedAmount != null ? ` ${formatUsd(selectedAmount)}` : ""}
+        {busy
+          ? "Opening Stripe Checkout…"
+          : onlineAvailable === false
+            ? "Online payment unavailable"
+            : onlineAvailable === null
+              ? "Checking payment…"
+              : selectedAmount != null
+                ? `Contribute ${formatUsd(selectedAmount)}`
+                : "Contribute"}
       </button>
 
       <p className="mt-3 text-center text-xs leading-relaxed text-[var(--ms-text-faint,#6d6f78)]">
-        Continues to a secure payment step on this site. Cards, Apple Pay,
-        Google Pay, Cash App, Link, and Amazon Pay when available.
+        You’ll continue to Stripe’s secure Checkout. Cards, Apple Pay, Google
+        Pay, Cash App, Link, and Amazon Pay when available.
       </p>
     </form>
   );

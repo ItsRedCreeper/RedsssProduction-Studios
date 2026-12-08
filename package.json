@@ -11,8 +11,6 @@
     "sync:auth-redirects:dry": "node scripts/sync-auth-redirects.mjs --dry-run"
   },
   "dependencies": {
-    "@stripe/react-stripe-js": "^8.0.0",
-    "@stripe/stripe-js": "^10.5.0",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.119.0",
     "gifsicle-wasm-browser": "^1.5.19",

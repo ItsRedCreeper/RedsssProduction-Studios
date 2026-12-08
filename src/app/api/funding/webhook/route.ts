@@ -12,8 +12,8 @@ import { getStripe } from "@/lib/stripe";
  * Configure in Stripe Dashboard → Developers → Webhooks:
  *   https://<your-domain>/api/funding/webhook
  * Events:
- *   - payment_intent.succeeded (embedded Payment Element)
- *   - checkout.session.completed (legacy hosted Checkout)
+ *   - checkout.session.completed (hosted Checkout — primary)
+ *   - payment_intent.succeeded (legacy embedded Payment Element)
  * Signing secret → STRIPE_WEBHOOK_SECRET
  */
 export async function POST(request: Request) {
