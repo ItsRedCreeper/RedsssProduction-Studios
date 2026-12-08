@@ -4,6 +4,7 @@ import {
   AUTH_GATE_ENABLED,
   isAuthGatePublicPath,
 } from "@/lib/auth-gate";
+import { loginUrl } from "@/lib/login-url";
 import { publicRequestOrigin } from "@/lib/request-origin";
 
 function getSupabaseKey() {
@@ -79,6 +80,20 @@ export async function updateSession(request: NextRequest) {
     return supabaseResponse;
   }
 
+  // Always keep a `next` on /login so post-auth redirects are stable.
+  if (!user && path === "/login") {
+    const nextParam = request.nextUrl.searchParams.get("next");
+    if (!nextParam || !nextParam.startsWith("/")) {
+      const dest = loginUrl(origin, "/");
+      request.nextUrl.searchParams.forEach((value, key) => {
+        if (key !== "next") dest.searchParams.set(key, value);
+      });
+      const redirect = NextResponse.redirect(dest);
+      redirect.headers.set("Cache-Control", "private, no-store");
+      return withSessionCookies(supabaseResponse, redirect);
+    }
+  }
+
   // Forced sign-in: unauthenticated users only reach /login (and auth routes).
   if (
     AUTH_GATE_ENABLED &&
@@ -86,10 +101,11 @@ export async function updateSession(request: NextRequest) {
     !isAuthRoute &&
     !isAuthGatePublicPath(path)
   ) {
-    const next = path === "/" ? "/" : path;
-    const loginUrl = new URL("/login", `${origin}/`);
-    loginUrl.searchParams.set("next", next);
-    const redirect = NextResponse.redirect(loginUrl);
+    const next =
+      path === "/"
+        ? "/"
+        : `${path}${request.nextUrl.search ? request.nextUrl.search : ""}`;
+    const redirect = NextResponse.redirect(loginUrl(origin, next));
     redirect.headers.set("Cache-Control", "private, no-store");
     return withSessionCookies(supabaseResponse, redirect);
   }

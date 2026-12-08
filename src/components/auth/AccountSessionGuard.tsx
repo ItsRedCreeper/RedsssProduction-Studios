@@ -9,6 +9,7 @@ import {
   heartbeatAccountSession,
   releaseAccountSession,
 } from "@/lib/account-session";
+import { loginPath } from "@/lib/login-url";
 
 const HEARTBEAT_MS = 20_000;
 
@@ -36,7 +37,7 @@ export function AccountSessionGuard() {
         await releaseAccountSession();
         clearAccountSessionKey();
         await supabase.auth.signOut();
-        router.replace("/login");
+        router.replace(loginPath("/"));
       }
     }
 

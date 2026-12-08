@@ -5,6 +5,7 @@ import {
   mapOAuthRedirectError,
   profileSeedFromUser,
 } from "@/lib/auth-oauth";
+import { loginUrl } from "@/lib/login-url";
 import { publicRequestOrigin } from "@/lib/request-origin";
 
 const ACCOUNT_SESSION_COOKIE = "redsss-account-session-key";
@@ -53,7 +54,7 @@ export async function GET(request: NextRequest) {
   const safeNext = next.startsWith("/") ? next : "/";
 
   const successUrl = new URL(safeNext, `${origin}/`);
-  const loginUrl = new URL("/login", `${origin}/`);
+  const backToLogin = loginUrl(origin, safeNext);
 
   const oauthError = mapOAuthRedirectError(
     searchParams.get("error"),
@@ -62,17 +63,17 @@ export async function GET(request: NextRequest) {
 
   if (oauthError === AUTH_ERROR.cancelled) {
     // Stay on auth page with no error banner.
-    return NextResponse.redirect(loginUrl);
+    return NextResponse.redirect(backToLogin);
   }
 
   if (oauthError) {
-    loginUrl.searchParams.set("error", oauthError);
-    return NextResponse.redirect(loginUrl);
+    backToLogin.searchParams.set("error", oauthError);
+    return NextResponse.redirect(backToLogin);
   }
 
   if (!code) {
-    loginUrl.searchParams.set("error", AUTH_ERROR.callback);
-    return NextResponse.redirect(loginUrl);
+    backToLogin.searchParams.set("error", AUTH_ERROR.callback);
+    return NextResponse.redirect(backToLogin);
   }
 
   const pendingCookies: CookieToSet[] = [];
@@ -99,14 +100,14 @@ export async function GET(request: NextRequest) {
 
   if (error) {
     const mapped = mapOAuthRedirectError(error.name, error.message);
-    loginUrl.searchParams.set(
+    backToLogin.searchParams.set(
       "error",
       mapped === AUTH_ERROR.cancelled
         ? AUTH_ERROR.callback
         : (mapped ?? AUTH_ERROR.callback),
     );
     return applyCookies(
-      NextResponse.redirect(loginUrl),
+      NextResponse.redirect(backToLogin),
       pendingCookies,
       request.url,
     );
@@ -147,9 +148,9 @@ export async function GET(request: NextRequest) {
       (claim as { ok?: boolean }).ok === true;
     if (!claimOk) {
       await supabase.auth.signOut();
-      loginUrl.searchParams.set("error", AUTH_ERROR.alreadyInUse);
+      backToLogin.searchParams.set("error", AUTH_ERROR.alreadyInUse);
       return applyCookies(
-        NextResponse.redirect(loginUrl),
+        NextResponse.redirect(backToLogin),
         pendingCookies,
         request.url,
       );

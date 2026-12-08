@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
+import { loginPath } from "@/lib/login-url";
 import {
   messengerChannelPath,
   messengerServerPath,
@@ -247,7 +248,9 @@ export function InviteLanding({ code }: InviteLandingProps) {
                   </button>
                 )}
                 <Link
-                  href={user ? "/messenger" : "/login"}
+                  href={
+                    user ? "/messenger" : loginPath(`/invite/${code}`)
+                  }
                   className="inline-flex items-center justify-center rounded-xl bg-[#3f4147] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#4e5058]"
                 >
                   {user ? "Cancel" : "Sign in"}

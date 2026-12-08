@@ -15,6 +15,7 @@ import { createPortal } from "react-dom";
 import { Hash, Lock, MessagesSquare, Volume2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
+import { loginPath } from "@/lib/login-url";
 import {
   isMessengerHomeId,
   messengerChannelPath,
@@ -788,7 +789,7 @@ export function MessengerShell({
       setToast("Session expired — sign in again");
       void voice.leaveVoice();
       void call.leaveCall();
-      router.replace("/login");
+      router.replace(loginPath("/messenger"));
     });
     return () => {
       subscription.unsubscribe();

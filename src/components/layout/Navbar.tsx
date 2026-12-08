@@ -23,6 +23,7 @@ import { useOptionalMiniMessenger } from "@/components/messenger/mini/MiniMessen
 import { NavVoiceMenu } from "@/components/messenger/mini/NavVoiceMenu";
 import { useProfileUi } from "@/components/profile/ProfileProvider";
 import { navLinksForViewer } from "@/lib/nav";
+import { loginPath } from "@/lib/login-url";
 import { messengerDmPath, messengerHomePath } from "@/lib/messenger-routes";
 import { ensureDmConversation } from "@/lib/friends";
 import { HoverTip } from "@/components/ui/HoverTip";
@@ -145,7 +146,7 @@ export function Navbar() {
     clearAccountSessionKey();
     const supabase = createClient();
     await supabase.auth.signOut();
-    router.push("/login");
+    router.push(loginPath("/"));
     router.refresh();
   }
 
