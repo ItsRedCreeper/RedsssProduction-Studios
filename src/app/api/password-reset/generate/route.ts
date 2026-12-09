@@ -8,18 +8,28 @@ type Body = {
   requestId?: unknown;
 };
 
+type ClaimedRow = {
+  id: string;
+  user_id: string;
+  identifier: string;
+};
+
+function getAnonKey() {
+  return (
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+    ""
+  );
+}
+
 /**
  * Owner-only: claim an open request, set a temporary password, mark handled.
  * Returns the temporary password once in this response only.
+ *
+ * Prefer the Supabase Edge Function (has service role in Supabase), and fall
+ * back to a local admin client when SUPABASE_SERVICE_ROLE_KEY is present.
  */
 export async function POST(request: Request) {
-  if (!hasAdminClient()) {
-    return NextResponse.json(
-      { error: "Password reset is not available right now." },
-      { status: 503 },
-    );
-  }
-
   const supabase = await createClient();
   const {
     data: { user },
@@ -41,26 +51,95 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Missing request." }, { status: 400 });
   }
 
-  const admin = createAdminClient();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  const accessToken = session?.access_token;
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const anonKey = getAnonKey();
 
-  // Claim the open row so double-clicks don't generate twice.
-  const { data: claimed, error: claimError } = await admin
-    .from("password_reset_requests")
-    .update({
-      status: "processing",
-      handled_by: user.id,
-    })
-    .eq("id", requestId)
-    .eq("status", "open")
-    .select("id, user_id, identifier")
-    .maybeSingle();
+  if (accessToken && supabaseUrl && anonKey) {
+    try {
+      const edgeRes = await fetch(
+        `${supabaseUrl}/functions/v1/generate-temp-password`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            apikey: anonKey,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ requestId }),
+        },
+      );
+      const edgeData = (await edgeRes.json()) as {
+        ok?: boolean;
+        temporaryPassword?: string;
+        username?: string | null;
+        identifier?: string | null;
+        error?: string;
+        code?: string;
+      };
+
+      if (edgeRes.ok && edgeData.temporaryPassword) {
+        return NextResponse.json({
+          ok: true,
+          temporaryPassword: edgeData.temporaryPassword,
+          username: edgeData.username ?? null,
+          identifier: edgeData.identifier ?? null,
+        });
+      }
+
+      if (edgeRes.status === 409 || edgeData.code === "already_handled") {
+        return NextResponse.json(
+          {
+            error: edgeData.error ?? "This request was already handled.",
+            code: "already_handled",
+          },
+          { status: 409 },
+        );
+      }
+
+      // Fall through to local admin path if the function is unavailable.
+      if (edgeRes.status !== 404 && edgeRes.status !== 503) {
+        return NextResponse.json(
+          { error: edgeData.error ?? "Could not generate a password." },
+          { status: edgeRes.status >= 400 ? edgeRes.status : 502 },
+        );
+      }
+    } catch (err) {
+      console.error(
+        "[password-reset/generate] edge",
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+
+  if (!hasAdminClient()) {
+    return NextResponse.json(
+      {
+        error:
+          "Temporary passwords need the server admin key (SUPABASE_SERVICE_ROLE_KEY).",
+      },
+      { status: 503 },
+    );
+  }
+
+  const { data: claimData, error: claimError } = await supabase.rpc(
+    "claim_password_reset_request",
+    { p_request_id: requestId },
+  );
 
   if (claimError) {
     console.error("[password-reset/generate] claim", claimError.message);
     return NextResponse.json({ error: claimError.message }, { status: 502 });
   }
 
-  if (!claimed) {
+  const claimed = (Array.isArray(claimData) ? claimData[0] : claimData) as
+    | ClaimedRow
+    | undefined;
+
+  if (!claimed?.id || !claimed.user_id) {
     return NextResponse.json(
       {
         error: "This request was already handled.",
@@ -71,6 +150,7 @@ export async function POST(request: Request) {
   }
 
   const temporaryPassword = generateTemporaryPassword();
+  const admin = createAdminClient();
 
   const { error: passwordError } = await admin.auth.admin.updateUserById(
     claimed.user_id,
@@ -78,14 +158,9 @@ export async function POST(request: Request) {
   );
 
   if (passwordError) {
-    await admin
-      .from("password_reset_requests")
-      .update({
-        status: "open",
-        handled_by: null,
-      })
-      .eq("id", claimed.id)
-      .eq("status", "processing");
+    await supabase.rpc("reopen_password_reset_request", {
+      p_request_id: claimed.id,
+    });
     console.error("[password-reset/generate] password", passwordError.message);
     return NextResponse.json(
       { error: "Could not set the temporary password. Try again." },
@@ -93,22 +168,16 @@ export async function POST(request: Request) {
     );
   }
 
-  const handledAt = new Date().toISOString();
-  const { error: finishError } = await admin
-    .from("password_reset_requests")
-    .update({
-      status: "handled",
-      handled_at: handledAt,
-      handled_by: user.id,
-    })
-    .eq("id", claimed.id)
-    .eq("status", "processing");
+  const { error: finishError } = await supabase.rpc(
+    "finish_password_reset_request",
+    { p_request_id: claimed.id },
+  );
 
   if (finishError) {
     console.error("[password-reset/generate] finish", finishError.message);
   }
 
-  const { data: profile } = await admin
+  const { data: profile } = await supabase
     .from("profiles")
     .select("username")
     .eq("id", claimed.user_id)

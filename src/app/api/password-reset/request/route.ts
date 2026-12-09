@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
+import { createClient } from "@/lib/supabase/server";
 
 type Body = {
   identifier?: unknown;
@@ -10,13 +10,6 @@ type Body = {
  * Does not send email — the site owner handles it in Account Settings.
  */
 export async function POST(request: Request) {
-  if (!hasAdminClient()) {
-    return NextResponse.json(
-      { error: "Password reset is not available right now." },
-      { status: 503 },
-    );
-  }
-
   let body: Body;
   try {
     body = (await request.json()) as Body;
@@ -37,55 +30,13 @@ export async function POST(request: Request) {
     "Your request was sent. The site owner will set a temporary password for you.";
 
   try {
-    const admin = createAdminClient();
-    let userId: string | null = null;
+    const supabase = await createClient();
+    const { error } = await supabase.rpc("submit_password_reset_request", {
+      p_identifier: raw.slice(0, 320),
+    });
 
-    if (raw.includes("@")) {
-      const { data, error } = await admin.rpc("resolve_auth_user_id_by_email", {
-        p_email: raw,
-      });
-      if (!error && data) userId = String(data);
-    }
-
-    if (!userId) {
-      const { data: profile } = await admin
-        .from("profiles")
-        .select("id")
-        .ilike("username", raw)
-        .maybeSingle();
-      if (profile?.id) userId = profile.id;
-    }
-
-    // Same response whether or not the account exists.
-    if (!userId) {
-      return NextResponse.json({ ok: true, message: okMessage });
-    }
-
-    const { data: existingOpen } = await admin
-      .from("password_reset_requests")
-      .select("id")
-      .eq("user_id", userId)
-      .eq("status", "open")
-      .maybeSingle();
-
-    if (existingOpen) {
-      return NextResponse.json({ ok: true, message: okMessage });
-    }
-
-    const { error: insertError } = await admin
-      .from("password_reset_requests")
-      .insert({
-        user_id: userId,
-        identifier: raw.slice(0, 320),
-        status: "open",
-      });
-
-    if (insertError) {
-      // Unique open-per-user race → treat as success.
-      if (insertError.code === "23505") {
-        return NextResponse.json({ ok: true, message: okMessage });
-      }
-      console.error("[password-reset/request]", insertError.message);
+    if (error) {
+      console.error("[password-reset/request]", error.message);
       return NextResponse.json(
         { error: "Could not save your request. Try again." },
         { status: 502 },

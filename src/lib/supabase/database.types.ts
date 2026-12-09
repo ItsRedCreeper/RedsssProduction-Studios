@@ -864,6 +864,37 @@ export type Database = {
         Args: { p_email: string }
         Returns: string
       }
+      submit_password_reset_request: {
+        Args: { p_identifier: string }
+        Returns: undefined
+      }
+      list_open_password_reset_requests: {
+        Args: Record<string, never>
+        Returns: {
+          id: string
+          user_id: string
+          identifier: string
+          status: string
+          created_at: string
+          username: string | null
+        }[]
+      }
+      claim_password_reset_request: {
+        Args: { p_request_id: string }
+        Returns: {
+          id: string
+          user_id: string
+          identifier: string
+        }[]
+      }
+      finish_password_reset_request: {
+        Args: { p_request_id: string }
+        Returns: undefined
+      }
+      reopen_password_reset_request: {
+        Args: { p_request_id: string }
+        Returns: undefined
+      }
       is_funding_owner: {
         Args: Record<string, never>
         Returns: boolean

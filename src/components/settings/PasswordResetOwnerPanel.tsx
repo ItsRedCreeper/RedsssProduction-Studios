@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, RefreshCw } from "lucide-react";
 
 type OpenRequest = {
   id: string;
@@ -35,11 +35,13 @@ export function PasswordResetOwnerPanel() {
   } | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const refresh = useCallback(async (opts?: { quiet?: boolean }) => {
+    if (!opts?.quiet) setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/password-reset/requests");
+      const res = await fetch("/api/password-reset/requests", {
+        cache: "no-store",
+      });
       const data = (await res.json()) as {
         requests?: OpenRequest[];
         error?: string;
@@ -54,12 +56,16 @@ export function PasswordResetOwnerPanel() {
       setError("Network error. Try again.");
       setRequests([]);
     } finally {
-      setLoading(false);
+      if (!opts?.quiet) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void refresh();
+    const id = window.setInterval(() => {
+      void refresh({ quiet: true });
+    }, 12_000);
+    return () => window.clearInterval(id);
   }, [refresh]);
 
   async function handleGenerate(requestId: string) {
@@ -84,7 +90,7 @@ export function PasswordResetOwnerPanel() {
             ? "That request was already handled."
             : (data.error ?? "Could not generate a password."),
         );
-        await refresh();
+        await refresh({ quiet: true });
         return;
       }
       setRevealed({
@@ -112,12 +118,27 @@ export function PasswordResetOwnerPanel() {
 
   return (
     <section className="space-y-3">
-      <div>
-        <h3 className="text-sm font-semibold text-white">Password help</h3>
-        <p className="mt-1 text-xs text-[var(--ms-text-muted)]">
-          People who forgot their password show up here. Generate a temporary
-          password, then share it with them so they can sign in and change it.
-        </p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-white">Password help</h3>
+          <p className="mt-1 text-xs text-[var(--ms-text-muted)]">
+            People who forgot their password show up here. Generate a temporary
+            password, then share it with them so they can sign in and change it.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void refresh()}
+          disabled={loading}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-white/10 bg-[var(--ms-border)] px-2.5 text-xs font-medium text-[#b5bac1] transition hover:bg-white/5 disabled:opacity-60"
+          aria-label="Refresh password requests"
+        >
+          <RefreshCw
+            className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+            strokeWidth={2}
+          />
+          Refresh
+        </button>
       </div>
 
       {revealed ? (
@@ -169,9 +190,10 @@ export function PasswordResetOwnerPanel() {
 
       {loading ? (
         <p className="text-sm text-[var(--ms-text-muted)]">Loading requests…</p>
-      ) : requests.length === 0 ? (
+      ) : error ? null : requests.length === 0 ? (
         <p className="rounded-md border border-white/10 bg-[var(--ms-border)] px-3 py-3 text-sm text-[#b5bac1]">
-          No open password requests.
+          No pending password reset requests. When someone uses Forgot password
+          on the login page, their request will appear here.
         </p>
       ) : (
         <ul className="space-y-2">
