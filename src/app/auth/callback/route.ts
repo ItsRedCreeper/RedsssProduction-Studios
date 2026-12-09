@@ -3,7 +3,6 @@ import { NextResponse, type NextRequest } from "next/server";
 import {
   AUTH_ERROR,
   OAUTH_INTENT_COOKIE,
-  isFreshGoogleLinkToExistingEmail,
   mapOAuthRedirectError,
   profileSeedFromUser,
 } from "@/lib/auth-oauth";
@@ -166,20 +165,26 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Login via Google just linked onto an existing email account → ask first.
-    // Account Settings "Connect Google" uses intent=link and skips this prompt.
-    // Session is already claimed above so a bounce into the app won't sign them out.
-    if (
-      oauthIntent !== "link" &&
-      isFreshGoogleLinkToExistingEmail(user)
-    ) {
-      const confirmUrl = loginUrl(origin, safeNext);
-      confirmUrl.searchParams.set("googleLink", "1");
-      return applyCookies(
-        NextResponse.redirect(confirmUrl),
-        pendingCookies,
-        request.url,
+    // Account Settings "Connect Google" — intentional link, no login prompt.
+    if (oauthIntent === "link") {
+      await supabase.auth.updateUser({
+        data: { google_link_confirmed_at: new Date().toISOString() },
+      });
+    } else {
+      // Login via Google just linked onto an existing email account → ask first.
+      // DB RPC: Google-only signups and already-confirmed links never prompt.
+      const { data: needsConfirm } = await supabase.rpc(
+        "pending_google_email_link",
       );
+      if (needsConfirm === true) {
+        const confirmUrl = loginUrl(origin, safeNext);
+        confirmUrl.searchParams.set("googleLink", "1");
+        return applyCookies(
+          NextResponse.redirect(confirmUrl),
+          pendingCookies,
+          request.url,
+        );
+      }
     }
   }
 

@@ -1,7 +1,5 @@
 /** Shared OAuth / account-linking helpers for Google sign-in. */
 
-import type { User } from "@supabase/supabase-js";
-
 export const AUTH_ERROR = {
   callback: "auth_callback",
   emailExists: "email_exists",
@@ -21,40 +19,6 @@ export function setOAuthIntentCookie(intent: OAuthIntent) {
 export function clearOAuthIntentCookie() {
   if (typeof document === "undefined") return;
   document.cookie = `${OAUTH_INTENT_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`;
-}
-
-/**
- * True when Google was just linked onto an older email/password account
- * (Supabase automatic linking) on this OAuth attempt — not a later return login.
- */
-export function isFreshGoogleLinkToExistingEmail(user: User | null): boolean {
-  if (!user) return false;
-  const identities = user.identities ?? [];
-  const emailIdentity = identities.find((row) => row.provider === "email");
-  const googleIdentity = identities.find((row) => row.provider === "google");
-  if (!emailIdentity?.created_at || !googleIdentity?.created_at) return false;
-
-  const emailCreated = Date.parse(emailIdentity.created_at);
-  const googleCreated = Date.parse(googleIdentity.created_at);
-  const googleLastSignIn = Date.parse(
-    googleIdentity.last_sign_in_at ?? googleIdentity.created_at,
-  );
-  if (
-    !Number.isFinite(emailCreated) ||
-    !Number.isFinite(googleCreated) ||
-    !Number.isFinite(googleLastSignIn)
-  ) {
-    return false;
-  }
-
-  const now = Date.now();
-  // Identity row itself must be brand-new from this OAuth attempt.
-  if (now - googleCreated > 15 * 60 * 1000) return false;
-  // Returning Google logins update last_sign_in_at but not created_at — skip those.
-  if (Math.abs(googleLastSignIn - googleCreated) > 120 * 1000) return false;
-  // Email/password account must have existed before this Google link.
-  if (googleCreated - emailCreated < 60 * 1000) return false;
-  return true;
 }
 
 export type AuthErrorCode = (typeof AUTH_ERROR)[keyof typeof AUTH_ERROR];

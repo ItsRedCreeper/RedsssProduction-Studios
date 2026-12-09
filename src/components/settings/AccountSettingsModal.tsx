@@ -14,7 +14,6 @@ import {
   setUiSoundsEnabled,
 } from "@/lib/ui-sounds";
 import { isSiteOwnerUserId } from "@/lib/site-owner";
-import { loginPath } from "@/lib/login-url";
 import { setOAuthIntentCookie } from "@/lib/auth-oauth";
 
 type AccountSettingsModalProps = {
@@ -70,8 +69,7 @@ async function loadLiveAuthFlags(): Promise<{
   const hasEmailIdentity = identities.some(
     (identity) => identity.provider === "email",
   );
-  // Password hash is the source of truth. If the RPC fails, fall back to an
-  // email identity so we don't wrongly sign out password accounts.
+  // Password hash is the source of truth. If the RPC fails, fall back to email identity.
   const hasPassword = passwordResult.error
     ? hasEmailIdentity
     : passwordResult.data === true;
@@ -80,25 +78,6 @@ async function loadLiveAuthFlags(): Promise<{
     flags: flagsFromIdentities(identities, hasPassword),
     error: passwordResult.error?.message ?? null,
   };
-}
-
-async function hardSignOutToLogin() {
-  const supabase = createClient();
-  try {
-    const { releaseAccountSession, clearAccountSessionKey } = await import(
-      "@/lib/account-session"
-    );
-    await releaseAccountSession();
-    clearAccountSessionKey();
-  } catch {
-    // Still sign out even if session release fails.
-  }
-  try {
-    await supabase.auth.signOut();
-  } catch {
-    // Continue to hard redirect even if signOut throws.
-  }
-  window.location.assign(loginPath("/"));
 }
 
 export function AccountSettingsModal({
@@ -114,7 +93,7 @@ export function AccountSettingsModal({
 
   const canChangePassword = identityFlags.hasPassword || identityFlags.hasEmail;
   const googleConnected = identityFlags.hasGoogle;
-  // No password hash ⇒ Google-only for disconnect purposes (must sign out).
+  // No password ⇒ hide Disconnect (they have no other sign-in method).
   const googleOnly = identityFlags.hasGoogle && !identityFlags.hasPassword;
   const isOwner = useMemo(
     () => isSiteOwnerUserId(accountUser?.id ?? user?.id),
@@ -218,14 +197,7 @@ export function AccountSettingsModal({
         return;
       }
 
-      // Google-only (no password): sign out hard. Do not unlink-only / stay signed in.
-      // Do not call onClose() first — unmounting the modal can interrupt sign-out.
-      if (!flags.hasPassword) {
-        setDisconnectConfirmOpen(false);
-        await hardSignOutToLogin();
-        return;
-      }
-
+      // Google-only accounts never reach here (Disconnect is hidden). Unlink only.
       const { error: unlinkError } = await supabase.auth.unlinkIdentity(
         flags.googleIdentity,
       );

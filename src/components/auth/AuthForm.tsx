@@ -126,11 +126,15 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
     setGoogleLinkBusy(true);
     setError(null);
     try {
+      const supabase = createClient();
+      // Mark this Google identity as confirmed so later logins skip the prompt.
+      await supabase.auth.updateUser({
+        data: { google_link_confirmed_at: new Date().toISOString() },
+      });
       const blocked = await claimOrRejectAccountSession();
       if (blocked) {
         setError(blocked);
         setGoogleLinkPrompt(false);
-        const supabase = createClient();
         await supabase.auth.signOut();
         return;
       }

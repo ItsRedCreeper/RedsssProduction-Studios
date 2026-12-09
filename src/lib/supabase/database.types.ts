@@ -868,6 +868,10 @@ export type Database = {
         Args: Record<string, never>
         Returns: boolean
       }
+      pending_google_email_link: {
+        Args: Record<string, never>
+        Returns: boolean
+      }
       submit_password_reset_request: {
         Args: { p_identifier: string }
         Returns: undefined
