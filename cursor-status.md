@@ -39,6 +39,14 @@ Fresh full-site review after Pass 2 close. Focus: races, stale call/DM state, au
 | **P3-X** | Med | Navbar | “Sign in” flashed while session hydrating; empty hamburger; Friends after sign-out | Pending skeleton; hide empty mobile menu; mount Friends only with `user` + close on logout |
 | **P3-Y** | Med | Reports owner chrome | Username gate waited on profile fetch after `loading` cleared | `isSiteOwnerUserId(user.id)` for UI owner controls |
 | **P3-Z** | Med | Proxy Google link | `/login` + cookie without param could chain oddly | Same-request rewrite to `?googleLink=1` using `next` |
+| **P3-AA** | High | Auth cookies | Client clears omitted `Secure`, so HTTPS couldn’t clear pending-link / session-key cookies | Match `Secure` on set/clear for oauth + account-session cookies |
+| **P3-AB** | High | Google link prompt | Bare `?googleLink=1` kept signed-in users on Cancel→unlink dialog | Proxy stays only with pending cookie; AuthForm verifies cookie + RPC |
+| **P3-AC** | Med | OAuth callback | Cancel/error/missing-code left `oauth-intent=link` | Clear intent cookie on every callback return |
+| **P3-AD** | High | Proxy cookie copy | `withSessionCookies` dropped httpOnly/secure flags on redirects | `to.cookies.set(cookie)` preserves options |
+| **P3-AE** | Med | Funding goal form | Realtime refresh overwrote owner inputs while typing | Skip form fields when dirty; reseed after save/clear |
+| **P3-AF** | Med | Reports create | Upload failure message lost when opening detail | Re-apply warning to `detailError` after `openDetail` |
+| **P3-AG** | Low | Home slideshow | Touch hover-hidden arrows; tiny dots | Hover-capable media for fade; larger tap targets on dots |
+| **P3-AH** | Low | Comment images | ImagePicker always showed report max (8) | Pass `maxCount` for comment cap (4) |
 
 ### Intentional / left alone
 

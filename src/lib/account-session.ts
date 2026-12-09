@@ -36,9 +36,15 @@ function readSessionKeyCookie(): string | null {
   }
 }
 
+function sessionKeyCookieSecureSuffix() {
+  return typeof window !== "undefined" && window.location.protocol === "https:"
+    ? "; Secure"
+    : "";
+}
+
 function syncSessionKeyCookie(key: string) {
   try {
-    document.cookie = `${SESSION_KEY_COOKIE}=${encodeURIComponent(key)}; path=/; max-age=${60 * 60 * 24 * 400}; samesite=lax`;
+    document.cookie = `${SESSION_KEY_COOKIE}=${encodeURIComponent(key)}; path=/; max-age=${60 * 60 * 24 * 400}; samesite=lax${sessionKeyCookieSecureSuffix()}`;
   } catch {
     /* ignore */
   }
@@ -94,7 +100,7 @@ export function clearAccountSessionKey() {
     /* ignore */
   }
   try {
-    document.cookie = `${SESSION_KEY_COOKIE}=; path=/; max-age=0; samesite=lax`;
+    document.cookie = `${SESSION_KEY_COOKIE}=; path=/; max-age=0; samesite=lax${sessionKeyCookieSecureSuffix()}`;
   } catch {
     /* ignore */
   }

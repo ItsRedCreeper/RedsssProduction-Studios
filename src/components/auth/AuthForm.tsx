@@ -7,6 +7,7 @@ import { PasswordInput } from "@/components/ui/PasswordInput";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import {
   clearPendingGoogleLinkCookie,
+  hasPendingGoogleLinkCookie,
   messageForAuthError,
   setOAuthIntentCookie,
 } from "@/lib/auth-oauth";
@@ -83,10 +84,37 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
     const mapped = messageForAuthError(searchParams.get("error"));
     if (mapped) setError(mapped);
     if (searchParams.get("mode") === "forgot") setMode("forgot");
-    if (searchParams.get("googleLink") === "1") {
+    if (searchParams.get("googleLink") !== "1") return;
+
+    let cancelled = false;
+    void (async () => {
+      // Bare ?googleLink=1 without a pending cookie must not open Cancel→unlink.
+      if (!hasPendingGoogleLinkCookie()) {
+        const params = new URLSearchParams(searchParams.toString());
+        params.delete("googleLink");
+        const qs = params.toString();
+        router.replace(qs ? `/login?${qs}` : "/login");
+        return;
+      }
+      const supabase = createClient();
+      const { data: needsConfirm } = await supabase.rpc(
+        "pending_google_email_link",
+      );
+      if (cancelled) return;
+      if (needsConfirm !== true) {
+        clearPendingGoogleLinkCookie();
+        const params = new URLSearchParams(searchParams.toString());
+        params.delete("googleLink");
+        const qs = params.toString();
+        router.replace(qs ? `/login?${qs}` : loginPath(nextPath));
+        return;
+      }
       setGoogleLinkPrompt(true);
-    }
-  }, [searchParams]);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParams, router, nextPath]);
 
   function goAfterAuth() {
     adoptAccountSessionKeyFromCookie();

@@ -63,29 +63,43 @@ export async function GET(request: NextRequest) {
     searchParams.get("error_description"),
   );
 
+  const clearIntentCookie: CookieToSet = {
+    name: OAUTH_INTENT_COOKIE,
+    value: "",
+    options: { path: "/", maxAge: 0 },
+  };
+
   if (oauthError === AUTH_ERROR.cancelled) {
-    // Stay on auth page with no error banner.
-    return NextResponse.redirect(backToLogin);
+    // Stay on auth page with no error banner — still clear stale link intent.
+    return applyCookies(
+      NextResponse.redirect(backToLogin),
+      [clearIntentCookie],
+      request.url,
+    );
   }
 
   if (oauthError) {
     backToLogin.searchParams.set("error", oauthError);
-    return NextResponse.redirect(backToLogin);
+    return applyCookies(
+      NextResponse.redirect(backToLogin),
+      [clearIntentCookie],
+      request.url,
+    );
   }
 
   if (!code) {
     backToLogin.searchParams.set("error", AUTH_ERROR.callback);
-    return NextResponse.redirect(backToLogin);
+    return applyCookies(
+      NextResponse.redirect(backToLogin),
+      [clearIntentCookie],
+      request.url,
+    );
   }
 
   const pendingCookies: CookieToSet[] = [];
   const oauthIntent = request.cookies.get(OAUTH_INTENT_COOKIE)?.value ?? "";
   // Always clear the intent cookie after this attempt.
-  pendingCookies.push({
-    name: OAUTH_INTENT_COOKIE,
-    value: "",
-    options: { path: "/", maxAge: 0 },
-  });
+  pendingCookies.push(clearIntentCookie);
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,

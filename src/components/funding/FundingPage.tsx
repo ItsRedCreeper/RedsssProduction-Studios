@@ -83,6 +83,8 @@ export function FundingPage() {
   const [goalBusy, setGoalBusy] = useState(false);
   const [goalError, setGoalError] = useState<string | null>(null);
   const [goalOk, setGoalOk] = useState<string | null>(null);
+  // Realtime refresh must not clobber the owner form mid-edit.
+  const goalFormDirtyRef = useRef(false);
 
   const filteredPickerUsers = useMemo(() => {
     const q = pickerQuery.trim().toLowerCase();
@@ -111,7 +113,7 @@ export function FundingPage() {
     if (!totalResult.error) setTotalRaised(totalResult.total);
     if (!goalResult.error) {
       setGoal(goalResult.goal);
-      if (goalResult.goal) {
+      if (goalResult.goal && !goalFormDirtyRef.current) {
         setGoalTarget(String(goalResult.goal.target_amount));
         setGoalDescription(goalResult.goal.description);
       }
@@ -255,6 +257,9 @@ export function FundingPage() {
       return;
     }
     setGoal(next);
+    setGoalTarget(String(next.target_amount));
+    setGoalDescription(next.description);
+    goalFormDirtyRef.current = false;
     setGoalOk("Goal updated.");
   }
 
@@ -271,6 +276,7 @@ export function FundingPage() {
     setGoal(null);
     setGoalTarget("");
     setGoalDescription("");
+    goalFormDirtyRef.current = false;
     setGoalOk("Goal cleared.");
   }
 
@@ -410,7 +416,10 @@ export function FundingPage() {
                     max={1_000_000}
                     step="0.01"
                     value={goalTarget}
-                    onChange={(e) => setGoalTarget(e.target.value)}
+                    onChange={(e) => {
+                      goalFormDirtyRef.current = true;
+                      setGoalTarget(e.target.value);
+                    }}
                     className={`${FIELD} pl-7`}
                     required
                   />
@@ -423,7 +432,10 @@ export function FundingPage() {
                 <input
                   id="goal-description"
                   value={goalDescription}
-                  onChange={(e) => setGoalDescription(e.target.value)}
+                  onChange={(e) => {
+                    goalFormDirtyRef.current = true;
+                    setGoalDescription(e.target.value);
+                  }}
                   className={`${FIELD} mt-1.5`}
                   maxLength={280}
                   placeholder="What this goal is for"

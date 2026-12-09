@@ -13,24 +13,38 @@ export const OAUTH_INTENT_COOKIE = "redsss-oauth-intent";
 export const PENDING_GOOGLE_LINK_COOKIE = "redsss-pending-google-link";
 export type OAuthIntent = "login" | "link";
 
+/** Match Secure attribute used by /auth/callback on HTTPS so clears actually work. */
+function clientCookieSecureSuffix() {
+  return typeof window !== "undefined" && window.location.protocol === "https:"
+    ? "; Secure"
+    : "";
+}
+
 export function setOAuthIntentCookie(intent: OAuthIntent) {
   if (typeof document === "undefined") return;
-  document.cookie = `${OAUTH_INTENT_COOKIE}=${intent}; Path=/; Max-Age=600; SameSite=Lax`;
+  document.cookie = `${OAUTH_INTENT_COOKIE}=${intent}; Path=/; Max-Age=600; SameSite=Lax${clientCookieSecureSuffix()}`;
 }
 
 export function clearOAuthIntentCookie() {
   if (typeof document === "undefined") return;
-  document.cookie = `${OAUTH_INTENT_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`;
+  document.cookie = `${OAUTH_INTENT_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${clientCookieSecureSuffix()}`;
 }
 
 export function setPendingGoogleLinkCookie() {
   if (typeof document === "undefined") return;
-  document.cookie = `${PENDING_GOOGLE_LINK_COOKIE}=1; Path=/; Max-Age=600; SameSite=Lax`;
+  document.cookie = `${PENDING_GOOGLE_LINK_COOKIE}=1; Path=/; Max-Age=600; SameSite=Lax${clientCookieSecureSuffix()}`;
 }
 
 export function clearPendingGoogleLinkCookie() {
   if (typeof document === "undefined") return;
-  document.cookie = `${PENDING_GOOGLE_LINK_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`;
+  document.cookie = `${PENDING_GOOGLE_LINK_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${clientCookieSecureSuffix()}`;
+}
+
+export function hasPendingGoogleLinkCookie() {
+  if (typeof document === "undefined") return false;
+  return document.cookie
+    .split(";")
+    .some((part) => part.trim() === `${PENDING_GOOGLE_LINK_COOKIE}=1`);
 }
 
 export type AuthErrorCode = (typeof AUTH_ERROR)[keyof typeof AUTH_ERROR];

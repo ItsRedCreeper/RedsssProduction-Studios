@@ -19,8 +19,9 @@ function withSessionCookies(
   from: NextResponse,
   to: NextResponse,
 ): NextResponse {
+  // Preserve httpOnly/secure/sameSite/maxAge from the refreshed session cookies.
   from.cookies.getAll().forEach((cookie) => {
-    to.cookies.set(cookie.name, cookie.value);
+    to.cookies.set(cookie);
   });
   for (const header of ["cache-control", "expires", "pragma"]) {
     const value = from.headers.get(header);
@@ -119,12 +120,13 @@ export async function updateSession(request: NextRequest) {
     request.nextUrl.searchParams.get("googleLink") === "1";
   const pendingGoogleLinkCookie =
     request.cookies.get(PENDING_GOOGLE_LINK_COOKIE)?.value === "1";
+  // Only the pending cookie keeps a signed-in user on auth screens. A bare
+  // ?googleLink=1 (shared URL / stale bookmark) must not trap them in the
+  // confirm dialog — Cancel unlinks Google.
   if (
     user &&
     isAuthRoute &&
     !path.startsWith("/auth/callback") &&
-    !pendingGoogleLinkParam &&
-    // Cookie alone means confirm is pending — don't bounce via safeNext first.
     !pendingGoogleLinkCookie
   ) {
     const safeNext = safeNextPath(

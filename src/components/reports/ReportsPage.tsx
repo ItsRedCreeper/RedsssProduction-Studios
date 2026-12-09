@@ -326,10 +326,12 @@ function ImagePicker({
   files,
   onChange,
   remaining,
+  maxCount = REPORT_ATTACHMENT_MAX_COUNT,
 }: {
   files: File[];
   onChange: (files: File[]) => void;
   remaining: number;
+  maxCount?: number;
 }) {
   function handleFiles(event: ChangeEvent<HTMLInputElement>) {
     const picked = Array.from(event.target.files ?? []).filter((f) =>
@@ -338,7 +340,7 @@ function ImagePicker({
     event.target.value = "";
     if (picked.length === 0) return;
     const next = [...files, ...picked].slice(0, remaining + files.length);
-    onChange(next.slice(0, REPORT_ATTACHMENT_MAX_COUNT));
+    onChange(next.slice(0, maxCount));
   }
 
   return (
@@ -357,7 +359,7 @@ function ImagePicker({
           />
         </label>
         <span className="text-xs text-[var(--ms-text-faint,#6d6f78)]">
-          {remaining} left · max {REPORT_ATTACHMENT_MAX_COUNT} images
+          {remaining} left · max {maxCount} images
         </span>
       </div>
       {files.length > 0 ? (
@@ -706,7 +708,7 @@ export function ReportsPage() {
       setNewError(error ?? "Could not create report.");
       return;
     }
-    if (error) setNewError(error);
+    const uploadWarning = error;
     setNewTitle("");
     setNewDescription("");
     setNewVisibility("public");
@@ -716,6 +718,8 @@ export function ReportsPage() {
     setNewFiles([]);
     await refreshList();
     await openDetail(id);
+    // openDetail clears detailError — re-apply upload warnings after it settles.
+    if (uploadWarning) setDetailError(uploadWarning);
   }
 
   async function handleSaveEdit(event: FormEvent) {
@@ -1682,6 +1686,7 @@ export function ReportsPage() {
                             REPORT_COMMENT_ATTACHMENT_MAX_COUNT -
                             commentFiles.length
                           }
+                          maxCount={REPORT_COMMENT_ATTACHMENT_MAX_COUNT}
                         />
                       </div>
                     </div>

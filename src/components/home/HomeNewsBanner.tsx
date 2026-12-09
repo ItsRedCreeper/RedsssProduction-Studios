@@ -191,7 +191,7 @@ export function HomeNewsBanner({
               type="button"
               aria-label="Previous slide"
               onClick={() => goTo(index - 1)}
-              className="absolute left-2 top-1/2 z-10 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md border border-white/10 bg-black/40 text-white opacity-90 backdrop-blur-sm transition-opacity hover:bg-black/55 sm:left-3 sm:opacity-0 sm:group-hover/banner:opacity-100"
+              className="absolute left-2 top-1/2 z-10 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md border border-white/10 bg-black/40 text-white opacity-90 backdrop-blur-sm transition-opacity hover:bg-black/55 focus-visible:opacity-100 sm:left-3 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/banner:opacity-100"
             >
               <ChevronLeft className="h-4 w-4" strokeWidth={2} />
             </button>
@@ -199,7 +199,7 @@ export function HomeNewsBanner({
               type="button"
               aria-label="Next slide"
               onClick={() => goTo(index + 1)}
-              className="absolute right-2 top-1/2 z-10 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md border border-white/10 bg-black/40 text-white opacity-90 backdrop-blur-sm transition-opacity hover:bg-black/55 sm:right-3 sm:opacity-0 sm:group-hover/banner:opacity-100"
+              className="absolute right-2 top-1/2 z-10 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md border border-white/10 bg-black/40 text-white opacity-90 backdrop-blur-sm transition-opacity hover:bg-black/55 focus-visible:opacity-100 sm:right-3 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/banner:opacity-100"
             >
               <ChevronRight className="h-4 w-4" strokeWidth={2} />
             </button>
@@ -235,12 +235,17 @@ export function HomeNewsBanner({
                   aria-label={`Show slide ${i + 1}: ${slide.headline}`}
                   aria-selected={selected}
                   onClick={() => goTo(i)}
-                  className={`h-1.5 rounded-full transition-all ${
-                    selected
-                      ? "w-5 bg-accent"
-                      : "w-1.5 bg-white/35 hover:bg-white/55"
-                  }`}
-                />
+                  className="group/dot flex h-11 w-11 items-center justify-center rounded-md"
+                >
+                  <span
+                    className={`block h-1.5 rounded-full transition-all ${
+                      selected
+                        ? "w-5 bg-accent"
+                        : "w-1.5 bg-white/35 group-hover/dot:bg-white/55"
+                    }`}
+                    aria-hidden
+                  />
+                </button>
               );
             })}
           </div>
