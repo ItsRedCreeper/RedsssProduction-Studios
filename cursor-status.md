@@ -1,65 +1,56 @@
 # Cursor Status
 
-**Last updated:** 2026-12-09 (Pass 1 — full-site logic)
+**Last updated:** 2026-12-09 (Pass 2 — deeper logic + visual/usability)
 
 ## Localhost health
-**Healthy.** Dev server restarted; `/`, `/messenger`, `/games`, `/reports`, `/funding` return 200 (auth-gated → `/login?next=…` when signed out).
+**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login` return 200 (auth-gated routes redirect to `/login?next=…` when signed out).
 
-## Pass 1 — Full-site logic bug hunt
-
-Focus: auth/session, messenger realtime/permissions, funding, account settings. No redesigns / no new features.
+## Pass 2 — Deeper logic + visual/usability
 
 ### Issues found → fixed
 
 | ID | Severity | Where | Issue | Fix |
 |---|---|---|---|---|
-| **P1-A** | High | `src/lib/account-session.ts` | Claim RPC/transport errors mislabeled as “already in use” | Distinct retry message; only seat conflicts use already-in-use copy |
-| **P1-B** | High | `src/lib/account-session.ts` | Storage failure minted a new ephemeral session key each call | In-memory key cache shared across claim/heartbeat |
-| **P1-C** | High | `src/app/auth/callback/route.ts` | OAuth claim failures always redirected as `already_in_use` | Branch seat conflict vs generic `auth_callback` |
-| **P1-D** | High | `CallSessionProvider.tsx` | No `SIGNED_OUT` → `leaveCall` (voice had leaveVoice) | Auth listener tears down LiveKit/call state |
-| **P1-E** | High | `CallSessionProvider.tsx` | `removeSelfPresence` bailed when `user` went null mid sign-out | Use `userIdRef` for participant/session cleanup |
-| **P1-F** | High | `MessengerShell.tsx` membership-live | Missing DELETE `server_id` fell back to `activeServerId` (wrong eject/voice leave) | Resync via `loadServers()`; never guess active server |
-| **P1-G** | High | password-reset generate API + edge fn | `finish` failure left row stuck in `processing` (vanished from open list) | Retry finish; reopen on failure; still return temp password (`reopened`) |
-| **P1-H** | Med | `MessengerShell.tsx` dm-inbox | Blocked/ignored senders still bumped unread / updated previews | Skip preview + `noteDmActivity` for hidden senders |
-| **P1-I** | Med | `MessengerShell.tsx` dm-inbox | Resubscribed on every `activeConversationId` change | Read `conversationRef`; stable `[user, refreshThreads, unreadFeed]` deps |
-| **P1-J** | Med | `MessengerShell.tsx` membership-live | Effect depended on whole `voice` object → resubscribe churn | Voice connection / leave via refs |
-| **P1-K** | Med | `CallSessionProvider.tsx` | Incoming invites / missed-invite recovery ignored block/ignore | Drop invites from blocked/ignored callers |
-| **P1-L** | Med | `MessengerShell.tsx` header | Call button available while 1:1 DM messaging blocked | Gate `showCall` on `dmBlocked` / `dmBlockedByThem` |
-| **P1-M** | Med | `CallSessionProvider.tsx` | `cancel` did not hang up if local `connection` already existed | Treat cancel like end when connected |
-| **P1-N** | Med | `FundingPage.tsx` | `?success=true` alone showed thank-you banner | Require `session_id` + successful `/api/funding/confirm` |
-| **P1-O** | Low | `AccountSettingsModal.tsx` | RPC failure treated email identity as “has password” | Fail closed; change-password only when hash exists |
+| **P2-A** | High | `MessengerShell` all-server-activity | Private channels on non-loaded servers could invent unread badges (VIEW_CHANNEL skipped) | Only pass meta when channel is loaded/visible; otherwise refresh-only via `get_unread_summary` |
+| **P2-B** | High | `MessengerShell` voice UI | Voice channels ignored VIEW_CHANNEL lock (text had lock screen) | Same lock UI + gate `VoicePane` on `canViewActiveChannel` |
+| **P2-C** | High | `MessengerShell` server load | Fast server switch could apply stale chrome after `onceInflight` | Re-check `routeServerRef` before applying state (member + preview loads) |
+| **P2-D** | High | Google link confirm | User could navigate away from `/login?googleLink=1` with linked session still usable | `PENDING_GOOGLE_LINK_COOKIE` + proxy bounce until confirm/cancel |
+| **P2-E** | Med | `CallSessionProvider` invites | Blocked/ignored/busy invites were dropped silently — caller rang until timeout | Auto-broadcast `decline` |
+| **P2-F** | Med | `CallSessionProvider` / header | Outbound call paths incomplete for block/ignore | `startCall` aborts blocked/ignored peers; header hides Call/Join for block/blocked-by-them/ignore |
+| **P2-G** | Med | Friends panel Call | Phone button called `handleMessage` (message only) | Wire `onCall` → ensure DM + `startCall` |
+| **P2-H** | Med | Private-channel redirect | Waited forever when member had zero role rows | Wait only until self is in `members[]` |
+| **P2-I** | Med | Send during server switch | `sendChannel`/`postPoll` could run with prior server members (timeout/perms) | Guard with `channelPending` |
+| **P2-J** | Med | Funding confirm | Failed confirm after paid checkout showed nothing | Confirming + retryable error banner |
+| **P2-K** | Med | Navbar | Nav empty while profile hydrating under auth gate | Treat `profileLoading` as signed-in for nav links |
+| **P2-L** | Med | Account Settings | Connect Google always returned to `/`; backdrop closable mid-redirect | Return to current path; disable backdrop/Escape while `googleBusy` |
+| **P2-M** | Med | Auth layout | Short viewports could clip login/forgot content | `overflow-y-auto` on auth main |
+| **P2-N** | Low | Login Suspense | Empty pulse card looked “broken” during load | Skeleton that mirrors form chrome |
+| **P2-O** | Low | Reports lightbox | `z-50` under mini messenger / voice chrome | Raise to `z-[100]` |
 
-### Noted / skipped (intentional or out of scope)
+### Intentional / left alone
 
-- **Games** page remains a placeholder stub.
-- **Email `/auth/reset-password`** redirects to forgot-password owner-help flow by design.
-- **Password-reset unknown identifier** returns success (anti-enumeration).
-- **Reports owner** still keyed off username `Red Creeper` in DB/UI while funding/settings use UUID — intentional mismatch for now; aligning would need a migration.
-- **Global channel unread** for non-loaded servers may bump without client VIEW_CHANNEL metadata (server-side RLS still applies); deferred.
-- **Edge Function** `generate-temp-password` source updated locally — redeploy to Supabase when convenient so prod matches the API fallback path.
-- Visual redesigns and new features out of scope for Pass 1.
+- **Games** placeholder stub.
+- **Reports owner** still username-based (`Red Creeper`) vs UUID elsewhere — needs a deliberate migration to align.
+- **Home carousel** mobile arrows/swipe — discoverability polish, not a hard breakage (dots remain).
+- **Account Settings success toast placement** for owner password-help panel — UX polish; skipped.
+- **Edge Function redeploy** for `generate-temp-password` still pending for prod parity with API route.
 
-### Main files touched
-- `src/lib/account-session.ts`
-- `src/app/auth/callback/route.ts`
-- `src/app/api/password-reset/generate/route.ts`
-- `supabase/functions/generate-temp-password/index.ts`
-- `src/components/settings/PasswordResetOwnerPanel.tsx`
-- `src/components/settings/AccountSettingsModal.tsx`
+### Main files touched (Pass 2)
 - `src/components/messenger/MessengerShell.tsx`
 - `src/components/messenger/voice/CallSessionProvider.tsx`
+- `src/components/layout/FriendsPanel.tsx` / `Navbar.tsx`
+- `src/lib/auth-oauth.ts` / `src/lib/supabase/proxy.ts` / `src/app/auth/callback/route.ts`
+- `src/components/auth/AuthForm.tsx` / `src/app/(auth)/login/page.tsx` / `layout.tsx`
 - `src/components/funding/FundingPage.tsx`
+- `src/components/settings/AccountSettingsModal.tsx`
+- `src/components/reports/ReportsPage.tsx`
 
-## Reports page — status
+## Pass 1 — Full-site logic (summary)
 
-| Area | Status | Notes |
-| --- | --- | --- |
-| UI `/reports` | **Done** | Three cards (Bug / Player / Idea) |
-| Forms / submit | **Done** | Signed-in insert via Supabase |
-| Admin / review UI | **Not built** | Dashboard / `service_role` only |
-| End-to-end usable? | **Yes** | Submit works for authenticated users |
+Auth/session claim mislabels, call teardown, membership DELETE guessing, blocked DM unread, password-reset stuck processing, forgeable funding success — fixed earlier (`d01a730` / `0f1f099`). See git history for the P1 table.
 
 ## Known limitations
 - Games / Coming Soon stubs remain
 - No in-app reports admin inbox
 - Edge Function redeploy pending for password-reset finish/reopen parity
+- Reports owner username vs UUID mismatch

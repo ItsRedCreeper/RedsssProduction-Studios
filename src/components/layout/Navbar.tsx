@@ -62,7 +62,7 @@ export function Navbar() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { user } = useCurrentProfile();
+  const { user, loading: profileLoading } = useCurrentProfile();
   const voice = useOptionalVoiceSession();
   const call = useOptionalCallSession();
   const mini = useOptionalMiniMessenger();
@@ -89,7 +89,8 @@ export function Navbar() {
   const bellCount = unreadFeed?.bellCount ?? unreadNotifications;
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const navLinks = navLinksForViewer(!!user);
+  // While session is hydrating, keep full nav (auth gate already protects routes).
+  const navLinks = navLinksForViewer(!!user || profileLoading);
 
   useEffect(() => {
     setNavOpen(false);
@@ -125,6 +126,44 @@ export function Navbar() {
       })();
     },
     [profileUi, router, mini],
+  );
+
+  const handleCall = useCallback(
+    (friend: FriendListItem) => {
+      profileUi.closeFriends();
+      void (async () => {
+        const { conversationId, error } = await ensureDmConversation(friend.id);
+        if (!conversationId) {
+          setToast(error ?? "Could not start a call.");
+          return;
+        }
+        const href = messengerDmPath(conversationId);
+        if (mini?.allowed) {
+          mini.setPath(href);
+          mini.openPanel();
+        } else if (!pathname.startsWith("/messenger")) {
+          router.push(href);
+        }
+        // Voice stack may still be lazy-loading off /messenger — retry briefly.
+        const tryStart = () => {
+          const start = call?.startCall;
+          if (!start) return false;
+          void start({
+            conversationId,
+            label: friend.username,
+            peerUserIds: [friend.id],
+            peerNames: { [friend.id]: friend.username },
+            isGroup: false,
+          });
+          return true;
+        };
+        if (tryStart()) return;
+        window.setTimeout(() => {
+          if (!tryStart()) setToast("Voice is still loading — open Messenger and try again.");
+        }, 700);
+      })();
+    },
+    [profileUi, router, mini, call, pathname],
   );
 
   async function handleSignOut() {
@@ -384,6 +423,7 @@ export function Navbar() {
           open={profileUi.friendsOpen}
           onClose={profileUi.closeFriends}
           onMessage={handleMessage}
+          onCall={handleCall}
           userId={user?.id ?? null}
           initialTab={profileUi.friendsTab}
         />

@@ -142,7 +142,10 @@ export function AccountSettingsModal({
     void refreshIdentities();
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- only reset when opening
 
-  useEscapeToClose(open && !disconnectConfirmOpen, onClose);
+  useEscapeToClose(
+    open && !disconnectConfirmOpen && !googleBusy,
+    onClose,
+  );
 
   if (!open) return null;
 
@@ -152,7 +155,8 @@ export function AccountSettingsModal({
     setGoogleBusy(true);
     setOAuthIntentCookie("link");
     const supabase = createClient();
-    const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent("/")}`;
+    const returnTo = `${window.location.pathname}${window.location.search || ""}`;
+    const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(returnTo || "/")}`;
     const { error: linkError } = await supabase.auth.linkIdentity({
       provider: "google",
       options: {
@@ -369,9 +373,13 @@ export function AccountSettingsModal({
     <div className="fixed inset-0 z-[90] flex items-center justify-center p-4">
       <button
         type="button"
-        className="absolute inset-0 bg-black/75"
+        className="absolute inset-0 bg-black/75 disabled:cursor-wait"
         aria-label="Close account settings"
-        onClick={onClose}
+        disabled={googleBusy}
+        onClick={() => {
+          if (googleBusy) return;
+          onClose();
+        }}
       />
       <div
         role="dialog"

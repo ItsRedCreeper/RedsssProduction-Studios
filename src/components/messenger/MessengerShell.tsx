@@ -1788,7 +1788,7 @@ export function MessengerShell({
       setError(null);
       const { preview, error: previewError } =
         await loadPublicServerPreview(serverId);
-      if (cancelled) return;
+      if (cancelled || routeServerRef.current !== serverId) return;
       if (previewError || !preview) {
         setError(previewError ?? "This server is not available for preview.");
         setPreviewServer(null);
@@ -1855,7 +1855,7 @@ export function MessengerShell({
           rolesTable,
         };
       });
-      if (cancelled) return;
+      if (cancelled || routeServerRef.current !== serverId) return;
       const {
         channelResult,
         categoryResult,
@@ -2235,14 +2235,21 @@ export function MessengerShell({
               return;
             }
             const serverMeta = serversRef.current.find((s) => s.id === serverId);
+            // Other servers: channelMeta is missing, so we cannot evaluate
+            // VIEW_CHANNEL locally. Pass no meta so noteChannelActivity only
+            // bumps rows already confirmed by get_unread_summary (which gates
+            // View Channel) and schedules a refresh — never invents ghost badges
+            // for private channels.
             unreadFeedRef.current?.noteChannelActivity(
               row.channel_id,
               row.created_at,
-              {
-                serverId,
-                serverName: serverMeta?.name,
-                channelName: channelMeta?.name,
-              },
+              channelMeta
+                ? {
+                    serverId,
+                    serverName: serverMeta?.name,
+                    channelName: channelMeta.name,
+                  }
+                : undefined,
             );
           }
         },
@@ -4054,9 +4061,14 @@ export function MessengerShell({
     if (pane !== "server" || !routeServerId) return;
     if (loadingChannels || loadedServerId !== routeServerId) return;
     if (!activeChannelId || canViewActiveChannel) return;
-    // Roles may still be hydrating — wait until we know the member's role set
-    // (or that they are owner) so we don't bounce before Staff grants apply.
-    if (!isServerOwner && myRoleIds.length === 0 && serverRoles.length > 0) {
+    // Roles may still be hydrating — wait only while our member row is missing.
+    // Members with zero assigned roles are valid (@everyone only) and must not
+    // stall forever on a private-channel deep link.
+    if (
+      !isServerOwner &&
+      !!user &&
+      !members.some((member) => member.user_id === user.id)
+    ) {
       return;
     }
     const target = pickFallbackChannel(visibleChannels, routeServerId);
@@ -4086,8 +4098,8 @@ export function MessengerShell({
     previewMode,
     router,
     isServerOwner,
-    myRoleIds.length,
-    serverRoles.length,
+    members,
+    user,
   ]);
 
   const emojiCatalog = useMemo(() => {
@@ -5103,7 +5115,8 @@ export function MessengerShell({
       !activeChannel ||
       (activeChannel.type !== "text" && activeChannel.type !== "voice") ||
       sending ||
-      sendingRef.current
+      sendingRef.current ||
+      channelPending
     ) {
       return;
     }
@@ -6222,7 +6235,7 @@ export function MessengerShell({
     options: string[];
     allowMultiple: boolean;
   }) {
-    if (!user || !activeChannelId || !canSendMessages) return;
+    if (!user || !activeChannelId || !canSendMessages || channelPending) return;
     if (viewAsRoleId) {
       setError("Exit role preview to send messages.");
       return;
@@ -7040,10 +7053,17 @@ export function MessengerShell({
               !!activeThread &&
               !dmBlocked &&
               !dmBlockedByThem &&
+              !(
+                !!activeThread.otherUserId &&
+                !activeThread.isGroup &&
+                isIgnored(activeThread.otherUserId)
+              ) &&
               call.connection?.conversationId !== activeConversationId
             }
             joinCallAvailable={
               !!activeConversationId &&
+              !dmBlocked &&
+              !dmBlockedByThem &&
               !!call.openCalls[activeConversationId] &&
               call.connection?.conversationId !== activeConversationId
             }
@@ -7062,7 +7082,11 @@ export function MessengerShell({
             onToggleChat={() => setVoiceChatOpen((open) => !open)}
             onOpenList={() => setMobileListOpen(true)}
             onJoinCall={
-              dmMode && activeThread && activeConversationId
+              dmMode &&
+              activeThread &&
+              activeConversationId &&
+              !dmBlocked &&
+              !dmBlockedByThem
                 ? () =>
                     void call.joinCall({
                       conversationId: activeConversationId,
@@ -7085,7 +7109,11 @@ export function MessengerShell({
                 : undefined
             }
             onStartCall={
-              dmMode && activeThread && activeConversationId
+              dmMode &&
+              activeThread &&
+              activeConversationId &&
+              !dmBlocked &&
+              !dmBlockedByThem
                 ? () =>
                     void call.startCall({
                       conversationId: activeConversationId,
@@ -7309,7 +7337,7 @@ export function MessengerShell({
             />
           )}
 
-          {textMode &&
+          {(textMode || voiceMode) &&
             !channelPending &&
             !needsSignIn &&
             !canViewActiveChannel && (
@@ -7431,7 +7459,11 @@ export function MessengerShell({
             </>
           )}
 
-          {voiceMode && !channelPending && !needsSignIn && activeChannel && (
+          {voiceMode &&
+            !channelPending &&
+            !needsSignIn &&
+            canViewActiveChannel &&
+            activeChannel && (
             previewMode ? (
               <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
                 <Volume2 className="h-10 w-10 text-[#4e5058]" strokeWidth={1.5} />

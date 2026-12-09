@@ -65,6 +65,8 @@ type FriendsPanelProps = {
   open: boolean;
   onClose: () => void;
   onMessage: (friend: FriendListItem) => void;
+  /** Optional — when omitted, Call falls back to Message (should not happen in app chrome). */
+  onCall?: (friend: FriendListItem) => void;
   userId: string | null;
   initialTab?: FriendsTab;
 };
@@ -107,6 +109,7 @@ export function FriendsPanel({
   open,
   onClose,
   onMessage,
+  onCall,
   userId,
   initialTab = "friends",
 }: FriendsPanelProps) {
@@ -419,6 +422,41 @@ export function FriendsPanel({
       avatar_url: person.avatar_url,
       status: person.status,
     });
+    const result = await profileUi?.messageUser(person.id);
+    if (result?.error) {
+      setError(result.error);
+      return;
+    }
+    onClose();
+  }
+
+  async function handleCall(person: FriendProfile) {
+    if (profileUi?.isBlocked(person.id)) {
+      setError("You blocked this user. Unblock them to call.");
+      return;
+    }
+    if (profileUi?.isIgnored(person.id)) {
+      setError("Unignore this user before calling them.");
+      return;
+    }
+    const { blockedByThem } = await loadIsBlockedBy(person.id);
+    if (blockedByThem) {
+      setError("This user has blocked you.");
+      return;
+    }
+    const friend = {
+      id: person.id,
+      username: person.username,
+      avatar_url: person.avatar_url,
+      status: person.status,
+    };
+    if (onCall) {
+      onCall(friend);
+      onClose();
+      return;
+    }
+    // Fallback if parent forgot to wire Call — still open the DM.
+    onMessage(friend);
     const result = await profileUi?.messageUser(person.id);
     if (result?.error) {
       setError(result.error);
@@ -755,7 +793,7 @@ export function FriendsPanel({
                       <button
                         type="button"
                         aria-label={`Call ${edge.other.username}`}
-                        onClick={() => void handleMessage(edge.other)}
+                        onClick={() => void handleCall(edge.other)}
                         className="rounded-md p-1.5 text-[var(--ms-text-muted)] hover:bg-white/5 hover:text-white"
                       >
                         <Phone className="h-4 w-4" strokeWidth={1.75} />

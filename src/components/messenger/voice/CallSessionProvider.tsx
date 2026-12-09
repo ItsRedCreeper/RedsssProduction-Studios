@@ -576,6 +576,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       if (!user) return;
       const withVideo = !!args.withVideo;
       const isGroup = !!args.isGroup;
+      // 1:1 defense: never ring someone you've blocked/ignored (UI should hide,
+      // but FriendsPanel / hotkeys can still call through).
+      if (!isGroup) {
+        const peerId = args.peerUserIds[0];
+        if (
+          peerId &&
+          (isBlockedRef.current?.(peerId) || isIgnoredRef.current?.(peerId))
+        ) {
+          return;
+        }
+      }
 
       const supabase = createClient();
       const { data: existing } = await supabase
@@ -930,12 +941,27 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       if (!user || !msg || msg.from === user.id) return;
 
       if (msg.kind === "invite") {
-        // Already in a DM call or server voice — don't stack a stuck modal.
-        if (connectionRef.current || voiceBusyRef.current) return;
+        const declineBusyOrHidden = () => {
+          const uid = userIdRef.current;
+          if (!uid) return;
+          const declinePayload: CtrlPayload = {
+            kind: "decline",
+            from: uid,
+            conversationId: msg.conversationId,
+          };
+          void broadcastCtrl(msg.conversationId, declinePayload);
+          void broadcastInbox(msg.from, declinePayload);
+        };
+        // Already in a DM call or server voice — decline so caller stops ringing.
+        if (connectionRef.current || voiceBusyRef.current) {
+          declineBusyOrHidden();
+          return;
+        }
         if (
           isBlockedRef.current?.(msg.from) ||
           isIgnoredRef.current?.(msg.from)
         ) {
+          declineBusyOrHidden();
           return;
         }
         setIncoming((prev) => {

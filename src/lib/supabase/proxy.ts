@@ -4,6 +4,7 @@ import {
   AUTH_GATE_ENABLED,
   isAuthGatePublicPath,
 } from "@/lib/auth-gate";
+import { PENDING_GOOGLE_LINK_COOKIE } from "@/lib/auth-oauth";
 import { loginUrl, safeNextPath } from "@/lib/login-url";
 import { publicRequestOrigin } from "@/lib/request-origin";
 
@@ -113,20 +114,40 @@ export async function updateSession(request: NextRequest) {
 
   // Authenticated users leave auth screens (Home by default).
   // Exception: stay on /login while confirming a pending Google↔email link.
-  const pendingGoogleLink =
+  const pendingGoogleLinkParam =
     path === "/login" &&
     request.nextUrl.searchParams.get("googleLink") === "1";
+  const pendingGoogleLinkCookie =
+    request.cookies.get(PENDING_GOOGLE_LINK_COOKIE)?.value === "1";
   if (
     user &&
     isAuthRoute &&
     !path.startsWith("/auth/callback") &&
-    !pendingGoogleLink
+    !pendingGoogleLinkParam
   ) {
     const safeNext = safeNextPath(
       request.nextUrl.searchParams.get("next"),
       "/",
     );
     const redirect = NextResponse.redirect(new URL(safeNext, `${origin}/`));
+    redirect.headers.set("Cache-Control", "private, no-store");
+    return withSessionCookies(supabaseResponse, redirect);
+  }
+
+  // Linked Google↔email still awaiting confirm/cancel — keep them on the prompt.
+  if (
+    user &&
+    pendingGoogleLinkCookie &&
+    !pendingGoogleLinkParam &&
+    !path.startsWith("/auth/")
+  ) {
+    const next =
+      path === "/"
+        ? "/"
+        : `${path}${request.nextUrl.search ? request.nextUrl.search : ""}`;
+    const confirmUrl = loginUrl(origin, next);
+    confirmUrl.searchParams.set("googleLink", "1");
+    const redirect = NextResponse.redirect(confirmUrl);
     redirect.headers.set("Cache-Control", "private, no-store");
     return withSessionCookies(supabaseResponse, redirect);
   }

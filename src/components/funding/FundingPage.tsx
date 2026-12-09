@@ -56,6 +56,10 @@ export function FundingPage() {
   const canceled = searchParams.get("canceled") === "true";
   const checkoutSessionId = searchParams.get("session_id");
   const [checkoutConfirmed, setCheckoutConfirmed] = useState(false);
+  const [checkoutConfirming, setCheckoutConfirming] = useState(false);
+  const [checkoutConfirmError, setCheckoutConfirmError] = useState<string | null>(
+    null,
+  );
   // Require a real Checkout session id + confirm — `?success=true` alone is forgeable.
   const success = successParam && !!checkoutSessionId && checkoutConfirmed;
 
@@ -118,33 +122,43 @@ export function FundingPage() {
     void refreshFundingStats();
   }, [refreshFundingStats]);
 
+  const confirmCheckout = useCallback(async () => {
+    if (!checkoutSessionId) return;
+    setCheckoutConfirming(true);
+    setCheckoutConfirmError(null);
+    let ok = false;
+    try {
+      const res = await fetch("/api/funding/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: checkoutSessionId }),
+      });
+      ok = res.ok;
+      if (!ok) {
+        setCheckoutConfirmError(
+          "Payment may have succeeded, but we could not record it yet. Retry.",
+        );
+      }
+    } catch {
+      setCheckoutConfirmError(
+        "Could not reach the server to confirm payment. Retry in a moment.",
+      );
+    }
+    setCheckoutConfirmed(ok);
+    setCheckoutConfirming(false);
+    await refreshFundingStats();
+  }, [checkoutSessionId, refreshFundingStats]);
+
   // After Stripe Checkout success redirect: confirm (idempotent backup) + refresh.
   useEffect(() => {
     if (!successParam || !checkoutSessionId) {
       setCheckoutConfirmed(false);
+      setCheckoutConfirmError(null);
+      setCheckoutConfirming(false);
       return;
     }
-    let cancelled = false;
-    void (async () => {
-      let ok = false;
-      try {
-        const res = await fetch("/api/funding/confirm", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sessionId: checkoutSessionId }),
-        });
-        ok = res.ok;
-      } catch {
-        // Webhook is primary; network blip — still refresh stats below.
-      }
-      if (cancelled) return;
-      setCheckoutConfirmed(ok);
-      await refreshFundingStats();
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [successParam, checkoutSessionId, refreshFundingStats]);
+    void confirmCheckout();
+  }, [successParam, checkoutSessionId, confirmCheckout]);
 
   // Live last-funders when another contribution lands (webhook or cash).
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -291,6 +305,32 @@ export function FundingPage() {
               Thank you — your contribution was received. It goes directly toward
               building RedsssProduction Studios.
             </p>
+          </div>
+        ) : null}
+
+        {!success && successParam && checkoutSessionId && checkoutConfirming ? (
+          <div
+            className="mt-6 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] px-4 py-3 text-sm text-[var(--ms-text-muted,#949ba4)]"
+            role="status"
+          >
+            Confirming your contribution…
+          </div>
+        ) : null}
+
+        {!success && checkoutConfirmError ? (
+          <div
+            className="mt-6 flex flex-col gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100"
+            role="alert"
+          >
+            <p>{checkoutConfirmError}</p>
+            <button
+              type="button"
+              disabled={checkoutConfirming || !checkoutSessionId}
+              onClick={() => void confirmCheckout()}
+              className="self-start rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
+            >
+              {checkoutConfirming ? "Retrying…" : "Retry confirmation"}
+            </button>
           </div>
         ) : null}
 

@@ -9,6 +9,8 @@ export const AUTH_ERROR = {
 
 /** Cookie set before Google OAuth so the callback knows login vs account-settings link. */
 export const OAUTH_INTENT_COOKIE = "redsss-oauth-intent";
+/** Set while a Google↔email link must be confirmed on /login before using the app. */
+export const PENDING_GOOGLE_LINK_COOKIE = "redsss-pending-google-link";
 export type OAuthIntent = "login" | "link";
 
 export function setOAuthIntentCookie(intent: OAuthIntent) {
@@ -19,6 +21,16 @@ export function setOAuthIntentCookie(intent: OAuthIntent) {
 export function clearOAuthIntentCookie() {
   if (typeof document === "undefined") return;
   document.cookie = `${OAUTH_INTENT_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`;
+}
+
+export function setPendingGoogleLinkCookie() {
+  if (typeof document === "undefined") return;
+  document.cookie = `${PENDING_GOOGLE_LINK_COOKIE}=1; Path=/; Max-Age=600; SameSite=Lax`;
+}
+
+export function clearPendingGoogleLinkCookie() {
+  if (typeof document === "undefined") return;
+  document.cookie = `${PENDING_GOOGLE_LINK_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`;
 }
 
 export type AuthErrorCode = (typeof AUTH_ERROR)[keyof typeof AUTH_ERROR];

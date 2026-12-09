@@ -6,6 +6,7 @@ import type { UserIdentity } from "@supabase/supabase-js";
 import { PasswordInput } from "@/components/ui/PasswordInput";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import {
+  clearPendingGoogleLinkCookie,
   messageForAuthError,
   setOAuthIntentCookie,
 } from "@/lib/auth-oauth";
@@ -131,6 +132,7 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
       await supabase.auth.updateUser({
         data: { google_link_confirmed_at: new Date().toISOString() },
       });
+      clearPendingGoogleLinkCookie();
       const blocked = await claimOrRejectAccountSession();
       if (blocked) {
         setError(blocked);
@@ -157,6 +159,7 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
       if (googleIdentity) {
         await supabase.auth.unlinkIdentity(googleIdentity);
       }
+      clearPendingGoogleLinkCookie();
       await releaseAccountSession();
       clearAccountSessionKey();
       await supabase.auth.signOut();

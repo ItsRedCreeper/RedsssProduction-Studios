@@ -39,7 +39,27 @@ export default function LoginPage({
       </div>
       <Suspense
         fallback={
-          <div className="h-80 w-full max-w-md animate-pulse rounded-xl border border-border bg-surface" />
+          <div
+            className="w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl shadow-black/40"
+            aria-hidden
+          >
+            <div className="mb-6 space-y-2">
+              <div className="h-6 w-28 animate-pulse rounded bg-white/10" />
+              <div className="h-4 w-56 animate-pulse rounded bg-white/5" />
+            </div>
+            <div className="mb-5 h-10 animate-pulse rounded-lg bg-black/40" />
+            <div className="mb-4 h-11 animate-pulse rounded-md bg-white/10" />
+            <div className="mb-5 flex items-center gap-3">
+              <div className="h-px flex-1 bg-border" />
+              <div className="h-3 w-6 animate-pulse rounded bg-white/10" />
+              <div className="h-px flex-1 bg-border" />
+            </div>
+            <div className="space-y-4">
+              <div className="h-16 animate-pulse rounded-md bg-white/5" />
+              <div className="h-16 animate-pulse rounded-md bg-white/5" />
+              <div className="h-11 animate-pulse rounded-md bg-accent/40" />
+            </div>
+          </div>
         }
       >
         <LoginFormSlot searchParams={searchParams} />

@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import {
   AUTH_ERROR,
   OAUTH_INTENT_COOKIE,
+  PENDING_GOOGLE_LINK_COOKIE,
   mapOAuthRedirectError,
   profileSeedFromUser,
 } from "@/lib/auth-oauth";
@@ -187,6 +188,15 @@ export async function GET(request: NextRequest) {
       if (needsConfirm === true) {
         const confirmUrl = loginUrl(origin, safeNext);
         confirmUrl.searchParams.set("googleLink", "1");
+        pendingCookies.push({
+          name: PENDING_GOOGLE_LINK_COOKIE,
+          value: "1",
+          options: {
+            path: "/",
+            sameSite: "lax",
+            maxAge: 600,
+          },
+        });
         return applyCookies(
           NextResponse.redirect(confirmUrl),
           pendingCookies,
