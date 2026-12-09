@@ -2,6 +2,8 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import {
   AUTH_ERROR,
+  OAUTH_INTENT_COOKIE,
+  isFreshGoogleLinkToExistingEmail,
   mapOAuthRedirectError,
   profileSeedFromUser,
 } from "@/lib/auth-oauth";
@@ -44,7 +46,8 @@ function applyCookies(
 
 /**
  * OAuth/PKCE cookies must be written onto the redirect response.
- * Automatic Google↔email linking is handled by Supabase Auth when emails match.
+ * When Google is auto-linked onto an existing email account during login,
+ * redirect to login with googleLink=1 so the user can confirm or cancel.
  */
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -76,6 +79,13 @@ export async function GET(request: NextRequest) {
   }
 
   const pendingCookies: CookieToSet[] = [];
+  const oauthIntent = request.cookies.get(OAUTH_INTENT_COOKIE)?.value ?? "";
+  // Always clear the intent cookie after this attempt.
+  pendingCookies.push({
+    name: OAUTH_INTENT_COOKIE,
+    value: "",
+    options: { path: "/", maxAge: 0 },
+  });
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -122,6 +132,21 @@ export async function GET(request: NextRequest) {
       onConflict: "id",
       ignoreDuplicates: true,
     });
+
+    // Login via Google just linked onto an existing email account → ask first.
+    // Account Settings "Connect Google" uses intent=link and skips this prompt.
+    if (
+      oauthIntent !== "link" &&
+      isFreshGoogleLinkToExistingEmail(user)
+    ) {
+      const confirmUrl = loginUrl(origin, safeNext);
+      confirmUrl.searchParams.set("googleLink", "1");
+      return applyCookies(
+        NextResponse.redirect(confirmUrl),
+        pendingCookies,
+        request.url,
+      );
+    }
 
     // Single active session — reject second Google sign-in while first is live.
     let sessionKey = request.cookies.get(ACCOUNT_SESSION_COOKIE)?.value ?? "";

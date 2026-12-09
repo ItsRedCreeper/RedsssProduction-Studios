@@ -1,14 +1,21 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import type { UserIdentity } from "@supabase/supabase-js";
 import { PasswordInput } from "@/components/ui/PasswordInput";
-import { messageForAuthError } from "@/lib/auth-oauth";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import {
+  messageForAuthError,
+  setOAuthIntentCookie,
+} from "@/lib/auth-oauth";
 import {
   ACCOUNT_ALREADY_IN_USE,
   adoptAccountSessionKeyFromCookie,
   claimOrRejectAccountSession,
+  clearAccountSessionKey,
   getOrCreateAccountSessionKey,
+  releaseAccountSession,
 } from "@/lib/account-session";
 import {
   PASSWORD_MAX,
@@ -17,6 +24,7 @@ import {
   USERNAME_MIN,
 } from "@/lib/field-limits";
 import { createClient } from "@/lib/supabase/client";
+import { loginPath } from "@/lib/login-url";
 
 type Mode = "login" | "signup" | "forgot";
 
@@ -56,6 +64,7 @@ function friendlyAuthError(message: string) {
 
 export function AuthForm({ nextPath = "/" }: AuthFormProps) {
   const searchParams = useSearchParams();
+  const router = useRouter();
   const [mode, setMode] = useState<Mode>(
     searchParams.get("mode") === "forgot" ? "forgot" : "login",
   );
@@ -66,11 +75,16 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
   const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [googleLinkPrompt, setGoogleLinkPrompt] = useState(false);
+  const [googleLinkBusy, setGoogleLinkBusy] = useState(false);
 
   useEffect(() => {
     const mapped = messageForAuthError(searchParams.get("error"));
     if (mapped) setError(mapped);
     if (searchParams.get("mode") === "forgot") setMode("forgot");
+    if (searchParams.get("googleLink") === "1") {
+      setGoogleLinkPrompt(true);
+    }
   }, [searchParams]);
 
   function goAfterAuth() {
@@ -87,6 +101,7 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
     // Cookie mirrors localStorage so /auth/callback can claim the seat.
     adoptAccountSessionKeyFromCookie();
     getOrCreateAccountSessionKey();
+    setOAuthIntentCookie("login");
     const supabase = createClient();
     const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(
       nextPath.startsWith("/") ? nextPath : "/",
@@ -104,6 +119,53 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
     if (oauthError) {
       setError(friendlyAuthError(oauthError.message));
       setGoogleLoading(false);
+    }
+  }
+
+  async function confirmGoogleLink() {
+    setGoogleLinkBusy(true);
+    setError(null);
+    try {
+      const blocked = await claimOrRejectAccountSession();
+      if (blocked) {
+        setError(blocked);
+        setGoogleLinkPrompt(false);
+        const supabase = createClient();
+        await supabase.auth.signOut();
+        return;
+      }
+      setGoogleLinkPrompt(false);
+      goAfterAuth();
+    } finally {
+      setGoogleLinkBusy(false);
+    }
+  }
+
+  async function cancelGoogleLink() {
+    setGoogleLinkBusy(true);
+    setError(null);
+    try {
+      const supabase = createClient();
+      const { data: identityData } = await supabase.auth.getUserIdentities();
+      const googleIdentity = (identityData?.identities ?? []).find(
+        (identity: UserIdentity) => identity.provider === "google",
+      );
+      if (googleIdentity) {
+        await supabase.auth.unlinkIdentity(googleIdentity);
+      }
+      await releaseAccountSession();
+      clearAccountSessionKey();
+      await supabase.auth.signOut();
+      setGoogleLinkPrompt(false);
+      router.replace(loginPath(nextPath));
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not cancel Google linking.",
+      );
+    } finally {
+      setGoogleLinkBusy(false);
     }
   }
 
@@ -234,9 +296,10 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
     }
   }
 
-  const busy = loading || googleLoading;
+  const busy = loading || googleLoading || googleLinkBusy;
 
   return (
+    <>
     <div className="w-full max-w-md rounded-xl border border-border bg-surface p-6 shadow-xl shadow-black/40">
       <div className="mb-6">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
@@ -318,10 +381,6 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
             </svg>
             {googleLoading ? "Redirecting…" : "Continue with Google"}
           </button>
-          <p className="mb-4 mt-2 text-center text-xs text-muted">
-            If you already have an account with the same email, Google will link
-            to it automatically.
-          </p>
 
           <div className="mb-4 flex items-center gap-3">
             <span className="h-px flex-1 bg-border" />
@@ -445,5 +504,17 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
         ) : null}
       </form>
     </div>
+
+    <ConfirmModal
+      open={googleLinkPrompt}
+      title="Link Google to this account?"
+      description="An account with this email already exists. Link Google to that account so you can sign in with either method?"
+      confirmLabel="Link Google"
+      cancelLabel="Cancel"
+      busy={googleLinkBusy}
+      onConfirm={() => void confirmGoogleLink()}
+      onCancel={() => void cancelGoogleLink()}
+    />
+    </>
   );
 }

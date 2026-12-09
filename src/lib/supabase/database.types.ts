@@ -864,6 +864,10 @@ export type Database = {
         Args: { p_email: string }
         Returns: string
       }
+      current_user_has_password: {
+        Args: Record<string, never>
+        Returns: boolean
+      }
       submit_password_reset_request: {
         Args: { p_identifier: string }
         Returns: undefined

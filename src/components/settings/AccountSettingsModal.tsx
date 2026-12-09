@@ -4,6 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import type { User, UserIdentity } from "@supabase/supabase-js";
 import { X } from "lucide-react";
 import { PasswordInput } from "@/components/ui/PasswordInput";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { PASSWORD_MAX, PASSWORD_MIN } from "@/lib/field-limits";
 import { createClient } from "@/lib/supabase/client";
@@ -14,6 +15,7 @@ import {
 } from "@/lib/ui-sounds";
 import { isSiteOwnerUserId } from "@/lib/site-owner";
 import { loginPath } from "@/lib/login-url";
+import { setOAuthIntentCookie } from "@/lib/auth-oauth";
 
 type AccountSettingsModalProps = {
   open: boolean;
@@ -24,35 +26,59 @@ type AccountSettingsModalProps = {
 type IdentityFlags = {
   hasGoogle: boolean;
   hasEmail: boolean;
+  hasPassword: boolean;
   googleIdentity: UserIdentity | null;
 };
 
-function flagsFromIdentities(identities: UserIdentity[]): IdentityFlags {
+function flagsFromIdentities(
+  identities: UserIdentity[],
+  hasPassword = false,
+): IdentityFlags {
   const googleIdentity =
     identities.find((identity) => identity.provider === "google") ?? null;
   return {
     hasGoogle: !!googleIdentity,
     hasEmail: identities.some((identity) => identity.provider === "email"),
+    hasPassword,
     googleIdentity,
   };
 }
 
-function flagsFromUser(user: User | null): IdentityFlags {
-  return flagsFromIdentities(user?.identities ?? []);
+function flagsFromUser(user: User | null, hasPassword = false): IdentityFlags {
+  return flagsFromIdentities(user?.identities ?? [], hasPassword);
 }
 
-async function loadLiveIdentityFlags(): Promise<{
+async function loadLiveAuthFlags(): Promise<{
   flags: IdentityFlags;
   error: string | null;
 }> {
   const supabase = createClient();
-  const { data, error } = await supabase.auth.getUserIdentities();
-  if (error) {
-    return { flags: flagsFromIdentities([]), error: error.message };
+  const [{ data: identityData, error: identityError }, passwordResult] =
+    await Promise.all([
+      supabase.auth.getUserIdentities(),
+      supabase.rpc("current_user_has_password"),
+    ]);
+
+  if (identityError) {
+    return {
+      flags: flagsFromIdentities([]),
+      error: identityError.message,
+    };
   }
+
+  const identities = identityData?.identities ?? [];
+  const hasEmailIdentity = identities.some(
+    (identity) => identity.provider === "email",
+  );
+  // Password hash is the source of truth. If the RPC fails, fall back to an
+  // email identity so we don't wrongly sign out password accounts.
+  const hasPassword = passwordResult.error
+    ? hasEmailIdentity
+    : passwordResult.data === true;
+
   return {
-    flags: flagsFromIdentities(data?.identities ?? []),
-    error: null,
+    flags: flagsFromIdentities(identities, hasPassword),
+    error: passwordResult.error?.message ?? null,
   };
 }
 
@@ -67,7 +93,11 @@ async function hardSignOutToLogin() {
   } catch {
     // Still sign out even if session release fails.
   }
-  await supabase.auth.signOut();
+  try {
+    await supabase.auth.signOut();
+  } catch {
+    // Continue to hard redirect even if signOut throws.
+  }
   window.location.assign(loginPath("/"));
 }
 
@@ -82,9 +112,10 @@ export function AccountSettingsModal({
   );
   const [identitiesLoading, setIdentitiesLoading] = useState(false);
 
-  const canChangePassword = identityFlags.hasEmail;
+  const canChangePassword = identityFlags.hasPassword || identityFlags.hasEmail;
   const googleConnected = identityFlags.hasGoogle;
-  const googleOnly = identityFlags.hasGoogle && !identityFlags.hasEmail;
+  // No password hash ⇒ Google-only for disconnect purposes (must sign out).
+  const googleOnly = identityFlags.hasGoogle && !identityFlags.hasPassword;
   const isOwner = useMemo(
     () => isSiteOwnerUserId(accountUser?.id ?? user?.id),
     [accountUser?.id, user?.id],
@@ -97,6 +128,7 @@ export function AccountSettingsModal({
   const [googleBusy, setGoogleBusy] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
   const [resetSent, setResetSent] = useState(false);
+  const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [uiSoundsOn, setUiSoundsOn] = useState(true);
@@ -104,9 +136,8 @@ export function AccountSettingsModal({
   const refreshIdentities = useCallback(async () => {
     setIdentitiesLoading(true);
     try {
-      const { flags, error: identityError } = await loadLiveIdentityFlags();
-      if (identityError) {
-        // Fall back to whatever the current user object has.
+      const { flags, error: identityError } = await loadLiveAuthFlags();
+      if (identityError && !flags.hasGoogle && !flags.hasEmail) {
         setIdentityFlags(flagsFromUser(accountUser ?? user));
         return;
       }
@@ -129,11 +160,12 @@ export function AccountSettingsModal({
     setGoogleBusy(false);
     setResetBusy(false);
     setResetSent(false);
+    setDisconnectConfirmOpen(false);
     setUiSoundsOn(areUiSoundsEnabled());
     void refreshIdentities();
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- only reset when opening
 
-  useEscapeToClose(open, onClose);
+  useEscapeToClose(open && !disconnectConfirmOpen, onClose);
 
   if (!open) return null;
 
@@ -141,6 +173,7 @@ export function AccountSettingsModal({
     setError(null);
     setSuccess(null);
     setGoogleBusy(true);
+    setOAuthIntentCookie("link");
     const supabase = createClient();
     const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent("/")}`;
     const { error: linkError } = await supabase.auth.linkIdentity({
@@ -164,34 +197,31 @@ export function AccountSettingsModal({
     }
   }
 
-  async function handleDisconnectGoogle() {
+  async function performDisconnectGoogle() {
     setError(null);
     setSuccess(null);
     setGoogleBusy(true);
     const supabase = createClient();
 
     try {
-      // Always decide from live Auth identities — JWT user.identities is often stale/empty.
-      const { flags, error: identityError } = await loadLiveIdentityFlags();
-      if (identityError) {
-        setError(identityError);
+      // Live identities + password hash — never trust JWT-only flags.
+      const { flags, error: loadError } = await loadLiveAuthFlags();
+      if (loadError && !flags.hasGoogle) {
+        setError(loadError);
         return;
       }
       setIdentityFlags(flags);
 
       if (!flags.hasGoogle || !flags.googleIdentity) {
         setSuccess("Google is already disconnected.");
+        setDisconnectConfirmOpen(false);
         return;
       }
 
-      // Google-only: cannot unlink the sole identity. Sign out hard.
-      if (!flags.hasEmail) {
-        setIdentityFlags({
-          hasGoogle: false,
-          hasEmail: false,
-          googleIdentity: null,
-        });
-        onClose();
+      // Google-only (no password): sign out hard. Do not unlink-only / stay signed in.
+      // Do not call onClose() first — unmounting the modal can interrupt sign-out.
+      if (!flags.hasPassword) {
+        setDisconnectConfirmOpen(false);
         await hardSignOutToLogin();
         return;
       }
@@ -209,16 +239,17 @@ export function AccountSettingsModal({
       const { data: refreshed, error: refreshError } =
         await supabase.auth.refreshSession();
       if (refreshError) {
-        // Unlink already succeeded — force a local identity UI update anyway.
         setIdentityFlags({
           hasGoogle: false,
           hasEmail: true,
+          hasPassword: true,
           googleIdentity: null,
         });
         const {
           data: { user: nextUser },
         } = await supabase.auth.getUser();
         if (nextUser) setAccountUser(nextUser);
+        setDisconnectConfirmOpen(false);
         setSuccess("Google disconnected. You can connect it again anytime.");
         return;
       }
@@ -226,12 +257,13 @@ export function AccountSettingsModal({
       const nextUser = refreshed.session?.user ?? refreshed.user ?? null;
       if (nextUser) setAccountUser(nextUser);
 
-      const live = await loadLiveIdentityFlags();
+      const live = await loadLiveAuthFlags();
       setIdentityFlags(
         live.error
           ? {
               hasGoogle: false,
               hasEmail: true,
+              hasPassword: true,
               googleIdentity: null,
             }
           : live.flags,
@@ -244,6 +276,7 @@ export function AccountSettingsModal({
         return;
       }
 
+      setDisconnectConfirmOpen(false);
       setSuccess("Google disconnected. You can connect it again anytime.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not disconnect Google.");
@@ -450,14 +483,14 @@ export function AccountSettingsModal({
                   <button
                     type="button"
                     disabled={actionBusy}
-                    onClick={() => void handleDisconnectGoogle()}
+                    onClick={() => {
+                      setError(null);
+                      setSuccess(null);
+                      setDisconnectConfirmOpen(true);
+                    }}
                     className="inline-flex items-center justify-center rounded-md border border-[#3f4147] bg-[var(--ms-border)] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--ms-sidebar)] disabled:opacity-60"
                   >
-                    {googleBusy
-                      ? googleOnly
-                        ? "Signing out…"
-                        : "Disconnecting…"
-                      : "Disconnect Google"}
+                    Disconnect Google
                   </button>
                 </div>
               ) : (
@@ -591,6 +624,25 @@ export function AccountSettingsModal({
           </div>
         </div>
       </div>
+
+      <ConfirmModal
+        open={disconnectConfirmOpen}
+        title="Disconnect Google from this account?"
+        description={
+          googleOnly
+            ? "This account only signs in with Google. Disconnecting will sign you out."
+            : "You can reconnect Google anytime from Account Settings."
+        }
+        confirmLabel={googleOnly ? "Disconnect and sign out" : "Disconnect"}
+        cancelLabel="Cancel"
+        danger
+        busy={googleBusy}
+        onConfirm={() => void performDisconnectGoogle()}
+        onCancel={() => {
+          if (googleBusy) return;
+          setDisconnectConfirmOpen(false);
+        }}
+      />
     </div>
   );
 }
