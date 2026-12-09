@@ -30,6 +30,12 @@ Fresh full-site review after Pass 2 close. Focus: races, stale call/DM state, au
 | **P3-O** | Low | Mini messenger title | Floating title ignored active DM call label | Prefer `call.connection.label` over voice/path title |
 | **P3-P** | Low | Home news banner | Mobile carousel arrows hover-only (hard to discover) | Always visible on mobile (`opacity-90`); hover-reveal on `sm+` |
 | **P3-Q** | Med | `CallSessionProvider` recover | Missed-invite recovery skipped blocked/ignored without declining | Auto-decline so caller stops ringing |
+| **P3-R** | Med | Forward modal | Listed all text channels including no–VIEW_CHANNEL | Forward map from `visibleChannels` only |
+| **P3-S** | Med | membership INSERT | Async `loadProfiles` after join could append member onto wrong server list | Abort if `routeServerRef !== serverId` |
+| **P3-T** | Med | `acceptCall` | Could accept after mid-ring block/ignore / voice busy | Decline + return (parity with invite handler) |
+| **P3-U** | Med | speaking-watch | Duplicate `voice-speaking:*` Realtime when topic already owned | Skip subscribe whenever topic exists |
+| **P3-V** | Med | channel history load | No-view deep links still kicked off `loadChannelMessages` | Gate on `canViewActiveChannelRef` |
+| **P3-W** | Low | Floating mini panel | Window pointer listeners leaked if closed mid-drag | Unmount cleanup clears drag listeners |
 
 ### Intentional / left alone
 

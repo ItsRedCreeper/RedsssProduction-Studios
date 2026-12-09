@@ -754,6 +754,24 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const acceptCall = useCallback(async () => {
     const invite = incoming;
     if (!invite || !user) return;
+    // Invite may still be showing after a mid-ring block/ignore or voice join.
+    if (
+      voiceBusyRef.current ||
+      connectionRef.current ||
+      isBlockedRef.current?.(invite.fromUserId) ||
+      isIgnoredRef.current?.(invite.fromUserId)
+    ) {
+      stopIncomingAlerts();
+      const declinePayload: CtrlPayload = {
+        kind: "decline",
+        from: user.id,
+        conversationId: invite.conversationId,
+      };
+      void broadcastCtrl(invite.conversationId, declinePayload);
+      void broadcastInbox(invite.fromUserId, declinePayload);
+      setIncoming(null);
+      return;
+    }
     stopIncomingAlerts();
     setIncoming(null);
     clearRingTimer();

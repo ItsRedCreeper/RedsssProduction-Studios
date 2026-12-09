@@ -2382,6 +2382,9 @@ export function MessengerShell({
             if (!row?.user_id || row.user_id === user.id) return;
             void (async () => {
               const profiles = await loadProfiles([row.user_id!]);
+              // Fast server switch can leave this INSERT in flight for server A
+              // after members[] already belongs to server B.
+              if (routeServerRef.current !== serverId) return;
               const profile = profiles.find((p) => p.id === row.user_id);
               setMembers((prev) => {
                 if (prev.some((member) => member.user_id === row.user_id)) {
@@ -2735,8 +2738,8 @@ export function MessengerShell({
         const sub = (ch as { subTopic?: string }).subTopic ?? "";
         return sub === topic || t === topic || t === `realtime:${topic}`;
       });
-      // If we're about to join / already joined this id, never steal the bus.
-      if (owned && joinedVoiceChannelRef.current === channelId) return [];
+      // Never create a second subscriber — VoiceSessionProvider already owns it.
+      if (owned) return [];
       return [
         supabase
           .channel(topic)
@@ -2790,6 +2793,9 @@ export function MessengerShell({
     if (!activeChannelId) return;
     // Wait for membership/servers so those GETs aren't starved behind message RPC.
     if (loadingServers || channelPending) return;
+    // No-view / private deep links: teardown effect clears state; don't fetch.
+    // Use the ref — this effect is declared before canViewActiveChannel's useMemo.
+    if (!canViewActiveChannelRef.current) return;
     // Skip only when we already know this isn't a text/voice chat channel.
     if (
       activeChannel &&
@@ -4026,11 +4032,13 @@ export function MessengerShell({
 
   const channelsByServerForForward = useMemo(() => {
     const map: Record<string, Channel[]> = {};
-    if (activeServerId && channels.length) {
-      map[activeServerId] = channels.filter((channel) => channel.type === "text");
+    if (activeServerId && visibleChannels.length) {
+      map[activeServerId] = visibleChannels.filter(
+        (channel) => channel.type === "text",
+      );
     }
     return map;
-  }, [activeServerId, channels]);
+  }, [activeServerId, visibleChannels]);
 
   const canViewActiveChannel = useMemo(() => {
     // Deep link to an unknown / unloaded channel after fetch = no access.

@@ -118,6 +118,17 @@ export function FloatingMessengerPanel({
     window.removeEventListener("pointercancel", endDrag);
   }, [onPointerMove]);
 
+  // Panel can unmount/minimize mid-drag — drop window listeners.
+  useEffect(() => {
+    return () => {
+      if (!dragRef.current) return;
+      dragRef.current = null;
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", endDrag);
+      window.removeEventListener("pointercancel", endDrag);
+    };
+  }, [onPointerMove, endDrag]);
+
   function beginDrag(
     event: ReactPointerEvent,
     edge: ResizeEdge | "move",
