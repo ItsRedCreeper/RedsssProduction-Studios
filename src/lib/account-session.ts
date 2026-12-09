@@ -121,6 +121,8 @@ export async function claimOrRejectAccountSession(): Promise<string | null> {
   if (error) {
     // Transport / RPC failure is not a seat conflict — do not mislabel it.
     await supabase.auth.signOut();
+    // Drop the key so a retry mints a fresh claim instead of fighting a stale one.
+    clearAccountSessionKey();
     return "Could not start your session. Check your connection and try again.";
   }
   const result = parseClaim(data);
