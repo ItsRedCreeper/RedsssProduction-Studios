@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { createClient } from "@/lib/supabase/client";
 import {
   REPORT_ATTACHMENT_MAX_COUNT,
@@ -406,6 +407,7 @@ export function ReportsPage() {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  useEscapeToClose(!!lightboxUrl, () => setLightboxUrl(null));
   const detailIdRef = useRef<string | null>(null);
   const editingRef = useRef(false);
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

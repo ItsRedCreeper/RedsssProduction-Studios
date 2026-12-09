@@ -55,10 +55,13 @@ export function InviteLanding({ code }: InviteLandingProps) {
 
   useEffect(() => {
     if (profileLoading) return;
+    // Auth gate usually redirects signed-out visitors; keep loading chrome
+    // until session is known so we never flash "Invite not found".
     if (!user) {
-      setLoading(false);
+      setLoading(true);
       setMissing(false);
       setPreview(null);
+      setError(null);
       return;
     }
     const supabase = createClient();
@@ -151,8 +154,22 @@ export function InviteLanding({ code }: InviteLandingProps) {
   return (
     <div className="flex flex-1 items-center justify-center bg-[radial-gradient(ellipse_at_top,_rgba(220,38,38,0.14),_transparent_50%),#1a1b1e] px-4 py-10">
       <div className="w-full max-w-md overflow-hidden rounded-2xl border border-white/[0.08] bg-[var(--ms-sidebar)] shadow-2xl shadow-black/40 ring-1 ring-accent/20">
-        {loading || profileLoading ? (
-          <p className="p-6 text-sm text-muted">Looking up invite…</p>
+        {loading || profileLoading || !user ? (
+          <div className="p-6">
+            <p className="text-sm text-muted">
+              {user || profileLoading
+                ? "Looking up invite…"
+                : "Sign in to view this invite."}
+            </p>
+            {!user && !profileLoading ? (
+              <Link
+                href={loginPath(`/invite/${code}`)}
+                className="mt-5 inline-flex rounded-md bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-hover"
+              >
+                Sign in
+              </Link>
+            ) : null}
+          </div>
         ) : missing || !server || !invite ? (
           <div className="p-6">
             <h1 className="text-xl font-bold text-white">Invite not found</h1>

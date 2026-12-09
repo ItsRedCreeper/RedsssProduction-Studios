@@ -706,6 +706,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       peerNames?: Record<string, string>;
       isGroup?: boolean;
     }) => {
+      const isGroup = !!args.isGroup;
+      // Match startCall — never join a 1:1 with a blocked/ignored peer.
+      if (!isGroup) {
+        const peerId = args.peerUserIds[0];
+        if (
+          peerId &&
+          (isBlockedRef.current?.(peerId) || isIgnoredRef.current?.(peerId))
+        ) {
+          return;
+        }
+      }
       const supabase = createClient();
       const { data: existing } = await supabase
         .from("dm_call_sessions")
@@ -716,7 +727,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         conversationId: args.conversationId,
         label: args.label,
         withVideo: !!existing?.with_video,
-        isGroup: !!args.isGroup,
+        isGroup,
         peerUserIds: args.peerUserIds,
         peerNames: args.peerNames,
       });
@@ -990,6 +1001,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         setIncoming((prev) =>
           prev?.conversationId === msg.conversationId ? null : prev,
         );
+        setOpenCalls((prev) => {
+          if (!(msg.conversationId in prev)) return prev;
+          const next = { ...prev };
+          delete next[msg.conversationId];
+          return next;
+        });
         if (connectionRef.current?.conversationId === msg.conversationId) {
           void leaveCall();
         }
@@ -1077,6 +1094,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         isBlockedRef.current?.(session.started_by) ||
         isIgnoredRef.current?.(session.started_by)
       ) {
+        // Match live invite handler — decline so the caller stops ringing.
+        const uid = userIdRef.current;
+        if (uid) {
+          const declinePayload: CtrlPayload = {
+            kind: "decline",
+            from: uid,
+            conversationId: session.conversation_id,
+          };
+          void broadcastCtrl(session.conversation_id, declinePayload);
+          void broadcastInbox(session.started_by, declinePayload);
+        }
         continue;
       }
 
@@ -1371,7 +1399,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         </div>
       ) : null}
       {outgoing && connection ? (
-        <div className="pointer-events-none fixed inset-x-0 top-16 z-[85] flex justify-center px-4">
+        <div className="pointer-events-none fixed inset-x-0 top-16 z-[95] flex justify-center px-4">
           <div className="pointer-events-auto flex items-center gap-3 rounded-md border border-[var(--ms-border)] bg-[var(--ms-chat)] px-4 py-2 shadow-xl">
             <span className="text-sm text-[var(--ms-text)]">
               Calling {outgoing.label}…

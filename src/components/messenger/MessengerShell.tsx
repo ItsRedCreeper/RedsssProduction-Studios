@@ -649,8 +649,18 @@ export function MessengerShell({
   const displayName = profile?.username ?? "You";
 
   useEffect(() => {
-    watchConversation(dmMode ? activeConversationId : null);
-  }, [dmMode, activeConversationId, watchConversation]);
+    // Keep call-ctrl subscribed while a DM call is active even if the user
+    // navigates to a server/home (inbox alone is not enough for in-call ctrl).
+    const watchId =
+      call.connection?.conversationId ??
+      (dmMode ? activeConversationId : null);
+    watchConversation(watchId);
+  }, [
+    dmMode,
+    activeConversationId,
+    watchConversation,
+    call.connection?.conversationId,
+  ]);
 
   const refreshOpenCalls = call.refreshOpenCalls;
   useEffect(() => {
@@ -1893,7 +1903,8 @@ export function MessengerShell({
         .select("id, enabled, keywords, action")
         .eq("server_id", serverId)
         .then(({ data }) => {
-          if (!cancelled) setAutomodRules((data as AutomodRule[]) ?? []);
+          if (cancelled || routeServerRef.current !== serverId) return;
+          setAutomodRules((data as AutomodRule[]) ?? []);
         });
       void supabase
         .from("channel_threads")
@@ -1901,14 +1912,16 @@ export function MessengerShell({
         .eq("server_id", serverId)
         .eq("archived", false)
         .then(({ data }) => {
-          if (!cancelled) setChannelThreads(data ?? []);
+          if (cancelled || routeServerRef.current !== serverId) return;
+          setChannelThreads(data ?? []);
         });
       void supabase
         .from("server_stickers")
         .select("id, name, url")
         .eq("server_id", serverId)
         .then(({ data }) => {
-          if (!cancelled) setServerStickers(data ?? []);
+          if (cancelled || routeServerRef.current !== serverId) return;
+          setServerStickers(data ?? []);
         });
 
       const memberRows = memberResult.data ?? [];
@@ -1937,10 +1950,11 @@ export function MessengerShell({
           roleIds,
         };
       });
+      if (cancelled || routeServerRef.current !== serverId) return;
       setMembers(stubMembers);
 
       const profiles = await loadProfiles(memberRows.map((row) => row.user_id));
-      if (cancelled) return;
+      if (cancelled || routeServerRef.current !== serverId) return;
       const profileMap = new Map(profiles.map((item) => [item.id, item]));
       setMembers(
         stubMembers.map((row) => {
@@ -4344,13 +4358,19 @@ export function MessengerShell({
   }, [inboxTypingUsers, isMessageHidden, pane, typingUserIds]);
 
   // Newest message first; friends who are typing jump to the top while active.
+  // Hide 1:1 threads for blocked/ignored peers (groups stay — other members remain).
   const visibleThreads = useMemo(
     () =>
       threads
-        .filter((thread) => !isBlocked(thread.otherUserId))
+        .filter((thread) => {
+          if (thread.isGroup) return true;
+          return (
+            !isBlocked(thread.otherUserId) && !isIgnored(thread.otherUserId)
+          );
+        })
         .slice()
         .sort((a, b) => compareDmThreads(a, b, dmSidebarTypingIds)),
-    [threads, isBlocked, dmSidebarTypingIds],
+    [threads, isBlocked, isIgnored, dmSidebarTypingIds],
   );
 
   const typingUserIdsKey = useMemo(
@@ -4676,9 +4696,11 @@ export function MessengerShell({
   // Auto-mark DM as read after a short delay (after messages are loaded).
   // Depend on the latest timestamp only — a new message resets the timer,
   // but re-renders that keep the same latest message do not.
+  // Use the raw timeline so a blocked/ignored author's newest row still
+  // advances the read cursor (visible tail can otherwise stall forever).
   const activeDmLatestAt =
-    pane === "home" && unblockedDmMessages.length > 0
-      ? unblockedDmMessages[unblockedDmMessages.length - 1]?.created_at ?? null
+    pane === "home" && dmMessages.length > 0
+      ? dmMessages[dmMessages.length - 1]?.created_at ?? null
       : null;
   useEffect(() => {
     if (!user || pane !== "home" || !activeConversationId || !activeDmLatestAt) {
@@ -6830,6 +6852,13 @@ export function MessengerShell({
             onJoinCall={(threadId) => {
               const thread = threads.find((item) => item.id === threadId);
               if (!thread) return;
+              if (
+                !thread.isGroup &&
+                (isBlocked(thread.otherUserId) ||
+                  isIgnored(thread.otherUserId))
+              ) {
+                return;
+              }
               const name =
                 profileUi?.nicknameFor(thread.otherUserId) || thread.username;
               void call.joinCall({
@@ -7196,7 +7225,7 @@ export function MessengerShell({
 
           {pane === "server" && !channelPending && !needsSignIn && (
             <div className="flex gap-1 overflow-x-auto border-b border-black/20 px-2 py-2 [scrollbar-width:none] sm:hidden [&::-webkit-scrollbar]:hidden">
-              {channels.map((channel) => {
+              {visibleChannels.map((channel) => {
                 const active = channel.id === activeChannelId;
                 return (
                   <button

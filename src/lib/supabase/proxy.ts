@@ -123,7 +123,9 @@ export async function updateSession(request: NextRequest) {
     user &&
     isAuthRoute &&
     !path.startsWith("/auth/callback") &&
-    !pendingGoogleLinkParam
+    !pendingGoogleLinkParam &&
+    // Cookie alone means confirm is pending — don't bounce via safeNext first.
+    !pendingGoogleLinkCookie
   ) {
     const safeNext = safeNextPath(
       request.nextUrl.searchParams.get("next"),

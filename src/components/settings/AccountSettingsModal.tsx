@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { User, UserIdentity } from "@supabase/supabase-js";
 import { X } from "lucide-react";
 import { PasswordInput } from "@/components/ui/PasswordInput";
@@ -109,6 +109,7 @@ export function AccountSettingsModal({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [uiSoundsOn, setUiSoundsOn] = useState(true);
+  const feedbackRef = useRef<HTMLDivElement | null>(null);
 
   const refreshIdentities = useCallback(async () => {
     setIdentitiesLoading(true);
@@ -141,6 +142,11 @@ export function AccountSettingsModal({
     setUiSoundsOn(areUiSoundsEnabled());
     void refreshIdentities();
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- only reset when opening
+
+  useEffect(() => {
+    if (!open || (!error && !success)) return;
+    feedbackRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [open, error, success]);
 
   // Modal can open before useCurrentProfile finishes hydrating.
   useEffect(() => {
@@ -417,7 +423,8 @@ export function AccountSettingsModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-[var(--ms-text-muted)] hover:bg-white/5 hover:text-white"
+              disabled={googleBusy}
+              className="rounded-lg p-1.5 text-[var(--ms-text-muted)] hover:bg-white/5 hover:text-white disabled:cursor-wait disabled:opacity-50"
               aria-label="Close"
             >
               <X className="h-4 w-4" strokeWidth={2} />
@@ -425,6 +432,21 @@ export function AccountSettingsModal({
           </div>
 
           <div className="min-h-0 flex-1 space-y-8 overflow-y-auto px-5 py-5 sm:max-w-[45rem]">
+            {(error || success) && (
+              <div ref={feedbackRef} className="space-y-2" aria-live="polite">
+                {error && (
+                  <p className="rounded-md border border-accent/40 bg-accent-muted px-3 py-2 text-sm text-accent">
+                    {error}
+                  </p>
+                )}
+                {success && (
+                  <p className="rounded-md border border-[#23a559]/40 bg-[var(--ms-connected)]/10 px-3 py-2 text-sm text-[var(--ms-connected)]">
+                    {success}
+                  </p>
+                )}
+              </div>
+            )}
+
             <section className="space-y-3">
               <div>
                 <h3 className="text-sm font-semibold text-white">Sounds</h3>
@@ -600,17 +622,6 @@ export function AccountSettingsModal({
                 </p>
               )}
             </section>
-
-            {error && (
-              <p className="rounded-md border border-accent/40 bg-accent-muted px-3 py-2 text-sm text-accent">
-                {error}
-              </p>
-            )}
-            {success && (
-              <p className="rounded-md border border-[#23a559]/40 bg-[var(--ms-connected)]/10 px-3 py-2 text-sm text-[var(--ms-connected)]">
-                {success}
-              </p>
-            )}
           </div>
         </div>
       </div>

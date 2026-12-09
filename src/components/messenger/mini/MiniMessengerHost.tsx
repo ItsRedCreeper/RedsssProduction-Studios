@@ -5,6 +5,7 @@ import { useMemo } from "react";
 import { useMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
 import { FloatingMessengerPanel } from "@/components/messenger/mini/FloatingMessengerPanel";
 import { useOptionalVoiceSession } from "@/components/messenger/voice/voiceSessionContext";
+import { useOptionalCallSession } from "@/components/messenger/voice/callSessionContext";
 import { MESSENGER_ME } from "@/lib/messenger-routes";
 
 const MessengerShell = dynamic(
@@ -46,13 +47,17 @@ function titleFromPath(path: string): string {
 export function MiniMessengerHost() {
   const mini = useMiniMessenger();
   const voice = useOptionalVoiceSession();
+  const call = useOptionalCallSession();
 
   const title = useMemo(() => {
+    if (call?.connection) {
+      return call.connection.label || "Call";
+    }
     if (voice?.connection) {
       return `${voice.connection.channelName} · ${voice.connection.serverName}`;
     }
     return titleFromPath(mini.path);
-  }, [mini.path, voice?.connection]);
+  }, [mini.path, voice?.connection, call?.connection]);
 
   if (!mini.allowed || !mini.open) return null;
 

@@ -1,60 +1,68 @@
 # Cursor Status
 
-**Last updated:** 2026-12-09 (Pass 2 complete + follow-ups)
+**Last updated:** 2026-12-09 (Pass 3 complete)
 
 ## Localhost health
-**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login` return 200 (auth-gated routes redirect to `/login?next=…` when signed out).
+**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login` redirect (auth gate) then resolve to `/login` with **200**.
 
-## Pass 2 — Deeper logic + visual/usability
+## Pass 3 — Remaining edge cases + polish
 
-**Shipped:** `bb0d879` (main batch) → `84f5547` (timeout / no-view loads) → `0419de1` (Account Settings hydrate sync).
+Fresh full-site review after Pass 2 close. Focus: races, stale call/DM state, auth edges, visual/usability leftovers.
 
 ### Issues found → fixed
 
 | ID | Severity | Where | Issue | Fix |
 |---|---|---|---|---|
-| **P2-A** | High | `MessengerShell` all-server-activity | Private channels on non-loaded servers could invent unread badges (VIEW_CHANNEL skipped) | Only pass meta when channel is loaded/visible; otherwise refresh-only via `get_unread_summary` |
-| **P2-B** | High | `MessengerShell` voice UI | Voice channels ignored VIEW_CHANNEL lock (text had lock screen) | Same lock UI + gate `VoicePane` on `canViewActiveChannel` |
-| **P2-C** | High | `MessengerShell` server load | Fast server switch could apply stale chrome after `onceInflight` | Re-check `routeServerRef` before applying state (member + preview loads) |
-| **P2-D** | High | Google link confirm | User could navigate away from `/login?googleLink=1` with linked session still usable | `PENDING_GOOGLE_LINK_COOKIE` + proxy bounce until confirm/cancel |
-| **P2-E** | Med | `CallSessionProvider` invites | Blocked/ignored/busy invites were dropped silently — caller rang until timeout | Auto-broadcast `decline` |
-| **P2-F** | Med | `CallSessionProvider` / header | Outbound call paths incomplete for block/ignore | `startCall` aborts blocked/ignored peers; header hides Call/Join for block/blocked-by-them/ignore |
-| **P2-G** | Med | Friends panel Call | Phone button called `handleMessage` (message only) | Wire `onCall` → ensure DM + `startCall` |
-| **P2-H** | Med | Private-channel redirect | Waited forever when member had zero role rows | Wait only until self is in `members[]` |
-| **P2-I** | Med | Send during server switch | `sendChannel`/`postPoll` could run with prior server members (timeout/perms) | Guard with `channelPending` |
-| **P2-J** | Med | Funding confirm | Failed confirm after paid checkout showed nothing | Confirming + retryable error banner |
-| **P2-K** | Med | Navbar | Nav empty while profile hydrating under auth gate | Treat `profileLoading` as signed-in for nav links |
-| **P2-L** | Med | Account Settings | Connect Google always returned to `/`; backdrop closable mid-redirect | Return to current path; disable backdrop/Escape while `googleBusy` |
-| **P2-M** | Med | Auth layout | Short viewports could clip login/forgot content | `overflow-y-auto` on auth main |
-| **P2-N** | Low | Login Suspense | Empty pulse card looked “broken” during load | Skeleton that mirrors form chrome |
-| **P2-O** | Low | Reports lightbox | `z-50` under mini messenger / voice chrome | Raise to `z-[100]` |
-| **P2-P** | Med | `MessengerShell` timeout / private deep-link | Composer stayed usable while timed out; no-view channels still loaded history/realtime | Timeout lock banner; tear down loads + bump realtime when `!canViewActiveChannel` (`84f5547`) |
-| **P2-Q** | Low | Account Settings | Modal could keep stale identity if opened before profile hydrate | Resync `accountUser` / flags when `user` arrives while open (`0419de1`) |
+| **P3-A** | High | `MessengerShell` server load | Fast server switch could apply member stubs/profiles (and delayed automod/threads/stickers) for a prior server | Re-check `routeServerRef` before member writes and delayed chrome setters |
+| **P3-B** | Med | `MessengerShell` mobile chips | Horizontal channel strip used raw `channels`, leaking private / no–VIEW_CHANNEL | Map `visibleChannels` (same as desktop sidebar) |
+| **P3-C** | Med | `MessengerShell` DM list / join | Ignored 1:1 threads still listed; sidebar Join ignored block/ignore | Filter ignored 1:1 from `visibleThreads`; gate `onJoinCall` |
+| **P3-D** | Med | `CallSessionProvider` `joinCall` | Join path lacked block/ignore guards that `startCall` already had | Early-return for blocked/ignored 1:1 peers |
+| **P3-E** | Med | `MessengerShell` + calls | Leaving DM pane tore down `call-ctrl` watch while a call stayed active | Keep `watchConversation` on `connection.conversationId` |
+| **P3-F** | Med | `CallSessionProvider` ctrl | `end`/`cancel` cleared active/incoming call but left stale `openCalls` Join chips | Delete conversation key from `openCalls` on end/cancel |
+| **P3-G** | Med | `MessengerShell` DM read | Auto-read used filtered (unblocked) latest timestamp — blocked/ignored newest row stalled cursor | Advance read from full `dmMessages` timeline |
+| **P3-H** | Med | Account Settings | Header **X** still closable during Google link redirect | Disable close while `googleBusy` (parity with backdrop/Escape) |
+| **P3-I** | Med | Account Settings | Success/error banners sat under owner panel — easy to miss | Move feedback to top of scroll area + `scrollIntoView` |
+| **P3-J** | Med | Reports lightbox | Escape did not close attachment lightbox | `useEscapeToClose` |
+| **P3-K** | Med | Home online strip | Loading friends showed false “Friends are online…” fallback | Distinct “Checking who’s online…” while loading |
+| **P3-L** | Med | Invite landing | Signed-out / unset session flashed “Invite not found” | Keep loading / sign-in CTA until session is known |
+| **P3-M** | Med | Proxy Google link | Pending-link cookie on `/login` without `?googleLink=1` bounced via `safeNext` first | Skip auth-leave redirect when cookie is set |
+| **P3-N** | Med | Outgoing call chip | `z-[85]` sat under Account Settings (`z-[90]`) — Cancel buried | Raise chip to `z-[95]` |
+| **P3-O** | Low | Mini messenger title | Floating title ignored active DM call label | Prefer `call.connection.label` over voice/path title |
+| **P3-P** | Low | Home news banner | Mobile carousel arrows hover-only (hard to discover) | Always visible on mobile (`opacity-90`); hover-reveal on `sm+` |
+| **P3-Q** | Med | `CallSessionProvider` recover | Missed-invite recovery skipped blocked/ignored without declining | Auto-decline so caller stops ringing |
 
 ### Intentional / left alone
 
-- **Games** placeholder stub.
-- **Reports owner** still username-based (`Red Creeper`) vs UUID elsewhere — needs a deliberate migration to align.
-- **Home carousel** mobile arrows/swipe — discoverability polish, not a hard breakage (dots remain).
-- **Account Settings success toast placement** for owner password-help panel — UX polish; skipped.
+- **Games** placeholder stub — product decision.
+- **Reports owner** still username-based (`Red Creeper`) vs UUID elsewhere — needs deliberate migration.
+- **Mobile nav** no outside-click backdrop — existing pattern; adding a scrim would be a small redesign, not a breakage.
+- **`useCurrentProfile.loading`** clears when session is known, before profile row finishes — intentional “auth ready” signal; Reports owner chrome can briefly lag until username arrives.
+- **Deferred `refreshOpenCalls` (1.2s)** and skip when no threads — avoids dm_call_* pool stampede.
 - **Edge Function redeploy** for `generate-temp-password` still pending for prod parity with API route.
+- **Funding** “Online payment not currently working yet” when Stripe unavailable — intentional messaging.
 
-### Main files touched (Pass 2)
-- `src/components/messenger/MessengerShell.tsx`
-- `src/components/messenger/voice/CallSessionProvider.tsx`
-- `src/components/layout/FriendsPanel.tsx` / `Navbar.tsx`
-- `src/lib/auth-oauth.ts` / `src/lib/supabase/proxy.ts` / `src/app/auth/callback/route.ts`
-- `src/components/auth/AuthForm.tsx` / `src/app/(auth)/login/page.tsx` / `layout.tsx`
-- `src/components/funding/FundingPage.tsx`
-- `src/components/settings/AccountSettingsModal.tsx`
-- `src/components/reports/ReportsPage.tsx`
-
-## Pass 1 — Full-site logic (summary)
-
-Auth/session claim mislabels, call teardown, membership DELETE guessing, blocked DM unread, password-reset stuck processing, forgeable funding success — fixed earlier (`d01a730` / `0f1f099`). See git history for the P1 table.
-
-## Known limitations
+### Remaining limitations
 - Games / Coming Soon stubs remain
 - No in-app reports admin inbox
 - Edge Function redeploy pending for password-reset finish/reopen parity
 - Reports owner username vs UUID mismatch
+- Open-call Join badges can still lag ~1.2s after thread list loads (by design)
+
+### Main files touched (Pass 3)
+- `src/components/messenger/MessengerShell.tsx`
+- `src/components/messenger/voice/CallSessionProvider.tsx`
+- `src/components/messenger/InviteLanding.tsx`
+- `src/components/messenger/mini/MiniMessengerHost.tsx`
+- `src/components/settings/AccountSettingsModal.tsx`
+- `src/components/reports/ReportsPage.tsx`
+- `src/components/home/HomeOnlineStatus.tsx` / `HomeNewsBanner.tsx`
+- `src/lib/supabase/proxy.ts`
+- `cursor-status.md`
+
+## Pass 2 — Deeper logic + visual/usability (closed)
+
+Shipped earlier (`bb0d879` → `84f5547` → `0419de1` / `915d4e8`). See git history; do not re-litigate in Pass 3.
+
+## Pass 1 — Full-site logic (summary)
+
+Auth/session claim mislabels, call teardown, membership DELETE guessing, blocked DM unread, password-reset stuck processing, forgeable funding success — fixed earlier. See git history for the P1 table.

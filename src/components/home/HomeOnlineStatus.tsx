@@ -89,9 +89,11 @@ export function HomeOnlineStatus() {
 
   const line = !user
     ? "Sign in to see which friends are online"
-    : failed || onlineCount == null
+    : failed
       ? FALLBACK
-      : labelForCount(onlineCount);
+      : onlineCount == null
+        ? "Checking who’s online…"
+        : labelForCount(onlineCount);
   const showGreenDot =
     !!user && !failed && onlineCount != null && onlineCount > 0;
 
