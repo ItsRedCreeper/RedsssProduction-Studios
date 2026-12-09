@@ -51,10 +51,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Missing request." }, { status: 400 });
   }
 
+  const authHeader = request.headers.get("authorization");
+  const bearerFromClient =
+    authHeader?.toLowerCase().startsWith("bearer ")
+      ? authHeader.slice(7).trim()
+      : "";
+
   const {
     data: { session },
   } = await supabase.auth.getSession();
-  const accessToken = session?.access_token;
+  const accessToken = bearerFromClient || session?.access_token || "";
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const anonKey = getAnonKey();
 
@@ -72,14 +78,20 @@ export async function POST(request: Request) {
           body: JSON.stringify({ requestId }),
         },
       );
-      const edgeData = (await edgeRes.json()) as {
+
+      let edgeData: {
         ok?: boolean;
         temporaryPassword?: string;
         username?: string | null;
         identifier?: string | null;
         error?: string;
         code?: string;
-      };
+      } = {};
+      try {
+        edgeData = (await edgeRes.json()) as typeof edgeData;
+      } catch {
+        edgeData = { error: "Edge function returned a non-JSON response." };
+      }
 
       if (edgeRes.ok && edgeData.temporaryPassword) {
         return NextResponse.json({
@@ -102,6 +114,11 @@ export async function POST(request: Request) {
 
       // Fall through to local admin path if the function is unavailable.
       if (edgeRes.status !== 404 && edgeRes.status !== 503) {
+        console.error(
+          "[password-reset/generate] edge",
+          edgeRes.status,
+          edgeData.error,
+        );
         return NextResponse.json(
           { error: edgeData.error ?? "Could not generate a password." },
           { status: edgeRes.status >= 400 ? edgeRes.status : 502 },

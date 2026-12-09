@@ -3,6 +3,13 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const OWNER_USER_ID = "4b77ae68-aac8-42df-b392-1ef80b187100";
 
+const corsHeaders: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
 function generateTemporaryPassword(length = 16) {
   const alphabet =
     "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@$%";
@@ -15,12 +22,20 @@ function generateTemporaryPassword(length = 16) {
   return out;
 }
 
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
+
 Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+
   if (req.method !== "POST") {
-    return new Response(JSON.stringify({ error: "Method not allowed." }), {
-      status: 405,
-      headers: { "Content-Type": "application/json" },
-    });
+    return jsonResponse({ error: "Method not allowed." }, 405);
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
@@ -28,9 +43,9 @@ Deno.serve(async (req: Request) => {
   const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 
   if (!supabaseUrl || !serviceRoleKey || !anonKey) {
-    return new Response(
-      JSON.stringify({ error: "Function is missing Supabase credentials." }),
-      { status: 503, headers: { "Content-Type": "application/json" } },
+    return jsonResponse(
+      { error: "Function is missing Supabase credentials." },
+      503,
     );
   }
 
@@ -46,29 +61,20 @@ Deno.serve(async (req: Request) => {
   } = await userClient.auth.getUser();
 
   if (userError || !user || user.id !== OWNER_USER_ID) {
-    return new Response(JSON.stringify({ error: "Not allowed." }), {
-      status: 403,
-      headers: { "Content-Type": "application/json" },
-    });
+    return jsonResponse({ error: "Not allowed." }, 403);
   }
 
   let body: { requestId?: unknown };
   try {
     body = await req.json();
   } catch {
-    return new Response(JSON.stringify({ error: "Invalid request." }), {
-      status: 400,
-      headers: { "Content-Type": "application/json" },
-    });
+    return jsonResponse({ error: "Invalid request." }, 400);
   }
 
   const requestId =
     typeof body.requestId === "string" ? body.requestId.trim() : "";
   if (!requestId) {
-    return new Response(JSON.stringify({ error: "Missing request." }), {
-      status: 400,
-      headers: { "Content-Type": "application/json" },
-    });
+    return jsonResponse({ error: "Missing request." }, 400);
   }
 
   const { data: claimData, error: claimError } = await userClient.rpc(
@@ -77,10 +83,7 @@ Deno.serve(async (req: Request) => {
   );
 
   if (claimError) {
-    return new Response(JSON.stringify({ error: claimError.message }), {
-      status: 502,
-      headers: { "Content-Type": "application/json" },
-    });
+    return jsonResponse({ error: claimError.message }, 502);
   }
 
   const claimed = (Array.isArray(claimData) ? claimData[0] : claimData) as
@@ -88,12 +91,12 @@ Deno.serve(async (req: Request) => {
     | undefined;
 
   if (!claimed?.id || !claimed.user_id) {
-    return new Response(
-      JSON.stringify({
+    return jsonResponse(
+      {
         error: "This request was already handled.",
         code: "already_handled",
-      }),
-      { status: 409, headers: { "Content-Type": "application/json" } },
+      },
+      409,
     );
   }
 
@@ -111,11 +114,9 @@ Deno.serve(async (req: Request) => {
     await userClient.rpc("reopen_password_reset_request", {
       p_request_id: claimed.id,
     });
-    return new Response(
-      JSON.stringify({
-        error: "Could not set the temporary password. Try again.",
-      }),
-      { status: 502, headers: { "Content-Type": "application/json" } },
+    return jsonResponse(
+      { error: "Could not set the temporary password. Try again." },
+      502,
     );
   }
 
@@ -129,13 +130,10 @@ Deno.serve(async (req: Request) => {
     .eq("id", claimed.user_id)
     .maybeSingle();
 
-  return new Response(
-    JSON.stringify({
-      ok: true,
-      temporaryPassword,
-      username: profile?.username ?? null,
-      identifier: claimed.identifier ?? null,
-    }),
-    { status: 200, headers: { "Content-Type": "application/json" } },
-  );
+  return jsonResponse({
+    ok: true,
+    temporaryPassword,
+    username: profile?.username ?? null,
+    identifier: claimed.identifier ?? null,
+  });
 });
