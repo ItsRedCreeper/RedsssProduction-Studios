@@ -311,9 +311,9 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
         </h1>
         <p className="mt-1 text-sm text-muted">
           {mode === "login"
-            ? "Access RedsssMessenger and your studio tools."
+            ? "Sign in to chat with friends and play games together."
             : mode === "signup"
-              ? "Join RedsssProduction Studios with email and password."
+              ? "Create an account to chat with friends and play games."
               : "Enter your email or username. The site owner will give you a temporary password."}
         </p>
       </div>

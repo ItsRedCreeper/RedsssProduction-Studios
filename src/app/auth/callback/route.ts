@@ -133,22 +133,8 @@ export async function GET(request: NextRequest) {
       ignoreDuplicates: true,
     });
 
-    // Login via Google just linked onto an existing email account → ask first.
-    // Account Settings "Connect Google" uses intent=link and skips this prompt.
-    if (
-      oauthIntent !== "link" &&
-      isFreshGoogleLinkToExistingEmail(user)
-    ) {
-      const confirmUrl = loginUrl(origin, safeNext);
-      confirmUrl.searchParams.set("googleLink", "1");
-      return applyCookies(
-        NextResponse.redirect(confirmUrl),
-        pendingCookies,
-        request.url,
-      );
-    }
-
-    // Single active session — reject second Google sign-in while first is live.
+    // Single active session — always claim before leaving the callback so
+    // AccountSessionGuard does not treat a fresh Google login as "lost".
     let sessionKey = request.cookies.get(ACCOUNT_SESSION_COOKIE)?.value ?? "";
     if (!sessionKey || sessionKey.length < 8) {
       sessionKey = crypto.randomUUID();
@@ -175,6 +161,22 @@ export async function GET(request: NextRequest) {
       backToLogin.searchParams.set("error", AUTH_ERROR.alreadyInUse);
       return applyCookies(
         NextResponse.redirect(backToLogin),
+        pendingCookies,
+        request.url,
+      );
+    }
+
+    // Login via Google just linked onto an existing email account → ask first.
+    // Account Settings "Connect Google" uses intent=link and skips this prompt.
+    // Session is already claimed above so a bounce into the app won't sign them out.
+    if (
+      oauthIntent !== "link" &&
+      isFreshGoogleLinkToExistingEmail(user)
+    ) {
+      const confirmUrl = loginUrl(origin, safeNext);
+      confirmUrl.searchParams.set("googleLink", "1");
+      return applyCookies(
+        NextResponse.redirect(confirmUrl),
         pendingCookies,
         request.url,
       );

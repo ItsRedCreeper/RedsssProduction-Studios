@@ -470,7 +470,7 @@ export function AccountSettingsModal({
                     ? "Checking Google connection…"
                     : googleConnected
                       ? googleOnly
-                        ? "You signed in with Google. Disconnecting signs you out."
+                        ? "You signed in with Google. Request a temporary password below if you also want email sign-in."
                         : "Google is connected. You can sign in with Google or email and password."
                       : "Connect Google to sign in with either method."}
                 </p>
@@ -480,18 +480,21 @@ export function AccountSettingsModal({
                   <p className="rounded-md border border-[#23a559]/40 bg-[var(--ms-connected)]/10 px-3 py-2 text-sm text-[var(--ms-connected)]">
                     Connected
                   </p>
-                  <button
-                    type="button"
-                    disabled={actionBusy}
-                    onClick={() => {
-                      setError(null);
-                      setSuccess(null);
-                      setDisconnectConfirmOpen(true);
-                    }}
-                    className="inline-flex items-center justify-center rounded-md border border-[#3f4147] bg-[var(--ms-border)] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--ms-sidebar)] disabled:opacity-60"
-                  >
-                    Disconnect Google
-                  </button>
+                  {/* Google-only accounts have no other sign-in method — hide disconnect. */}
+                  {!googleOnly ? (
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => {
+                        setError(null);
+                        setSuccess(null);
+                        setDisconnectConfirmOpen(true);
+                      }}
+                      className="inline-flex items-center justify-center rounded-md border border-[#3f4147] bg-[var(--ms-border)] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--ms-sidebar)] disabled:opacity-60"
+                    >
+                      Disconnect Google
+                    </button>
+                  ) : null}
                 </div>
               ) : (
                 <button
@@ -626,14 +629,10 @@ export function AccountSettingsModal({
       </div>
 
       <ConfirmModal
-        open={disconnectConfirmOpen}
+        open={disconnectConfirmOpen && !googleOnly}
         title="Disconnect Google from this account?"
-        description={
-          googleOnly
-            ? "This account only signs in with Google. Disconnecting will sign you out."
-            : "You can reconnect Google anytime from Account Settings."
-        }
-        confirmLabel={googleOnly ? "Disconnect and sign out" : "Disconnect"}
+        description="You can reconnect Google anytime from Account Settings."
+        confirmLabel="Disconnect"
         cancelLabel="Cancel"
         danger
         busy={googleBusy}

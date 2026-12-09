@@ -112,7 +112,16 @@ export async function updateSession(request: NextRequest) {
   }
 
   // Authenticated users leave auth screens (Home by default).
-  if (user && isAuthRoute && !path.startsWith("/auth/callback")) {
+  // Exception: stay on /login while confirming a pending Google↔email link.
+  const pendingGoogleLink =
+    path === "/login" &&
+    request.nextUrl.searchParams.get("googleLink") === "1";
+  if (
+    user &&
+    isAuthRoute &&
+    !path.startsWith("/auth/callback") &&
+    !pendingGoogleLink
+  ) {
     const safeNext = safeNextPath(
       request.nextUrl.searchParams.get("next"),
       "/",
