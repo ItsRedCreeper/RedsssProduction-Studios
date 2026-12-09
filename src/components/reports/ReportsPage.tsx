@@ -387,7 +387,7 @@ function ImagePicker({
 }
 
 export function ReportsPage() {
-  const { user, profile, loading: profileLoading } = useCurrentProfile();
+  const { user, loading: profileLoading } = useCurrentProfile();
   // UUID gate — don't wait on profile.username (loading clears before fetch).
   const isOwner = isSiteOwnerUserId(user?.id);
   const [view, setView] = useState<View>({ kind: "list" });
