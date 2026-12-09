@@ -90,6 +90,7 @@ export function Navbar() {
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   // While session is hydrating, keep full nav (auth gate already protects routes).
+  const sessionPending = profileLoading && !user;
   const navLinks = navLinksForViewer(!!user || profileLoading);
 
   useEffect(() => {
@@ -106,6 +107,19 @@ export function Navbar() {
     const id = window.setTimeout(() => setToast(null), 2200);
     return () => window.clearTimeout(id);
   }, [toast]);
+
+  // Sign-out / session loss — don't leave friends/settings/notifications open.
+  useEffect(() => {
+    if (user || profileLoading) return;
+    profileUi.closeFriends();
+    setNotificationsOpen(false);
+    setAccountSettingsOpen(false);
+    setNavOpen(false);
+  }, [user, profileLoading, profileUi]);
+
+  useEffect(() => {
+    if (navLinks.length === 0) setNavOpen(false);
+  }, [navLinks.length]);
 
   const handleMessage = useCallback(
     (friend: FriendListItem) => {
@@ -193,20 +207,22 @@ export function Navbar() {
     <>
       <header className="relative z-30 shrink-0 overflow-visible border-b border-[var(--ms-border,#1e1f22)] bg-[var(--ms-rail,#1a1b1e)]/95 backdrop-blur-md">
         <div className="mx-auto flex h-14 w-full min-w-0 max-w-[1600px] items-center gap-2 px-2 sm:gap-3 sm:px-5">
-          <button
-            type="button"
-            suppressHydrationWarning
-            className="rounded-md p-2 text-muted hover:bg-surface-hover hover:text-foreground lg:hidden"
-            aria-label={navOpen ? "Close menu" : "Open menu"}
-            aria-expanded={navOpen}
-            onClick={() => setNavOpen((open) => !open)}
-          >
-            {navOpen ? (
-              <X className="h-5 w-5" strokeWidth={1.75} />
-            ) : (
-              <Menu className="h-5 w-5" strokeWidth={1.75} />
-            )}
-          </button>
+          {navLinks.length > 0 ? (
+            <button
+              type="button"
+              suppressHydrationWarning
+              className="rounded-md p-2 text-muted hover:bg-surface-hover hover:text-foreground lg:hidden"
+              aria-label={navOpen ? "Close menu" : "Open menu"}
+              aria-expanded={navOpen}
+              onClick={() => setNavOpen((open) => !open)}
+            >
+              {navOpen ? (
+                <X className="h-5 w-5" strokeWidth={1.75} />
+              ) : (
+                <Menu className="h-5 w-5" strokeWidth={1.75} />
+              )}
+            </button>
+          ) : null}
           <Link
             href="/"
             suppressHydrationWarning
@@ -374,6 +390,11 @@ export function Navbar() {
                     </button>
                   </HoverTip>
                 </>
+              ) : sessionPending ? (
+                <span
+                  className="inline-block h-8 w-16 animate-pulse rounded-md bg-white/10"
+                  aria-hidden
+                />
               ) : (
                 <Link
                   href={`/login?next=${encodeURIComponent(
@@ -392,7 +413,7 @@ export function Navbar() {
           </div>
         </div>
 
-        {navOpen ? (
+        {navOpen && navLinks.length > 0 ? (
           <nav
             className="absolute inset-x-0 top-full z-40 border-b border-[var(--ms-border,#1e1f22)] bg-[var(--ms-rail,#1a1b1e)] py-1 shadow-xl shadow-black/40 lg:hidden"
             aria-label="Primary mobile"
@@ -418,13 +439,13 @@ export function Navbar() {
         ) : null}
       </header>
 
-      {profileUi.friendsOpen ? (
+      {user && profileUi.friendsOpen ? (
         <FriendsPanel
           open={profileUi.friendsOpen}
           onClose={profileUi.closeFriends}
           onMessage={handleMessage}
           onCall={handleCall}
-          userId={user?.id ?? null}
+          userId={user.id}
           initialTab={profileUi.friendsTab}
         />
       ) : null}

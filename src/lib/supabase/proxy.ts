@@ -137,6 +137,7 @@ export async function updateSession(request: NextRequest) {
   }
 
   // Linked Google↔email still awaiting confirm/cancel — keep them on the prompt.
+  // Includes /login without ?googleLink=1 (same request rewrite, no home hop).
   if (
     user &&
     pendingGoogleLinkCookie &&
@@ -144,9 +145,11 @@ export async function updateSession(request: NextRequest) {
     !path.startsWith("/auth/")
   ) {
     const next =
-      path === "/"
-        ? "/"
-        : `${path}${request.nextUrl.search ? request.nextUrl.search : ""}`;
+      path === "/login"
+        ? safeNextPath(request.nextUrl.searchParams.get("next"), "/")
+        : path === "/"
+          ? "/"
+          : `${path}${request.nextUrl.search ? request.nextUrl.search : ""}`;
     const confirmUrl = loginUrl(origin, next);
     confirmUrl.searchParams.set("googleLink", "1");
     const redirect = NextResponse.redirect(confirmUrl);

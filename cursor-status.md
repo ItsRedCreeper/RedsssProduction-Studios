@@ -36,11 +36,14 @@ Fresh full-site review after Pass 2 close. Focus: races, stale call/DM state, au
 | **P3-U** | Med | speaking-watch | Duplicate `voice-speaking:*` Realtime when topic already owned | Skip subscribe whenever topic exists |
 | **P3-V** | Med | channel history load | No-view deep links still kicked off `loadChannelMessages` | Gate on `canViewActiveChannelRef` |
 | **P3-W** | Low | Floating mini panel | Window pointer listeners leaked if closed mid-drag | Unmount cleanup clears drag listeners |
+| **P3-X** | Med | Navbar | “Sign in” flashed while session hydrating; empty hamburger; Friends after sign-out | Pending skeleton; hide empty mobile menu; mount Friends only with `user` + close on logout |
+| **P3-Y** | Med | Reports owner chrome | Username gate waited on profile fetch after `loading` cleared | `isSiteOwnerUserId(user.id)` for UI owner controls |
+| **P3-Z** | Med | Proxy Google link | `/login` + cookie without param could chain oddly | Same-request rewrite to `?googleLink=1` using `next` |
 
 ### Intentional / left alone
 
 - **Games** placeholder stub — product decision.
-- **Reports owner** still username-based (`Red Creeper`) vs UUID elsewhere — needs deliberate migration.
+- **Reports authored_by_owner / comment flags** still username-based in `lib/reports.ts` — data-layer migration separate from UI owner gate.
 - **Mobile nav** no outside-click backdrop — existing pattern; adding a scrim would be a small redesign, not a breakage.
 - **`useCurrentProfile.loading`** clears when session is known, before profile row finishes — intentional “auth ready” signal; Reports owner chrome can briefly lag until username arrives.
 - **Deferred `refreshOpenCalls` (1.2s)** and skip when no threads — avoids dm_call_* pool stampede.

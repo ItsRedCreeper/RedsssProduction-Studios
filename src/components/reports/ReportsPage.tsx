@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { isSiteOwnerUserId } from "@/lib/site-owner";
 import { createClient } from "@/lib/supabase/client";
 import {
   REPORT_ATTACHMENT_MAX_COUNT,
@@ -38,7 +39,6 @@ import {
   deleteReportAttachment,
   emptyBugDetails,
   emptyPlayerDetails,
-  isReportsOwnerUsername,
   loadReportDetail,
   loadReports,
   reportMatchesSearch,
@@ -388,7 +388,8 @@ function ImagePicker({
 
 export function ReportsPage() {
   const { user, profile, loading: profileLoading } = useCurrentProfile();
-  const isOwner = isReportsOwnerUsername(profile?.username);
+  // UUID gate — don't wait on profile.username (loading clears before fetch).
+  const isOwner = isSiteOwnerUserId(user?.id);
   const [view, setView] = useState<View>({ kind: "list" });
   const [reports, setReports] = useState<ReportListItem[]>([]);
   const [listError, setListError] = useState<string | null>(null);
