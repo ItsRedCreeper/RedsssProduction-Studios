@@ -52,9 +52,12 @@ export function FundingPage() {
   const { user, loading: profileLoading } = useCurrentProfile();
   const isOwner = isFundingOwnerUserId(user?.id);
 
-  const success = searchParams.get("success") === "true";
+  const successParam = searchParams.get("success") === "true";
   const canceled = searchParams.get("canceled") === "true";
   const checkoutSessionId = searchParams.get("session_id");
+  const [checkoutConfirmed, setCheckoutConfirmed] = useState(false);
+  // Require a real Checkout session id + confirm — `?success=true` alone is forgeable.
+  const success = successParam && !!checkoutSessionId && checkoutConfirmed;
 
   const [contributions, setContributions] = useState<FundingContribution[]>([]);
   const [listError, setListError] = useState<string | null>(null);
@@ -117,24 +120,31 @@ export function FundingPage() {
 
   // After Stripe Checkout success redirect: confirm (idempotent backup) + refresh.
   useEffect(() => {
-    if (!success || !checkoutSessionId) return;
+    if (!successParam || !checkoutSessionId) {
+      setCheckoutConfirmed(false);
+      return;
+    }
     let cancelled = false;
     void (async () => {
+      let ok = false;
       try {
-        await fetch("/api/funding/confirm", {
+        const res = await fetch("/api/funding/confirm", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ sessionId: checkoutSessionId }),
         });
+        ok = res.ok;
       } catch {
-        // Webhook is primary; ignore confirm network errors.
+        // Webhook is primary; network blip — still refresh stats below.
       }
-      if (!cancelled) await refreshFundingStats();
+      if (cancelled) return;
+      setCheckoutConfirmed(ok);
+      await refreshFundingStats();
     })();
     return () => {
       cancelled = true;
     };
-  }, [success, checkoutSessionId, refreshFundingStats]);
+  }, [successParam, checkoutSessionId, refreshFundingStats]);
 
   // Live last-funders when another contribution lands (webhook or cash).
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

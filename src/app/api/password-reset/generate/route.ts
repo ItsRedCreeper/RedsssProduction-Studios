@@ -86,6 +86,7 @@ export async function POST(request: Request) {
         identifier?: string | null;
         error?: string;
         code?: string;
+        reopened?: boolean;
       } = {};
       try {
         edgeData = (await edgeRes.json()) as typeof edgeData;
@@ -99,6 +100,7 @@ export async function POST(request: Request) {
           temporaryPassword: edgeData.temporaryPassword,
           username: edgeData.username ?? null,
           identifier: edgeData.identifier ?? null,
+          reopened: !!edgeData.reopened,
         });
       }
 
@@ -185,13 +187,30 @@ export async function POST(request: Request) {
     );
   }
 
-  const { error: finishError } = await supabase.rpc(
-    "finish_password_reset_request",
-    { p_request_id: claimed.id },
-  );
+  let finishError = (
+    await supabase.rpc("finish_password_reset_request", {
+      p_request_id: claimed.id,
+    })
+  ).error;
 
   if (finishError) {
+    // One retry — a stuck `processing` row cannot be claimed again.
+    finishError = (
+      await supabase.rpc("finish_password_reset_request", {
+        p_request_id: claimed.id,
+      })
+    ).error;
+  }
+
+  let reopened = false;
+  if (finishError) {
     console.error("[password-reset/generate] finish", finishError.message);
+    // Avoid a permanent `processing` stuck row — reopen so Generate can retry.
+    // Password was already set; still return it so the owner can share it now.
+    await supabase.rpc("reopen_password_reset_request", {
+      p_request_id: claimed.id,
+    });
+    reopened = true;
   }
 
   const { data: profile } = await supabase
@@ -205,5 +224,6 @@ export async function POST(request: Request) {
     temporaryPassword,
     username: profile?.username ?? null,
     identifier: claimed.identifier,
+    reopened,
   });
 }

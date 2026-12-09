@@ -66,12 +66,10 @@ async function loadLiveAuthFlags(): Promise<{
   }
 
   const identities = identityData?.identities ?? [];
-  const hasEmailIdentity = identities.some(
-    (identity) => identity.provider === "email",
-  );
-  // Password hash is the source of truth. If the RPC fails, fall back to email identity.
+  // Password hash is the source of truth. On RPC failure do not assume a password
+  // exists just because an email identity is present (Google-linked accounts).
   const hasPassword = passwordResult.error
-    ? hasEmailIdentity
+    ? false
     : passwordResult.data === true;
 
   return {
@@ -91,7 +89,7 @@ export function AccountSettingsModal({
   );
   const [identitiesLoading, setIdentitiesLoading] = useState(false);
 
-  const canChangePassword = identityFlags.hasPassword || identityFlags.hasEmail;
+  const canChangePassword = identityFlags.hasPassword;
   const googleConnected = identityFlags.hasGoogle;
   // No password ⇒ hide Disconnect (they have no other sign-in method).
   const googleOnly = identityFlags.hasGoogle && !identityFlags.hasPassword;

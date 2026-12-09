@@ -102,6 +102,7 @@ export function PasswordResetOwnerPanel() {
         username?: string | null;
         error?: string;
         code?: string;
+        reopened?: boolean;
       } = {};
       try {
         data = (await res.json()) as typeof data;
@@ -125,7 +126,15 @@ export function PasswordResetOwnerPanel() {
         username: data.username ?? null,
         password: data.temporaryPassword,
       });
-      setRequests((prev) => prev.filter((row) => row.id !== requestId));
+      if (data.reopened) {
+        // Finish RPC failed after the password was set — row was reopened.
+        setError(
+          "Password was set, but the request stayed open. You can ignore a duplicate Generate if they already signed in.",
+        );
+        await refresh({ quiet: true });
+      } else {
+        setRequests((prev) => prev.filter((row) => row.id !== requestId));
+      }
     } catch {
       setError("Network error. Try again.");
     } finally {

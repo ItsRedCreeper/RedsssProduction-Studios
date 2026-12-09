@@ -14,6 +14,8 @@ import { useAudioDevices } from "@/hooks/useAudioDevices";
 import { useVoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
 import { useMediaQualityPrefs } from "@/hooks/useMediaQualityPrefs";
 import { useOptionalVoiceSession } from "@/components/messenger/voice/voiceSessionContext";
+import { useBlockedUsers } from "@/hooks/useBlockedUsers";
+import { useIgnoredUsers } from "@/hooks/useIgnoredUsers";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
 import { encodeMissedCallMessage } from "@/lib/missed-call";
 import {
@@ -111,10 +113,16 @@ type RingtoneHandle = {
 export function CallSessionProvider({ children }: { children: ReactNode }) {
   const { user, profile } = useCurrentProfile();
   const voice = useOptionalVoiceSession();
+  const { isBlocked } = useBlockedUsers();
+  const { isIgnored } = useIgnoredUsers();
   const devices = useAudioDevices();
   const mediaQuality = useMediaQualityPrefs();
   const mediaQualityRef = useRef(mediaQuality.prefs);
   mediaQualityRef.current = mediaQuality.prefs;
+  const isBlockedRef = useRef(isBlocked);
+  const isIgnoredRef = useRef(isIgnored);
+  isBlockedRef.current = isBlocked;
+  isIgnoredRef.current = isIgnored;
   const [connection, setConnection] = useState<CallConnection | null>(null);
   const [incoming, setIncoming] = useState<IncomingCall | null>(null);
   const [outgoing, setOutgoing] = useState<OutgoingRing | null>(null);
@@ -263,28 +271,26 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     [user],
   );
 
-  const removeSelfPresence = useCallback(
-    async (conversationId: string) => {
-      if (!user) return;
-      const supabase = createClient();
+  const removeSelfPresence = useCallback(async (conversationId: string) => {
+    const uid = userIdRef.current;
+    if (!uid) return;
+    const supabase = createClient();
+    await supabase
+      .from("dm_call_participants")
+      .delete()
+      .eq("conversation_id", conversationId)
+      .eq("user_id", uid);
+    const { count } = await supabase
+      .from("dm_call_participants")
+      .select("*", { count: "exact", head: true })
+      .eq("conversation_id", conversationId);
+    if (!count) {
       await supabase
-        .from("dm_call_participants")
+        .from("dm_call_sessions")
         .delete()
-        .eq("conversation_id", conversationId)
-        .eq("user_id", user.id);
-      const { count } = await supabase
-        .from("dm_call_participants")
-        .select("*", { count: "exact", head: true })
         .eq("conversation_id", conversationId);
-      if (!count) {
-        await supabase
-          .from("dm_call_sessions")
-          .delete()
-          .eq("conversation_id", conversationId);
-      }
-    },
-    [user],
-  );
+    }
+  }, []);
 
   const leaveCall = useCallback(async () => {
     // Sound before ringtone teardown / presence cleanup.
@@ -926,6 +932,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       if (msg.kind === "invite") {
         // Already in a DM call or server voice — don't stack a stuck modal.
         if (connectionRef.current || voiceBusyRef.current) return;
+        if (
+          isBlockedRef.current?.(msg.from) ||
+          isIgnoredRef.current?.(msg.from)
+        ) {
+          return;
+        }
         setIncoming((prev) => {
           if (prev?.conversationId === msg.conversationId) return prev;
           return {
@@ -952,10 +964,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         setIncoming((prev) =>
           prev?.conversationId === msg.conversationId ? null : prev,
         );
-        if (
-          msg.kind === "end" &&
-          connectionRef.current?.conversationId === msg.conversationId
-        ) {
+        if (connectionRef.current?.conversationId === msg.conversationId) {
           void leaveCall();
         }
         return;
@@ -1038,6 +1047,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       // 1:1 ring: only the caller is in the call so far.
       if (participants.length !== 1) continue;
       if (participants[0]?.user_id !== session.started_by) continue;
+      if (
+        isBlockedRef.current?.(session.started_by) ||
+        isIgnoredRef.current?.(session.started_by)
+      ) {
+        continue;
+      }
 
       const { data: caller } = await supabase
         .from("profiles")
@@ -1126,6 +1141,20 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     window.addEventListener("redsss-leave-dm-call", onLeaveForVoice);
     return () => {
       window.removeEventListener("redsss-leave-dm-call", onLeaveForVoice);
+    };
+  }, []);
+
+  // Match VoiceSessionProvider: sign-out must tear down LiveKit + presence,
+  // not only wait for provider unmount (AppShell may keep providers mounted).
+  useEffect(() => {
+    const supabase = createClient();
+    const { data } = supabase.auth.onAuthStateChange((event) => {
+      if (event !== "SIGNED_OUT") return;
+      clearRingTimerRef.current();
+      void leaveCallRef.current();
+    });
+    return () => {
+      data.subscription.unsubscribe();
     };
   }, []);
 

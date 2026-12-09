@@ -5,6 +5,9 @@ export const ACCOUNT_ALREADY_IN_USE =
 
 const SESSION_KEY_STORAGE = "redsss-account-session-key";
 
+/** Survives localStorage/cookie failures so claim + heartbeat share one key. */
+let memorySessionKey: string | null = null;
+
 type ClaimResult = {
   ok: boolean;
   error?: string | null;
@@ -61,23 +64,30 @@ export function adoptAccountSessionKeyFromCookie(): string | null {
 export function getOrCreateAccountSessionKey(): string {
   try {
     const cookieKey = adoptAccountSessionKeyFromCookie();
-    if (cookieKey) return cookieKey;
+    if (cookieKey) {
+      memorySessionKey = cookieKey;
+      return cookieKey;
+    }
 
     const existing = localStorage.getItem(SESSION_KEY_STORAGE);
     if (existing && existing.length >= 8) {
+      memorySessionKey = existing;
       syncSessionKeyCookie(existing);
       return existing;
     }
     const next = newSessionKey();
+    memorySessionKey = next;
     localStorage.setItem(SESSION_KEY_STORAGE, next);
     syncSessionKeyCookie(next);
     return next;
   } catch {
-    return newSessionKey();
+    if (!memorySessionKey) memorySessionKey = newSessionKey();
+    return memorySessionKey;
   }
 }
 
 export function clearAccountSessionKey() {
+  memorySessionKey = null;
   try {
     localStorage.removeItem(SESSION_KEY_STORAGE);
   } catch {
@@ -109,15 +119,16 @@ export async function claimOrRejectAccountSession(): Promise<string | null> {
     p_session_key: sessionKey,
   });
   if (error) {
+    // Transport / RPC failure is not a seat conflict — do not mislabel it.
     await supabase.auth.signOut();
-    return ACCOUNT_ALREADY_IN_USE;
+    return "Could not start your session. Check your connection and try again.";
   }
   const result = parseClaim(data);
   if (!result.ok) {
     await supabase.auth.signOut();
     clearAccountSessionKey();
     if (result.error === "already_in_use") return ACCOUNT_ALREADY_IN_USE;
-    return ACCOUNT_ALREADY_IN_USE;
+    return "Could not start your session. Try again.";
   }
   return null;
 }

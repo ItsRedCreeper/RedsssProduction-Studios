@@ -562,9 +562,13 @@ export function MessengerShell({
   const blockedIdsRef = useRef(blockedIds);
   const ignoredIdsRef = useRef(ignoredIds);
   const threadsRef = useRef(threads);
+  const voiceConnectionRef = useRef(voice.connection);
+  const leaveVoiceRef = useRef(voice.leaveVoice);
   blockedIdsRef.current = blockedIds;
   ignoredIdsRef.current = ignoredIds;
   threadsRef.current = threads;
+  voiceConnectionRef.current = voice.connection;
+  leaveVoiceRef.current = voice.leaveVoice;
 
   paneRef.current = pane;
   routeServerRef.current = routeServerId;
@@ -1371,13 +1375,26 @@ export function MessengerShell({
             created_at?: string | null;
             user_id?: string | null;
           };
-          patchThreadPreview(row);
+          const hiddenSender =
+            !!row.user_id &&
+            (blockedIdsRef.current.includes(row.user_id) ||
+              ignoredIdsRef.current.includes(row.user_id));
+          // Still refresh inbox for new threads; skip preview/unread for hidden senders.
+          if (!hiddenSender) {
+            patchThreadPreview(row);
+          } else if (
+            row.conversation_id &&
+            !threadsRef.current.some((t) => t.id === row.conversation_id)
+          ) {
+            void refreshThreads({ silent: true });
+          }
           if (
+            !hiddenSender &&
             row.conversation_id &&
             row.created_at &&
             row.user_id &&
             row.user_id !== uid &&
-            row.conversation_id !== activeConversationId
+            row.conversation_id !== conversationRef.current
           ) {
             const thread = threadsRef.current.find(
               (t) => t.id === row.conversation_id,
@@ -1409,7 +1426,7 @@ export function MessengerShell({
       unsubLocal();
       void supabase.removeChannel(channel);
     };
-  }, [user, refreshThreads, unreadFeed, activeConversationId]);
+  }, [user, refreshThreads, unreadFeed]);
 
   const openDm = useCallback(
     async (otherUserId: string) => {
@@ -2252,20 +2269,19 @@ export function MessengerShell({
         },
         (payload) => {
           const row = payload.old as { server_id?: string } | null;
-          // Without REPLICA IDENTITY FULL, DELETE payloads may omit server_id.
-          const serverId = row?.server_id ?? activeServerId;
+          // server_members uses REPLICA IDENTITY FULL; if server_id is still
+          // missing, resync membership instead of guessing activeServerId
+          // (that wrongly ejects from an unrelated server / voice channel).
+          const serverId = row?.server_id;
           if (!serverId) {
-            navigate(messengerHomePath());
+            void loadServers();
             return;
           }
-          if (
-            voice.connection?.serverId === serverId ||
-            (!row?.server_id && voice.connection)
-          ) {
-            void voice.leaveVoice();
+          if (voiceConnectionRef.current?.serverId === serverId) {
+            void leaveVoiceRef.current();
           }
           setServers((prev) => prev.filter((server) => server.id !== serverId));
-          if (activeServerId === serverId || !row?.server_id) {
+          if (activeServerId === serverId) {
             setMembers([]);
             setChannels([]);
             setCategories([]);
@@ -2381,7 +2397,7 @@ export function MessengerShell({
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [user, activeServerId, voice, router]);
+  }, [user, activeServerId, loadServers, navigate]);
 
   // Live server icon / name / description updates for joined servers.
   useEffect(() => {
@@ -7022,6 +7038,8 @@ export function MessengerShell({
               dmMode &&
               !channelPending &&
               !!activeThread &&
+              !dmBlocked &&
+              !dmBlockedByThem &&
               call.connection?.conversationId !== activeConversationId
             }
             joinCallAvailable={

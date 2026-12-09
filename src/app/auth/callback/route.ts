@@ -147,17 +147,25 @@ export async function GET(request: NextRequest) {
         },
       });
     }
-    const { data: claim } = await supabase.rpc("claim_account_session", {
-      p_session_key: sessionKey,
-    });
-    const claimOk =
-      claim &&
-      typeof claim === "object" &&
-      "ok" in claim &&
-      (claim as { ok?: boolean }).ok === true;
+    const { data: claim, error: claimError } = await supabase.rpc(
+      "claim_account_session",
+      { p_session_key: sessionKey },
+    );
+    const claimRow =
+      claim && typeof claim === "object"
+        ? (claim as { ok?: boolean; error?: string | null })
+        : null;
+    const claimOk = claimRow?.ok === true;
     if (!claimOk) {
       await supabase.auth.signOut();
-      backToLogin.searchParams.set("error", AUTH_ERROR.alreadyInUse);
+      // Only seat conflicts map to already_in_use; RPC/transport failures
+      // should not look like another browser stole the account.
+      const seatTaken =
+        !claimError && claimRow?.error === "already_in_use";
+      backToLogin.searchParams.set(
+        "error",
+        seatTaken ? AUTH_ERROR.alreadyInUse : AUTH_ERROR.callback,
+      );
       return applyCookies(
         NextResponse.redirect(backToLogin),
         pendingCookies,

@@ -120,9 +120,25 @@ Deno.serve(async (req: Request) => {
     );
   }
 
-  await userClient.rpc("finish_password_reset_request", {
-    p_request_id: claimed.id,
-  });
+  let { error: finishError } = await userClient.rpc(
+    "finish_password_reset_request",
+    { p_request_id: claimed.id },
+  );
+
+  if (finishError) {
+    ({ error: finishError } = await userClient.rpc(
+      "finish_password_reset_request",
+      { p_request_id: claimed.id },
+    ));
+  }
+
+  let reopened = false;
+  if (finishError) {
+    await userClient.rpc("reopen_password_reset_request", {
+      p_request_id: claimed.id,
+    });
+    reopened = true;
+  }
 
   const { data: profile } = await userClient
     .from("profiles")
@@ -135,5 +151,6 @@ Deno.serve(async (req: Request) => {
     temporaryPassword,
     username: profile?.username ?? null,
     identifier: claimed.identifier ?? null,
+    reopened,
   });
 });
