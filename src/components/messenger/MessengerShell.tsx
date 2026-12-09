@@ -564,6 +564,7 @@ export function MessengerShell({
   const threadsRef = useRef(threads);
   const voiceConnectionRef = useRef(voice.connection);
   const leaveVoiceRef = useRef(voice.leaveVoice);
+  const canViewActiveChannelRef = useRef(true);
   blockedIdsRef.current = blockedIds;
   ignoredIdsRef.current = ignoredIds;
   threadsRef.current = threads;
@@ -2774,7 +2775,7 @@ export function MessengerShell({
   useEffect(() => {
     if (!activeChannelId) return;
     // Wait for membership/servers so those GETs aren't starved behind message RPC.
-    if (loadingServers) return;
+    if (loadingServers || channelPending) return;
     // Skip only when we already know this isn't a text/voice chat channel.
     if (
       activeChannel &&
@@ -2905,11 +2906,12 @@ export function MessengerShell({
       cancelled = true;
       window.clearTimeout(loadTimeout);
     };
-  }, [activeChannelId, activeChannel?.type, previewMode, loadingServers]);
+  }, [activeChannelId, activeChannel?.type, previewMode, loadingServers, channelPending]);
 
   // Realtime for the open channel — remounts on realtimeEpoch only.
   useEffect(() => {
     if (!activeChannelId || previewMode) return;
+    if (channelPending || !canViewActiveChannelRef.current) return;
     if (
       activeChannel &&
       activeChannel.type !== "text" &&
@@ -3136,7 +3138,7 @@ export function MessengerShell({
       void supabase.removeChannel(channel);
       void supabase.removeChannel(pollChannel);
     };
-  }, [activeChannelId, activeChannel?.type, previewMode, realtimeEpoch]);
+  }, [activeChannelId, activeChannel?.type, previewMode, realtimeEpoch, channelPending]);
 
   useEffect(() => {
     const supabase = createClient();
@@ -3827,6 +3829,19 @@ export function MessengerShell({
     return mergeRolePermissions(rolePerms);
   }, [isServerOwner, serverRoles, myRoleIds]);
 
+  const selfMember = useMemo(
+    () => (user ? members.find((member) => member.user_id === user.id) : undefined),
+    [members, user],
+  );
+  const isTimedOut =
+    !!selfMember?.timed_out_until &&
+    Date.parse(selfMember.timed_out_until) > Date.now() &&
+    !isServerOwner &&
+    !myPerms.ADMINISTRATOR;
+  const timedOutUntilLabel = selfMember?.timed_out_until
+    ? new Date(selfMember.timed_out_until).toLocaleString()
+    : null;
+
   const overridesFor = useCallback(
     (channel: Channel | null | undefined) =>
       channel ? effectiveChannelOverrides(channel, categories) : undefined,
@@ -4056,6 +4071,18 @@ export function MessengerShell({
     myRoleIds,
     user?.id,
   ]);
+
+  canViewActiveChannelRef.current = canViewActiveChannel;
+
+  // Private / no-view deep links: stop history fetch + force realtime teardown.
+  useEffect(() => {
+    if (previewMode || channelPending || canViewActiveChannel) return;
+    messagesRequest.current += 1;
+    setMessages([]);
+    setReactions([]);
+    setLoadingChannelMessages(false);
+    setRealtimeEpoch((n) => n + 1);
+  }, [canViewActiveChannel, channelPending, previewMode, activeChannelId]);
 
   useEffect(() => {
     if (pane !== "server" || !routeServerId) return;
@@ -5128,15 +5155,11 @@ export function MessengerShell({
       setError("Exit role preview to send messages.");
       return;
     }
-    const me = members.find((member) => member.user_id === user.id);
-    if (
-      me?.timed_out_until &&
-      Date.parse(me.timed_out_until) > Date.now() &&
-      !isServerOwner &&
-      !myPerms.ADMINISTRATOR
-    ) {
+    if (isTimedOut) {
       setError(
-        `You are timed out until ${new Date(me.timed_out_until).toLocaleString()}.`,
+        timedOutUntilLabel
+          ? `You are timed out until ${timedOutUntilLabel}.`
+          : "You are timed out.",
       );
       return;
     }
@@ -6240,15 +6263,11 @@ export function MessengerShell({
       setError("Exit role preview to send messages.");
       return;
     }
-    const me = members.find((member) => member.user_id === user.id);
-    if (
-      me?.timed_out_until &&
-      Date.parse(me.timed_out_until) > Date.now() &&
-      !isServerOwner &&
-      !myPerms.ADMINISTRATOR
-    ) {
+    if (isTimedOut) {
       setError(
-        `You are timed out until ${new Date(me.timed_out_until).toLocaleString()}.`,
+        timedOutUntilLabel
+          ? `You are timed out until ${timedOutUntilLabel}.`
+          : "You are timed out.",
       );
       return;
     }
@@ -7560,6 +7579,11 @@ export function MessengerShell({
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
                 This user has blocked you. You can&apos;t send them messages.
               </div>
+            ) : textMode && isTimedOut ? (
+              <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
+                You are timed out
+                {timedOutUntilLabel ? ` until ${timedOutUntilLabel}` : ""}.
+              </div>
             ) : (
               <MessageComposer
                 key={`composer:${scope}`}
@@ -7602,7 +7626,8 @@ export function MessengerShell({
                 }
                 disabled={
                   !user ||
-                  (textMode && (!canSendMessages || !!viewAsRoleId))
+                  (textMode &&
+                    (!canSendMessages || !!viewAsRoleId || isTimedOut))
                 }
                 mentionSuggestions={textMode ? mentionSuggestions : []}
                 typingPeople={typingPeople}
