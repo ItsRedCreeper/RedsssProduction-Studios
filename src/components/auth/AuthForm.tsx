@@ -318,6 +318,10 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
             </svg>
             {googleLoading ? "Redirecting…" : "Continue with Google"}
           </button>
+          <p className="mb-4 mt-2 text-center text-xs text-muted">
+            If you already have an account with the same email, Google will link
+            to it automatically.
+          </p>
 
           <div className="mb-4 flex items-center gap-3">
             <span className="h-px flex-1 bg-border" />

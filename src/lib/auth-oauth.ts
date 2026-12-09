@@ -47,7 +47,7 @@ export function mapOAuthRedirectError(
 export function messageForAuthError(code: string | null): string | null {
   if (!code || code === AUTH_ERROR.cancelled) return null;
   if (code === AUTH_ERROR.emailExists) {
-    return "An account with this email already exists. Please log in with your password, then you can connect Google from Account Settings later.";
+    return "An account with this email already exists. Sign in with your password, then connect Google from Account Settings. (Matching emails usually link automatically when you use Continue with Google.)";
   }
   if (code === AUTH_ERROR.alreadyInUse) {
     return "This account is already in use somewhere else.";
