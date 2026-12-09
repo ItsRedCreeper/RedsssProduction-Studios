@@ -142,6 +142,15 @@ export function AccountSettingsModal({
     void refreshIdentities();
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- only reset when opening
 
+  // Modal can open before useCurrentProfile finishes hydrating.
+  useEffect(() => {
+    if (!open || !user) return;
+    if (accountUser?.id === user.id) return;
+    setAccountUser(user);
+    setIdentityFlags(flagsFromUser(user));
+    void refreshIdentities();
+  }, [open, user, accountUser?.id, refreshIdentities]);
+
   useEscapeToClose(
     open && !disconnectConfirmOpen && !googleBusy,
     onClose,
