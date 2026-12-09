@@ -26,6 +26,7 @@ import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { createClient } from "@/lib/supabase/client";
 import {
   REPORT_ATTACHMENT_MAX_COUNT,
+  REPORT_COMMENT_ATTACHMENT_MAX_COUNT,
   REPORT_CATEGORIES,
   REPORT_CATEGORY_LABELS,
   REPORT_STATUS_LABELS,
@@ -422,6 +423,7 @@ export function ReportsPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const [commentBody, setCommentBody] = useState("");
+  const [commentFiles, setCommentFiles] = useState<File[]>([]);
   const [commentError, setCommentError] = useState<string | null>(null);
   const [commentBusy, setCommentBusy] = useState(false);
   const [statusBusy, setStatusBusy] = useState(false);
@@ -849,13 +851,18 @@ export function ReportsPage() {
     if (!detail) return;
     setCommentBusy(true);
     setCommentError(null);
-    const { error } = await addReportComment(detail.id, commentBody);
+    const { error } = await addReportComment(
+      detail.id,
+      commentBody,
+      commentFiles,
+    );
     setCommentBusy(false);
     if (error) {
       setCommentError(error);
       return;
     }
     setCommentBody("");
+    setCommentFiles([]);
     await openDetail(detail.id);
     await refreshList();
   }
@@ -1617,9 +1624,32 @@ export function ReportsPage() {
                             {formatDate(comment.created_at)}
                           </span>
                         </div>
-                        <p className="mt-2 whitespace-pre-wrap text-sm text-[var(--ms-text,#dbdee1)]">
-                          {comment.body}
-                        </p>
+                        {comment.body.trim() ? (
+                          <p className="mt-2 whitespace-pre-wrap text-sm text-[var(--ms-text,#dbdee1)]">
+                            {comment.body}
+                          </p>
+                        ) : null}
+                        {comment.attachments.length > 0 ? (
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            {comment.attachments.map((att) =>
+                              att.url ? (
+                                <button
+                                  key={att.id}
+                                  type="button"
+                                  onClick={() => setLightboxUrl(att.url)}
+                                  className="overflow-hidden rounded-md border border-[var(--ms-border,#1e1f22)]"
+                                >
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={att.url}
+                                    alt=""
+                                    className="h-24 w-24 object-cover"
+                                  />
+                                </button>
+                              ) : null,
+                            )}
+                          </div>
+                        ) : null}
                       </article>
                     ))}
                   </div>
@@ -1639,12 +1669,28 @@ export function ReportsPage() {
                       maxLength={4000}
                       placeholder="Write a comment…"
                     />
+                    <div>
+                      <span className={`block ${LABEL}`}>Images</span>
+                      <div className="mt-2">
+                        <ImagePicker
+                          files={commentFiles}
+                          onChange={setCommentFiles}
+                          remaining={
+                            REPORT_COMMENT_ATTACHMENT_MAX_COUNT -
+                            commentFiles.length
+                          }
+                        />
+                      </div>
+                    </div>
                     {commentError ? (
                       <p className="text-sm text-[#ed4245]">{commentError}</p>
                     ) : null}
                     <button
                       type="submit"
-                      disabled={commentBusy || !commentBody.trim()}
+                      disabled={
+                        commentBusy ||
+                        (!commentBody.trim() && commentFiles.length === 0)
+                      }
                       className="inline-flex h-10 items-center justify-center rounded-md bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {commentBusy ? "Posting…" : "Post comment"}

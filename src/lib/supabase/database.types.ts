@@ -726,6 +726,7 @@ export type Database = {
         Row: {
           id: string
           report_id: string
+          comment_id: string | null
           user_id: string
           storage_path: string
           mime_type: string
@@ -736,6 +737,7 @@ export type Database = {
         Insert: {
           id?: string
           report_id: string
+          comment_id?: string | null
           user_id: string
           storage_path: string
           mime_type?: string

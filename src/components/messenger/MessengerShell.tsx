@@ -2179,6 +2179,8 @@ export function MessengerShell({
   channelsRef.current = channels;
   const serversRef = useRef(servers);
   serversRef.current = servers;
+  const visibleChannelIdsRef = useRef(new Set<string>());
+  // Filled after visibleChannels is computed (below); effect reads the ref live.
 
   useEffect(() => {
     if (!user) return;
@@ -2208,6 +2210,13 @@ export function MessengerShell({
             const channelMeta = channelsRef.current.find(
               (c) => c.id === row.channel_id,
             );
+            // Loaded channels on the active server: respect View Channel.
+            if (
+              channelMeta &&
+              !visibleChannelIdsRef.current.has(row.channel_id)
+            ) {
+              return;
+            }
             const serverMeta = serversRef.current.find((s) => s.id === serverId);
             unreadFeedRef.current?.noteChannelActivity(
               row.channel_id,
@@ -3960,6 +3969,8 @@ export function MessengerShell({
     serverRoles,
     overridesFor,
   ]);
+
+  visibleChannelIdsRef.current = new Set(visibleChannels.map((c) => c.id));
 
   const channelsByServerForForward = useMemo(() => {
     const map: Record<string, Channel[]> = {};

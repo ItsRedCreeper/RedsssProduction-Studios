@@ -6,6 +6,7 @@ export const REPORTS_OWNER_USERNAME = "Red Creeper";
 export const REPORT_ATTACHMENT_BUCKET = "report-attachments";
 export const REPORT_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
 export const REPORT_ATTACHMENT_MAX_COUNT = 8;
+export const REPORT_COMMENT_ATTACHMENT_MAX_COUNT = 4;
 
 export type ReportVisibility = "public" | "private";
 export type ReportStatus =
@@ -79,6 +80,7 @@ export type ReportAuthor = {
 export type ReportAttachment = {
   id: string;
   report_id: string;
+  comment_id: string | null;
   storage_path: string;
   mime_type: string;
   byte_size: number | null;
@@ -115,6 +117,7 @@ export type ReportComment = {
   created_at: string;
   author: ReportAuthor | null;
   is_owner_comment: boolean;
+  attachments: ReportAttachment[];
 };
 
 export function isReportsOwnerUsername(username: string | null | undefined) {
@@ -366,8 +369,9 @@ export async function loadReports(opts: {
         .in("report_id", ids),
       supabase
         .from("report_attachments")
-        .select("report_id")
-        .in("report_id", ids),
+        .select("report_id, comment_id")
+        .in("report_id", ids)
+        .is("comment_id", null),
     ]);
 
   const { up: upvoteCounts, down: downvoteCounts } = tallyVotes(
@@ -500,7 +504,9 @@ export async function loadReportDetail(
       .order("created_at", { ascending: true }),
     supabase
       .from("report_attachments")
-      .select("id, report_id, storage_path, mime_type, byte_size, sort_order")
+      .select(
+        "id, report_id, comment_id, storage_path, mime_type, byte_size, sort_order",
+      )
       .eq("report_id", reportId)
       .order("sort_order", { ascending: true })
       .order("created_at", { ascending: true }),
@@ -527,6 +533,31 @@ export async function loadReportDetail(
       ? (myVote.direction as ReportVoteDirection)
       : null;
 
+  const paths = (attachmentRows ?? []).map((row) => row.storage_path);
+  const signed = await signAttachmentPaths(paths);
+
+  const mappedAttachments: ReportAttachment[] = (attachmentRows ?? []).map(
+    (row) => ({
+      id: row.id,
+      report_id: row.report_id,
+      comment_id: row.comment_id ?? null,
+      storage_path: row.storage_path,
+      mime_type: row.mime_type,
+      byte_size: row.byte_size,
+      sort_order: row.sort_order,
+      url: signed.get(row.storage_path) ?? null,
+    }),
+  );
+
+  const reportAttachments = mappedAttachments.filter((row) => !row.comment_id);
+  const attachmentsByComment = new Map<string, ReportAttachment[]>();
+  for (const att of mappedAttachments) {
+    if (!att.comment_id) continue;
+    const list = attachmentsByComment.get(att.comment_id) ?? [];
+    list.push(att);
+    attachmentsByComment.set(att.comment_id, list);
+  }
+
   const report: ReportListItem = {
     id: data.id,
     created_at: data.created_at,
@@ -544,7 +575,7 @@ export async function loadReportDetail(
     score: visibility === "public" ? upvote_count - downvote_count : 0,
     comment_count: (commentRows ?? []).length,
     viewer_vote: visibility === "public" ? viewer_vote : null,
-    attachment_count: (attachmentRows ?? []).length,
+    attachment_count: reportAttachments.length,
   };
 
   const comments: ReportComment[] = (commentRows ?? []).map((row) => {
@@ -557,22 +588,11 @@ export async function loadReportDetail(
       created_at: row.created_at,
       author: commentAuthor,
       is_owner_comment: isReportsOwnerUsername(commentAuthor?.username),
+      attachments: attachmentsByComment.get(row.id) ?? [],
     };
   });
 
-  const paths = (attachmentRows ?? []).map((row) => row.storage_path);
-  const signed = await signAttachmentPaths(paths);
-  const attachments: ReportAttachment[] = (attachmentRows ?? []).map((row) => ({
-    id: row.id,
-    report_id: row.report_id,
-    storage_path: row.storage_path,
-    mime_type: row.mime_type,
-    byte_size: row.byte_size,
-    sort_order: row.sort_order,
-    url: signed.get(row.storage_path) ?? null,
-  }));
-
-  return { report, comments, attachments, error: null };
+  return { report, comments, attachments: reportAttachments, error: null };
 }
 
 export async function createReport(input: {
@@ -736,20 +756,116 @@ export async function setReportVote(
 export async function addReportComment(
   reportId: string,
   body: string,
+  files: File[] = [],
 ): Promise<{ error: string | null }> {
   const user = await getClientUser();
   if (!user) return { error: "You must be signed in." };
 
   const trimmed = body.trim();
-  if (!trimmed) return { error: "Comment cannot be empty." };
+  if (!trimmed && files.length === 0) {
+    return { error: "Add a comment or at least one image." };
+  }
+  if (files.length > REPORT_COMMENT_ATTACHMENT_MAX_COUNT) {
+    return {
+      error: `You can attach up to ${REPORT_COMMENT_ATTACHMENT_MAX_COUNT} images per comment.`,
+    };
+  }
 
   const supabase = createClient();
-  const { error } = await supabase.from("report_comments").insert({
-    report_id: reportId,
-    user_id: user.id,
-    body: trimmed,
-  });
-  return { error: error?.message ?? null };
+  const { data, error } = await supabase
+    .from("report_comments")
+    .insert({
+      report_id: reportId,
+      user_id: user.id,
+      body: trimmed,
+    })
+    .select("id")
+    .single();
+  if (error || !data) return { error: error?.message ?? "Could not post comment." };
+
+  if (files.length > 0) {
+    const uploadError = await uploadReportCommentAttachments(
+      reportId,
+      data.id,
+      files,
+    );
+    if (uploadError) return { error: uploadError };
+  }
+
+  return { error: null };
+}
+
+export async function uploadReportCommentAttachments(
+  reportId: string,
+  commentId: string,
+  files: File[],
+): Promise<string | null> {
+  if (files.length === 0) return null;
+  const user = await getClientUser();
+  if (!user) return "You must be signed in.";
+
+  const supabase = createClient();
+  const { count } = await supabase
+    .from("report_attachments")
+    .select("*", { count: "exact", head: true })
+    .eq("comment_id", commentId);
+
+  const existing = count ?? 0;
+  if (existing + files.length > REPORT_COMMENT_ATTACHMENT_MAX_COUNT) {
+    return `You can attach up to ${REPORT_COMMENT_ATTACHMENT_MAX_COUNT} images per comment.`;
+  }
+
+  const { fitImageToMaxBytes } = await import("@/lib/compress-image");
+  const errors: string[] = [];
+
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i];
+    if (!file.type.startsWith("image/")) {
+      errors.push(`${file.name}: images only`);
+      continue;
+    }
+
+    const fitted = await fitImageToMaxBytes(
+      file,
+      REPORT_ATTACHMENT_MAX_BYTES,
+      { maxEdge: 4096 },
+    );
+    if (fitted.error) {
+      errors.push(`${file.name}: ${fitted.error}`);
+      continue;
+    }
+
+    const uploadFile = fitted.file;
+    const path = `${reportId}/comments/${commentId}/${crypto.randomUUID()}-${safeFileName(uploadFile.name)}`;
+    const { error: uploadError } = await supabase.storage
+      .from(REPORT_ATTACHMENT_BUCKET)
+      .upload(path, uploadFile, {
+        contentType: uploadFile.type || "image/jpeg",
+        upsert: false,
+      });
+    if (uploadError) {
+      errors.push(`${file.name}: ${uploadError.message}`);
+      continue;
+    }
+
+    const { error: rowError } = await supabase
+      .from("report_attachments")
+      .insert({
+        report_id: reportId,
+        comment_id: commentId,
+        user_id: user.id,
+        storage_path: path,
+        mime_type: uploadFile.type || "image/jpeg",
+        byte_size: uploadFile.size,
+        sort_order: existing + i,
+      });
+    if (rowError) {
+      await supabase.storage.from(REPORT_ATTACHMENT_BUCKET).remove([path]);
+      errors.push(`${file.name}: ${rowError.message}`);
+    }
+  }
+
+  return errors.length > 0 ? errors.join("; ") : null;
 }
 
 export async function uploadReportAttachments(

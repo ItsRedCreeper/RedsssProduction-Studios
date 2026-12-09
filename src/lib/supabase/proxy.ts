@@ -112,7 +112,13 @@ export async function updateSession(request: NextRequest) {
   }
 
   // Authenticated users leave auth screens (Home by default).
-  if (user && isAuthRoute && !path.startsWith("/auth/callback")) {
+  // Keep recovery users on the in-site password reset page.
+  if (
+    user &&
+    isAuthRoute &&
+    !path.startsWith("/auth/callback") &&
+    path !== "/auth/reset-password"
+  ) {
     const safeNext = safeNextPath(
       request.nextUrl.searchParams.get("next"),
       "/",
