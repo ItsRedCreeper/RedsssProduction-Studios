@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Check, Copy, RefreshCw } from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
 
 type OpenRequest = {
   id: string;
@@ -11,6 +12,15 @@ type OpenRequest = {
   created_at: string;
   username: string | null;
 };
+
+function getBrowserSupabaseUrlAndKey() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ?? "";
+  const key =
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+    "";
+  return { url, key };
+}
 
 function formatWhen(iso: string) {
   try {
@@ -73,18 +83,53 @@ export function PasswordResetOwnerPanel() {
     setError(null);
     setCopied(false);
     try {
-      const res = await fetch("/api/password-reset/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requestId }),
-      });
-      const data = (await res.json()) as {
+      type GeneratePayload = {
         temporaryPassword?: string;
         username?: string | null;
         error?: string;
         code?: string;
       };
-      if (!res.ok || !data.temporaryPassword) {
+
+      let data: GeneratePayload | null = null;
+      let ok = false;
+
+      // Prefer the Edge Function with the browser session (has service role in Supabase).
+      const { url, key } = getBrowserSupabaseUrlAndKey();
+      if (url && key) {
+        const supabase = createClient();
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        if (session?.access_token) {
+          const edgeRes = await fetch(
+            `${url}/functions/v1/generate-temp-password`,
+            {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${session.access_token}`,
+                apikey: key,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({ requestId }),
+            },
+          );
+          data = (await edgeRes.json()) as GeneratePayload;
+          ok = edgeRes.ok;
+        }
+      }
+
+      // Fallback to the Next.js API route.
+      if (!data) {
+        const res = await fetch("/api/password-reset/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ requestId }),
+        });
+        data = (await res.json()) as GeneratePayload;
+        ok = res.ok;
+      }
+
+      if (!ok || !data.temporaryPassword) {
         setError(
           data.code === "already_handled"
             ? "That request was already handled."
