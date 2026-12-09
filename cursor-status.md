@@ -1,11 +1,13 @@
 # Cursor Status
 
-**Last updated:** 2026-12-09 (Pass 2 — deeper logic + visual/usability)
+**Last updated:** 2026-12-09 (Pass 2 complete + follow-ups)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login` return 200 (auth-gated routes redirect to `/login?next=…` when signed out).
 
 ## Pass 2 — Deeper logic + visual/usability
+
+**Shipped:** `bb0d879` (main batch) → `84f5547` (timeout / no-view loads) → `0419de1` (Account Settings hydrate sync).
 
 ### Issues found → fixed
 
@@ -26,6 +28,8 @@
 | **P2-M** | Med | Auth layout | Short viewports could clip login/forgot content | `overflow-y-auto` on auth main |
 | **P2-N** | Low | Login Suspense | Empty pulse card looked “broken” during load | Skeleton that mirrors form chrome |
 | **P2-O** | Low | Reports lightbox | `z-50` under mini messenger / voice chrome | Raise to `z-[100]` |
+| **P2-P** | Med | `MessengerShell` timeout / private deep-link | Composer stayed usable while timed out; no-view channels still loaded history/realtime | Timeout lock banner; tear down loads + bump realtime when `!canViewActiveChannel` (`84f5547`) |
+| **P2-Q** | Low | Account Settings | Modal could keep stale identity if opened before profile hydrate | Resync `accountUser` / flags when `user` arrives while open (`0419de1`) |
 
 ### Intentional / left alone
 
