@@ -11,15 +11,12 @@ export function safeNextPath(
   if (!next) return fallback;
   const trimmed = next.trim();
   if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return fallback;
-  // Never send people back into the auth chrome after sign-in,
-  // except the in-site password reset page (recovery email link).
+  // Never send people back into the auth chrome after sign-in.
   if (
     trimmed === "/login" ||
     trimmed.startsWith("/login?") ||
     trimmed.startsWith("/login/") ||
-    (trimmed.startsWith("/auth/") &&
-      trimmed !== "/auth/reset-password" &&
-      !trimmed.startsWith("/auth/reset-password?"))
+    trimmed.startsWith("/auth/")
   ) {
     return fallback;
   }

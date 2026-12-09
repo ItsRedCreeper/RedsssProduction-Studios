@@ -116,9 +116,6 @@ export async function GET(request: NextRequest) {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  const isPasswordRecovery =
-    safeNext === "/auth/reset-password" ||
-    safeNext.startsWith("/auth/reset-password?");
   if (user) {
     const seed = profileSeedFromUser(user);
     await supabase.from("profiles").upsert(seed, {
@@ -127,38 +124,35 @@ export async function GET(request: NextRequest) {
     });
 
     // Single active session — reject second Google sign-in while first is live.
-    // Skip for password recovery so a forgotten-password flow isn't blocked.
-    if (!isPasswordRecovery) {
-      let sessionKey = request.cookies.get(ACCOUNT_SESSION_COOKIE)?.value ?? "";
-      if (!sessionKey || sessionKey.length < 8) {
-        sessionKey = crypto.randomUUID();
-        pendingCookies.push({
-          name: ACCOUNT_SESSION_COOKIE,
-          value: sessionKey,
-          options: {
-            path: "/",
-            sameSite: "lax",
-            maxAge: 60 * 60 * 24 * 400,
-          },
-        });
-      }
-      const { data: claim } = await supabase.rpc("claim_account_session", {
-        p_session_key: sessionKey,
+    let sessionKey = request.cookies.get(ACCOUNT_SESSION_COOKIE)?.value ?? "";
+    if (!sessionKey || sessionKey.length < 8) {
+      sessionKey = crypto.randomUUID();
+      pendingCookies.push({
+        name: ACCOUNT_SESSION_COOKIE,
+        value: sessionKey,
+        options: {
+          path: "/",
+          sameSite: "lax",
+          maxAge: 60 * 60 * 24 * 400,
+        },
       });
-      const claimOk =
-        claim &&
-        typeof claim === "object" &&
-        "ok" in claim &&
-        (claim as { ok?: boolean }).ok === true;
-      if (!claimOk) {
-        await supabase.auth.signOut();
-        backToLogin.searchParams.set("error", AUTH_ERROR.alreadyInUse);
-        return applyCookies(
-          NextResponse.redirect(backToLogin),
-          pendingCookies,
-          request.url,
-        );
-      }
+    }
+    const { data: claim } = await supabase.rpc("claim_account_session", {
+      p_session_key: sessionKey,
+    });
+    const claimOk =
+      claim &&
+      typeof claim === "object" &&
+      "ok" in claim &&
+      (claim as { ok?: boolean }).ok === true;
+    if (!claimOk) {
+      await supabase.auth.signOut();
+      backToLogin.searchParams.set("error", AUTH_ERROR.alreadyInUse);
+      return applyCookies(
+        NextResponse.redirect(backToLogin),
+        pendingCookies,
+        request.url,
+      );
     }
   }
 

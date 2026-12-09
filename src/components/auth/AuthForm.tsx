@@ -118,29 +118,27 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
 
     try {
       if (mode === "forgot") {
-        if (!cleanEmail) {
-          setError("Enter the email for your account.");
+        const identifier = cleanEmail;
+        if (!identifier) {
+          setError("Enter your email or username.");
           return;
         }
-        const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(
-          "/auth/reset-password",
-        )}`;
-        const { error: resetError } = await supabase.auth.resetPasswordForEmail(
-          cleanEmail,
-          { redirectTo },
-        );
-        if (resetError) {
-          const lower = resetError.message.toLowerCase();
-          if (lower.includes("rate") || lower.includes("limit")) {
-            setError("Too many reset emails. Wait a minute and try again.");
-          } else {
-            setError(friendlyAuthError(resetError.message));
-          }
+        const res = await fetch("/api/password-reset/request", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ identifier }),
+        });
+        const data = (await res.json()) as {
+          message?: string;
+          error?: string;
+        };
+        if (!res.ok) {
+          setError(data.error ?? "Could not send your request. Try again.");
           return;
         }
-        // Same message whether or not the email exists (avoid account enumeration).
         setMessage(
-          "If an account exists for that email, we sent a reset link. Check your inbox.",
+          data.message ??
+            "Your request was sent. The site owner will set a temporary password for you.",
         );
         return;
       }
@@ -253,7 +251,7 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
             ? "Access RedsssMessenger and your studio tools."
             : mode === "signup"
               ? "Join RedsssProduction Studios with email and password."
-              : "Enter your email and we’ll send a reset link."}
+              : "Enter your email or username. The site owner will give you a temporary password."}
         </p>
       </div>
 
@@ -353,16 +351,18 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
 
         <label className="block space-y-1.5">
           <span className="text-xs font-medium uppercase tracking-wide text-muted">
-            Email
+            {mode === "forgot" ? "Email or username" : "Email"}
           </span>
           <input
-            type="email"
+            type={mode === "forgot" ? "text" : "email"}
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="w-full rounded-md border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none transition focus:border-accent/60 focus:ring-1 focus:ring-accent-ring"
-            placeholder="you@email.com"
-            autoComplete="email"
+            placeholder={
+              mode === "forgot" ? "you@email.com or username" : "you@email.com"
+            }
+            autoComplete={mode === "forgot" ? "username" : "email"}
           />
         </label>
 
@@ -423,7 +423,7 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
               ? "Sign in"
               : mode === "signup"
                 ? "Create account"
-                : "Send reset link"}
+                : "Request help"}
         </button>
 
         {mode === "forgot" ? (

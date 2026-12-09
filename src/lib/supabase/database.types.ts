@@ -722,6 +722,28 @@ export type Database = {
         Update: Partial<Database["public"]["Tables"]["report_comments"]["Insert"]>
         Relationships: []
       }
+      password_reset_requests: {
+        Row: {
+          id: string
+          user_id: string
+          identifier: string
+          status: "open" | "processing" | "handled" | string
+          created_at: string
+          handled_at: string | null
+          handled_by: string | null
+        }
+        Insert: {
+          id?: string
+          user_id: string
+          identifier: string
+          status?: "open" | "processing" | "handled" | string
+          created_at?: string
+          handled_at?: string | null
+          handled_by?: string | null
+        }
+        Update: Partial<Database["public"]["Tables"]["password_reset_requests"]["Insert"]>
+        Relationships: []
+      }
       report_attachments: {
         Row: {
           id: string

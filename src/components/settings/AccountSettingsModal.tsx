@@ -7,10 +7,12 @@ import { PasswordInput } from "@/components/ui/PasswordInput";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { PASSWORD_MAX, PASSWORD_MIN } from "@/lib/field-limits";
 import { createClient } from "@/lib/supabase/client";
+import { PasswordResetOwnerPanel } from "@/components/settings/PasswordResetOwnerPanel";
 import {
   areUiSoundsEnabled,
   setUiSoundsEnabled,
 } from "@/lib/ui-sounds";
+import { isSiteOwnerUserId } from "@/lib/site-owner";
 
 type AccountSettingsModalProps = {
   open: boolean;
@@ -44,6 +46,7 @@ export function AccountSettingsModal({
     [user],
   );
   const googleConnected = useMemo(() => hasGoogleIdentity(user), [user]);
+  const isOwner = useMemo(() => isSiteOwnerUserId(user?.id), [user?.id]);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -248,6 +251,8 @@ export function AccountSettingsModal({
               </button>
             )}
           </section>
+
+          {isOwner ? <PasswordResetOwnerPanel /> : null}
 
           <section className="space-y-3">
             <div>
