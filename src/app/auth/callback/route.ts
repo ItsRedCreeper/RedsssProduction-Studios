@@ -140,83 +140,91 @@ export async function GET(request: NextRequest) {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (user) {
-    const seed = profileSeedFromUser(user);
-    await supabase.from("profiles").upsert(seed, {
-      onConflict: "id",
-      ignoreDuplicates: true,
-    });
+  if (!user) {
+    // Session exchange can succeed without a readable user — never skip claim.
+    backToLogin.searchParams.set("error", AUTH_ERROR.callback);
+    return applyCookies(
+      NextResponse.redirect(backToLogin),
+      pendingCookies,
+      request.url,
+    );
+  }
 
-    // Single active session — always claim before leaving the callback so
-    // AccountSessionGuard does not treat a fresh Google login as "lost".
-    let sessionKey = request.cookies.get(ACCOUNT_SESSION_COOKIE)?.value ?? "";
-    if (!sessionKey || sessionKey.length < 8) {
-      sessionKey = crypto.randomUUID();
+  const seed = profileSeedFromUser(user);
+  await supabase.from("profiles").upsert(seed, {
+    onConflict: "id",
+    ignoreDuplicates: true,
+  });
+
+  // Single active session — always claim before leaving the callback so
+  // AccountSessionGuard does not treat a fresh Google login as "lost".
+  let sessionKey = request.cookies.get(ACCOUNT_SESSION_COOKIE)?.value ?? "";
+  if (!sessionKey || sessionKey.length < 8) {
+    sessionKey = crypto.randomUUID();
+    pendingCookies.push({
+      name: ACCOUNT_SESSION_COOKIE,
+      value: sessionKey,
+      options: {
+        path: "/",
+        sameSite: "lax",
+        maxAge: 60 * 60 * 24 * 400,
+      },
+    });
+  }
+  const { data: claim, error: claimError } = await supabase.rpc(
+    "claim_account_session",
+    { p_session_key: sessionKey },
+  );
+  const claimRow =
+    claim && typeof claim === "object"
+      ? (claim as { ok?: boolean; error?: string | null })
+      : null;
+  const claimOk = claimRow?.ok === true;
+  if (!claimOk) {
+    await supabase.auth.signOut();
+    // Only seat conflicts map to already_in_use; RPC/transport failures
+    // should not look like another browser stole the account.
+    const seatTaken =
+      !claimError && claimRow?.error === "already_in_use";
+    backToLogin.searchParams.set(
+      "error",
+      seatTaken ? AUTH_ERROR.alreadyInUse : AUTH_ERROR.callback,
+    );
+    return applyCookies(
+      NextResponse.redirect(backToLogin),
+      pendingCookies,
+      request.url,
+    );
+  }
+
+  // Account Settings "Connect Google" — intentional link, no login prompt.
+  if (oauthIntent === "link") {
+    await supabase.auth.updateUser({
+      data: { google_link_confirmed_at: new Date().toISOString() },
+    });
+  } else {
+    // Login via Google just linked onto an existing email account → ask first.
+    // DB RPC: Google-only signups and already-confirmed links never prompt.
+    const { data: needsConfirm } = await supabase.rpc(
+      "pending_google_email_link",
+    );
+    if (needsConfirm === true) {
+      const confirmUrl = loginUrl(origin, safeNext);
+      confirmUrl.searchParams.set("googleLink", "1");
       pendingCookies.push({
-        name: ACCOUNT_SESSION_COOKIE,
-        value: sessionKey,
+        name: PENDING_GOOGLE_LINK_COOKIE,
+        value: "1",
         options: {
           path: "/",
           sameSite: "lax",
-          maxAge: 60 * 60 * 24 * 400,
+          maxAge: 600,
         },
       });
-    }
-    const { data: claim, error: claimError } = await supabase.rpc(
-      "claim_account_session",
-      { p_session_key: sessionKey },
-    );
-    const claimRow =
-      claim && typeof claim === "object"
-        ? (claim as { ok?: boolean; error?: string | null })
-        : null;
-    const claimOk = claimRow?.ok === true;
-    if (!claimOk) {
-      await supabase.auth.signOut();
-      // Only seat conflicts map to already_in_use; RPC/transport failures
-      // should not look like another browser stole the account.
-      const seatTaken =
-        !claimError && claimRow?.error === "already_in_use";
-      backToLogin.searchParams.set(
-        "error",
-        seatTaken ? AUTH_ERROR.alreadyInUse : AUTH_ERROR.callback,
-      );
       return applyCookies(
-        NextResponse.redirect(backToLogin),
+        NextResponse.redirect(confirmUrl),
         pendingCookies,
         request.url,
       );
-    }
-
-    // Account Settings "Connect Google" — intentional link, no login prompt.
-    if (oauthIntent === "link") {
-      await supabase.auth.updateUser({
-        data: { google_link_confirmed_at: new Date().toISOString() },
-      });
-    } else {
-      // Login via Google just linked onto an existing email account → ask first.
-      // DB RPC: Google-only signups and already-confirmed links never prompt.
-      const { data: needsConfirm } = await supabase.rpc(
-        "pending_google_email_link",
-      );
-      if (needsConfirm === true) {
-        const confirmUrl = loginUrl(origin, safeNext);
-        confirmUrl.searchParams.set("googleLink", "1");
-        pendingCookies.push({
-          name: PENDING_GOOGLE_LINK_COOKIE,
-          value: "1",
-          options: {
-            path: "/",
-            sameSite: "lax",
-            maxAge: 600,
-          },
-        });
-        return applyCookies(
-          NextResponse.redirect(confirmUrl),
-          pendingCookies,
-          request.url,
-        );
-      }
     }
   }
 

@@ -329,7 +329,12 @@ export function Navbar() {
                     }`}
                     aria-label="Notifications"
                     aria-expanded={notificationsOpen}
-                    onClick={() => setNotificationsOpen(true)}
+                    onClick={() => {
+                      setNavOpen(false);
+                      if (profileUi.friendsOpen) profileUi.closeFriends();
+                      if (accountSettingsOpen) setAccountSettingsOpen(false);
+                      setNotificationsOpen((open) => !open);
+                    }}
                   >
                     <Bell className="h-5 w-5" strokeWidth={1.75} />
                     {bellCount > 0 && (
@@ -352,7 +357,13 @@ export function Navbar() {
                     }`}
                     aria-label="Friends"
                     aria-expanded={profileUi.friendsOpen}
-                    onClick={() => profileUi.openFriends("friends")}
+                    onClick={() => {
+                      setNavOpen(false);
+                      setNotificationsOpen(false);
+                      if (accountSettingsOpen) setAccountSettingsOpen(false);
+                      if (profileUi.friendsOpen) profileUi.closeFriends();
+                      else profileUi.openFriends("friends");
+                    }}
                   >
                     <Users className="h-5 w-5" strokeWidth={1.75} />
                   </button>
@@ -373,7 +384,12 @@ export function Navbar() {
                       }`}
                       aria-label="Account settings"
                       aria-expanded={accountSettingsOpen}
-                      onClick={() => setAccountSettingsOpen(true)}
+                      onClick={() => {
+                        setNavOpen(false);
+                        setNotificationsOpen(false);
+                        if (profileUi.friendsOpen) profileUi.closeFriends();
+                        setAccountSettingsOpen((open) => !open);
+                      }}
                     >
                       <Settings className="h-5 w-5" strokeWidth={1.75} />
                     </button>

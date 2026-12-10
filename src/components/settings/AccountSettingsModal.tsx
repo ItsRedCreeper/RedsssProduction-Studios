@@ -14,7 +14,10 @@ import {
   setUiSoundsEnabled,
 } from "@/lib/ui-sounds";
 import { isSiteOwnerUserId } from "@/lib/site-owner";
-import { setOAuthIntentCookie } from "@/lib/auth-oauth";
+import {
+  clearOAuthIntentCookie,
+  setOAuthIntentCookie,
+} from "@/lib/auth-oauth";
 
 type AccountSettingsModalProps = {
   open: boolean;
@@ -183,6 +186,7 @@ export function AccountSettingsModal({
       },
     });
     if (linkError) {
+      clearOAuthIntentCookie();
       const lower = linkError.message.toLowerCase();
       if (lower.includes("manual linking")) {
         setError("Google linking isn’t available right now.");
@@ -390,9 +394,9 @@ export function AccountSettingsModal({
         type="button"
         className="absolute inset-0 bg-black/75 disabled:cursor-wait"
         aria-label="Close account settings"
-        disabled={googleBusy}
+        disabled={googleBusy || disconnectConfirmOpen}
         onClick={() => {
-          if (googleBusy) return;
+          if (googleBusy || disconnectConfirmOpen) return;
           onClose();
         }}
       />
@@ -423,7 +427,7 @@ export function AccountSettingsModal({
             <button
               type="button"
               onClick={onClose}
-              disabled={googleBusy}
+              disabled={googleBusy || disconnectConfirmOpen}
               className="rounded-lg p-1.5 text-[var(--ms-text-muted)] hover:bg-white/5 hover:text-white disabled:cursor-wait disabled:opacity-50"
               aria-label="Close"
             >

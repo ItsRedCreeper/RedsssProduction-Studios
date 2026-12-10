@@ -527,6 +527,8 @@ export function MessengerShell({
   const [loadingDmMessages, setLoadingDmMessages] = useState(false);
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [channelHasMore, setChannelHasMore] = useState(false);
+  /** Separate from channelHasMore so thread paging cannot poison main history. */
+  const [threadHasMore, setThreadHasMore] = useState(false);
   const [dmHasMore, setDmHasMore] = useState(false);
   const [loadingThreads, setLoadingThreads] = useState(false);
   const [authTimedOut, setAuthTimedOut] = useState(false);
@@ -580,10 +582,11 @@ export function MessengerShell({
   conversationRef.current = activeConversationId;
   userIdRef.current = user?.id ?? null;
   channelIdsRef.current = new Set(channels.map((channel) => channel.id));
-  messageIdsRef.current = new Set([
-    ...messages.map((message) => message.id),
-    ...dmMessages.map((message) => message.id),
-  ]);
+  messageIdsRef.current = new Set(
+    pane === "home"
+      ? dmMessages.map((message) => message.id)
+      : messages.map((message) => message.id),
+  );
 
   const isMemberOfActiveServer =
     !!activeServerId && servers.some((server) => server.id === activeServerId);
@@ -672,8 +675,38 @@ export function MessengerShell({
     const timer = window.setTimeout(() => {
       void refreshOpenCalls(ids);
     }, 1_200);
-    return () => window.clearTimeout(timer);
-  }, [threads, refreshOpenCalls]);
+
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`dm-call-open:${user?.id ?? "anon"}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "dm_call_sessions" },
+        () => {
+          void refreshOpenCalls(ids);
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "dm_call_participants" },
+        () => {
+          void refreshOpenCalls(ids);
+        },
+      )
+      .subscribe();
+
+    function onVisible() {
+      if (document.visibilityState === "hidden") return;
+      void refreshOpenCalls(ids);
+    }
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      void supabase.removeChannel(channel);
+    };
+  }, [threads, refreshOpenCalls, user?.id]);
   const { width: sidebarWidthRaw, beginResize } = useMessengerSidebarWidth();
   const sidebarWidth = isMini
     ? Math.min(sidebarWidthRaw, 180)
@@ -2545,6 +2578,40 @@ export function MessengerShell({
     };
   }, [activeServerId, previewMode]);
 
+  // Live channel threads (new / archived) for the open server.
+  useEffect(() => {
+    if (!activeServerId || previewMode) return;
+    const serverId = activeServerId;
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`channel-threads:${serverId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "channel_threads",
+          filter: `server_id=eq.${serverId}`,
+        },
+        () => {
+          if (routeServerRef.current !== serverId) return;
+          void supabase
+            .from("channel_threads")
+            .select("*")
+            .eq("server_id", serverId)
+            .eq("archived", false)
+            .then(({ data }) => {
+              if (routeServerRef.current !== serverId) return;
+              setChannelThreads(data ?? []);
+            });
+        },
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [activeServerId, previewMode]);
+
   // Keep profile cards aware of the active server's roles.
   const setServerMemberRoles = profileUi?.setServerMemberRoles;
   useEffect(() => {
@@ -2830,6 +2897,7 @@ export function MessengerShell({
       setMessages([]);
       setReactions([]);
       setChannelHasMore(false);
+      setThreadHasMore(false);
       setActiveThreadId(null);
       setPollVotesByMessage({});
     }
@@ -4327,7 +4395,7 @@ export function MessengerShell({
       label: role.name,
       kind: "role" as const,
     }));
-    const channelItems = channels
+    const channelItems = visibleChannels
       .filter((channel) => channel.type === "text")
       .map((channel) => ({
         id: channel.id,
@@ -4344,7 +4412,7 @@ export function MessengerShell({
     reactorNamesById,
     visibleMembers,
     mentionableRoles,
-    channels,
+    visibleChannels,
   ]);
 
   const mentionMaps = useMemo<MentionMaps>(() => {
@@ -4504,7 +4572,14 @@ export function MessengerShell({
   }, [members, serverRoles, pane, previewMode]);
 
   const loadOlderChannel = useCallback(async () => {
-    if (!activeChannelId || loadingOlderMessages || !channelHasMore) return;
+    const pagingThread = !!activeThreadId;
+    if (
+      !activeChannelId ||
+      loadingOlderMessages ||
+      !(pagingThread ? threadHasMore : channelHasMore)
+    ) {
+      return;
+    }
     const channelId = activeChannelId;
     const threadId = activeThreadId;
     const oldestInView = threadId
@@ -4577,7 +4652,7 @@ export function MessengerShell({
           return [...older, ...prev];
         });
       }
-      setChannelHasMore(olderRows.length >= CHANNEL_MESSAGE_PAGE_SIZE);
+      setThreadHasMore(olderRows.length >= CHANNEL_MESSAGE_PAGE_SIZE);
       setLoadingOlderMessages(false);
       return;
     }
@@ -4648,9 +4723,16 @@ export function MessengerShell({
     channelThreads,
     loadingOlderMessages,
     channelHasMore,
+    threadHasMore,
     messages,
     previewMode,
   ]);
+
+  // Entering a thread: allow paging until a short page proves we're done.
+  useEffect(() => {
+    if (!activeThreadId) return;
+    setThreadHasMore(true);
+  }, [activeThreadId]);
 
   const loadOlderDm = useCallback(async () => {
     if (!activeConversationId || loadingOlderMessages || !dmHasMore) return;
@@ -5177,7 +5259,11 @@ export function MessengerShell({
 
     // Page older history until the target is in the DOM (deep links / pins).
     for (let page = 0; page < 20; page += 1) {
-      const canPage = dmMode ? dmHasMore : channelHasMore;
+      const canPage = dmMode
+        ? dmHasMore
+        : activeThreadId
+          ? threadHasMore
+          : channelHasMore;
       if (!canPage || loadingOlderMessages) break;
       if (dmMode) await loadOlderDm();
       else await loadOlderChannel();
@@ -5197,6 +5283,8 @@ export function MessengerShell({
     const threadId = searchParams.get("thread");
     if (!threadId && !msgId) return;
     if (loadingChannels || loadingChannelMessages) return;
+    // Channel threads only apply on server panes — ignore on home/DM routes.
+    if (threadId && pane !== "server") return;
 
     if (threadId && threadId !== activeThreadId) {
       setActiveThreadId(threadId);
@@ -5216,7 +5304,11 @@ export function MessengerShell({
         deepLinkHandledRef.current = handleKey;
         return;
       }
-      const canPage = dmMode ? dmHasMore : channelHasMore;
+      const canPage = dmMode
+        ? dmHasMore
+        : activeThreadId
+          ? threadHasMore
+          : channelHasMore;
       if (canPage && !loadingOlderMessages && pages < 20) {
         pages += 1;
         if (dmMode) await loadOlderDm();
@@ -5252,9 +5344,11 @@ export function MessengerShell({
     activeChannelId,
     activeConversationId,
     activeThreadId,
+    pane,
     dmMode,
     dmHasMore,
     channelHasMore,
+    threadHasMore,
     loadingOlderMessages,
     loadOlderDm,
     loadOlderChannel,
@@ -7233,6 +7327,11 @@ export function MessengerShell({
               !!activeConversationId &&
               !dmBlocked &&
               !dmBlockedByThem &&
+              !(
+                !!activeThread?.otherUserId &&
+                !activeThread.isGroup &&
+                isIgnored(activeThread.otherUserId)
+              ) &&
               !!call.openCalls[activeConversationId] &&
               call.connection?.conversationId !== activeConversationId
             }
@@ -7255,7 +7354,10 @@ export function MessengerShell({
               activeThread &&
               activeConversationId &&
               !dmBlocked &&
-              !dmBlockedByThem
+              !dmBlockedByThem &&
+              !(
+                !activeThread.isGroup && isIgnored(activeThread.otherUserId)
+              )
                 ? () =>
                     void call.joinCall({
                       conversationId: activeConversationId,
@@ -7569,7 +7671,10 @@ export function MessengerShell({
                 reactorNamesById={reactorNamesById}
                 serverNickByUserId={serverNickByUserId}
                 roleColorByUserId={roleColorByUserId}
-                hasMore={!searchNeedle && channelHasMore}
+                hasMore={
+                  !searchNeedle &&
+                  (activeThreadId ? threadHasMore : channelHasMore)
+                }
                 loadingOlder={loadingOlderMessages}
                 onLoadOlder={() => void loadOlderChannel()}
                 readOnly={previewMode}
@@ -7888,7 +7993,7 @@ export function MessengerShell({
                 reactorNamesById={reactorNamesById}
                 serverNickByUserId={serverNickByUserId}
                 roleColorByUserId={roleColorByUserId}
-                hasMore={channelHasMore}
+                hasMore={activeThreadId ? threadHasMore : channelHasMore}
                 loadingOlder={loadingOlderMessages}
                 onLoadOlder={() => void loadOlderChannel()}
                 onReply={setReplyTo}

@@ -302,11 +302,32 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         (payload) => {
           if (payload.eventType === "INSERT") {
             const row = payload.new as AppNotification;
-            if (row.type === "mention" || row.type === "reply") {
-              playSound("mention");
-            } else if (isIndividualNotification(row.type)) {
-              playSound("notification");
-            }
+            const actor =
+              (typeof row.meta?.actor_id === "string" && row.meta.actor_id) ||
+              (typeof row.meta?.from_user_id === "string" &&
+                row.meta.from_user_id) ||
+              (typeof row.meta?.author_id === "string" && row.meta.author_id) ||
+              null;
+            // Match refresh filtering — don't ding for blocked/ignored actors.
+            void (async () => {
+              if (actor) {
+                const [blocked, ignored] = await Promise.all([
+                  loadBlockedIds(),
+                  loadIgnoredIds(),
+                ]);
+                if (
+                  blocked.ids.includes(actor) ||
+                  ignored.ids.includes(actor)
+                ) {
+                  return;
+                }
+              }
+              if (row.type === "mention" || row.type === "reply") {
+                playSound("mention");
+              } else if (isIndividualNotification(row.type)) {
+                playSound("notification");
+              }
+            })();
           }
           scheduleRefresh();
         },

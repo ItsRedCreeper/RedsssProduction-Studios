@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import {
   Ban,
   Check,
@@ -117,6 +118,7 @@ export function FriendsPanel({
   const presenceFeed = useOptionalPresenceFeed();
   const { isFavorite, setFavorite } = useFriendFavorites();
   const { width, beginResize } = useFriendsPanelWidth();
+  useEscapeToClose(open, onClose);
   const [tab, setTab] = useState<FriendsTab>(initialTab);
   const [favoriteBusyId, setFavoriteBusyId] = useState<string | null>(null);
   const [edges, setEdges] = useState<FriendEdge[]>([]);
