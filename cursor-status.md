@@ -1,40 +1,37 @@
 # Cursor Status
 
-**Last updated:** 2026-12-09 (Pass 6 security / voice / friends hardening)
+**Last updated:** 2026-12-09 (Pass 6 follow-up — block/ignore + race hardening)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login` → **200**.
 
-## Pass 6 — closed
+## Pass 6 — closed (`6f8c997`)
 
-Fresh hunt after Pass 5 (`6578d7d` + `fbcba9a`). Fixed real permission, friendship, storage, call, and voice bugs. Migration: `20261210060000_pass6_security_hardening` (+ hierarchy self-service follow-up).
+Storage ACL, friends accept hijack, non-member channel Allows, block clears friendships, group call `left`, mid-call block/speak, role hierarchy DB, READ_MESSAGE_HISTORY, thread deep-link gate.
+
+## Pass 6 follow-up — closed
+
+Hunt after Pass 6 found remaining fail-open / race bugs. Fixed in this batch.
 
 ### Issues found and fixed
 
 | ID | Severity | Issue | Fix |
 |---|---|---|---|
-| **P6-1** | Critical | `server-icons` storage: any authenticated user could upload/overwrite/delete | Write policies require owner or `MANAGE_SERVER` for that server folder |
-| **P6-2** | Critical | Friend row UPDATE let sender accept own request / retarget ids | Dropped client UPDATE policy; accept only via `accept_friend_request` |
-| **P6-3** | Critical | Non-members could gain channel Allow via `@everyone` overrides in `has_channel_permission_for` | Early membership reject before overrides |
-| **P6-4** | High | `server-emojis` uploads by any member | Write requires owner or `MANAGE_EMOJIS` |
-| **P6-5** | High | `block_user` left friendship rows; blocked peer still saw friend/presence | Block deletes both-direction `friends` rows; mutuals filter blocks |
-| **P6-6** | High | One hangup in a group call broadcast `end` and dropped everyone | Group leave sends `left`; peers remove participant only |
-| **P6-7** | High | Mid-call inbound block / ignore stayed one-way in voice & group calls | Peer rescan + inbound `blocked_users` realtime; mute ignored; re-attach mic on unblock; LiveKit token checks all DM peers |
-| **P6-8** | High | Any DM member could delete others’ call participant / live session rows | Participant delete = self only; session delete only when empty; preserve `started_by` |
-| **P6-9** | High | Role hierarchy UI-only (assign/edit at/above self via API) | DB triggers on `roles` / `member_roles` (join/leave default-role exempt) |
-| **P6-10** | Med | `READ_MESSAGE_HISTORY` deny ignored by `get_channel_messages` | RPC returns empty history without the permission |
-| **P6-11** | Med | Speak revoked: unmute still worked off seated server; token always `canPublish` | `speakLocked` + persist mute; mint `canPublish` from SPEAK |
-| **P6-12** | Med | Thread deep link could open without visible-channel check | Gate `?thread=` on active visible channel + local thread/message match |
+| **P6F-1** | Critical | Block/ignore loads fail open (`[]` on 504) | Keep prior ids on error; optimistic block/unblock |
+| **P6F-2** | High | `joinMesh` resurrected presence after leave | Gen checks after camera/upsert; remove presence if aborted |
+| **P6F-3** | High | Voice disconnect/restore stole newer joins | Op/gen guards; channel-scoped `voice_states` delete; restore aborts if already seated |
+| **P6F-4** | High | DM send during block-check painted wrong thread; group used 1:1 block | Capture scope before await; skip 1:1 gates for groups |
+| **P6F-5** | High | Ignore still allowed Message / composer / openDm | Guards in openDm, startDm, sendDm, ProfileProvider, FriendsPanel; composer banner |
+| **P6F-6** | High | Preview/non-member URLs stuck on Loading | Don’t remember preview paths; don’t member-load non-members; redirect home |
+| **P6F-7** | Med | Stale blocked-by / friends / home refreshes | Request generations; keep prior on error; post-await set reads |
+| **P6F-8** | Med | Group DM / channel unread from blocked authors | Preview merge keeps prior; `fetchLastMessageMap` skips excluded authors |
+| **P6F-9** | Med | Google confirm cleared cookie if `updateUser` failed | Only clear cookie after successful confirm write |
+
+Group hangup (`end` for everyone) was already fixed in `6f8c997`.
 
 ### Intentional / left alone
 
-- **Google link confirm is still cookie + 15-minute RPC window** — full fix needs a non-user-writable “needs confirm” flag and unlink-on-expire; larger auth redesign than this pass.
-- **LiveKit SPEAK revoke mid-call** — client mute + speakLock enforced; existing JWT `canPublish` lasts until reconnect/token refresh (TTL 2h). Not re-minting mid-session this pass.
-- **Attachment paths** remain readable by any authenticated user who knows the path (bucket private to anon). Channel-scoped path ACLs still deferred.
-- **Games** stub; temp-password Edge Function redeploy still pending.
-
-### Remaining limitations
-
-- Google auto-link confirmation can be skipped if the cookie is cleared / expires while the identity stays linked.
-- Speak restore after revoke does not refresh LiveKit publish rights until rejoin.
-- “Only grant permissions you have” still UI-led; hierarchy position is DB-enforced, bit-subset grants are not.
+- **Google link confirm architecture** still cookie + 15‑min RPC — full non-user-writable flag deferred
+- **LiveKit SPEAK mid-call JWT** still needs rejoin to restore publish
+- **Attachment path ACLs** still auth-global if path known
+- **“Only grant perms you have”** still UI-led (position hierarchy DB-enforced)

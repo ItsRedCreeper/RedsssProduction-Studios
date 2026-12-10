@@ -389,10 +389,17 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             return;
           }
           void (async () => {
-            setMicError("Disconnected from voice.");
-            playSound("voice-leave");
+            // Capture seat before any await; abort if a newer join started.
             const left = connectionRef.current;
             const uid = userIdRef.current;
+            if (
+              gen !== sessionGenRef.current ||
+              left?.channelId !== channelId
+            ) {
+              return;
+            }
+            setMicError("Disconnected from voice.");
+            playSound("voice-leave");
             if (left) {
               for (const id of readSkipChannels()) {
                 skipAutoJoinRef.current.add(id);
@@ -400,12 +407,19 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
               skipAutoJoinRef.current.add(left.channelId);
               writeSkipChannels(skipAutoJoinRef.current);
             }
-            voiceOpRef.current += 1;
+            const op = ++voiceOpRef.current;
             setMuteLinked(false);
             muteLinkedRef.current = false;
             setLocalSpeaking(false);
             setMicLevel(0);
             await stopSession();
+            if (
+              op !== voiceOpRef.current ||
+              gen !== sessionGenRef.current ||
+              connectionRef.current?.channelId !== channelId
+            ) {
+              return;
+            }
             detachBroadcast();
             setSpeakingUserIds(new Set());
             setConnection(null);
@@ -418,7 +432,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
                 channel_id: left.channelId,
               });
               const supabase = createClient();
-              await supabase.from("voice_states").delete().eq("user_id", uid);
+              await supabase
+                .from("voice_states")
+                .delete()
+                .eq("user_id", uid)
+                .eq("channel_id", left.channelId);
             }
           })();
         },
@@ -877,15 +895,24 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           p_permission: "CONNECT",
         }),
       ]);
-      if (cancelled) return;
+      if (cancelled || connectionRef.current) return;
       if (canView !== true || canConnect !== true) {
-        await supabase.from("voice_states").delete().eq("user_id", uid);
+        await supabase
+          .from("voice_states")
+          .delete()
+          .eq("user_id", uid)
+          .eq("channel_id", data.channel_id);
         return;
       }
 
       syncSkipFromStorage();
-      if (cancelled || skipAutoJoinRef.current.has(data.channel_id)) {
-        await supabase.from("voice_states").delete().eq("user_id", uid);
+      if (cancelled || connectionRef.current) return;
+      if (skipAutoJoinRef.current.has(data.channel_id)) {
+        await supabase
+          .from("voice_states")
+          .delete()
+          .eq("user_id", uid)
+          .eq("channel_id", data.channel_id);
         return;
       }
 

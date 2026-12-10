@@ -873,20 +873,26 @@ export async function saveVoiceState(row: Tables<"voice_states">) {
   return inserted.error?.message ?? upserted.error.message;
 }
 
-export async function fetchLastMessageMap(channelIds: string[]) {
+export async function fetchLastMessageMap(
+  channelIds: string[],
+  excludeUserIds?: Iterable<string>,
+) {
   const map: Record<string, string> = {};
   if (channelIds.length === 0) return map;
+  const exclude = new Set(excludeUserIds ?? []);
   const supabase = createClient();
   await Promise.all(
     channelIds.map(async (channelId) => {
       const { data } = await supabase
         .from("messages")
-        .select("created_at")
+        .select("created_at, user_id")
         .eq("channel_id", channelId)
         .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      if (data?.created_at) map[channelId] = data.created_at;
+        .limit(exclude.size > 0 ? 25 : 1);
+      const hit = (data ?? []).find(
+        (row) => !row.user_id || !exclude.has(row.user_id),
+      );
+      if (hit?.created_at) map[channelId] = hit.created_at;
     }),
   );
   return map;

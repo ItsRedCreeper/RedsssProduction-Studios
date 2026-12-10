@@ -50,11 +50,19 @@ async function refreshBlocked(userId: string) {
   loadPromise = (async () => {
     do {
       dirtyWhileLoading = false;
-      const { ids: next } = await loadBlockedIds();
+      const { ids: next, error } = await loadBlockedIds();
       if (generation !== loadGeneration) return;
-      if (snapshot.userId === userId) {
-        setSnapshot({ ids: next, loading: false, userId });
+      if (snapshot.userId !== userId) return;
+      // Fail closed: keep prior ids on error so a 504 does not unhide everyone.
+      if (error) {
+        setSnapshot({
+          ids: snapshot.ids,
+          loading: false,
+          userId,
+        });
+        return;
       }
+      setSnapshot({ ids: next, loading: false, userId });
     } while (dirtyWhileLoading && generation === loadGeneration);
   })().finally(() => {
     if (generation === loadGeneration) loadPromise = null;
@@ -180,13 +188,31 @@ export function useBlockedUsers() {
 
   const blockUser = useCallback(async (targetId: string) => {
     const { error } = await blockUserRpc(targetId);
-    if (!error) notifyBlockedChanged();
+    if (!error) {
+      if (snapshot.userId) {
+        setSnapshot({
+          ...snapshot,
+          ids: snapshot.ids.includes(targetId)
+            ? snapshot.ids
+            : [...snapshot.ids, targetId],
+        });
+      }
+      notifyBlockedChanged();
+    }
     return { error };
   }, []);
 
   const unblockUser = useCallback(async (targetId: string) => {
     const { error } = await unblockUserRpc(targetId);
-    if (!error) notifyBlockedChanged();
+    if (!error) {
+      if (snapshot.userId) {
+        setSnapshot({
+          ...snapshot,
+          ids: snapshot.ids.filter((id) => id !== targetId),
+        });
+      }
+      notifyBlockedChanged();
+    }
     return { error };
   }, []);
 

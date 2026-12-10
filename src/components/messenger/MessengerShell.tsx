@@ -621,8 +621,13 @@ export function MessengerShell({
     !!activeThread &&
     !activeThread.isGroup &&
     isBlocked(activeThread.otherUserId);
+  const dmIgnored =
+    !!activeThread &&
+    !activeThread.isGroup &&
+    isIgnored(activeThread.otherUserId);
   /** null = still checking; never paint peer messages until resolved. */
   const [dmBlockedByThem, setDmBlockedByThem] = useState<boolean | null>(null);
+  const dmBlockedByThemRequest = useRef(0);
   const dmOtherId =
     activeThread && !activeThread.isGroup ? activeThread.otherUserId : null;
   /** Block, ignore, or (DM) blocked-by-them — hide messages / typing content. */
@@ -974,15 +979,19 @@ export function MessengerShell({
   }, [reconnectTick, activeChannelId, activeConversationId, previewMode]);
 
   useEffect(() => {
-    if (!dmMode || !dmOtherId || dmBlocked || !user) {
+    if (!dmMode || !dmOtherId || dmBlocked || dmIgnored || !user) {
       setDmBlockedByThem(false);
       return;
     }
     setDmBlockedByThem(null);
     let cancelled = false;
     async function refreshBlockedByThem() {
-      const { blockedByThem } = await loadIsBlockedBy(dmOtherId!);
-      if (!cancelled) setDmBlockedByThem(blockedByThem);
+      const requestId = ++dmBlockedByThemRequest.current;
+      const { blockedByThem, error } = await loadIsBlockedBy(dmOtherId!);
+      if (cancelled || requestId !== dmBlockedByThemRequest.current) return;
+      // Fail closed: keep prior flag (or null) on RPC error.
+      if (error) return;
+      setDmBlockedByThem(blockedByThem);
     }
     void refreshBlockedByThem();
     const supabase = createClient();
@@ -1010,11 +1019,12 @@ export function MessengerShell({
       window.clearInterval(poll);
       void supabase.removeChannel(channel);
     };
-  }, [dmMode, dmOtherId, dmBlocked, user]);
+  }, [dmMode, dmOtherId, dmBlocked, dmIgnored, user]);
 
   useEffect(() => {
+    if (wantsPreview || previewMode) return;
     rememberMessengerPath(pathname);
-  }, [pathname]);
+  }, [pathname, wantsPreview, previewMode]);
 
   useEffect(() => {
     setMobileListOpen(false);
@@ -1282,11 +1292,21 @@ export function MessengerShell({
             status: "offline",
             last_seen_at: null,
             status_text: null,
-            preview: previewMissedCallContent(last?.content, {
-              currentUserId: user.id,
-              messageUserId: last?.user_id,
-            }),
-            previewAt: last?.created_at ?? null,
+            preview:
+            last?.user_id &&
+            (blockedIdsRef.current.includes(last.user_id) ||
+              ignoredIdsRef.current.includes(last.user_id))
+              ? null
+              : previewMissedCallContent(last?.content, {
+                  currentUserId: user.id,
+                  messageUserId: last?.user_id,
+                }),
+            previewAt:
+              last?.user_id &&
+              (blockedIdsRef.current.includes(last.user_id) ||
+                ignoredIdsRef.current.includes(last.user_id))
+                ? null
+                : (last?.created_at ?? null),
             isGroup: true,
             groupName: convo.name,
             participantIds: participants.map((part) => part.user_id),
@@ -1294,6 +1314,10 @@ export function MessengerShell({
         }
         const part = participants[0];
         const other = part ? profileMap.get(part.user_id) : null;
+        const hidePeerPreview =
+          !!last?.user_id &&
+          (blockedIdsRef.current.includes(last.user_id) ||
+            ignoredIdsRef.current.includes(last.user_id));
         return {
           id: conversationId,
           otherUserId: part?.user_id ?? conversationId,
@@ -1302,11 +1326,13 @@ export function MessengerShell({
           status: other?.status ?? "offline",
           last_seen_at: other?.last_seen_at ?? null,
           status_text: other?.status_text ?? null,
-          preview: previewMissedCallContent(last?.content, {
-            currentUserId: user.id,
-            messageUserId: last?.user_id,
-          }),
-          previewAt: last?.created_at ?? null,
+          preview: hidePeerPreview
+            ? null
+            : previewMissedCallContent(last?.content, {
+                currentUserId: user.id,
+                messageUserId: last?.user_id,
+              }),
+          previewAt: hidePeerPreview ? null : (last?.created_at ?? null),
           isGroup: false,
         } satisfies DmThread;
       });
@@ -1335,6 +1361,19 @@ export function MessengerShell({
             sameParticipants
           ) {
             return old;
+          }
+          // Group: blocked/ignored last author — keep the prior visible preview.
+          if (
+            old &&
+            thread.isGroup &&
+            thread.preview == null &&
+            old.preview != null
+          ) {
+            return {
+              ...thread,
+              preview: old.preview,
+              previewAt: old.previewAt,
+            };
           }
           // Keep live presence fields from the existing row when only preview changed.
           if (old && old.otherUserId === thread.otherUserId && !thread.isGroup) {
@@ -1490,6 +1529,10 @@ export function MessengerShell({
         setError("You blocked this user. Unblock them to send messages.");
         return null;
       }
+      if (isIgnored(otherUserId)) {
+        setError("Unignore them to message them.");
+        return null;
+      }
       const { blockedByThem } = await loadIsBlockedBy(otherUserId);
       if (blockedByThem) {
         setError("This user has blocked you.");
@@ -1561,7 +1604,7 @@ export function MessengerShell({
       dmLocks.current.set(otherUserId, promise);
       return promise;
     },
-    [user, refreshThreads, isBlocked],
+    [user, refreshThreads, isBlocked, isIgnored],
   );
 
   useEffect(() => {
@@ -2027,10 +2070,14 @@ export function MessengerShell({
 
     if (previewLoadReady) {
       void loadPreview();
-    } else if (!wantsPreview || isMemberOfActiveServer) {
+    } else if (isMemberOfActiveServer) {
       void load();
-    } else {
+    } else if (wantsPreview) {
       setLoadingChannels(true);
+    } else {
+      // Non-member without ?preview=1 — don't hang the shell on Loading.
+      setLoadingChannels(false);
+      setLoadedServerId(activeServerId);
     }
     return () => {
       cancelled = true;
@@ -2169,7 +2216,10 @@ export function MessengerShell({
         if (row.type === "text") textIds.push(row.id);
       }
       setChannelServerMap((prev) => ({ ...prev, ...map }));
-      const lastMap = await fetchLastMessageMap(textIds);
+      const lastMap = await fetchLastMessageMap(textIds, [
+        ...blockedIdsRef.current,
+        ...ignoredIdsRef.current,
+      ]);
       if (!cancelled) setLastMessageAt((prev) => ({ ...prev, ...lastMap }));
     })();
     return () => {
@@ -4254,6 +4304,21 @@ export function MessengerShell({
     }
   }, [canViewActiveChannel, channelPending, previewMode, activeChannelId]);
 
+  // Non-member without preview: leave dead remembered URLs instead of "Loading…".
+  useEffect(() => {
+    if (pane !== "server" || !routeServerId || loadingServers) return;
+    if (wantsPreview || previewMode || isMemberOfActiveServer) return;
+    navigate(messengerHomePath(), "replace");
+  }, [
+    pane,
+    routeServerId,
+    loadingServers,
+    wantsPreview,
+    previewMode,
+    isMemberOfActiveServer,
+    navigate,
+  ]);
+
   // Land only on VIEW_CHANNEL-visible channels (bare URL, deep link, or lost access).
   useEffect(() => {
     if (pane !== "server" || !routeServerId) return;
@@ -5196,6 +5261,10 @@ export function MessengerShell({
       setError("You blocked this user. Unblock them to send messages.");
       return;
     }
+    if (isIgnored(otherUserId)) {
+      setError("Unignore them to message them.");
+      return;
+    }
     void (async () => {
       const { blockedByThem } = await loadIsBlockedBy(otherUserId);
       if (blockedByThem) {
@@ -5722,24 +5791,38 @@ export function MessengerShell({
 
   async function sendDm(contentOverride?: string) {
     if (!user || !activeConversationId || sending || sendingRef.current) return;
-    const otherId =
-      threads.find((thread) => thread.id === activeConversationId)?.otherUserId ??
-      activeThread?.otherUserId ??
-      null;
+    // Capture conversation/scope before any await so a thread switch cannot
+    // paint the optimistic bubble into the wrong DM.
+    const conversationId = activeConversationId;
+    const sendScope = scopeRef.current;
+    const draftSnapshot = draft;
+    const thread =
+      threads.find((row) => row.id === conversationId) ?? activeThread;
+    const isGroup = !!thread?.isGroup;
+    const otherId = isGroup ? null : (thread?.otherUserId ?? null);
     if (otherId && isBlocked(otherId)) {
       setError("You blocked this user. Unblock them to send messages.");
       return;
     }
+    if (otherId && isIgnored(otherId)) {
+      setError("Unignore them to message them.");
+      return;
+    }
     if (otherId) {
       const { blockedByThem } = await loadIsBlockedBy(otherId);
+      if (
+        activeConversationId !== conversationId ||
+        scopeRef.current !== sendScope
+      ) {
+        return;
+      }
       if (blockedByThem) {
         setDmBlockedByThem(true);
         setError("This user has blocked you.");
         return;
       }
     }
-    const conversationId = activeConversationId;
-    const content = (contentOverride ?? draft).trim();
+    const content = (contentOverride ?? draftSnapshot).trim();
     const filesSnapshot = pendingFiles;
     if (!content && filesSnapshot.length === 0) return;
     if (content.length > MESSAGE_MAX) {
@@ -5750,13 +5833,18 @@ export function MessengerShell({
       setError("One or more files are too large.");
       return;
     }
+    if (
+      activeConversationId !== conversationId ||
+      scopeRef.current !== sendScope
+    ) {
+      return;
+    }
     const text = content
       ? resolveEmojiShortcodes(content, customEmojis, null)
       : "";
     sendingRef.current = true;
     const tempId = `temp-${crypto.randomUUID()}`;
     const replySnapshot = replyTo;
-    const sendScope = scopeRef.current;
     const restoreComposer = () => {
       if (scopeRef.current !== sendScope) return;
       setDraft(content);
@@ -7864,6 +7952,10 @@ export function MessengerShell({
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#f23f43]">
                 You blocked this user. Unblock them from Friends → Blocked to
                 message again.
+              </div>
+            ) : dmMode && dmIgnored ? (
+              <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
+                You ignored this user. Unignore them to send messages.
               </div>
             ) : dmMode && dmBlockedByThem === true ? (
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import {
   Ban,
@@ -171,6 +171,9 @@ export function FriendsPanel({
     setSeenBlockedIds(seeded);
   }, [userId, loading, blockedUsers]);
 
+  const friendsRefreshGen = useRef(0);
+  const blockedUsersRef = useRef(blockedUsers);
+  blockedUsersRef.current = blockedUsers;
   const refresh = useCallback(async (opts?: { silent?: boolean }) => {
     if (!userId) {
       setEdges([]);
@@ -181,6 +184,7 @@ export function FriendsPanel({
     // Only flash Loading on the first open; keep previous lists during realtime refreshes.
     const silent = opts?.silent === true;
     if (!silent) setLoading(true);
+    const gen = ++friendsRefreshGen.current;
     const [
       { edges: next, error: loadError },
       blockedResult,
@@ -190,13 +194,24 @@ export function FriendsPanel({
       loadBlockedUsers(),
       loadIgnoredUsers(),
     ]);
+    if (gen !== friendsRefreshGen.current) return;
+    // Fail closed: keep prior lists when a block/ignore fetch errors.
+    if (!blockedResult.error) {
+      setBlockedUsers(blockedResult.users);
+    }
+    if (!ignoredResult.error) {
+      setIgnoredUsers(ignoredResult.users);
+    }
     const blockedIds = new Set(
-      (blockedResult.users ?? []).map((person) => person.id),
+      (blockedResult.error
+        ? blockedUsersRef.current
+        : blockedResult.users
+      ).map((person) => person.id),
     );
     // Hide anyone you've blocked from friends/pending lists.
-    setEdges(next.filter((edge) => !blockedIds.has(edge.other.id)));
-    setBlockedUsers(blockedResult.users);
-    setIgnoredUsers(ignoredResult.users);
+    if (!loadError) {
+      setEdges(next.filter((edge) => !blockedIds.has(edge.other.id)));
+    }
     setError(loadError ?? blockedResult.error ?? ignoredResult.error);
     if (!silent) setLoading(false);
   }, [userId]);
@@ -411,6 +426,10 @@ export function FriendsPanel({
   async function handleMessage(person: FriendProfile) {
     if (profileUi?.isBlocked(person.id)) {
       setError("You blocked this user. Unblock them to send messages.");
+      return;
+    }
+    if (profileUi?.isIgnored(person.id)) {
+      setError("Unignore them to message them.");
       return;
     }
     const { blockedByThem } = await loadIsBlockedBy(person.id);

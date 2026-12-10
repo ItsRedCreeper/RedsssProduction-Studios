@@ -471,6 +471,11 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         setMessageNotice(error);
         return { error };
       }
+      if (isIgnored(userId)) {
+        const error = "Unignore them to message them.";
+        setMessageNotice(error);
+        return { error };
+      }
       const { blockedByThem } = await loadIsBlockedBy(userId);
       if (blockedByThem) {
         const error = "This user has blocked you.";
@@ -494,7 +499,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       router.push(`${messengerHomePath()}?dm=${userId}`);
       return { error: null };
     },
-    [user, router, isBlocked],
+    [user, router, isBlocked, isIgnored],
   );
 
   const openSmallProfile = useCallback(

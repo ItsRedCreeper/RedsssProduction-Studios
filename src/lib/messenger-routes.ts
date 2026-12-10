@@ -41,11 +41,12 @@ export function messengerDiscoverPath() {
 
 export function rememberMessengerPath(path: string) {
   try {
-    // Never persist the bare entry hop — it blanks the shell on recall.
+    // Never persist bare entry or guest preview — recall would open as a member route.
     if (
       path.startsWith("/messenger") &&
       path !== "/messenger" &&
-      path !== "/messenger/"
+      path !== "/messenger/" &&
+      !path.includes("preview=1")
     ) {
       localStorage.setItem(MESSENGER_LAST_PATH_KEY, path);
     }

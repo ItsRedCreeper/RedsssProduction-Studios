@@ -164,9 +164,14 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
     try {
       const supabase = createClient();
       // Mark this Google identity as confirmed so later logins skip the prompt.
-      await supabase.auth.updateUser({
+      const { error: confirmError } = await supabase.auth.updateUser({
         data: { google_link_confirmed_at: new Date().toISOString() },
       });
+      if (confirmError) {
+        setError(friendlyAuthError(confirmError.message));
+        // Keep the pending cookie so the proxy still holds them on the prompt.
+        return;
+      }
       clearPendingGoogleLinkCookie();
       const blocked = await claimOrRejectAccountSession();
       if (blocked) {

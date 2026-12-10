@@ -544,6 +544,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         if (args.withVideo) {
           await session.setCameraEnabled(true);
         }
+        if (gen !== sessionGenRef.current) {
+          await session.dispose();
+          if (sessionRef.current === session) sessionRef.current = null;
+          return false;
+        }
       } catch (error) {
         setMicError(
           error instanceof Error ? error.message : "Could not join call.",
@@ -558,12 +563,24 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         return false;
       }
 
+      if (gen !== sessionGenRef.current) {
+        await session.dispose();
+        if (sessionRef.current === session) sessionRef.current = null;
+        return false;
+      }
+
       session.setBlockedPeerIds(blockedIds);
       await upsertPresence(args.conversationId, {
         withVideo: args.withVideo,
         cameraOn: cameraOnRef.current,
         screenOn: false,
       });
+      if (gen !== sessionGenRef.current) {
+        await removeSelfPresence(args.conversationId);
+        await session.dispose();
+        if (sessionRef.current === session) sessionRef.current = null;
+        return false;
+      }
       setConnection({
         conversationId: args.conversationId,
         label: args.label,

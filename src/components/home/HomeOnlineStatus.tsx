@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
@@ -34,6 +34,11 @@ export function HomeOnlineStatus() {
   const presenceFeed = useOptionalPresenceFeed();
   const [friends, setFriends] = useState<FriendEdge[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const refreshGen = useRef(0);
+  const blockedSetRef = useRef(blockedSet);
+  const ignoredSetRef = useRef(ignoredSet);
+  blockedSetRef.current = blockedSet;
+  ignoredSetRef.current = ignoredSet;
 
   const refresh = useCallback(async () => {
     if (!user) {
@@ -41,23 +46,39 @@ export function HomeOnlineStatus() {
       setFailed(false);
       return;
     }
+    const gen = ++refreshGen.current;
     const { edges, error } = await loadFriendEdges(user.id);
+    if (gen !== refreshGen.current) return;
     if (error) {
-      setFriends(null);
+      // Keep prior list on error instead of blanking online friends.
       setFailed(true);
       return;
     }
     setFailed(false);
+    // Read sets after await so a mid-flight block/ignore update isn't stale.
+    const blocked = blockedSetRef.current;
+    const ignored = ignoredSetRef.current;
     const next = splitFriendEdges(user.id, edges).friends.filter(
-      (edge) =>
-        !blockedSet.has(edge.other.id) && !ignoredSet.has(edge.other.id),
+      (edge) => !blocked.has(edge.other.id) && !ignored.has(edge.other.id),
     );
     setFriends(next);
-  }, [user, blockedSet, ignoredSet]);
+  }, [user]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // Re-filter without refetch when block/ignore sets change.
+  useEffect(() => {
+    setFriends((prev) => {
+      if (!prev) return prev;
+      const next = prev.filter(
+        (edge) =>
+          !blockedSet.has(edge.other.id) && !ignoredSet.has(edge.other.id),
+      );
+      return next.length === prev.length ? prev : next;
+    });
+  }, [blockedSet, ignoredSet]);
 
   useEffect(() => {
     if (!user) return;
