@@ -365,12 +365,14 @@ export async function loadChannelMessages(
     // Fallback for older deployments / hung or failed RPC.
     // Do not AbortSignal — under load PostgREST can take >8s and still 200;
     // aborting discards the successful response and leaves the chat hung.
-    const { data: rows, error: tableError } = await supabase
+    let query = supabase
       .from("messages")
       .select("*")
       .eq("channel_id", channelId)
       .order("created_at", { ascending: false })
       .limit(limit);
+    if (before) query = query.lt("created_at", before);
+    const { data: rows, error: tableError } = await query;
     if (tableError || !rows) {
       return {
         messages: [] as ChatMessage[],
@@ -397,6 +399,20 @@ export async function loadChannelMessages(
     });
 
     if (error) {
+      // Permission denials must not fall back — table SELECT is also gated, but
+      // surfacing the error keeps deep links from looking like an empty channel.
+      if (
+        /view channel|not a server member|not authenticated/i.test(
+          error.message,
+        )
+      ) {
+        return {
+          messages: [] as ChatMessage[],
+          reactions: [] as Tables<"message_reactions">[],
+          hasMore: false,
+          error: error.message,
+        };
+      }
       return viaTable(error.message);
     }
 

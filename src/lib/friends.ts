@@ -256,6 +256,18 @@ export async function searchProfiles(query: string, excludeId: string) {
 export async function sendFriendRequest(fromUserId: string, toUserId: string) {
   const supabase = createClient();
 
+  // Blocks are enforced in RLS too; fail friendly before the insert.
+  const { data: blockedEither } = await supabase.rpc("are_users_blocked", {
+    a: fromUserId,
+    b: toUserId,
+  });
+  if (blockedEither) {
+    return {
+      edge: null,
+      error: "You can't send a friend request while a block is in place.",
+    };
+  }
+
   // Ignored users cannot receive (or send via this client) friend requests.
   const { data: ignoredRow } = await supabase
     .from("ignored_users")
@@ -279,7 +291,16 @@ export async function sendFriendRequest(fromUserId: string, toUserId: string) {
     })
     .select("*")
     .single();
-  if (error || !data) return { edge: null, error: error?.message ?? "Could not send request." };
+  if (error || !data) {
+    const message = error?.message ?? "Could not send request.";
+    if (/are_users_blocked|blocked/i.test(message)) {
+      return {
+        edge: null,
+        error: "You can't send a friend request while a block is in place.",
+      };
+    }
+    return { edge: null, error: message };
+  }
 
   // Notification comes from DB trigger `friend_request_notify` (includes sender name).
   return { edge: data, error: null as string | null };
@@ -304,7 +325,16 @@ export async function acceptFriendRequest(requestId: string) {
   const { data, error } = await supabase.rpc("accept_friend_request", {
     request_id: requestId,
   });
-  if (error) return { conversationId: null as string | null, error: error.message };
+  if (error) {
+    const message = error.message;
+    if (/blocked/i.test(message)) {
+      return {
+        conversationId: null as string | null,
+        error: "You can't accept this request while a block is in place.",
+      };
+    }
+    return { conversationId: null as string | null, error: message };
+  }
   // RPC creates the shared DM (if missing) and unhides it for both users.
   notifyDmInboxChanged();
   return { conversationId: data as string, error: null as string | null };

@@ -115,7 +115,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const { user, profile } = useCurrentProfile();
   const voice = useOptionalVoiceSession();
   const { isBlocked, blockedIds } = useBlockedUsers();
-  const { isIgnored } = useIgnoredUsers();
+  const { isIgnored, ignoredIds } = useIgnoredUsers();
   const devices = useAudioDevices();
   const mediaQuality = useMediaQualityPrefs();
   const mediaQualityRef = useRef(mediaQuality.prefs);
@@ -1118,16 +1118,16 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     };
   }, [incoming, connection, startIncomingAlerts, stopIncomingAlerts]);
 
-  // Mute blocked peers in group calls; hang up 1:1 when either side is blocked by me.
+  // Mute blocked peers in group calls; hang up 1:1 when you block/ignore the peer.
   useEffect(() => {
     sessionRef.current?.setBlockedPeerIds(blockedIds);
     const active = connectionRef.current;
     if (!active || active.isGroup) return;
     const peerId = active.peerUserIds[0];
-    if (peerId && isBlocked(peerId)) {
+    if (peerId && (isBlocked(peerId) || isIgnored(peerId))) {
       void leaveCall();
     }
-  }, [blockedIds, isBlocked, leaveCall, connection]);
+  }, [blockedIds, ignoredIds, isBlocked, isIgnored, leaveCall, connection]);
 
   /**
    * Background tabs often miss ephemeral invite broadcasts. When the user

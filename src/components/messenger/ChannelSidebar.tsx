@@ -343,18 +343,24 @@ export function ChannelSidebar({
     );
   }
 
+  // Discord: categories with no visible channels must not appear (hides private
+  // category names when every channel inside is filtered by View Channel).
   const sections = [
-    ...grouped.groups.map((group) => ({
-      id: group.id,
-      name: group.name,
-      channels: group.channels,
-      real: true as const,
-    })),
+    ...grouped.groups
+      .filter((group) => group.channels.length > 0)
+      .map((group) => ({
+        id: group.id,
+        name: group.name,
+        channels: group.channels,
+        real: true as const,
+      })),
     ...(grouped.uncategorized.length > 0
       ? [
           {
             id: "uncategorized",
-            name: grouped.groups.length > 0 ? "Uncategorized" : "Channels",
+            name: grouped.groups.some((group) => group.channels.length > 0)
+              ? "Uncategorized"
+              : "Channels",
             channels: grouped.uncategorized,
             real: false as const,
           },

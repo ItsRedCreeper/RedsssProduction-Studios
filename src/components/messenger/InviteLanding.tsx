@@ -145,10 +145,21 @@ export function InviteLanding({ code }: InviteLandingProps) {
     const serverId = result?.server_id ?? server.id;
     const channelId = result?.channel_id ?? invite.channel_id;
     if (channelId) {
-      router.push(messengerChannelPath(serverId, channelId));
-    } else {
-      router.push(messengerServerPath(serverId));
+      const { data: canView } = await supabase.rpc(
+        "user_has_channel_permission",
+        {
+          p_channel_id: channelId,
+          p_permission: "VIEW_CHANNEL",
+        },
+      );
+      if (canView === true) {
+        router.push(messengerChannelPath(serverId, channelId));
+        return;
+      }
     }
+    // Private / no-view invite targets: land on the server and let the shell
+    // pick the first visible channel (never flash a hidden channel name).
+    router.push(messengerServerPath(serverId));
   }
 
   return (

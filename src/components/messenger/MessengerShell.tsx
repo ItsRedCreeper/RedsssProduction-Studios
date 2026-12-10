@@ -2432,18 +2432,31 @@ export function MessengerShell({
 
     async function reloadRoles() {
       const requestId = ++rolesReloadRequest.current;
-      const [roleResult, rolesTable, memberResult] = await Promise.all([
-        supabase.from("member_roles").select("*").eq("server_id", serverId),
-        supabase.from("roles").select("*").eq("server_id", serverId),
-        supabase
-          .from("server_members")
-          .select("user_id, role_id")
-          .eq("server_id", serverId),
-      ]);
+      const [roleResult, rolesTable, memberResult, channelResult, categoryResult] =
+        await Promise.all([
+          supabase.from("member_roles").select("*").eq("server_id", serverId),
+          supabase.from("roles").select("*").eq("server_id", serverId),
+          supabase
+            .from("server_members")
+            .select("user_id, role_id")
+            .eq("server_id", serverId),
+          // Role grants/revokes change which channel rows RLS returns.
+          supabase.from("channels").select("*").eq("server_id", serverId),
+          supabase
+            .from("channel_categories")
+            .select("*")
+            .eq("server_id", serverId),
+        ]);
       if (cancelled || requestId !== rolesReloadRequest.current) return;
       if (routeServerRef.current !== serverId) return;
       const nextRoles = (rolesTable.data as Role[] | null) ?? [];
       setServerRoles(nextRoles);
+      if (channelResult.data) {
+        setChannels(channelResult.data as Channel[]);
+      }
+      if (categoryResult.data) {
+        setCategories(categoryResult.data as Category[]);
+      }
       const rolesByUser = new Map<string, string[]>();
       for (const row of roleResult.data ?? []) {
         const list = rolesByUser.get(row.user_id) ?? [];
@@ -4160,6 +4173,13 @@ export function MessengerShell({
         : null,
     [visibleChannels, activeChannelId],
   );
+
+  // Voice seats in channels without View Channel must not appear in the sidebar.
+  const visibleVoiceStates = useMemo(() => {
+    const allowed = new Set(visibleChannels.map((channel) => channel.id));
+    if (connection?.channelId) allowed.add(connection.channelId);
+    return displayVoiceStates.filter((state) => allowed.has(state.channel_id));
+  }, [displayVoiceStates, visibleChannels, connection?.channelId]);
 
   const channelsByServerForForward = useMemo(() => {
     const map: Record<string, Channel[]> = {};
@@ -6823,7 +6843,7 @@ export function MessengerShell({
   );
 
   const speakingUserIds = useMemo(() => {
-    const occupants = new Set(displayVoiceStates.map((state) => state.user_id));
+    const occupants = new Set(visibleVoiceStates.map((state) => state.user_id));
     const next = new Set<string>();
     for (const id of watchedSpeakingIds) {
       if (occupants.has(id)) next.add(id);
@@ -6835,7 +6855,7 @@ export function MessengerShell({
     return next;
   }, [
     watchedSpeakingIds,
-    displayVoiceStates,
+    visibleVoiceStates,
     user,
     voice.selfSpeaking,
     voice.speakingUserIds,
@@ -7068,7 +7088,7 @@ export function MessengerShell({
             unreadChannelCounts={
               previewMode ? {} : unreadFeed?.channelCountById ?? {}
             }
-            voiceStates={displayVoiceStates}
+            voiceStates={visibleVoiceStates}
             membersById={membersById}
             speakingUserIds={speakingUserIds}
             loading={false}
@@ -7725,7 +7745,7 @@ export function MessengerShell({
                 deafened={deafened}
                 quality={voice.quality}
                 currentUserId={user?.id ?? null}
-                participants={displayVoiceStates.filter(
+                participants={visibleVoiceStates.filter(
                   (state) => state.channel_id === visibleActiveChannel.id,
                 )}
                 membersById={membersById}
