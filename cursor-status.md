@@ -1,37 +1,40 @@
 # Cursor Status
 
-**Last updated:** 2026-12-09 (Pass 5 access-control hardening)
+**Last updated:** 2026-12-09 (Pass 6 security / voice / friends hardening)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login` → **200**.
 
-## Pass 5 — closed + hunt follow-ups
+## Pass 6 — closed
 
-Pass 5 UI/visibility (`6578d7d`) and block/ignore follow-up (`1e12743`) shipped. [Pass 5 permission hunt](c0bbd54e-601a-425f-8112-a47b620a8c66) found remaining **server-side** holes — hardened in this commit.
+Fresh hunt after Pass 5 (`6578d7d` + `fbcba9a`). Fixed real permission, friendship, storage, call, and voice bugs. Migration: `20261210060000_pass6_security_hardening` (+ hierarchy self-service follow-up).
 
-### Access-control fixes (this batch)
+### Issues found and fixed
 
 | ID | Severity | Issue | Fix |
 |---|---|---|---|
-| **P5-S1** | Critical | `get_channel_messages` membership-only | Already gated (`VIEW_CHANNEL`) in `20261210002001` — verified live |
-| **P5-S2** | Critical | Anyone could join any DM / pad a 1:1 | Insert guard trigger + tightened RLS; `openDm` / invites use `ensure_dm_conversation` |
-| **P5-S3** | Critical | Any member could ban/unban/read ban list | `BAN_MEMBERS` (or owner) required |
-| **P5-S4** | High | `message-attachments` world-readable | Bucket private; authenticated read; signed URLs + re-sign helper |
-| **P5-S5** | High | Preview ignored synced category privacy | `preview_guest_can_view_channel` uses synced overrides; categories filtered |
-| **P5-S6** | High | Voice/thread/invite SELECT membership-only | View Channel / manage gates |
-| **P5-S7** | Med | Automod list / audit / emoji writes too open | Manage Server / Manage Emojis gates |
-| **P5-S8** | Med | Timeout client-only | `BEFORE INSERT` on messages enforces timeout |
+| **P6-1** | Critical | `server-icons` storage: any authenticated user could upload/overwrite/delete | Write policies require owner or `MANAGE_SERVER` for that server folder |
+| **P6-2** | Critical | Friend row UPDATE let sender accept own request / retarget ids | Dropped client UPDATE policy; accept only via `accept_friend_request` |
+| **P6-3** | Critical | Non-members could gain channel Allow via `@everyone` overrides in `has_channel_permission_for` | Early membership reject before overrides |
+| **P6-4** | High | `server-emojis` uploads by any member | Write requires owner or `MANAGE_EMOJIS` |
+| **P6-5** | High | `block_user` left friendship rows; blocked peer still saw friend/presence | Block deletes both-direction `friends` rows; mutuals filter blocks |
+| **P6-6** | High | One hangup in a group call broadcast `end` and dropped everyone | Group leave sends `left`; peers remove participant only |
+| **P6-7** | High | Mid-call inbound block / ignore stayed one-way in voice & group calls | Peer rescan + inbound `blocked_users` realtime; mute ignored; re-attach mic on unblock; LiveKit token checks all DM peers |
+| **P6-8** | High | Any DM member could delete others’ call participant / live session rows | Participant delete = self only; session delete only when empty; preserve `started_by` |
+| **P6-9** | High | Role hierarchy UI-only (assign/edit at/above self via API) | DB triggers on `roles` / `member_roles` (join/leave default-role exempt) |
+| **P6-10** | Med | `READ_MESSAGE_HISTORY` deny ignored by `get_channel_messages` | RPC returns empty history without the permission |
+| **P6-11** | Med | Speak revoked: unmute still worked off seated server; token always `canPublish` | `speakLocked` + persist mute; mint `canPublish` from SPEAK |
+| **P6-12** | Med | Thread deep link could open without visible-channel check | Gate `?thread=` on active visible channel + local thread/message match |
 
-### Already fixed earlier in Pass 5
+### Intentional / left alone
 
-- Empty private categories hidden in sidebar
-- Voice seat leave when channel missing / permission poll
-- Unread summary hides blocked/ignored authors
-
-### Intentional / deferred
-
-- **Role hierarchy / “only grant what you have”** still enforced in Server Settings UI — DB trigger still open.
-- **READ_MESSAGE_HISTORY** deny still not applied to history RPCs.
-- **Attachment URLs** readable by any authenticated user who has the path (not anonymous); channel-scoped storage paths would be the next step.
-- **has_channel_permission_for** `@everyone` Allow for non-members — separate review.
+- **Google link confirm is still cookie + 15-minute RPC window** — full fix needs a non-user-writable “needs confirm” flag and unlink-on-expire; larger auth redesign than this pass.
+- **LiveKit SPEAK revoke mid-call** — client mute + speakLock enforced; existing JWT `canPublish` lasts until reconnect/token refresh (TTL 2h). Not re-minting mid-session this pass.
+- **Attachment paths** remain readable by any authenticated user who knows the path (bucket private to anon). Channel-scoped path ACLs still deferred.
 - **Games** stub; temp-password Edge Function redeploy still pending.
+
+### Remaining limitations
+
+- Google auto-link confirmation can be skipped if the cookie is cleared / expires while the identity stays linked.
+- Speak restore after revoke does not refresh LiveKit publish rights until rejoin.
+- “Only grant permissions you have” still UI-led; hierarchy position is DB-enforced, bit-subset grants are not.

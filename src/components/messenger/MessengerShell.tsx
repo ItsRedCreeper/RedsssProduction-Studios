@@ -5296,7 +5296,17 @@ export function MessengerShell({
     if (threadId && pane !== "server") return;
 
     if (threadId && threadId !== activeThreadId) {
-      setActiveThreadId(threadId);
+      // Only open threads that belong to the visible active channel.
+      const threadOk =
+        !!activeChannelId &&
+        visibleChannelIdsRef.current.has(activeChannelId) &&
+        (channelThreads.some((t) => t.id === threadId) ||
+          unblockedMessages.some(
+            (m) => m.id === threadId || m.thread_id === threadId,
+          ));
+      if (threadOk) {
+        setActiveThreadId(threadId);
+      }
       if (!msgId) return;
     }
 
@@ -5361,6 +5371,8 @@ export function MessengerShell({
     loadingOlderMessages,
     loadOlderDm,
     loadOlderChannel,
+    channelThreads,
+    unblockedMessages,
   ]);
 
   async function sendChannel(contentOverride?: string) {

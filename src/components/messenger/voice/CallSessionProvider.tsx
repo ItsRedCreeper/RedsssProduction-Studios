@@ -66,6 +66,7 @@ type CtrlPayload =
   | { kind: "decline"; from: string; conversationId: string }
   | { kind: "cancel"; from: string; conversationId: string }
   | { kind: "end"; from: string; conversationId: string }
+  | { kind: "left"; from: string; conversationId: string }
   | {
       kind: "joined";
       from: string;
@@ -256,12 +257,28 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     ) => {
       if (!user) return;
       const supabase = createClient();
-      await supabase.from("dm_call_sessions").upsert({
-        conversation_id: conversationId,
-        started_by: user.id,
-        with_video: opts.withVideo,
-        updated_at: new Date().toISOString(),
-      });
+      // Preserve original started_by: update in place, insert only when missing.
+      const { data: existing } = await supabase
+        .from("dm_call_sessions")
+        .select("conversation_id")
+        .eq("conversation_id", conversationId)
+        .maybeSingle();
+      if (existing) {
+        await supabase
+          .from("dm_call_sessions")
+          .update({
+            with_video: opts.withVideo,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("conversation_id", conversationId);
+      } else {
+        await supabase.from("dm_call_sessions").insert({
+          conversation_id: conversationId,
+          started_by: user.id,
+          with_video: opts.withVideo,
+          updated_at: new Date().toISOString(),
+        });
+      }
       await supabase.from("dm_call_participants").upsert({
         conversation_id: conversationId,
         user_id: user.id,
@@ -304,23 +321,43 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     const uid = userIdRef.current;
     const outgoingPeer = outgoingRef.current?.peerUserId;
     if (conn && uid) {
-      const endPayload: CtrlPayload = {
-        kind: "end",
-        from: uid,
-        conversationId: conn.conversationId,
-      };
-      void broadcastCtrl(conn.conversationId, endPayload);
-      const peers = [
-        ...new Set([
-          ...conn.peerUserIds,
-          ...(outgoingPeer ? [outgoingPeer] : []),
-        ]),
-      ].filter((id) => id !== uid);
-      for (const peerId of peers) {
-        void broadcastInbox(peerId, endPayload);
+      // Group: announce self-left only. 1:1: end tears down the call for both.
+      const leavePayload: CtrlPayload = conn.isGroup
+        ? {
+            kind: "left",
+            from: uid,
+            conversationId: conn.conversationId,
+          }
+        : {
+            kind: "end",
+            from: uid,
+            conversationId: conn.conversationId,
+          };
+      void broadcastCtrl(conn.conversationId, leavePayload);
+      if (!conn.isGroup) {
+        const peers = [
+          ...new Set([
+            ...conn.peerUserIds,
+            ...(outgoingPeer ? [outgoingPeer] : []),
+          ]),
+        ].filter((id) => id !== uid);
+        for (const peerId of peers) {
+          void broadcastInbox(peerId, leavePayload);
+        }
       }
       await removeSelfPresence(conn.conversationId);
       setOpenCalls((prev) => {
+        const cur = prev[conn.conversationId];
+        if (!cur) return prev;
+        if (conn.isGroup) {
+          const nextCount = Math.max(0, (cur.participantCount ?? 1) - 1);
+          if (nextCount > 0) {
+            return {
+              ...prev,
+              [conn.conversationId]: { ...cur, participantCount: nextCount },
+            };
+          }
+        }
         const next = { ...prev };
         delete next[conn.conversationId];
         return next;
@@ -1073,17 +1110,80 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      if (msg.kind === "left") {
+        setConnection((prev) =>
+          prev && prev.conversationId === msg.conversationId
+            ? {
+                ...prev,
+                participantIds: prev.participantIds.filter(
+                  (id) => id !== msg.from,
+                ),
+                peerUserIds: prev.peerUserIds.filter((id) => id !== msg.from),
+              }
+            : prev,
+        );
+        setOpenCalls((prev) => {
+          const cur = prev[msg.conversationId];
+          if (!cur) return prev;
+          const nextCount = Math.max(0, (cur.participantCount ?? 1) - 1);
+          if (nextCount <= 0) {
+            const next = { ...prev };
+            delete next[msg.conversationId];
+            return next;
+          }
+          return {
+            ...prev,
+            [msg.conversationId]: { ...cur, participantCount: nextCount },
+          };
+        });
+        return;
+      }
+
       if (msg.kind === "cancel" || msg.kind === "end") {
         setIncoming((prev) =>
           prev?.conversationId === msg.conversationId ? null : prev,
         );
+        const active = connectionRef.current;
+        // Group peers may still send legacy "end" — treat as a single leave.
+        if (
+          msg.kind === "end" &&
+          active?.isGroup &&
+          active.conversationId === msg.conversationId
+        ) {
+          setConnection((prev) =>
+            prev && prev.conversationId === msg.conversationId
+              ? {
+                  ...prev,
+                  participantIds: prev.participantIds.filter(
+                    (id) => id !== msg.from,
+                  ),
+                  peerUserIds: prev.peerUserIds.filter((id) => id !== msg.from),
+                }
+              : prev,
+          );
+          setOpenCalls((prev) => {
+            const cur = prev[msg.conversationId];
+            if (!cur) return prev;
+            const nextCount = Math.max(0, (cur.participantCount ?? 1) - 1);
+            if (nextCount <= 0) {
+              const next = { ...prev };
+              delete next[msg.conversationId];
+              return next;
+            }
+            return {
+              ...prev,
+              [msg.conversationId]: { ...cur, participantCount: nextCount },
+            };
+          });
+          return;
+        }
         setOpenCalls((prev) => {
           if (!(msg.conversationId in prev)) return prev;
           const next = { ...prev };
           delete next[msg.conversationId];
           return next;
         });
-        if (connectionRef.current?.conversationId === msg.conversationId) {
+        if (active?.conversationId === msg.conversationId) {
           void leaveCall();
         }
         return;
@@ -1122,15 +1222,44 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     };
   }, [incoming, connection, startIncomingAlerts, stopIncomingAlerts]);
 
-  // Mute blocked peers in group calls; hang up 1:1 when you block/ignore the peer.
+  // Mute blocked/ignored peers in group calls; hang up 1:1 when either side blocks/ignores.
   useEffect(() => {
-    sessionRef.current?.setBlockedPeerIds(blockedIds);
     const active = connectionRef.current;
-    if (!active || active.isGroup) return;
-    const peerId = active.peerUserIds[0];
-    if (peerId && (isBlocked(peerId) || isIgnored(peerId))) {
-      void leaveCall();
+    const muteIds = [
+      ...new Set([...blockedIds, ...ignoredIds]),
+    ];
+    sessionRef.current?.setBlockedPeerIds(muteIds);
+    if (!active) return;
+    if (active.isGroup) {
+      // Also re-check inbound blocks for seated peers.
+      void (async () => {
+        const inbound: string[] = [];
+        for (const peerId of active.peerUserIds) {
+          if (muteIds.includes(peerId)) continue;
+          const { blockedByThem } = await loadIsBlockedBy(peerId);
+          if (blockedByThem) inbound.push(peerId);
+        }
+        if (inbound.length > 0) {
+          sessionRef.current?.setBlockedPeerIds([
+            ...muteIds,
+            ...inbound,
+          ]);
+        }
+      })();
+      return;
     }
+    const peerId = active.peerUserIds[0];
+    if (!peerId) return;
+    if (isBlocked(peerId) || isIgnored(peerId)) {
+      void leaveCall();
+      return;
+    }
+    void (async () => {
+      const { blockedByThem } = await loadIsBlockedBy(peerId);
+      if (blockedByThem && connectionRef.current?.conversationId === active.conversationId) {
+        void leaveCall();
+      }
+    })();
   }, [blockedIds, ignoredIds, isBlocked, isIgnored, leaveCall, connection]);
 
   /**

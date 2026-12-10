@@ -385,6 +385,13 @@ export class LiveKitMediaSession {
     this.applyRemoteAudio();
     for (const peerId of this.knownPeers) {
       this.publishPeerMedia(peerId);
+      if (this.blockedPeerIds.has(peerId)) {
+        this.removePeerAudioElements(peerId);
+        this.disposeRemoteProbe(peerId);
+        this.setSpeaking(peerId, false);
+      } else {
+        this.ensureRemoteMicAttached(peerId);
+      }
     }
   }
 
@@ -998,6 +1005,25 @@ export class LiveKitMediaSession {
       /* ignore */
     }
     this.audioEls.delete(key);
+  }
+
+  private ensureRemoteMicAttached(peerId: string) {
+    const room = this.room;
+    if (!room || this.blockedPeerIds.has(peerId)) return;
+    const participant = room.remoteParticipants.get(peerId);
+    if (!participant) return;
+    for (const [, pub] of participant.trackPublications) {
+      const track = pub.track;
+      if (!track || track.kind !== "audio") continue;
+      const source = String(pub.source);
+      if (
+        source === "screen_share_audio" ||
+        source.toLowerCase().includes("screenshareaudio")
+      ) {
+        continue;
+      }
+      this.attachRemoteMicAudio(peerId, track as RemoteTrack);
+    }
   }
 
   private attachRemoteMicAudio(peerId: string, track: RemoteTrack) {

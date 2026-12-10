@@ -39,6 +39,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid roomName" }, { status: 400 });
   }
 
+  let canPublish = true;
+
   if (parsed.kind === "voice") {
     const { data: channel, error: channelError } = await supabase
       .from("channels")
@@ -60,19 +62,25 @@ export async function POST(request: Request) {
     if (memberError || !membership) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
-    const [{ data: canView }, { data: canConnect }] = await Promise.all([
-      supabase.rpc("user_has_channel_permission", {
-        p_channel_id: channel.id,
-        p_permission: "VIEW_CHANNEL",
-      }),
-      supabase.rpc("user_has_channel_permission", {
-        p_channel_id: channel.id,
-        p_permission: "CONNECT",
-      }),
-    ]);
+    const [{ data: canView }, { data: canConnect }, { data: canSpeak }] =
+      await Promise.all([
+        supabase.rpc("user_has_channel_permission", {
+          p_channel_id: channel.id,
+          p_permission: "VIEW_CHANNEL",
+        }),
+        supabase.rpc("user_has_channel_permission", {
+          p_channel_id: channel.id,
+          p_permission: "CONNECT",
+        }),
+        supabase.rpc("user_has_channel_permission", {
+          p_channel_id: channel.id,
+          p_permission: "SPEAK",
+        }),
+      ]);
     if (canView !== true || canConnect !== true) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
+    canPublish = canSpeak === true;
   } else {
     const { data: participant, error: partError } = await supabase
       .from("dm_participants")
@@ -83,7 +91,7 @@ export async function POST(request: Request) {
     if (partError || !participant) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
-    // 1:1: refuse tokens when either side has blocked the other.
+    // Refuse tokens when blocked with any other participant (1:1 or group).
     const { data: peers } = await supabase
       .from("dm_participants")
       .select("user_id")
@@ -91,10 +99,10 @@ export async function POST(request: Request) {
     const others = (peers ?? [])
       .map((row) => row.user_id)
       .filter((id) => id !== user.id);
-    if (others.length === 1) {
+    for (const otherId of others) {
       const { data: blocked } = await supabase.rpc("are_users_blocked", {
         a: user.id,
-        b: others[0]!,
+        b: otherId,
       });
       if (blocked === true) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -121,6 +129,7 @@ export async function POST(request: Request) {
       identity: user.id,
       name: profile?.username || user.email || user.id,
       roomName,
+      canPublish,
     });
     return NextResponse.json({ token, url, roomName });
   } catch (error) {

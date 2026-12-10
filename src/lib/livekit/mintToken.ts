@@ -6,6 +6,8 @@ export async function mintLiveKitToken(args: {
   identity: string;
   name: string;
   roomName: string;
+  /** When false, join is subscribe-only (e.g. Speak revoked). Default true. */
+  canPublish?: boolean;
 }): Promise<string> {
   const apiKey = process.env.LIVEKIT_API_KEY;
   const apiSecret = process.env.LIVEKIT_API_SECRET;
@@ -21,7 +23,7 @@ export async function mintLiveKitToken(args: {
   const grant: VideoGrant = {
     room: args.roomName,
     roomJoin: true,
-    canPublish: true,
+    canPublish: args.canPublish !== false,
     canSubscribe: true,
     canPublishData: true,
   };
