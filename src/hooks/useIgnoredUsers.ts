@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useSyncExternalStore } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { getClientUser } from "@/lib/supabase/auth-user";
+import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import {
   ignoreUser as ignoreUserRpc,
   loadIgnoredIds,
@@ -16,64 +16,146 @@ export function notifyIgnoredChanged() {
   window.dispatchEvent(new Event(IGNORED_CHANGED_EVENT));
 }
 
-export function useIgnoredUsers() {
-  const [ignoredIds, setIgnoredIds] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
-  const channelSuffix = useId().replace(/:/g, "");
+type Snapshot = {
+  ids: string[];
+  loading: boolean;
+  userId: string | null;
+};
 
-  const refresh = useCallback(async () => {
-    const { ids } = await loadIgnoredIds();
-    setIgnoredIds(ids);
-    setLoading(false);
-  }, []);
+let snapshot: Snapshot = { ids: [], loading: true, userId: null };
+const listeners = new Set<() => void>();
+let loadPromise: Promise<void> | null = null;
+let loadGeneration = 0;
+let dirtyWhileLoading = false;
+let startedForUser: string | null = null;
+let realtimeChannel: ReturnType<ReturnType<typeof createClient>["channel"]> | null =
+  null;
+
+function emit() {
+  for (const listener of listeners) listener();
+}
+
+function setSnapshot(next: Snapshot) {
+  snapshot = next;
+  emit();
+}
+
+async function refreshIgnored(userId: string) {
+  if (loadPromise) {
+    dirtyWhileLoading = true;
+    return loadPromise;
+  }
+  const generation = ++loadGeneration;
+  loadPromise = (async () => {
+    do {
+      dirtyWhileLoading = false;
+      const { ids: next } = await loadIgnoredIds();
+      if (generation !== loadGeneration) return;
+      if (snapshot.userId === userId) {
+        setSnapshot({ ids: next, loading: false, userId });
+      }
+    } while (dirtyWhileLoading && generation === loadGeneration);
+  })().finally(() => {
+    if (generation === loadGeneration) loadPromise = null;
+  });
+  return loadPromise;
+}
+
+let bootTimer: number | null = null;
+
+function ensureIgnoredStore(userId: string | null) {
+  if (typeof window === "undefined") return;
+  if (bootTimer) {
+    window.clearTimeout(bootTimer);
+    bootTimer = null;
+  }
+  if (!userId) {
+    startedForUser = null;
+    loadGeneration += 1;
+    dirtyWhileLoading = false;
+    loadPromise = null;
+    if (realtimeChannel) {
+      const supabase = createClient();
+      void supabase.removeChannel(realtimeChannel);
+      realtimeChannel = null;
+    }
+    setSnapshot({ ids: [], loading: false, userId: null });
+    return;
+  }
+  if (startedForUser === userId) return;
+  startedForUser = userId;
+  setSnapshot({
+    ids: snapshot.userId === userId ? snapshot.ids : [],
+    loading: true,
+    userId,
+  });
+
+  bootTimer = window.setTimeout(() => {
+    bootTimer = null;
+    void refreshIgnored(userId);
+
+    if (realtimeChannel) {
+      const supabase = createClient();
+      void supabase.removeChannel(realtimeChannel);
+      realtimeChannel = null;
+    }
+    const supabase = createClient();
+    realtimeChannel = supabase
+      .channel(`ignored-users:shared:${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "ignored_users",
+          filter: `ignorer_id=eq.${userId}`,
+        },
+        () => {
+          void refreshIgnored(userId);
+        },
+      )
+      .subscribe();
+  }, 400);
+}
+
+function subscribe(onStoreChange: () => void) {
+  listeners.add(onStoreChange);
+  return () => {
+    listeners.delete(onStoreChange);
+  };
+}
+
+function getSnapshot() {
+  return snapshot;
+}
+
+const serverSnapshot: Snapshot = { ids: [], loading: true, userId: null };
+
+function getServerSnapshot() {
+  return serverSnapshot;
+}
+
+/** Live set of user IDs the current user has ignored. Shared across mounts. */
+export function useIgnoredUsers() {
+  const { user } = useCurrentProfile();
+  const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 
   useEffect(() => {
-    // Defer past messenger server/message boot (avoids PostgREST 504 stampede).
-    const boot = window.setTimeout(() => {
-      void refresh();
-    }, 400);
+    ensureIgnoredStore(user?.id ?? null);
+  }, [user?.id]);
+
+  useEffect(() => {
     function onChanged() {
-      void refresh();
+      const id = snapshot.userId;
+      if (id) void refreshIgnored(id);
     }
     window.addEventListener(IGNORED_CHANGED_EVENT, onChanged);
-    return () => {
-      window.clearTimeout(boot);
-      window.removeEventListener(IGNORED_CHANGED_EVENT, onChanged);
-    };
-  }, [refresh]);
+    return () => window.removeEventListener(IGNORED_CHANGED_EVENT, onChanged);
+  }, []);
 
-  useEffect(() => {
-    const supabase = createClient();
-    let cancelled = false;
-    let channel: ReturnType<typeof supabase.channel> | null = null;
+  useId();
 
-    void (async () => {
-      const user = await getClientUser();
-      if (cancelled || !user) return;
-      channel = supabase
-        .channel(`ignored-users:${user.id}:${channelSuffix}`)
-        .on(
-          "postgres_changes",
-          {
-            event: "*",
-            schema: "public",
-            table: "ignored_users",
-            filter: `ignorer_id=eq.${user.id}`,
-          },
-          () => {
-            void refresh();
-          },
-        )
-        .subscribe();
-    })();
-
-    return () => {
-      cancelled = true;
-      if (channel) void supabase.removeChannel(channel);
-    };
-  }, [refresh, channelSuffix]);
-
-  const ignoredSet = useMemo(() => new Set(ignoredIds), [ignoredIds]);
+  const ignoredSet = useMemo(() => new Set(state.ids), [state.ids]);
 
   const isIgnored = useCallback(
     (userId: string | null | undefined) =>
@@ -81,12 +163,26 @@ export function useIgnoredUsers() {
     [ignoredSet],
   );
 
+  const refresh = useCallback(async () => {
+    const id = user?.id;
+    if (!id) {
+      setSnapshot({ ids: [], loading: false, userId: null });
+      return;
+    }
+    await refreshIgnored(id);
+  }, [user?.id]);
+
   const ignoreUser = useCallback(async (targetId: string) => {
     const { error } = await ignoreUserRpc(targetId);
     if (!error) {
-      setIgnoredIds((prev) =>
-        prev.includes(targetId) ? prev : [...prev, targetId],
-      );
+      if (snapshot.userId) {
+        setSnapshot({
+          ...snapshot,
+          ids: snapshot.ids.includes(targetId)
+            ? snapshot.ids
+            : [...snapshot.ids, targetId],
+        });
+      }
       notifyIgnoredChanged();
     }
     return { error };
@@ -95,19 +191,24 @@ export function useIgnoredUsers() {
   const unignoreUser = useCallback(async (targetId: string) => {
     const { error } = await unignoreUserRpc(targetId);
     if (!error) {
-      setIgnoredIds((prev) => prev.filter((id) => id !== targetId));
+      if (snapshot.userId) {
+        setSnapshot({
+          ...snapshot,
+          ids: snapshot.ids.filter((id) => id !== targetId),
+        });
+      }
       notifyIgnoredChanged();
     }
     return { error };
   }, []);
 
   return {
-    ignoredIds,
+    ignoredIds: state.ids,
     ignoredSet,
     isIgnored,
     ignoreUser,
     unignoreUser,
     refresh,
-    loading,
+    loading: state.loading,
   };
 }

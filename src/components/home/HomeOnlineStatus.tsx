@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
+import { useBlockedUsers } from "@/hooks/useBlockedUsers";
+import { useIgnoredUsers } from "@/hooks/useIgnoredUsers";
 import {
   loadFriendEdges,
   splitFriendEdges,
@@ -27,6 +29,8 @@ function labelForCount(count: number) {
  */
 export function HomeOnlineStatus() {
   const { user } = useCurrentProfile();
+  const { blockedSet } = useBlockedUsers();
+  const { ignoredSet } = useIgnoredUsers();
   const presenceFeed = useOptionalPresenceFeed();
   const [friends, setFriends] = useState<FriendEdge[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -44,8 +48,12 @@ export function HomeOnlineStatus() {
       return;
     }
     setFailed(false);
-    setFriends(splitFriendEdges(user.id, edges).friends);
-  }, [user]);
+    const next = splitFriendEdges(user.id, edges).friends.filter(
+      (edge) =>
+        !blockedSet.has(edge.other.id) && !ignoredSet.has(edge.other.id),
+    );
+    setFriends(next);
+  }, [user, blockedSet, ignoredSet]);
 
   useEffect(() => {
     void refresh();

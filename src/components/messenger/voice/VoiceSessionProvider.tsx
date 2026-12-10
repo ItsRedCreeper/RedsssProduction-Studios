@@ -932,6 +932,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     if (!connection || !user) return;
     const supabase = createClient();
     const userId = user.id;
+    const channelId = connection.channelId;
 
     async function beat() {
       if (!connectionRef.current || userIdRef.current !== userId) return;
@@ -943,10 +944,49 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       void error;
     }
 
+    async function enforcePermissions() {
+      if (!connectionRef.current || userIdRef.current !== userId) return;
+      if (connectionRef.current.channelId !== channelId) return;
+      const [{ data: canView }, { data: canConnect }, { data: canSpeak }] =
+        await Promise.all([
+          supabase.rpc("user_has_channel_permission", {
+            p_channel_id: channelId,
+            p_permission: "VIEW_CHANNEL",
+          }),
+          supabase.rpc("user_has_channel_permission", {
+            p_channel_id: channelId,
+            p_permission: "CONNECT",
+          }),
+          supabase.rpc("user_has_channel_permission", {
+            p_channel_id: channelId,
+            p_permission: "SPEAK",
+          }),
+        ]);
+      if (!connectionRef.current || userIdRef.current !== userId) return;
+      if (connectionRef.current.channelId !== channelId) return;
+      if (canView !== true || canConnect !== true) {
+        void leaveVoice();
+        return;
+      }
+      if (canSpeak !== true && !mutedRef.current) {
+        setMuted(true);
+        mutedRef.current = true;
+        sessionRef.current?.setMuted(true);
+      }
+    }
+
     void beat();
+    void enforcePermissions();
     const timer = window.setInterval(() => void beat(), VOICE_HEARTBEAT_MS);
-    return () => window.clearInterval(timer);
-  }, [connection, user]);
+    const permTimer = window.setInterval(
+      () => void enforcePermissions(),
+      8_000,
+    );
+    return () => {
+      window.clearInterval(timer);
+      window.clearInterval(permTimer);
+    };
+  }, [connection, user, leaveVoice]);
 
   useEffect(() => {
     if (!user) return;

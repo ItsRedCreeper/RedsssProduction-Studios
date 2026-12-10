@@ -621,15 +621,19 @@ export function MessengerShell({
     !!activeThread &&
     !activeThread.isGroup &&
     isBlocked(activeThread.otherUserId);
-  const [dmBlockedByThem, setDmBlockedByThem] = useState(false);
+  /** null = still checking; never paint peer messages until resolved. */
+  const [dmBlockedByThem, setDmBlockedByThem] = useState<boolean | null>(null);
   const dmOtherId =
     activeThread && !activeThread.isGroup ? activeThread.otherUserId : null;
   /** Block, ignore, or (DM) blocked-by-them — hide messages / typing content. */
   const isMessageHidden = useCallback(
-    (userId: string | null | undefined) =>
-      isBlocked(userId) ||
-      isIgnored(userId) ||
-      (!!dmBlockedByThem && !!dmOtherId && userId === dmOtherId),
+    (userId: string | null | undefined) => {
+      if (!userId) return false;
+      if (isBlocked(userId) || isIgnored(userId)) return true;
+      if (!dmOtherId || userId !== dmOtherId) return false;
+      // While the blocked-by check is in flight, treat peer content as hidden.
+      return dmBlockedByThem !== false;
+    },
     [isBlocked, isIgnored, dmBlockedByThem, dmOtherId],
   );
   const textMode = pane === "server" && activeChannel?.type === "text";
@@ -974,6 +978,7 @@ export function MessengerShell({
       setDmBlockedByThem(false);
       return;
     }
+    setDmBlockedByThem(null);
     let cancelled = false;
     async function refreshBlockedByThem() {
       const { blockedByThem } = await loadIsBlockedBy(dmOtherId!);
@@ -1593,6 +1598,32 @@ export function MessengerShell({
         .maybeSingle();
       if (cancelled) return;
       if (asConvo?.conversation_id) {
+        // Mirror openDm guards before landing on an existing 1:1 thread.
+        const { data: peers } = await supabase
+          .from("dm_participants")
+          .select("user_id")
+          .eq("conversation_id", asConvo.conversation_id)
+          .neq("user_id", user.id);
+        const otherId = peers?.length === 1 ? peers[0]?.user_id : null;
+        if (otherId) {
+          if (isBlocked(otherId) || isIgnored(otherId)) {
+            setError(
+              isBlocked(otherId)
+                ? "You blocked this user. Unblock them to send messages."
+                : "You ignored this user. Unignore them to message them.",
+            );
+            navigate(messengerHomePath(), "replace");
+            return;
+          }
+          const { blockedByThem } = await loadIsBlockedBy(otherId);
+          if (cancelled) return;
+          if (blockedByThem) {
+            setError("This user has blocked you.");
+            navigate(messengerHomePath(), "replace");
+            return;
+          }
+        }
+        if (cancelled) return;
         navigate(messengerDmPath(asConvo.conversation_id), "replace");
         return;
       }
@@ -1602,7 +1633,7 @@ export function MessengerShell({
     return () => {
       cancelled = true;
     };
-  }, [user, dmParam, pane, openDm, navigate]);
+  }, [user, dmParam, pane, openDm, navigate, isBlocked, isIgnored]);
 
   useEffect(() => {
     if (!user) return;
@@ -2189,6 +2220,15 @@ export function MessengerShell({
           const row = payload.new as Tables<"messages">;
           const serverId = channelServerMapRef.current[row.channel_id];
           if (!serverId) return;
+          // Don't light unread dots for authors you've blocked/ignored.
+          if (
+            row.user_id &&
+            row.user_id !== user.id &&
+            (blockedIdsRef.current.includes(row.user_id) ||
+              ignoredIdsRef.current.includes(row.user_id))
+          ) {
+            return;
+          }
           setLastMessageAt((prev) =>
             prev[row.channel_id] === row.created_at
               ? prev
@@ -4005,12 +4045,17 @@ export function MessengerShell({
 
   const canSpeakInConnectedChannel = useMemo(() => {
     if (!connection) return true;
-    if (isServerOwner && connection.serverId === activeServerId) return true;
+    // Only evaluate Speak against the seated server's loaded chrome — never
+    // apply another server's role map to the live mic.
+    if (connection.serverId !== activeServerId) return true;
+    if (channelPending || loadedServerId !== activeServerId) return true;
+    if (isServerOwner) return true;
     const connectedChannel = channels.find(
       (channel) => channel.id === connection.channelId,
     );
+    if (!connectedChannel) return true;
     return can(myPerms, PERMISSIONS.SPEAK, {
-      isOwner: isServerOwner && connection.serverId === activeServerId,
+      isOwner: false,
       overrides: overridesFor(connectedChannel),
       roleIds: myRoleIds,
       userId: user?.id,
@@ -4024,6 +4069,8 @@ export function MessengerShell({
     myRoleIds,
     user?.id,
     overridesFor,
+    channelPending,
+    loadedServerId,
   ]);
 
   // SPEAK denied → stay muted while in that voice channel.
@@ -4034,24 +4081,25 @@ export function MessengerShell({
 
   const canRemainInConnectedVoice = useMemo(() => {
     if (!connection) return true;
-    if (isServerOwner && connection.serverId === activeServerId) return true;
+    // Off-server seats are owned by VoiceSessionProvider permission polling.
     if (connection.serverId !== activeServerId) return true;
     if (channelPending || loadedServerId !== activeServerId) return true;
+    if (isServerOwner) return true;
     const connectedChannel = channels.find(
       (channel) => channel.id === connection.channelId,
     );
-    if (!connectedChannel) return true;
+    // Missing row after load = deleted or RLS hid it (no View Channel).
+    if (!connectedChannel) return false;
     const overrides = overridesFor(connectedChannel);
-    const owner = isServerOwner && connection.serverId === activeServerId;
     return (
       can(myPerms, PERMISSIONS.VIEW_CHANNEL, {
-        isOwner: owner,
+        isOwner: false,
         overrides,
         roleIds: myRoleIds,
         userId: user?.id,
       }) &&
       can(myPerms, PERMISSIONS.CONNECT, {
-        isOwner: owner,
+        isOwner: false,
         overrides,
         roleIds: myRoleIds,
         userId: user?.id,
@@ -7301,7 +7349,7 @@ export function MessengerShell({
               !channelPending &&
               !!activeThread &&
               !dmBlocked &&
-              !dmBlockedByThem &&
+              dmBlockedByThem === false &&
               !(
                 !!activeThread.otherUserId &&
                 !activeThread.isGroup &&
@@ -7312,7 +7360,7 @@ export function MessengerShell({
             joinCallAvailable={
               !!activeConversationId &&
               !dmBlocked &&
-              !dmBlockedByThem &&
+              dmBlockedByThem === false &&
               !(
                 !!activeThread?.otherUserId &&
                 !activeThread.isGroup &&
@@ -7340,7 +7388,7 @@ export function MessengerShell({
               activeThread &&
               activeConversationId &&
               !dmBlocked &&
-              !dmBlockedByThem &&
+              dmBlockedByThem === false &&
               !(
                 !activeThread.isGroup && isIgnored(activeThread.otherUserId)
               )
@@ -7370,7 +7418,7 @@ export function MessengerShell({
               activeThread &&
               activeConversationId &&
               !dmBlocked &&
-              !dmBlockedByThem
+              dmBlockedByThem === false
                 ? () =>
                     void call.startCall({
                       conversationId: activeConversationId,
@@ -7825,9 +7873,13 @@ export function MessengerShell({
                 You blocked this user. Unblock them from Friends → Blocked to
                 message again.
               </div>
-            ) : dmMode && dmBlockedByThem ? (
+            ) : dmMode && dmBlockedByThem === true ? (
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
                 This user has blocked you. You can&apos;t send them messages.
+              </div>
+            ) : dmMode && dmBlockedByThem === null ? (
+              <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
+                Checking conversation…
               </div>
             ) : textMode && isTimedOut ? (
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">

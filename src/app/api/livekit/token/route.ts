@@ -83,6 +83,23 @@ export async function POST(request: Request) {
     if (partError || !participant) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
+    // 1:1: refuse tokens when either side has blocked the other.
+    const { data: peers } = await supabase
+      .from("dm_participants")
+      .select("user_id")
+      .eq("conversation_id", parsed.id);
+    const others = (peers ?? [])
+      .map((row) => row.user_id)
+      .filter((id) => id !== user.id);
+    if (others.length === 1) {
+      const { data: blocked } = await supabase.rpc("are_users_blocked", {
+        a: user.id,
+        b: others[0]!,
+      });
+      if (blocked === true) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
+    }
   }
 
   const { data: profile } = await supabase

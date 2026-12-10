@@ -1,49 +1,36 @@
 # Cursor Status
 
-**Last updated:** 2026-12-09 (Pass 5)
+**Last updated:** 2026-12-09 (Pass 5 follow-up from hunt)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login` → **200**.
 
-## Pass 5 — Fresh full-site review
+## Pass 5 — closed (`6578d7d`) + hunt follow-up
 
-Pass 4 closed (`5d70e05`). Private-channel UI hide (`9ea67e1`) closed. Fresh hunt for permission leaks, access control, races, auth/call edges.
+Pass 5 shipped critical `get_channel_messages` View Channel gate and UI visibility fixes. [Pass 5 block/auth hunt](8246e1c3-79a1-4b21-b661-447633925236) then surfaced additional block/ignore/voice/auth leaks — fixed below.
 
-### Issues found → fixed
+### Follow-up fixes (hunt-driven)
 
-| ID | Severity | Where | Issue | Fix |
-|---|---|---|---|---|
-| **P5-A** | **Critical** | `get_channel_messages` RPC | SECURITY DEFINER only checked server membership — any member could fetch private-channel message history by channel id | Migration `20261210010000_…`: require `VIEW_CHANNEL`; applied to prod |
-| **P5-B** | High | `loadChannelMessages` fallback | Permission errors fell through to table fallback (looked like empty chat); paging fallback ignored `before` | Surface view/member denials; apply `.lt(created_at)` on fallback |
-| **P5-C** | High | `ChannelSidebar` categories | Empty categories still rendered → leaked private category names when all channels were View-denied | Hide sections with zero visible channels |
-| **P5-D** | High | Voice sidebar / speaking | Occupants in View-denied voice channels still flowed into sidebar voice UI | `visibleVoiceStates` filtered to View-visible (+ connected) channels |
-| **P5-E** | Med | Role grant/revoke realtime | Gaining View Channel did not refetch channel rows (RLS had hidden them) | `reloadRoles` also reloads channels + categories |
-| **P5-F** | Med | Invite join landing | Navigated to invite `channel_id` even without View Channel | Check `user_has_channel_permission` before deep-link; else server root |
-| **P5-G** | Med | Friend requests | Client ignored block relation (RLS blocked with cryptic errors) | Pre-check `are_users_blocked` + friendly accept/send errors |
-| **P5-H** | Med | 1:1 calls | Mid-call **ignore** did not hang up (block already did) | Hang up when peer becomes ignored |
+| ID | Severity | Issue | Fix |
+|---|---|---|---|
+| **P5-F1** | Critical | Block/ignore lists empty ~400ms; in-flight refresh dropped updates; ignore was per-hook | Dirty-flag re-fetch; shared ignore store (like blocks) |
+| **P5-F2** | Critical | DM painted peer messages before blocked-by check; `?dm=` skipped guards | Tri-state `dmBlockedByThem`; hide until resolved; deep-link guards |
+| **P5-F3** | High | Voice leave/mute wrong when viewing another server; deleted channel kept seat | Local chrome only on seated server; missing channel → leave; VoiceSessionProvider polls VIEW/CONNECT/SPEAK |
+| **P5-F4** | High | Call token ignored blocks; Join chips raced; stale incoming ring | LiveKit 1:1 block check; openCalls request id; revalidate incoming on tab focus |
+| **P5-F5** | High | Unread summary counted blocked/ignored authors | Migration `get_unread_summary` filters blocks/ignores; skip `lastMessageAt` bump |
+| **P5-F6** | Med | Home online strip counted blocked friends | Filter blocked/ignored edges |
+| **P5-F7** | Med | Google-link RPC error cleared confirm cookie | Keep cookie + stay on prompt on error |
+| **P5-F8** | Med | OAuth callback `Secure` used internal URL | Use `publicRequestOrigin` for Secure |
 
-### Intentional / left alone
+### Intentional / deferred
 
-- **Server Settings** still lists all channels for Manage Channels / owner — needed to configure overrides; sidebar remains View-filtered.
-- **Decorative lock icon** on private channels the viewer *can* see — Discord-like, not a leak.
-- **Empty categories for managers** hidden too — privacy over showing empty private category headers; create via header / settings.
-- **Games** placeholder stub — product decision.
-- **READ_MESSAGE_HISTORY** not separately enforced beyond View — Discord-style history deny is still a possible follow-up.
-- **voice_states RLS** remains server-member-wide; UI no longer surfaces seats for hidden channels.
+- **Quoted reply text from blocked-by-them** in channel messages — still shows your own quote of them (DM bodies gated).
+- **Typing/presence from people who blocked you** — outgoing block/ignore filtered; inbound “blocked me” typing still a possible follow-up.
+- **Group call start with a blocked peer in the roster** — 1:1 gated; group still joins (other members remain).
+- **Server Settings** lists all channels for managers — configure overrides.
+- **Games** stub; **READ_MESSAGE_HISTORY** separate deny still open.
 
 ### Remaining limitations
 
-- Background speaking subscriptions may still briefly watch non-visible voice topics (no UI render).
-- Cross-server `lastMessageAt` still keyed by channel ids from membership channel list; server dots for *other* servers trust `get_unread_summary` only.
-- Edge Function redeploy for temp-password still pending for prod parity (from earlier passes).
-
-### Main files touched (Pass 5)
-
-- `supabase/migrations/20261210010000_get_channel_messages_view_channel.sql` (+ applied remote)
-- `src/components/messenger/data.ts`
-- `src/components/messenger/ChannelSidebar.tsx`
-- `src/components/messenger/MessengerShell.tsx`
-- `src/components/messenger/InviteLanding.tsx`
-- `src/components/messenger/voice/CallSessionProvider.tsx`
-- `src/lib/friends.ts`
-- `cursor-status.md`
+- Speaking watchers may briefly subscribe to non-visible voice topics (no UI).
+- Temp-password Edge Function redeploy still pending.

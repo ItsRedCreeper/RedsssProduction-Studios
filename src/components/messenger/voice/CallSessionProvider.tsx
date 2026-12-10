@@ -978,9 +978,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     setWatchId(conversationId);
   }, []);
 
+  const openCallsRequestRef = useRef(0);
   const refreshOpenCalls = useCallback(async (conversationIds: string[]) => {
+    const requestId = ++openCallsRequestRef.current;
     if (conversationIds.length === 0) {
-      setOpenCalls({});
+      if (requestId === openCallsRequestRef.current) setOpenCalls({});
       return;
     }
     const supabase = createClient();
@@ -988,10 +990,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       .from("dm_call_sessions")
       .select("conversation_id, with_video, started_by")
       .in("conversation_id", conversationIds);
+    if (requestId !== openCallsRequestRef.current) return;
     const { data: parts } = await supabase
       .from("dm_call_participants")
       .select("conversation_id")
       .in("conversation_id", conversationIds);
+    if (requestId !== openCallsRequestRef.current) return;
     const counts = new Map<string, number>();
     for (const row of parts ?? []) {
       counts.set(row.conversation_id, (counts.get(row.conversation_id) ?? 0) + 1);
@@ -1138,13 +1142,40 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     if (connectionRef.current || outgoingRef.current || voiceBusyRef.current) {
       return;
     }
+    const supabase = createClient();
     if (incomingRef.current) {
-      // Already have an invite — restart sound/title (blocked while hidden).
-      startIncomingAlerts(incomingRef.current.fromUsername);
+      const existing = incomingRef.current;
+      // Re-validate a stale modal: cancel / expire / block while backgrounded.
+      if (
+        isBlockedRef.current?.(existing.fromUserId) ||
+        isIgnoredRef.current?.(existing.fromUserId)
+      ) {
+        stopIncomingAlerts();
+        setIncoming(null);
+        return;
+      }
+      const { data: stillRinging } = await supabase
+        .from("dm_call_sessions")
+        .select("conversation_id, updated_at, created_at")
+        .eq("conversation_id", existing.conversationId)
+        .eq("started_by", existing.fromUserId)
+        .maybeSingle();
+      const stamped = stillRinging
+        ? Date.parse(stillRinging.updated_at || stillRinging.created_at)
+        : NaN;
+      const expired =
+        !stillRinging ||
+        (!Number.isNaN(stamped) &&
+          stamped < Date.now() - (RING_TIMEOUT_MS + 8_000));
+      if (expired) {
+        stopIncomingAlerts();
+        setIncoming(null);
+        return;
+      }
+      startIncomingAlerts(existing.fromUsername);
       return;
     }
 
-    const supabase = createClient();
     const { data: mine } = await supabase
       .from("dm_participants")
       .select("conversation_id")
@@ -1222,7 +1253,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       });
       return;
     }
-  }, [startIncomingAlerts, user]);
+  }, [startIncomingAlerts, stopIncomingAlerts, user]);
 
   useEffect(() => {
     if (!user) return;

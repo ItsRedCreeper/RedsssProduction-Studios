@@ -18,6 +18,7 @@ export function notifyBlockedChanged() {
 
 type Snapshot = {
   ids: string[];
+  /** True until the first successful load for the current user finishes. */
   loading: boolean;
   userId: string | null;
 };
@@ -25,6 +26,8 @@ type Snapshot = {
 let snapshot: Snapshot = { ids: [], loading: true, userId: null };
 const listeners = new Set<() => void>();
 let loadPromise: Promise<void> | null = null;
+let loadGeneration = 0;
+let dirtyWhileLoading = false;
 let startedForUser: string | null = null;
 let realtimeChannel: ReturnType<ReturnType<typeof createClient>["channel"]> | null =
   null;
@@ -39,14 +42,22 @@ function setSnapshot(next: Snapshot) {
 }
 
 async function refreshBlocked(userId: string) {
-  if (loadPromise) return loadPromise;
+  if (loadPromise) {
+    dirtyWhileLoading = true;
+    return loadPromise;
+  }
+  const generation = ++loadGeneration;
   loadPromise = (async () => {
-    const { ids: next } = await loadBlockedIds();
-    if (snapshot.userId === userId) {
-      setSnapshot({ ids: next, loading: false, userId });
-    }
+    do {
+      dirtyWhileLoading = false;
+      const { ids: next } = await loadBlockedIds();
+      if (generation !== loadGeneration) return;
+      if (snapshot.userId === userId) {
+        setSnapshot({ ids: next, loading: false, userId });
+      }
+    } while (dirtyWhileLoading && generation === loadGeneration);
   })().finally(() => {
-    loadPromise = null;
+    if (generation === loadGeneration) loadPromise = null;
   });
   return loadPromise;
 }
@@ -61,6 +72,9 @@ function ensureBlockedStore(userId: string | null) {
   }
   if (!userId) {
     startedForUser = null;
+    loadGeneration += 1;
+    dirtyWhileLoading = false;
+    loadPromise = null;
     if (realtimeChannel) {
       const supabase = createClient();
       void supabase.removeChannel(realtimeChannel);

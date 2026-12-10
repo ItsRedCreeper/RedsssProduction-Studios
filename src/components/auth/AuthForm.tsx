@@ -97,10 +97,17 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
         return;
       }
       const supabase = createClient();
-      const { data: needsConfirm } = await supabase.rpc(
+      const { data: needsConfirm, error: pendingError } = await supabase.rpc(
         "pending_google_email_link",
       );
       if (cancelled) return;
+      // RPC failure must keep the confirm cookie — clearing it lets the proxy
+      // send a signed-in user into the app with an unverified auto-link.
+      if (pendingError) {
+        setError("Couldn't verify Google linking. Try again.");
+        setGoogleLinkPrompt(true);
+        return;
+      }
       if (needsConfirm !== true) {
         clearPendingGoogleLinkCookie();
         const params = new URLSearchParams(searchParams.toString());

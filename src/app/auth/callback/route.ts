@@ -28,9 +28,10 @@ type CookieToSet = {
 function applyCookies(
   response: NextResponse,
   pendingCookies: CookieToSet[],
-  requestUrl: string,
+  /** Public origin (https behind CDN), not the internal request URL. */
+  publicOrigin: string,
 ) {
-  const secure = requestUrl.startsWith("https://");
+  const secure = publicOrigin.startsWith("https:");
   for (const { name, value, options } of pendingCookies) {
     const { domain: _domain, ...rest } = options ?? {};
     response.cookies.set(name, value, {
@@ -74,7 +75,7 @@ export async function GET(request: NextRequest) {
     return applyCookies(
       NextResponse.redirect(backToLogin),
       [clearIntentCookie],
-      request.url,
+      origin,
     );
   }
 
@@ -83,7 +84,7 @@ export async function GET(request: NextRequest) {
     return applyCookies(
       NextResponse.redirect(backToLogin),
       [clearIntentCookie],
-      request.url,
+      origin,
     );
   }
 
@@ -92,7 +93,7 @@ export async function GET(request: NextRequest) {
     return applyCookies(
       NextResponse.redirect(backToLogin),
       [clearIntentCookie],
-      request.url,
+      origin,
     );
   }
 
@@ -132,7 +133,7 @@ export async function GET(request: NextRequest) {
     return applyCookies(
       NextResponse.redirect(backToLogin),
       pendingCookies,
-      request.url,
+      origin,
     );
   }
 
@@ -146,7 +147,7 @@ export async function GET(request: NextRequest) {
     return applyCookies(
       NextResponse.redirect(backToLogin),
       pendingCookies,
-      request.url,
+      origin,
     );
   }
 
@@ -193,7 +194,7 @@ export async function GET(request: NextRequest) {
     return applyCookies(
       NextResponse.redirect(backToLogin),
       pendingCookies,
-      request.url,
+      origin,
     );
   }
 
@@ -223,7 +224,7 @@ export async function GET(request: NextRequest) {
       return applyCookies(
         NextResponse.redirect(confirmUrl),
         pendingCookies,
-        request.url,
+        origin,
       );
     }
   }
@@ -231,6 +232,6 @@ export async function GET(request: NextRequest) {
   return applyCookies(
     NextResponse.redirect(successUrl),
     pendingCookies,
-    request.url,
+    origin,
   );
 }
