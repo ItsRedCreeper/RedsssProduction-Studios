@@ -741,6 +741,7 @@ export async function uploadAttachment(
   userId: string,
   file: File,
   signal?: AbortSignal,
+  scope?: { channelId?: string | null; conversationId?: string | null },
 ) {
   const { fitImageToMaxBytes, MESSAGE_ATTACHMENT_MAX_BYTES } = await import(
     "@/lib/compress-image"
@@ -768,7 +769,12 @@ export async function uploadAttachment(
     return { attachment: null as null, error: "aborted" };
   }
   const supabase = createClient();
-  const path = `${userId}/${Date.now()}-${safeFileName(uploadFile.name)}`;
+  // Scoped paths so storage SELECT cannot list the whole bucket.
+  const path = scope?.channelId
+    ? `c/${scope.channelId}/${userId}/${Date.now()}-${safeFileName(uploadFile.name)}`
+    : scope?.conversationId
+      ? `d/${scope.conversationId}/${userId}/${Date.now()}-${safeFileName(uploadFile.name)}`
+      : `${userId}/${Date.now()}-${safeFileName(uploadFile.name)}`;
   const { error } = await supabase.storage
     .from("message-attachments")
     .upload(path, uploadFile, {
@@ -782,10 +788,10 @@ export async function uploadAttachment(
     void supabase.storage.from("message-attachments").remove([path]);
     return { attachment: null as null, error: "aborted" };
   }
-  // Bucket is private — store a long-lived signed URL (auth required to mint).
+  // Shorter signed TTL — re-sign on read when needed.
   const { data: signed, error: signError } = await supabase.storage
     .from("message-attachments")
-    .createSignedUrl(path, 60 * 60 * 24 * 365);
+    .createSignedUrl(path, 60 * 60);
   if (signError || !signed?.signedUrl) {
     void supabase.storage.from("message-attachments").remove([path]);
     return {
@@ -819,7 +825,7 @@ export async function resolveAttachmentUrl(url: string) {
   const supabase = createClient();
   const { data } = await supabase.storage
     .from("message-attachments")
-    .createSignedUrl(path, 60 * 60 * 24);
+    .createSignedUrl(path, 60 * 60);
   return data?.signedUrl ?? url;
 }
 

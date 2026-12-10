@@ -5617,6 +5617,7 @@ export function MessengerShell({
         user.id,
         item.file,
         uploadAbort.signal,
+        { channelId },
       );
       if (!sendStillCurrent() || uploadAbort.signal.aborted) {
         delete lastChannelSendAt.current[channelId];
@@ -5902,6 +5903,7 @@ export function MessengerShell({
         user.id,
         item.file,
         uploadAbort.signal,
+        { conversationId },
       );
       if (!sendStillCurrent() || uploadAbort.signal.aborted) {
         sendingRef.current = false;

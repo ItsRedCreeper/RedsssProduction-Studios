@@ -55,12 +55,18 @@ export async function POST(request: Request) {
     }
     const { data: membership, error: memberError } = await supabase
       .from("server_members")
-      .select("user_id")
+      .select("user_id, timed_out_until")
       .eq("server_id", channel.server_id)
       .eq("user_id", user.id)
       .maybeSingle();
     if (memberError || !membership) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+    if (
+      membership.timed_out_until &&
+      Date.parse(membership.timed_out_until) > Date.now()
+    ) {
+      return NextResponse.json({ error: "Timed out" }, { status: 403 });
     }
     const [{ data: canView }, { data: canConnect }, { data: canSpeak }] =
       await Promise.all([
