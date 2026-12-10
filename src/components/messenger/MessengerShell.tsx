@@ -1538,40 +1538,20 @@ export function MessengerShell({
           }
         }
 
-        const { data: convo, error: convoError } = await supabase
-          .from("dm_conversations")
-          .insert({})
-          .select("*")
-          .single();
-        if (convoError || !convo) {
+        // Definer RPC creates both seats — never self-join an arbitrary convo.
+        const { data: ensuredId, error: ensureError } = await supabase.rpc(
+          "ensure_dm_conversation",
+          { other_user_id: otherUserId },
+        );
+        if (ensureError || !ensuredId) {
           setError(
-            friendlyBlockDmMessage(convoError?.message) ??
-              convoError?.message ??
+            friendlyBlockDmMessage(ensureError?.message) ??
+              ensureError?.message ??
               "Could not start a conversation.",
           );
           return null;
         }
-        const { error: selfPartError } = await supabase.from("dm_participants").insert({
-          conversation_id: convo.id,
-          user_id: user.id,
-        });
-        if (selfPartError) {
-          setError(
-            friendlyBlockDmMessage(selfPartError.message) ?? selfPartError.message,
-          );
-          return null;
-        }
-        const { error: otherPartError } = await supabase.from("dm_participants").insert({
-          conversation_id: convo.id,
-          user_id: otherUserId,
-        });
-        if (otherPartError) {
-          setError(
-            friendlyBlockDmMessage(otherPartError.message) ??
-              otherPartError.message,
-          );
-          return null;
-        }
+        const convo = { id: ensuredId as string };
         await refreshThreads();
         return convo.id;
       })().finally(() => {

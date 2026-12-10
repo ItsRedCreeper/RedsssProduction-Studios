@@ -782,10 +782,20 @@ export async function uploadAttachment(
     void supabase.storage.from("message-attachments").remove([path]);
     return { attachment: null as null, error: "aborted" };
   }
-  const { data } = supabase.storage.from("message-attachments").getPublicUrl(path);
+  // Bucket is private — store a long-lived signed URL (auth required to mint).
+  const { data: signed, error: signError } = await supabase.storage
+    .from("message-attachments")
+    .createSignedUrl(path, 60 * 60 * 24 * 365);
+  if (signError || !signed?.signedUrl) {
+    void supabase.storage.from("message-attachments").remove([path]);
+    return {
+      attachment: null as null,
+      error: signError?.message ?? "Could not sign attachment URL.",
+    };
+  }
   return {
     attachment: {
-      url: data.publicUrl,
+      url: signed.signedUrl,
       type: uploadFile.type || "application/octet-stream",
       name: uploadFile.name,
       size: uploadFile.size,
@@ -794,6 +804,23 @@ export async function uploadAttachment(
     },
     error: null as string | null,
   };
+}
+
+/** Re-sign legacy public attachment URLs after the bucket was made private. */
+export async function resolveAttachmentUrl(url: string) {
+  if (!url) return url;
+  const marker = "/message-attachments/";
+  const idx = url.indexOf(marker);
+  if (idx === -1) return url;
+  const path = decodeURIComponent(
+    url.slice(idx + marker.length).split("?")[0] ?? "",
+  );
+  if (!path) return url;
+  const supabase = createClient();
+  const { data } = await supabase.storage
+    .from("message-attachments")
+    .createSignedUrl(path, 60 * 60 * 24);
+  return data?.signedUrl ?? url;
 }
 
 export async function saveChannelRead(

@@ -19,6 +19,7 @@ import {
   isVideoMime,
   type MessageAttachment,
 } from "@/lib/message-media";
+import { resolveAttachmentUrl } from "@/components/messenger/data";
 
 type MessageMediaProps = {
   message: {
@@ -35,10 +36,28 @@ function safeDownloadName(name: string | undefined | null) {
 }
 
 export function MessageMedia({ message }: MessageMediaProps) {
-  const items = useMemo(() => attachmentsFromMessage(message), [message]);
+  const rawItems = useMemo(() => attachmentsFromMessage(message), [message]);
+  const [items, setItems] = useState(rawItems);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [downloadingUrl, setDownloadingUrl] = useState<string | null>(null);
   const inlineVideoRefs = useRef<Map<number, HTMLVideoElement>>(new Map());
+
+  useEffect(() => {
+    let cancelled = false;
+    setItems(rawItems);
+    void (async () => {
+      const next = await Promise.all(
+        rawItems.map(async (item) => ({
+          ...item,
+          url: await resolveAttachmentUrl(item.url),
+        })),
+      );
+      if (!cancelled) setItems(next);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [rawItems]);
 
   useEffect(() => {
     if (lightboxIndex == null) return;

@@ -1,36 +1,37 @@
 # Cursor Status
 
-**Last updated:** 2026-12-09 (Pass 5 follow-up from hunt)
+**Last updated:** 2026-12-09 (Pass 5 access-control hardening)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login` → **200**.
 
-## Pass 5 — closed (`6578d7d`) + hunt follow-up
+## Pass 5 — closed + hunt follow-ups
 
-Pass 5 shipped critical `get_channel_messages` View Channel gate and UI visibility fixes. [Pass 5 block/auth hunt](8246e1c3-79a1-4b21-b661-447633925236) then surfaced additional block/ignore/voice/auth leaks — fixed below.
+Pass 5 UI/visibility (`6578d7d`) and block/ignore follow-up (`1e12743`) shipped. [Pass 5 permission hunt](c0bbd54e-601a-425f-8112-a47b620a8c66) found remaining **server-side** holes — hardened in this commit.
 
-### Follow-up fixes (hunt-driven)
+### Access-control fixes (this batch)
 
 | ID | Severity | Issue | Fix |
 |---|---|---|---|
-| **P5-F1** | Critical | Block/ignore lists empty ~400ms; in-flight refresh dropped updates; ignore was per-hook | Dirty-flag re-fetch; shared ignore store (like blocks) |
-| **P5-F2** | Critical | DM painted peer messages before blocked-by check; `?dm=` skipped guards | Tri-state `dmBlockedByThem`; hide until resolved; deep-link guards |
-| **P5-F3** | High | Voice leave/mute wrong when viewing another server; deleted channel kept seat | Local chrome only on seated server; missing channel → leave; VoiceSessionProvider polls VIEW/CONNECT/SPEAK |
-| **P5-F4** | High | Call token ignored blocks; Join chips raced; stale incoming ring | LiveKit 1:1 block check; openCalls request id; revalidate incoming on tab focus |
-| **P5-F5** | High | Unread summary counted blocked/ignored authors | Migration `get_unread_summary` filters blocks/ignores; skip `lastMessageAt` bump |
-| **P5-F6** | Med | Home online strip counted blocked friends | Filter blocked/ignored edges |
-| **P5-F7** | Med | Google-link RPC error cleared confirm cookie | Keep cookie + stay on prompt on error |
-| **P5-F8** | Med | OAuth callback `Secure` used internal URL | Use `publicRequestOrigin` for Secure |
+| **P5-S1** | Critical | `get_channel_messages` membership-only | Already gated (`VIEW_CHANNEL`) in `20261210002001` — verified live |
+| **P5-S2** | Critical | Anyone could join any DM / pad a 1:1 | Insert guard trigger + tightened RLS; `openDm` / invites use `ensure_dm_conversation` |
+| **P5-S3** | Critical | Any member could ban/unban/read ban list | `BAN_MEMBERS` (or owner) required |
+| **P5-S4** | High | `message-attachments` world-readable | Bucket private; authenticated read; signed URLs + re-sign helper |
+| **P5-S5** | High | Preview ignored synced category privacy | `preview_guest_can_view_channel` uses synced overrides; categories filtered |
+| **P5-S6** | High | Voice/thread/invite SELECT membership-only | View Channel / manage gates |
+| **P5-S7** | Med | Automod list / audit / emoji writes too open | Manage Server / Manage Emojis gates |
+| **P5-S8** | Med | Timeout client-only | `BEFORE INSERT` on messages enforces timeout |
+
+### Already fixed earlier in Pass 5
+
+- Empty private categories hidden in sidebar
+- Voice seat leave when channel missing / permission poll
+- Unread summary hides blocked/ignored authors
 
 ### Intentional / deferred
 
-- **Quoted reply text from blocked-by-them** in channel messages — still shows your own quote of them (DM bodies gated).
-- **Typing/presence from people who blocked you** — outgoing block/ignore filtered; inbound “blocked me” typing still a possible follow-up.
-- **Group call start with a blocked peer in the roster** — 1:1 gated; group still joins (other members remain).
-- **Server Settings** lists all channels for managers — configure overrides.
-- **Games** stub; **READ_MESSAGE_HISTORY** separate deny still open.
-
-### Remaining limitations
-
-- Speaking watchers may briefly subscribe to non-visible voice topics (no UI).
-- Temp-password Edge Function redeploy still pending.
+- **Role hierarchy / “only grant what you have”** still enforced in Server Settings UI — DB trigger still open.
+- **READ_MESSAGE_HISTORY** deny still not applied to history RPCs.
+- **Attachment URLs** readable by any authenticated user who has the path (not anonymous); channel-scoped storage paths would be the next step.
+- **has_channel_permission_for** `@everyone` Allow for non-members — separate review.
+- **Games** stub; temp-password Edge Function redeploy still pending.

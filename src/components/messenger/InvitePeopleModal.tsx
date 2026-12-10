@@ -202,23 +202,25 @@ export function InvitePeopleModal({
         .from("dm_participants")
         .select("conversation_id")
         .eq("user_id", friend.id);
-      let conversationId =
-        (theirs ?? []).find((row) => mineIds.has(row.conversation_id))?.conversation_id ??
-        null;
+      // Prefer a true 1:1 — never drop a server invite into a shared group DM.
+      let conversationId: string | null = null;
+      const sharedIds = (theirs ?? [])
+        .map((row) => row.conversation_id)
+        .filter((id) => mineIds.has(id));
+      if (sharedIds.length > 0) {
+        const { data: convos } = await supabase
+          .from("dm_conversations")
+          .select("id, is_group")
+          .in("id", sharedIds);
+        conversationId =
+          (convos ?? []).find((row) => !row.is_group)?.id ?? null;
+      }
 
       if (!conversationId) {
-        const { data: created } = await supabase
-          .from("dm_conversations")
-          .insert({})
-          .select("id")
-          .single();
-        if (created) {
-          conversationId = created.id;
-          await supabase.from("dm_participants").insert([
-            { conversation_id: created.id, user_id: userId },
-            { conversation_id: created.id, user_id: friend.id },
-          ]);
-        }
+        const { data: ensured } = await supabase.rpc("ensure_dm_conversation", {
+          other_user_id: friend.id,
+        });
+        conversationId = (ensured as string | null) ?? null;
       }
 
       if (conversationId) {
