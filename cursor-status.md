@@ -47,6 +47,12 @@ Fresh full-site review after Pass 2 close. Focus: races, stale call/DM state, au
 | **P3-AF** | Med | Reports create | Upload failure message lost when opening detail | Re-apply warning to `detailError` after `openDetail` |
 | **P3-AG** | Low | Home slideshow | Touch hover-hidden arrows; tiny dots | Hover-capable media for fade; larger tap targets on dots |
 | **P3-AH** | Low | Comment images | ImagePicker always showed report max (8) | Pass `maxCount` for comment cap (4) |
+| **P3-AI** | High | No-view chrome / voice | Search/pins/members/chat + reconnect still worked without VIEW; overlays/voice stayed | Gate header actions; teardown closes overlays + leaveVoice; recover gated |
+| **P3-AJ** | High | Calls | Failed join still invited; blocked-by ignored; call audio ignored blocks | `joinMesh` bool + invite only if connected; `loadIsBlockedBy` on start/accept/invite/recover; `setBlockedPeerIds` + hang up 1:1 |
+| **P3-AK** | Med | Unread / DMs / roles | Stale refresh revived badges; closed threads resurrected; role reload races | Request ids; keep watermarks until newer; stamp role reloads |
+| **P3-AL** | Med | History / sounds | Snapshot wiped live inserts; hidden authors dinged + badged | Merge history by id; skip sound/activity for blocked/ignored |
+| **P3-AM** | Med | Voice perms | Lost VIEW/CONNECT kept seat; restore/token skipped checks | Leave on perm loss; restore + LiveKit token use `user_has_channel_permission` |
+| **P3-AN** | Med | Private deep-link | Non-members waited forever for self in members[] | Only wait while member-of-server and self row missing |
 
 ### Intentional / left alone
 

@@ -852,6 +852,22 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       ]);
       if (cancelled || !channel || !server) return;
 
+      const [{ data: canView }, { data: canConnect }] = await Promise.all([
+        supabase.rpc("user_has_channel_permission", {
+          p_channel_id: data.channel_id,
+          p_permission: "VIEW_CHANNEL",
+        }),
+        supabase.rpc("user_has_channel_permission", {
+          p_channel_id: data.channel_id,
+          p_permission: "CONNECT",
+        }),
+      ]);
+      if (cancelled) return;
+      if (canView !== true || canConnect !== true) {
+        await supabase.from("voice_states").delete().eq("user_id", uid);
+        return;
+      }
+
       syncSkipFromStorage();
       if (cancelled || skipAutoJoinRef.current.has(data.channel_id)) {
         await supabase.from("voice_states").delete().eq("user_id", uid);

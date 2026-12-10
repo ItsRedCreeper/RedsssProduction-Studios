@@ -60,6 +60,19 @@ export async function POST(request: Request) {
     if (memberError || !membership) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
+    const [{ data: canView }, { data: canConnect }] = await Promise.all([
+      supabase.rpc("user_has_channel_permission", {
+        p_channel_id: channel.id,
+        p_permission: "VIEW_CHANNEL",
+      }),
+      supabase.rpc("user_has_channel_permission", {
+        p_channel_id: channel.id,
+        p_permission: "CONNECT",
+      }),
+    ]);
+    if (canView !== true || canConnect !== true) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
   } else {
     const { data: participant, error: partError } = await supabase
       .from("dm_participants")

@@ -17,6 +17,7 @@ import { useOptionalVoiceSession } from "@/components/messenger/voice/voiceSessi
 import { useBlockedUsers } from "@/hooks/useBlockedUsers";
 import { useIgnoredUsers } from "@/hooks/useIgnoredUsers";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
+import { loadIsBlockedBy } from "@/lib/blocking";
 import { encodeMissedCallMessage } from "@/lib/missed-call";
 import {
   playSound,
@@ -113,7 +114,7 @@ type RingtoneHandle = {
 export function CallSessionProvider({ children }: { children: ReactNode }) {
   const { user, profile } = useCurrentProfile();
   const voice = useOptionalVoiceSession();
-  const { isBlocked } = useBlockedUsers();
+  const { isBlocked, blockedIds } = useBlockedUsers();
   const { isIgnored } = useIgnoredUsers();
   const devices = useAudioDevices();
   const mediaQuality = useMediaQualityPrefs();
@@ -386,8 +387,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       peerNames?: Record<string, string>;
       /** Skip leave when caller already cleaned sessions (1:1 ring). */
       skipEnsure?: boolean;
-    }) => {
-      if (!user) return;
+    }): Promise<boolean> => {
+      if (!user) return false;
       playSound("voice-join");
       if (!args.skipEnsure) await ensureLeftOtherSessions();
       else {
@@ -491,13 +492,13 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         if (gen !== sessionGenRef.current) {
           await session.dispose();
           if (sessionRef.current === session) sessionRef.current = null;
-          return;
+          return false;
         }
         await session.connect({ url, token, identity: user.id });
         if (gen !== sessionGenRef.current) {
           await session.dispose();
           if (sessionRef.current === session) sessionRef.current = null;
-          return;
+          return false;
         }
         peersLive = true;
         if (devices.inputDeviceId) {
@@ -517,9 +518,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           clearRingTimer();
           setOutgoing(null);
         }
-        return;
+        return false;
       }
 
+      session.setBlockedPeerIds(blockedIds);
       await upsertPresence(args.conversationId, {
         withVideo: args.withVideo,
         cameraOn: cameraOnRef.current,
@@ -550,8 +552,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         conversationId: args.conversationId,
         peerUserIds: args.peerUserIds,
       });
+      return true;
     },
     [
+      blockedIds,
       cleanupMedia,
       clearRingTimer,
       deafened,
@@ -585,6 +589,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           (isBlockedRef.current?.(peerId) || isIgnoredRef.current?.(peerId))
         ) {
           return;
+        }
+        if (peerId) {
+          const { blockedByThem } = await loadIsBlockedBy(peerId);
+          if (blockedByThem) return;
         }
       }
 
@@ -630,7 +638,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         withVideo,
         peerUserId,
       });
-      await joinMesh({
+      const joined = await joinMesh({
         conversationId: args.conversationId,
         label: args.label,
         withVideo,
@@ -639,6 +647,29 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         peerNames: args.peerNames,
         skipEnsure: true,
       });
+      // Failed/cancelled connect must not ring the peer.
+      if (
+        !joined ||
+        outgoingRef.current?.conversationId !== args.conversationId ||
+        connectionRef.current?.conversationId !== args.conversationId
+      ) {
+        return;
+      }
+      // Re-check block after connect latency (peer may have blocked mid-join).
+      if (
+        isBlockedRef.current?.(peerUserId) ||
+        isIgnoredRef.current?.(peerUserId)
+      ) {
+        await leaveCall();
+        return;
+      }
+      {
+        const { blockedByThem } = await loadIsBlockedBy(peerUserId);
+        if (blockedByThem) {
+          await leaveCall();
+          return;
+        }
+      }
       const invitePayload: CtrlPayload = {
         kind: "invite",
         from: user.id,
@@ -716,6 +747,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         ) {
           return;
         }
+        if (peerId) {
+          const { blockedByThem } = await loadIsBlockedBy(peerId);
+          if (blockedByThem) return;
+        }
       }
       const supabase = createClient();
       const { data: existing } = await supabase
@@ -754,13 +789,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const acceptCall = useCallback(async () => {
     const invite = incoming;
     if (!invite || !user) return;
-    // Invite may still be showing after a mid-ring block/ignore or voice join.
-    if (
-      voiceBusyRef.current ||
-      connectionRef.current ||
-      isBlockedRef.current?.(invite.fromUserId) ||
-      isIgnoredRef.current?.(invite.fromUserId)
-    ) {
+    const declineHidden = () => {
       stopIncomingAlerts();
       const declinePayload: CtrlPayload = {
         kind: "decline",
@@ -770,6 +799,20 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       void broadcastCtrl(invite.conversationId, declinePayload);
       void broadcastInbox(invite.fromUserId, declinePayload);
       setIncoming(null);
+    };
+    // Invite may still be showing after a mid-ring block/ignore or voice join.
+    if (
+      voiceBusyRef.current ||
+      connectionRef.current ||
+      isBlockedRef.current?.(invite.fromUserId) ||
+      isIgnoredRef.current?.(invite.fromUserId)
+    ) {
+      declineHidden();
+      return;
+    }
+    const { blockedByThem } = await loadIsBlockedBy(invite.fromUserId);
+    if (blockedByThem) {
+      declineHidden();
       return;
     }
     stopIncomingAlerts();
@@ -993,16 +1036,27 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           declineBusyOrHidden();
           return;
         }
-        setIncoming((prev) => {
-          if (prev?.conversationId === msg.conversationId) return prev;
-          return {
-            conversationId: msg.conversationId,
-            fromUserId: msg.from,
-            fromUsername: msg.fromUsername,
-            withVideo: msg.withVideo,
-            label: msg.label,
-          };
-        });
+        void (async () => {
+          const { blockedByThem } = await loadIsBlockedBy(msg.from);
+          if (blockedByThem) {
+            declineBusyOrHidden();
+            return;
+          }
+          if (connectionRef.current || voiceBusyRef.current) {
+            declineBusyOrHidden();
+            return;
+          }
+          setIncoming((prev) => {
+            if (prev?.conversationId === msg.conversationId) return prev;
+            return {
+              conversationId: msg.conversationId,
+              fromUserId: msg.from,
+              fromUsername: msg.fromUsername,
+              withVideo: msg.withVideo,
+              label: msg.label,
+            };
+          });
+        })();
         return;
       }
 
@@ -1064,6 +1118,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     };
   }, [incoming, connection, startIncomingAlerts, stopIncomingAlerts]);
 
+  // Mute blocked peers in group calls; hang up 1:1 when either side is blocked by me.
+  useEffect(() => {
+    sessionRef.current?.setBlockedPeerIds(blockedIds);
+    const active = connectionRef.current;
+    if (!active || active.isGroup) return;
+    const peerId = active.peerUserIds[0];
+    if (peerId && isBlocked(peerId)) {
+      void leaveCall();
+    }
+  }, [blockedIds, isBlocked, leaveCall, connection]);
+
   /**
    * Background tabs often miss ephemeral invite broadcasts. When the user
    * returns, discover any still-ringing 1:1 call from the DB and show the modal.
@@ -1124,6 +1189,22 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           void broadcastInbox(session.started_by, declinePayload);
         }
         continue;
+      }
+      {
+        const { blockedByThem } = await loadIsBlockedBy(session.started_by);
+        if (blockedByThem) {
+          const uid = userIdRef.current;
+          if (uid) {
+            const declinePayload: CtrlPayload = {
+              kind: "decline",
+              from: uid,
+              conversationId: session.conversation_id,
+            };
+            void broadcastCtrl(session.conversation_id, declinePayload);
+            void broadcastInbox(session.started_by, declinePayload);
+          }
+          continue;
+        }
       }
 
       const { data: caller } = await supabase

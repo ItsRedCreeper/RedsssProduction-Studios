@@ -551,6 +551,8 @@ export function MessengerShell({
   const serversRequest = useRef(0);
   const messagesRequest = useRef(0);
   const dmMessagesRequest = useRef(0);
+  const threadsRequest = useRef(0);
+  const rolesReloadRequest = useRef(0);
   const sendRequest = useRef(0);
   const sendingRef = useRef(false);
   const messagesChannelRef = useRef<string | null>(null);
@@ -816,12 +818,13 @@ export function MessengerShell({
     if (reconnectTick === 0) return;
     let cancelled = false;
     async function recover() {
-      if (activeChannelId && !previewMode) {
+      if (activeChannelId && !previewMode && canViewActiveChannelRef.current) {
         const channelId = activeChannelId;
         const result = await loadChannelMessages(channelId);
         if (cancelled || result.error) return;
         // Channel may have changed while the fetch was in flight.
         if (messagesChannelRef.current !== channelId) return;
+        if (!canViewActiveChannelRef.current) return;
         setMessages((prev) => {
           const map = new Map(prev.map((row) => [row.id, row]));
           for (const row of result.messages) map.set(row.id, row);
@@ -1155,6 +1158,7 @@ export function MessengerShell({
       setLoadingThreads(false);
       return;
     }
+    const requestId = ++threadsRequest.current;
     const silent = opts?.silent === true;
     // Only flash "Loading…" on the first/empty load — never when updating previews.
     if (!silent) setLoadingThreads(true);
@@ -1165,6 +1169,7 @@ export function MessengerShell({
         .select("conversation_id, hidden")
         .eq("user_id", user.id)
         .eq("hidden", false);
+      if (requestId !== threadsRequest.current) return;
       if (mineError) {
         setError(mineError.message);
         if (!silent) setThreads([]);
@@ -1268,6 +1273,7 @@ export function MessengerShell({
         } satisfies DmThread;
       });
       fetched.sort((a, b) => compareDmThreads(a, b));
+      if (requestId !== threadsRequest.current) return;
       // Reuse prior thread objects when unchanged so the sidebar doesn't remount rows.
       setThreads((prev) => {
         const prevById = new Map(prev.map((thread) => [thread.id, thread]));
@@ -2239,6 +2245,13 @@ export function MessengerShell({
               row.channel_id === activeChannelRef.current
             )
           ) {
+            if (
+              row.user_id &&
+              (blockedIdsRef.current.includes(row.user_id) ||
+                ignoredIdsRef.current.includes(row.user_id))
+            ) {
+              return;
+            }
             const channelMeta = channelsRef.current.find(
               (c) => c.id === row.channel_id,
             );
@@ -2461,6 +2474,7 @@ export function MessengerShell({
     let cancelled = false;
 
     async function reloadRoles() {
+      const requestId = ++rolesReloadRequest.current;
       const [roleResult, rolesTable, memberResult] = await Promise.all([
         supabase.from("member_roles").select("*").eq("server_id", serverId),
         supabase.from("roles").select("*").eq("server_id", serverId),
@@ -2469,7 +2483,8 @@ export function MessengerShell({
           .select("user_id, role_id")
           .eq("server_id", serverId),
       ]);
-      if (cancelled) return;
+      if (cancelled || requestId !== rolesReloadRequest.current) return;
+      if (routeServerRef.current !== serverId) return;
       const nextRoles = (rolesTable.data as Role[] | null) ?? [];
       setServerRoles(nextRoles);
       const rolesByUser = new Map<string, string[]>();
@@ -2835,7 +2850,14 @@ export function MessengerShell({
       hasMore: boolean,
     ) {
       if (!stillCurrent()) return;
-      setMessages(nextMessages);
+      // Merge by id so a realtime insert during the query is not wiped.
+      setMessages((prev) => {
+        const map = new Map(prev.map((row) => [row.id, row]));
+        for (const row of nextMessages) map.set(row.id, row);
+        return [...map.values()].sort(
+          (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+        );
+      });
       setReactions(reactionRows ?? []);
       setChannelHasMore(hasMore);
       const newest = nextMessages[nextMessages.length - 1]?.created_at;
@@ -2977,7 +2999,10 @@ export function MessengerShell({
           }));
           // Message sent → drop that user's typing indicator immediately.
           if (nextMessage.user_id && nextMessage.user_id !== userIdRef.current) {
-            playSound("message-receive");
+            const hidden =
+              blockedIdsRef.current.includes(nextMessage.user_id) ||
+              ignoredIdsRef.current.includes(nextMessage.user_id);
+            if (!hidden) playSound("message-receive");
             setTypingUsers((prev) => {
               if (!prev[nextMessage.user_id]) return prev;
               const next = { ...prev };
@@ -3274,7 +3299,14 @@ export function MessengerShell({
               .in("message_id", ids)
           : { data: [] as Tables<"dm_message_reactions">[] };
       if (!stillCurrent()) return;
-      setDmMessages(hydrateMessages(rows, profiles, parents));
+      const hydrated = hydrateMessages(rows, profiles, parents);
+      setDmMessages((prev) => {
+        const map = new Map(prev.map((row) => [row.id, row]));
+        for (const row of hydrated) map.set(row.id, row);
+        return [...map.values()].sort(
+          (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+        );
+      });
       setReactions((reactionRows as Reaction[]) ?? []);
       setDmHasMore(data.length >= CHANNEL_MESSAGE_PAGE_SIZE);
       setLoadingDmMessages(false);
@@ -3324,7 +3356,10 @@ export function MessengerShell({
           setDmMessages((prev) => mergeIncoming(prev, hydrated));
           // Message sent → drop that user's typing indicator immediately.
           if (hydrated.user_id && hydrated.user_id !== userIdRef.current) {
-            playSound("message-receive");
+            const hidden =
+              blockedIdsRef.current.includes(hydrated.user_id) ||
+              ignoredIdsRef.current.includes(hydrated.user_id);
+            if (!hidden) playSound("message-receive");
             const clearId = hydrated.user_id;
             setTypingUsers((prev) => {
               if (!prev[clearId]) return prev;
@@ -3935,6 +3970,50 @@ export function MessengerShell({
     if (!muted) voice.toggleMute();
   }, [connection, canSpeakInConnectedChannel, muted, voice]);
 
+  const canRemainInConnectedVoice = useMemo(() => {
+    if (!connection) return true;
+    if (isServerOwner && connection.serverId === activeServerId) return true;
+    if (connection.serverId !== activeServerId) return true;
+    if (channelPending || loadedServerId !== activeServerId) return true;
+    const connectedChannel = channels.find(
+      (channel) => channel.id === connection.channelId,
+    );
+    if (!connectedChannel) return true;
+    const overrides = overridesFor(connectedChannel);
+    const owner = isServerOwner && connection.serverId === activeServerId;
+    return (
+      can(myPerms, PERMISSIONS.VIEW_CHANNEL, {
+        isOwner: owner,
+        overrides,
+        roleIds: myRoleIds,
+        userId: user?.id,
+      }) &&
+      can(myPerms, PERMISSIONS.CONNECT, {
+        isOwner: owner,
+        overrides,
+        roleIds: myRoleIds,
+        userId: user?.id,
+      })
+    );
+  }, [
+    connection,
+    channels,
+    myPerms,
+    isServerOwner,
+    activeServerId,
+    myRoleIds,
+    user?.id,
+    overridesFor,
+    channelPending,
+    loadedServerId,
+  ]);
+
+  // VIEW_CHANNEL / CONNECT lost on the seated channel → leave voice.
+  useEffect(() => {
+    if (!connection || canRemainInConnectedVoice) return;
+    void voice.leaveVoice();
+  }, [connection, canRemainInConnectedVoice, voice]);
+
   const canCreateInvites = can(myPerms, PERMISSIONS.CREATE_INVITES, {
     isOwner: isServerOwner,
   });
@@ -4104,6 +4183,16 @@ export function MessengerShell({
     setReactions([]);
     setLoadingChannelMessages(false);
     setRealtimeEpoch((n) => n + 1);
+    setSearchOpen(false);
+    setSearchQuery("");
+    setPinsOpen(false);
+    setMembersOpen(false);
+    setVoiceChatOpen(false);
+    // Seated in a channel you can no longer view — drop the voice seat.
+    const seated = voiceConnectionRef.current;
+    if (seated && seated.channelId === activeChannelId) {
+      void leaveVoiceRef.current();
+    }
   }, [canViewActiveChannel, channelPending, previewMode, activeChannelId]);
 
   useEffect(() => {
@@ -4113,10 +4202,15 @@ export function MessengerShell({
     // Roles may still be hydrating — wait only while our member row is missing.
     // Members with zero assigned roles are valid (@everyone only) and must not
     // stall forever on a private-channel deep link.
+    // Preview guests / non-members never appear in members[] — don't wait forever.
+    const selfInMembers =
+      !!user && members.some((member) => member.user_id === user.id);
     if (
+      !previewMode &&
       !isServerOwner &&
       !!user &&
-      !members.some((member) => member.user_id === user.id)
+      isMemberOfActiveServer &&
+      !selfInMembers
     ) {
       return;
     }
@@ -4145,8 +4239,9 @@ export function MessengerShell({
     loadingChannels,
     loadedServerId,
     previewMode,
-    router,
+    navigate,
     isServerOwner,
+    isMemberOfActiveServer,
     members,
     user,
   ]);
@@ -7097,12 +7192,30 @@ export function MessengerShell({
             pinsOpen={pinsOpen}
             membersOpen={membersOpen}
             chatOpen={voiceChatOpen}
-            showSearch={(textMode || dmMode) && !channelPending}
-            showPins={(textMode || dmMode) && !channelPending && !previewMode}
-            showMembers={
-              textMode && !!activeServer && !channelPending && !isMini
+            showSearch={
+              (textMode || dmMode) &&
+              !channelPending &&
+              (dmMode || canViewActiveChannel)
             }
-            showChat={voiceMode && !channelPending && !previewMode}
+            showPins={
+              (textMode || dmMode) &&
+              !channelPending &&
+              !previewMode &&
+              (dmMode || canViewActiveChannel)
+            }
+            showMembers={
+              textMode &&
+              !!activeServer &&
+              !channelPending &&
+              !isMini &&
+              canViewActiveChannel
+            }
+            showChat={
+              voiceMode &&
+              !channelPending &&
+              !previewMode &&
+              canViewActiveChannel
+            }
             showCall={
               dmMode &&
               !channelPending &&

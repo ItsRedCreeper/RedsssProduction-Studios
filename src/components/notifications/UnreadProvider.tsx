@@ -98,6 +98,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   const [channels, setChannels] = useState<UnreadChannelRow[]>([]);
   const [dms, setDms] = useState<UnreadDmRow[]>([]);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshRequestRef = useRef(0);
   /** Optimistic read watermarks — refresh must not revive older badges. */
   const pendingChannelReadsRef = useRef(new Map<string, string>());
   const pendingDmReadsRef = useRef(new Map<string, string>());
@@ -110,6 +111,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       setLoading(false);
       return;
     }
+    const requestId = ++refreshRequestRef.current;
     const supabase = createClient();
     // No read inbox — drop any leftover read rows, then load unread only.
     void supabase
@@ -127,10 +129,12 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         .limit(80),
       supabase.rpc("get_unread_summary"),
     ]);
+    if (requestId !== refreshRequestRef.current) return;
     const [blocked, ignored] = await Promise.all([
       loadBlockedIds(),
       loadIgnoredIds(),
     ]);
+    if (requestId !== refreshRequestRef.current) return;
     const hideActors = new Set([...blocked.ids, ...ignored.ids]);
     const nextNotifs = ((notifs.data as AppNotification[] | null) ?? []).filter(
       (item) => {
@@ -162,8 +166,8 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       nextChannels.filter((row) => {
         const pending = pendingChannelReadsRef.current.get(row.channel_id);
         if (!pending) return true;
+        // Keep watermark until a strictly newer message arrives.
         if (Date.parse(pending) >= Date.parse(row.latest_at)) {
-          pendingChannelReadsRef.current.delete(row.channel_id);
           return false;
         }
         pendingChannelReadsRef.current.delete(row.channel_id);
@@ -175,7 +179,6 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         const pending = pendingDmReadsRef.current.get(row.conversation_id);
         if (!pending) return true;
         if (Date.parse(pending) >= Date.parse(row.latest_at)) {
-          pendingDmReadsRef.current.delete(row.conversation_id);
           return false;
         }
         pendingDmReadsRef.current.delete(row.conversation_id);
