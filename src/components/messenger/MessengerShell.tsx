@@ -2019,13 +2019,8 @@ export function MessengerShell({
 
       const memberRows = memberResult.data ?? [];
       const stubMembers = memberRows.map((row) => {
-        const fromJunction = rolesByUser.get(row.user_id) ?? [];
-        const roleIds = [
-          ...new Set([
-            ...fromJunction,
-            ...(row.role_id ? [row.role_id] : []),
-          ]),
-        ];
+        // Real role grants live on member_roles only — never trust legacy role_id.
+        const roleIds = [...new Set(rolesByUser.get(row.user_id) ?? [])];
         return {
           user_id: row.user_id,
           nickname: row.nickname,
@@ -2421,14 +2416,29 @@ export function MessengerShell({
             } | null;
             if (!row?.user_id || row.user_id === user.id) return;
             void (async () => {
-              const profiles = await loadProfiles([row.user_id!]);
+              const supabaseJoin = createClient();
+              const [profiles, rolesResult] = await Promise.all([
+                loadProfiles([row.user_id!]),
+                supabaseJoin
+                  .from("member_roles")
+                  .select("role_id")
+                  .eq("server_id", serverId)
+                  .eq("user_id", row.user_id!),
+              ]);
               // Fast server switch can leave this INSERT in flight for server A
               // after members[] already belongs to server B.
               if (routeServerRef.current !== serverId) return;
               const profile = profiles.find((p) => p.id === row.user_id);
+              const roleIds = (rolesResult.data ?? []).map(
+                (r) => r.role_id as string,
+              );
               setMembers((prev) => {
                 if (prev.some((member) => member.user_id === row.user_id)) {
-                  return prev;
+                  return prev.map((member) =>
+                    member.user_id === row.user_id && member.roleIds.length === 0
+                      ? { ...member, roleIds }
+                      : member,
+                  );
                 }
                 return [
                   ...prev,
@@ -2446,7 +2456,7 @@ export function MessengerShell({
                     banner_url: profile?.banner_url ?? null,
                     banner_color: profile?.banner_color ?? null,
                     profile_tags: profile?.profile_tags ?? [],
-                    roleIds: [],
+                    roleIds,
                   },
                 ];
               });
@@ -2502,14 +2512,10 @@ export function MessengerShell({
 
     async function reloadRoles() {
       const requestId = ++rolesReloadRequest.current;
-      const [roleResult, rolesTable, memberResult, channelResult, categoryResult] =
+      const [roleResult, rolesTable, channelResult, categoryResult] =
         await Promise.all([
           supabase.from("member_roles").select("*").eq("server_id", serverId),
           supabase.from("roles").select("*").eq("server_id", serverId),
-          supabase
-            .from("server_members")
-            .select("user_id, role_id")
-            .eq("server_id", serverId),
           // Role grants/revokes change which channel rows RLS returns.
           supabase.from("channels").select("*").eq("server_id", serverId),
           supabase
@@ -2533,20 +2539,9 @@ export function MessengerShell({
         list.push(row.role_id);
         rolesByUser.set(row.user_id, list);
       }
-      const legacyRoleByUser = new Map<string, string | null>();
-      for (const row of memberResult.data ?? []) {
-        legacyRoleByUser.set(row.user_id, row.role_id);
-      }
       setMembers((prev) =>
         prev.map((member) => {
-          const fromJunction = rolesByUser.get(member.user_id) ?? [];
-          const legacy = legacyRoleByUser.get(member.user_id);
-          const roleIds = [
-            ...new Set([
-              ...fromJunction,
-              ...(legacy ? [legacy] : []),
-            ]),
-          ];
+          const roleIds = [...new Set(rolesByUser.get(member.user_id) ?? [])];
           return { ...member, roleIds };
         }),
       );
@@ -2716,12 +2711,19 @@ export function MessengerShell({
     let cancelled = false;
     let reconcileTimer: number | null = null;
 
+    const leftTombstones = new Map<string, number>();
+
     function upsertLocal(row: VoiceState) {
       if (!row?.user_id || row.server_id !== serverId) return;
+      const rowTs = Date.parse(row.updated_at || "") || 0;
+      const tomb = leftTombstones.get(row.user_id);
+      if (tomb != null && rowTs <= tomb) return;
       setVoiceStates((prev) => {
         const idx = prev.findIndex((state) => state.user_id === row.user_id);
         if (idx >= 0) {
           const cur = prev[idx]!;
+          const curTs = Date.parse(cur.updated_at || "") || 0;
+          if (rowTs && curTs && rowTs < curTs) return prev;
           if (
             cur.channel_id === row.channel_id &&
             cur.muted === row.muted &&
@@ -2740,8 +2742,12 @@ export function MessengerShell({
       });
     }
 
-    function removeLocal(userId: string) {
+    function removeLocal(userId: string, updatedAt?: string | null) {
       if (!userId) return;
+      leftTombstones.set(
+        userId,
+        Date.parse(updatedAt || "") || Date.now(),
+      );
       setVoiceStates((prev) => {
         if (!prev.some((state) => state.user_id === userId)) return prev;
         return prev.filter((state) => state.user_id !== userId);
@@ -2792,8 +2798,13 @@ export function MessengerShell({
         },
         (payload) => {
           if (payload.eventType === "DELETE") {
-            const oldRow = payload.old as { user_id?: string };
-            if (oldRow?.user_id) removeLocal(oldRow.user_id);
+            const oldRow = payload.old as {
+              user_id?: string;
+              updated_at?: string;
+            };
+            if (oldRow?.user_id) {
+              removeLocal(oldRow.user_id, oldRow.updated_at);
+            }
             // Catch missed deletes from replica/RLS edge cases.
             scheduleReconcile(2_000);
             return;
@@ -2816,11 +2827,13 @@ export function MessengerShell({
         if (!msg || typeof msg !== "object") return;
         if (msg.type === "upsert") {
           upsertLocal(msg.state);
+          scheduleReconcile(1_200);
           return;
         }
         if (msg.type === "remove") {
           if (msg.server_id && msg.server_id !== serverId) return;
-          removeLocal(msg.user_id);
+          removeLocal(msg.user_id, new Date().toISOString());
+          scheduleReconcile(800);
         }
       })
       .subscribe();

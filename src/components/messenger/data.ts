@@ -770,11 +770,15 @@ export async function uploadAttachment(
   }
   const supabase = createClient();
   // Scoped paths so storage SELECT cannot list the whole bucket.
-  const path = scope?.channelId
+  if (!scope?.channelId && !scope?.conversationId) {
+    return {
+      attachment: null as null,
+      error: "Attachment scope (channel or conversation) is required.",
+    };
+  }
+  const path = scope.channelId
     ? `c/${scope.channelId}/${userId}/${Date.now()}-${safeFileName(uploadFile.name)}`
-    : scope?.conversationId
-      ? `d/${scope.conversationId}/${userId}/${Date.now()}-${safeFileName(uploadFile.name)}`
-      : `${userId}/${Date.now()}-${safeFileName(uploadFile.name)}`;
+    : `d/${scope.conversationId}/${userId}/${Date.now()}-${safeFileName(uploadFile.name)}`;
   const { error } = await supabase.storage
     .from("message-attachments")
     .upload(path, uploadFile, {

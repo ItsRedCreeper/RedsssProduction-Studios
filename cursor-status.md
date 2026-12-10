@@ -1,42 +1,48 @@
 # Cursor Status
 
-**Last updated:** 2026-12-09 (Pass 6 permission follow-up)
+**Last updated:** 2026-12-09 (Pass 7 access-control + roster races)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login` → **200**.
 
-## Pass 6 — closed
-- Core: `6f8c997` (storage ACL, friends, membership, calls, hierarchy position, READ_MESSAGE_HISTORY)
-- Race/fail-open: `b9c0377` (block lists, join/restore, ignore composer, preview Loading)
+## Pass 7 — closed
 
-## Pass 6 permission follow-up — closed
+Fresh hunt after Pass 6 (`6f8c997` / `bec946a` / `b9c0377`). Migrations `20261210080000_pass7_access_control` + `20261210080100_pass7_dm_last_messages_block`.
 
-Hunt after Pass 5/6 found remaining DB holes. Migration `20261210070000_pass6_permission_followup`.
-
-### Already fixed earlier in Pass 6 (not re-opened)
-- `server-icons` / `server-emojis` write ACL
-- Non-member `@everyone` Allow in `has_channel_permission_for`
-- Role **position** hierarchy triggers
-- `get_channel_messages` READ_MESSAGE_HISTORY
-- Thread deep-link visible-channel gate
-
-### Newly fixed
+### Issues found and fixed
 
 | ID | Severity | Issue | Fix |
 |---|---|---|---|
-| **P6P-1** | Critical | Self-clear `timed_out_until` via nickname UPDATE | BEFORE UPDATE trigger; only TIMEOUT_MEMBERS/owner above target |
-| **P6P-2** | Critical | MANAGE_ROLES could grant ADMINISTRATOR / any bit | Hierarchy trigger rejects permission bits actor lacks |
-| **P6P-3** | Critical | Assign roles to higher members | member_roles requires target below actor |
-| **P6P-4** | Critical | Any auth could list/sign whole `message-attachments` | Scoped SELECT; new uploads `c/{channel}/…` / `d/{convo}/…`; 1h signed URLs |
-| **P6P-5** | High | Timeout skipped reactions/polls/voice | Triggers + LiveKit token rejects live timeout |
-| **P6P-6** | High | AutoMod client-only | BEFORE INSERT/UPDATE trigger; MANAGE_SERVER can write rules |
-| **P6P-7** | High | Authors could move messages / foreign thread_id | Immutable channel/author/kind; thread must match channel |
-| **P6P-8** | High | Threads insert without VIEW/SEND | RLS + immutable channel/server on update |
+| **P7-1** | Critical | `server_members` UPDATE could move `server_id` onto private/banned servers | Freeze `server_id` / `user_id` / `joined_at` / `role_id` |
+| **P7-2** | Critical | `dm_participants` UPDATE could retarget `conversation_id` | Freeze conversation/user keys |
+| **P7-3** | Critical | `create_notification` callable by anon; forgeable | Revoke anon; require actor_id = caller |
+| **P7-4** | Critical | Funding RPCs + email→uid oracle callable by clients | Revoke from anon/authenticated; service_role only |
+| **P7-5** | High | Friend INSERT with `status=accepted` | Policy + trigger force `pending` |
+| **P7-6** | High | `user_activity` world-readable (DM/server ids) | SELECT self or accepted friends only |
+| **P7-7** | High | Kick/ban ignored role hierarchy | BEFORE DELETE/INSERT hierarchy triggers |
+| **P7-8** | High | Manage Messages could rewrite others’ content | Author-only content/attachment edits |
+| **P7-9** | High | Anyone could forge `is_system` channel lines | Require Manage Messages (or owner) |
+| **P7-10** | High | Reply parent leaked other channels via RPC | Same-channel reply trigger + RPC join |
+| **P7-11** | High | `READ_MESSAGE_HISTORY` only on RPC | Messages SELECT needs history or 60s live window |
+| **P7-12** | High | `cleanup_stale_voice_states` wiped roster with `0s` | Hardcoded 60s; revoke anon |
+| **P7-13** | High | Group/1:1 DM adds ignored blocks | Insert guard + DM message SELECT filters |
+| **P7-14** | High | Legacy `{uid}/` attachment upload skipped ATTACH_FILES | Drop legacy insert path; require scoped path |
+| **P7-15** | High | `profile_tags` client-writable + funder RPC open | Immutable tags; grant RPC service_role + bypass |
+| **P7-16** | High | Channel overwrites could grant missing bits | Subset trigger on channel/category overrides |
+| **P7-17** | Med | Poll votes unbounded / multi without flag | Bounds + single-choice cleanup trigger |
+| **P7-18** | High | Voice roster resurrected leavers | Tombstone + `updated_at` ordering + reconcile |
+| **P7-19** | Med | New member stuck with empty `roleIds` | Fetch `member_roles` on membership INSERT |
+| **P7-20** | High | Legacy `server_members.role_id` inflated hierarchy UI | Drive `roleIds` from `member_roles` only |
 
-### Intentional / deferred
-- **Preview history** (`get_public_channel_messages`) still returns scrollback for guests who pass preview VIEW — intentional for public preview UX
-- **Legacy attachment paths** (`{userId}/…`) only re-signable by owner; year-long signed URLs already in messages keep working until expiry
-- **Kick/ban hierarchy** still mostly UI + existing bans RLS; role assign hierarchy is DB-enforced
-- **Poll option_index / invite pause / audit log server-write / stickers_delete** — medium; not in this batch
-- **Google link confirm architecture** still cookie-based
+### Intentional / left alone
+- **Preview guest history** still returns scrollback via `get_public_channel_messages` (public preview UX)
+- **Google link confirm** still cookie + RPC window (auth redesign)
 - **LiveKit SPEAK mid-call JWT** still needs rejoin
+- **Audit log client insert / sticker delete / invite pause insert / mention RPC content check** — medium; not in this batch
+- **Reports owner username check** — deferred (fixed owner id migration needs product decision)
+- **Inbound-block sidebar hide** for 1:1 relies on DM RLS + empty last-message RPC (timeline already gated); no separate inbound-block store yet
+
+### Remaining limitations
+- Mentions `@everyone` still primarily client-gated in composer; server notify RPC hardening deferred
+- Audit rows remain client-written for managers
+- Year-long legacy attachment signed URLs remain valid until expiry
