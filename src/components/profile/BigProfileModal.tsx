@@ -297,13 +297,20 @@ export function BigProfileModal({
   async function jumpToMutualServer(serverId: string) {
     setJumpBusyId(serverId);
     onClose();
+    const supabase = createClient();
+    async function canViewChannel(channelId: string) {
+      const { data } = await supabase.rpc("user_has_channel_permission", {
+        p_channel_id: channelId,
+        p_permission: "VIEW_CHANNEL",
+      });
+      return data === true;
+    }
     const recalled = recallServerChannel(serverId);
-    if (recalled) {
+    if (recalled && (await canViewChannel(recalled))) {
       router.push(messengerChannelPath(serverId, recalled));
       setJumpBusyId(null);
       return;
     }
-    const supabase = createClient();
     const { data } = await supabase
       .from("channels")
       .select("id, name, type, position")
@@ -311,12 +318,23 @@ export function BigProfileModal({
       .eq("type", "text")
       .order("position", { ascending: true });
     const channels = data ?? [];
-    const general = channels.find(
-      (channel) => channel.name.toLowerCase() === "general",
-    );
-    const first = general ?? channels[0];
-    if (first) router.push(messengerChannelPath(serverId, first.id));
-    else router.push(messengerServerPath(serverId));
+    const preferred = [
+      ...channels.filter(
+        (channel) => channel.name.toLowerCase() === "general",
+      ),
+      ...channels.filter(
+        (channel) => channel.name.toLowerCase() !== "general",
+      ),
+    ];
+    for (const channel of preferred) {
+      if (await canViewChannel(channel.id)) {
+        router.push(messengerChannelPath(serverId, channel.id));
+        setJumpBusyId(null);
+        return;
+      }
+    }
+    // Let MessengerShell land on the first VIEW_CHANNEL-visible channel.
+    router.push(messengerServerPath(serverId));
     setJumpBusyId(null);
   }
 

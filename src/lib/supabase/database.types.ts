@@ -996,6 +996,10 @@ export type Database = {
         Args: Record<string, never>
         Returns: Json
       }
+      user_has_channel_permission: {
+        Args: { p_channel_id: string; p_permission: string }
+        Returns: boolean
+      }
       unblock_user: {
         Args: { target_id: string }
         Returns: undefined

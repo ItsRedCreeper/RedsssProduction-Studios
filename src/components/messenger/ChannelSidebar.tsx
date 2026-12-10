@@ -24,7 +24,10 @@ import type {
 import { useOptionalProfileUi } from "@/components/profile/ProfileProvider";
 import { HoverTip } from "@/components/ui/HoverTip";
 import { UnreadBadge } from "@/components/ui/UnreadBadge";
-import { isPrivateChannel } from "@/lib/permissions";
+import {
+  effectiveChannelOverrides,
+  isPrivateChannel,
+} from "@/lib/permissions";
 
 type ChannelSidebarProps = {
   serverId: string;
@@ -67,6 +70,7 @@ type ChannelSidebarProps = {
 
 function ChannelButton({
   channel,
+  categories,
   active,
   unread,
   unreadCount = 0,
@@ -74,6 +78,7 @@ function ChannelButton({
   onEdit,
 }: {
   channel: Channel;
+  categories: Category[];
   active: boolean;
   unread: boolean;
   unreadCount?: number;
@@ -81,7 +86,10 @@ function ChannelButton({
   onEdit?: () => void;
 }) {
   const voice = channel.type === "voice";
-  const privateChannel = isPrivateChannel(channel.permission_overrides);
+  // Decorative only — ChannelSidebar already receives VIEW_CHANNEL-filtered channels.
+  const privateChannel = isPrivateChannel(
+    effectiveChannelOverrides(channel, categories),
+  );
   const tip = channel.topic?.trim() || channel.name;
   return (
     <HoverTip
@@ -268,6 +276,7 @@ export function ChannelSidebar({
       <li key={channel.id}>
         <ChannelButton
           channel={channel}
+          categories={categories}
           active={channel.id === activeChannelId || connectedHere}
           unread={
             channel.type === "text" &&

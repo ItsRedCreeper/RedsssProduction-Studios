@@ -500,6 +500,44 @@ export function can(
 }
 
 /**
+ * Discord: channels without View Channel must not appear in the UI at all.
+ * Preview guests only see non-private (@everyone can view) channels.
+ */
+export function filterViewableChannels<
+  T extends {
+    category_id?: string | null;
+    permission_overrides?: unknown;
+    permissions_synced?: boolean | null;
+  },
+>(
+  channels: T[],
+  opts: {
+    categories: { id: string; permission_overrides?: unknown }[];
+    base: PermissionMap;
+    isOwner?: boolean;
+    roleIds?: string[];
+    userId?: string | null;
+    previewMode?: boolean;
+  },
+): T[] {
+  if (opts.previewMode) {
+    return channels.filter(
+      (channel) =>
+        !isPrivateChannel(effectiveChannelOverrides(channel, opts.categories)),
+    );
+  }
+  if (opts.isOwner || opts.base.ADMINISTRATOR) return channels;
+  return channels.filter((channel) =>
+    can(opts.base, PERMISSIONS.VIEW_CHANNEL, {
+      isOwner: false,
+      overrides: effectiveChannelOverrides(channel, opts.categories),
+      roleIds: opts.roleIds,
+      userId: opts.userId,
+    }),
+  );
+}
+
+/**
  * Channels with `permissions_synced` inherit the parent category's override map.
  * Unsynced channels keep their own map (category deny + channel allow works).
  */

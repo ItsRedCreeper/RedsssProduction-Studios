@@ -12,7 +12,7 @@ import {
   type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
-import { Hash, Lock, MessagesSquare, Volume2 } from "lucide-react";
+import { Hash, MessagesSquare, Volume2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { loginPath } from "@/lib/login-url";
@@ -199,7 +199,7 @@ import {
   can,
   canAccessServerSettings,
   effectiveChannelOverrides,
-  isPrivateChannel,
+  filterViewableChannels,
   mergeRolePermissions,
   PERMISSIONS,
 } from "@/lib/permissions";
@@ -2139,82 +2139,6 @@ export function MessengerShell({
   const bareServerRedirectRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (pane !== "server" || !routeServerId) return;
-    if (loadingChannels || loadedServerId !== routeServerId) return;
-
-    const previewSafeChannels = previewMode
-      ? channels.filter(
-          (channel) =>
-            !isPrivateChannel(effectiveChannelOverrides(channel, categories)),
-        )
-      : channels;
-    const channelValid =
-      !!routeChannelId &&
-      previewSafeChannels.some((channel) => channel.id === routeChannelId);
-    if (channelValid && routeChannelId) {
-      bareServerRedirectRef.current = null;
-      if (!previewMode) {
-        const current = channels.find((channel) => channel.id === routeChannelId);
-        // Only remember public text channels. Private deep-links are bounced by
-        // the canView redirect and must not become the recalled landing channel.
-        const overrides = current
-          ? effectiveChannelOverrides(current, categories)
-          : {};
-        if (current?.type === "text" && !isPrivateChannel(overrides)) {
-          rememberServerChannel(routeServerId, routeChannelId);
-        }
-        if (!isPrivateChannel(overrides)) {
-          rememberMessengerPath(pathname);
-        }
-      }
-      return;
-    }
-    if (previewSafeChannels.length === 0) return;
-
-    const target = pickFallbackChannel(previewSafeChannels, routeServerId);
-    if (!target || target.id === routeChannelId) return;
-    // Back to a bare server URL after an auto-pick → go home instead of looping.
-    const bareKey = `${routeServerId}:bare`;
-    if (!routeChannelId && bareServerRedirectRef.current === bareKey) {
-      bareServerRedirectRef.current = null;
-      navigate(messengerHomePath(), "replace");
-      return;
-    }
-    if (!routeChannelId) bareServerRedirectRef.current = bareKey;
-    navigate(
-      withPreviewQuery(
-        messengerChannelPath(routeServerId, target.id),
-        previewMode,
-      ),
-    "replace",
-    );
-  }, [
-    pane,
-    routeServerId,
-    routeChannelId,
-    channels,
-    categories,
-    loadingChannels,
-    loadedServerId,
-    pathname,
-    router,
-    previewMode,
-  ]);
-
-  useEffect(() => {
-    const ids = channels.filter((channel) => channel.type === "text").map((channel) => channel.id);
-    if (ids.length === 0) return;
-    let cancelled = false;
-    void fetchLastMessageMap(ids).then((map) => {
-      if (cancelled) return;
-      setLastMessageAt((prev) => ({ ...prev, ...map }));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [channels]);
-
-  useEffect(() => {
     if (servers.length === 0) return;
     const supabase = createClient();
     let cancelled = false;
@@ -2569,6 +2493,63 @@ export function MessengerShell({
         },
         () => {
           void reloadRoles();
+        },
+      )
+      .subscribe();
+    return () => {
+      cancelled = true;
+      void supabase.removeChannel(channel);
+    };
+  }, [activeServerId, previewMode]);
+
+  // Live channel / category rows (permission overrides → VIEW_CHANNEL visibility).
+  useEffect(() => {
+    if (!activeServerId || previewMode) return;
+    const serverId = activeServerId;
+    const supabase = createClient();
+    let cancelled = false;
+
+    async function reloadChannelsAndCategories() {
+      const [channelResult, categoryResult] = await Promise.all([
+        supabase.from("channels").select("*").eq("server_id", serverId),
+        supabase
+          .from("channel_categories")
+          .select("*")
+          .eq("server_id", serverId),
+      ]);
+      if (cancelled || routeServerRef.current !== serverId) return;
+      if (channelResult.data) {
+        setChannels(channelResult.data as Channel[]);
+      }
+      if (categoryResult.data) {
+        setCategories(categoryResult.data as Category[]);
+      }
+    }
+
+    const channel = supabase
+      .channel(`channels-visibility:${serverId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "channels",
+          filter: `server_id=eq.${serverId}`,
+        },
+        () => {
+          void reloadChannelsAndCategories();
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "channel_categories",
+          filter: `server_id=eq.${serverId}`,
+        },
+        () => {
+          void reloadChannelsAndCategories();
         },
       )
       .subscribe();
@@ -4141,13 +4122,6 @@ export function MessengerShell({
 
   /** Discord: hide channels where View Channel is denied (private / role-gated). */
   const visibleChannels = useMemo(() => {
-    // Preview guests only see channels @everyone can view (private channels stay hidden).
-    if (previewMode) {
-      return channels.filter(
-        (channel) => !isPrivateChannel(overridesFor(channel)),
-      );
-    }
-    if (!viewAsRoleId && (isServerOwner || myPerms.ADMINISTRATOR)) return channels;
     const viewRole = viewAsRoleId
       ? serverRoles.find((role) => role.id === viewAsRoleId)
       : null;
@@ -4155,16 +4129,17 @@ export function MessengerShell({
       ? mergeRolePermissions([viewRole.permissions])
       : myPerms;
     const roleIds = viewAsRoleId ? [viewAsRoleId] : myRoleIds;
-    return channels.filter((channel) =>
-      can(base, PERMISSIONS.VIEW_CHANNEL, {
-        isOwner: viewAsRoleId ? false : isServerOwner,
-        overrides: overridesFor(channel),
-        roleIds,
-        userId: viewAsRoleId ? null : user?.id,
-      }),
-    );
+    return filterViewableChannels(channels, {
+      categories,
+      base,
+      isOwner: viewAsRoleId ? false : isServerOwner,
+      roleIds,
+      userId: viewAsRoleId ? null : user?.id,
+      previewMode,
+    });
   }, [
     channels,
+    categories,
     previewMode,
     isServerOwner,
     myPerms,
@@ -4172,10 +4147,19 @@ export function MessengerShell({
     user?.id,
     viewAsRoleId,
     serverRoles,
-    overridesFor,
   ]);
 
   visibleChannelIdsRef.current = new Set(visibleChannels.map((c) => c.id));
+
+  /** Active channel only if the viewer can see it — never surface hidden names. */
+  const visibleActiveChannel = useMemo(
+    () =>
+      activeChannelId
+        ? visibleChannels.find((channel) => channel.id === activeChannelId) ??
+          null
+        : null,
+    [visibleChannels, activeChannelId],
+  );
 
   const channelsByServerForForward = useMemo(() => {
     const map: Record<string, Channel[]> = {};
@@ -4188,57 +4172,16 @@ export function MessengerShell({
   }, [activeServerId, visibleChannels]);
 
   const canViewActiveChannel = useMemo(() => {
-    // Deep link to an unknown / unloaded channel after fetch = no access.
-    if (!activeChannel) {
-      if (
-        activeChannelId &&
-        !loadingChannels &&
-        loadedServerId === routeServerId
-      ) {
-        return false;
-      }
-      return true;
-    }
-    if (previewMode) return !isPrivateChannel(activeOverrides);
-    // View-as-role must match the sidebar filter (visibleChannels).
-    if (viewAsRoleId) {
-      const viewRole = serverRoles.find((role) => role.id === viewAsRoleId);
-      if (!viewRole) return false;
-      return can(
-        mergeRolePermissions([viewRole.permissions]),
-        PERMISSIONS.VIEW_CHANNEL,
-        {
-          isOwner: false,
-          overrides: activeOverrides,
-          roleIds: [viewAsRoleId],
-          userId: null,
-        },
-      );
-    }
-    return (
-      isServerOwner ||
-      !!myPerms.ADMINISTRATOR ||
-      can(myPerms, PERMISSIONS.VIEW_CHANNEL, {
-        isOwner: isServerOwner,
-        overrides: activeOverrides,
-        roleIds: myRoleIds,
-        userId: user?.id,
-      })
-    );
+    if (!activeChannelId) return true;
+    if (loadingChannels || loadedServerId !== routeServerId) return true;
+    // Single source of truth: must be in the VIEW_CHANNEL-filtered list.
+    return visibleChannels.some((channel) => channel.id === activeChannelId);
   }, [
-    activeChannel,
     activeChannelId,
     loadingChannels,
     loadedServerId,
     routeServerId,
-    previewMode,
-    activeOverrides,
-    viewAsRoleId,
-    serverRoles,
-    isServerOwner,
-    myPerms,
-    myRoleIds,
-    user?.id,
+    visibleChannels,
   ]);
 
   canViewActiveChannelRef.current = canViewActiveChannel;
@@ -4263,14 +4206,30 @@ export function MessengerShell({
     }
   }, [canViewActiveChannel, channelPending, previewMode, activeChannelId]);
 
+  // Land only on VIEW_CHANNEL-visible channels (bare URL, deep link, or lost access).
   useEffect(() => {
     if (pane !== "server" || !routeServerId) return;
     if (loadingChannels || loadedServerId !== routeServerId) return;
-    if (!activeChannelId || canViewActiveChannel) return;
+
+    const channelValid =
+      !!routeChannelId &&
+      visibleChannels.some((channel) => channel.id === routeChannelId);
+
+    if (channelValid && routeChannelId) {
+      bareServerRedirectRef.current = null;
+      if (!previewMode) {
+        const current = visibleChannels.find(
+          (channel) => channel.id === routeChannelId,
+        );
+        if (current?.type === "text") {
+          rememberServerChannel(routeServerId, routeChannelId);
+        }
+        rememberMessengerPath(pathname);
+      }
+      return;
+    }
+
     // Roles may still be hydrating — wait only while our member row is missing.
-    // Members with zero assigned roles are valid (@everyone only) and must not
-    // stall forever on a private-channel deep link.
-    // Preview guests / non-members never appear in members[] — don't wait forever.
     const selfInMembers =
       !!user && members.some((member) => member.user_id === user.id);
     if (
@@ -4282,31 +4241,36 @@ export function MessengerShell({
     ) {
       return;
     }
+
+    if (visibleChannels.length === 0) return;
+
     const target = pickFallbackChannel(visibleChannels, routeServerId);
-    if (!target) {
-      navigate(
-        withPreviewQuery(messengerServerPath(routeServerId), previewMode),
-      "replace",
-      );
+    if (!target || target.id === routeChannelId) return;
+
+    const bareKey = `${routeServerId}:bare`;
+    if (!routeChannelId && bareServerRedirectRef.current === bareKey) {
+      bareServerRedirectRef.current = null;
+      navigate(messengerHomePath(), "replace");
       return;
     }
-    if (target.id === activeChannelId) return;
+    if (!routeChannelId) bareServerRedirectRef.current = bareKey;
+
     navigate(
       withPreviewQuery(
         messengerChannelPath(routeServerId, target.id),
         previewMode,
       ),
-    "replace",
+      "replace",
     );
   }, [
     pane,
     routeServerId,
-    activeChannelId,
-    canViewActiveChannel,
+    routeChannelId,
     visibleChannels,
     loadingChannels,
     loadedServerId,
     previewMode,
+    pathname,
     navigate,
     isServerOwner,
     isMemberOfActiveServer,
@@ -4428,19 +4392,19 @@ export function MessengerShell({
       rolesById[role.id] = { id: role.id, name: role.name };
     }
     const channelsById: MentionMaps["channelsById"] = {};
-    for (const channel of channels) {
+    for (const channel of visibleChannels) {
       channelsById[channel.id] = { id: channel.id, name: channel.name };
     }
     return { usersById, rolesById, channelsById };
-  }, [members, serverRoles, channels]);
+  }, [members, serverRoles, visibleChannels]);
 
   const roleNames = useMemo(
     () => serverRoles.map((role) => role.name),
     [serverRoles],
   );
   const channelNames = useMemo(
-    () => channels.map((channel) => channel.name),
-    [channels],
+    () => visibleChannels.map((channel) => channel.name),
+    [visibleChannels],
   );
 
   // Drop live typing from people you just blocked or ignored.
@@ -4846,27 +4810,24 @@ export function MessengerShell({
 
   const unreadServerIds = useMemo(() => {
     const unread = new Set<string>();
-    for (const [channelId, last] of Object.entries(lastMessageAt)) {
-      if (pane === "server" && channelId === activeChannelId) continue;
-      const serverId = channelServerMap[channelId];
-      if (!serverId) continue;
-      if (pane === "server" && serverId === activeServerId) {
-        if (!unreadChannelIds.has(channelId)) continue;
-      } else {
-        const read = readAt[channelId];
-        if (read && Date.parse(last) <= Date.parse(read)) continue;
-      }
+    // Other servers: only the permission-gated unread summary (VIEW_CHANNEL).
+    for (const [serverId, count] of Object.entries(
+      unreadFeed?.serverCountById ?? {},
+    )) {
+      if (count <= 0) continue;
+      if (pane === "server" && serverId === activeServerId) continue;
       unread.add(serverId);
+    }
+    // Active server: local unread from VIEW_CHANNEL-visible channels only.
+    if (pane === "server" && activeServerId && unreadChannelIds.size > 0) {
+      unread.add(activeServerId);
     }
     return unread;
   }, [
-    lastMessageAt,
-    channelServerMap,
+    unreadFeed?.serverCountById,
     pane,
-    activeChannelId,
     activeServerId,
     unreadChannelIds,
-    readAt,
   ]);
 
   const unblockedMessages = useMemo(
@@ -5452,7 +5413,7 @@ export function MessengerShell({
             id: role.id,
             name: role.name,
           })),
-          channels: channels.map((channel) => ({
+          channels: visibleChannels.map((channel) => ({
             id: channel.id,
             name: channel.name,
           })),
@@ -5973,7 +5934,7 @@ export function MessengerShell({
         id: role.id,
         name: role.name,
       })),
-      channels: channels.map((channel) => ({
+      channels: visibleChannels.map((channel) => ({
         id: channel.id,
         name: channel.name,
       })),
@@ -6838,7 +6799,10 @@ export function MessengerShell({
 
   const waitingForChannel =
     !needsSignIn &&
-    (channelPending || (pane === "server" && !activeChannel && channels.length > 0));
+    (channelPending ||
+      (pane === "server" &&
+        !visibleActiveChannel &&
+        (visibleChannels.length > 0 || !canViewActiveChannel)));
   const headerTitle = dmMode
     ? (activeThread
         ? profileUi?.nicknameFor(activeThread.otherUserId) ||
@@ -6846,11 +6810,13 @@ export function MessengerShell({
         : "Direct Message")
     : homeEmpty
       ? "Direct Messages"
-      : activeChannel?.name ??
-        (waitingForChannel || (pane === "server" && loadingServers) ? "Loading…" : "No channel");
+      : visibleActiveChannel?.name ??
+        (waitingForChannel || (pane === "server" && loadingServers)
+          ? "Loading…"
+          : "No channel");
   const headerIcon = dmMode || homeEmpty ? (
     <MessagesSquare className="h-5 w-5 text-[var(--ms-text-muted)]" strokeWidth={1.75} />
-  ) : activeChannel?.type === "voice" ? (
+  ) : visibleActiveChannel?.type === "voice" ? (
     <Volume2 className="h-5 w-5 text-[var(--ms-text-muted)]" strokeWidth={1.75} />
   ) : (
     <Hash className="h-5 w-5 text-[var(--ms-text-muted)]" strokeWidth={2.25} />
@@ -6994,7 +6960,7 @@ export function MessengerShell({
         pane={pane}
         discoverMode={discoverMode}
         activeServer={activeServer}
-        activeChannel={activeChannel}
+        activeChannel={visibleActiveChannel}
         activeThread={activeThread}
         inVoice={!!connection}
         voiceServerName={connection?.serverName ?? null}
@@ -7611,12 +7577,10 @@ export function MessengerShell({
           {(textMode || voiceMode) &&
             !channelPending &&
             !needsSignIn &&
-            !canViewActiveChannel && (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
-              <Lock className="h-10 w-10 text-[#4e5058]" strokeWidth={1.5} />
-              <p className="text-sm font-medium text-white">
-                You don&apos;t have permission to view this channel.
-              </p>
+            !canViewActiveChannel &&
+            visibleChannels.length > 0 && (
+            <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-[var(--ms-text-muted)]">
+              Loading…
             </div>
           )}
 
@@ -7647,14 +7611,14 @@ export function MessengerShell({
                     ? "No matches"
                     : activeThreadId
                       ? "No messages in this thread yet"
-                      : `Welcome to #${activeChannel?.name ?? "channel"}!`
+                      : `Welcome to #${visibleActiveChannel?.name ?? "channel"}!`
                 }
                 emptyBody={
                   searchNeedle
                     ? "No messages match that search."
                     : activeThreadId
                       ? "Send a message to start the discussion."
-                      : `This is the start of the #${activeChannel?.name ?? "channel"} channel.`
+                      : `This is the start of the #${visibleActiveChannel?.name ?? "channel"} channel.`
                 }
                 scrollKey={`${activeChannelId ?? ""}:${activeThreadId ?? "main"}`}
                 currentUserId={user?.id ?? null}
@@ -7737,12 +7701,12 @@ export function MessengerShell({
             !channelPending &&
             !needsSignIn &&
             canViewActiveChannel &&
-            activeChannel && (
+            visibleActiveChannel && (
             previewMode ? (
               <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
                 <Volume2 className="h-10 w-10 text-[#4e5058]" strokeWidth={1.5} />
                 <p className="text-sm font-medium text-[var(--ms-text)]">
-                  #{activeChannel.name}
+                  #{visibleActiveChannel.name}
                 </p>
                 <button
                   type="button"
@@ -7755,14 +7719,14 @@ export function MessengerShell({
               </div>
             ) : (
               <VoicePane
-                channelName={activeChannel.name}
+                channelName={visibleActiveChannel.name}
                 joined={connectedHere}
                 muted={muted}
                 deafened={deafened}
                 quality={voice.quality}
                 currentUserId={user?.id ?? null}
                 participants={displayVoiceStates.filter(
-                  (state) => state.channel_id === activeChannel.id,
+                  (state) => state.channel_id === visibleActiveChannel.id,
                 )}
                 membersById={membersById}
                 speakingUserIds={speakingUserIds}
@@ -7781,11 +7745,11 @@ export function MessengerShell({
                     setError("You don't have permission to connect to voice.");
                     return;
                   }
-                  voice.clearSkipAutoJoin(activeChannel.id);
+                  voice.clearSkipAutoJoin(visibleActiveChannel.id);
                   void voice.joinVoice({
-                    channelId: activeChannel.id,
+                    channelId: visibleActiveChannel.id,
                     serverId: activeServer.id,
-                    channelName: activeChannel.name,
+                    channelName: visibleActiveChannel.name,
                     serverName: activeServer.name,
                   });
                 }}
@@ -7796,19 +7760,30 @@ export function MessengerShell({
 
           {pane === "server" &&
             !needsSignIn &&
-            !activeChannel &&
+            !visibleActiveChannel &&
             !channelPending &&
-            channels.length === 0 && (
+            visibleChannels.length === 0 &&
+            canViewActiveChannel && (
             <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-[var(--ms-text-muted)]">
               This server has no channels yet.
             </div>
           )}
 
-          {previewMode && textMode && !channelPending && !needsSignIn && (
+          {pane === "server" &&
+            !needsSignIn &&
+            !channelPending &&
+            !canViewActiveChannel &&
+            visibleChannels.length === 0 && (
+            <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-[var(--ms-text-muted)]">
+              This server has no channels yet.
+            </div>
+          )}
+
+          {previewMode && textMode && !channelPending && !needsSignIn && canViewActiveChannel && (
             <div className="flex items-center justify-between gap-3 border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3">
               <p className="min-w-0 text-sm text-[#b5bac1]">
                 You&apos;re previewing this server. Join to chat in #
-                {activeChannel?.name ?? "channel"}.
+                {visibleActiveChannel?.name ?? "channel"}.
               </p>
               <button
                 type="button"
@@ -7851,7 +7826,7 @@ export function MessengerShell({
                         ? `Reply to @${replyTo.profiles?.username ?? "user"}`
                         : dmMode
                           ? `Message @${activeThread?.username ?? "user"}`
-                          : `Message #${activeChannel?.name ?? "channel"}`
+                          : `Message #${visibleActiveChannel?.name ?? "channel"}`
                 }
                 draft={draft}
                 replyAuthor={
@@ -7976,7 +7951,7 @@ export function MessengerShell({
                 messages={visibleMessages}
                 loading={loadingChannelMessages}
                 emptyIcon="hash"
-                emptyTitle={`Welcome to ${activeChannel?.name ?? "voice"} chat`}
+                emptyTitle={`Welcome to ${visibleActiveChannel?.name ?? "voice"} chat`}
                 emptyBody="This chat is for people in this voice channel. Messages stay with the channel."
                 scrollKey={`voice:${activeChannelId ?? ""}`}
                 currentUserId={user?.id ?? null}
@@ -8035,7 +8010,7 @@ export function MessengerShell({
                       ? "You don't have permission to send messages"
                       : replyTo
                         ? `Reply to @${replyTo.profiles?.username ?? "user"}`
-                        : `Message ${activeChannel?.name ?? "voice"}`
+                        : `Message ${visibleActiveChannel?.name ?? "voice"}`
                 }
                 draft={draft}
                 replyAuthor={
