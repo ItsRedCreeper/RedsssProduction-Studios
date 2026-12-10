@@ -4167,6 +4167,13 @@ export function MessengerShell({
     void voice.leaveVoice();
   }, [connection, canRemainInConnectedVoice, voice]);
 
+  // Timeout mid-call: DB clears voice_states; drop the LiveKit seat locally too.
+  useEffect(() => {
+    if (!isTimedOut || !connection) return;
+    if (connection.serverId !== activeServerId) return;
+    void voice.leaveVoice();
+  }, [isTimedOut, connection, activeServerId, voice]);
+
   const canCreateInvites = can(myPerms, PERMISSIONS.CREATE_INVITES, {
     isOwner: isServerOwner,
   });

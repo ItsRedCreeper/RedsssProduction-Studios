@@ -3,7 +3,7 @@
  * Plain `/login` (no next) can bounce users after sign-in; prefer this helper.
  */
 
-/** Normalize post-auth destinations; block loops and protocol-relative URLs. */
+/** Normalize post-auth destinations; block loops and open redirects. */
 export function safeNextPath(
   next: string | null | undefined,
   fallback = "/",
@@ -11,16 +11,28 @@ export function safeNextPath(
   if (!next) return fallback;
   const trimmed = next.trim();
   if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return fallback;
-  // Never send people back into the auth chrome after sign-in.
-  if (
-    trimmed === "/login" ||
-    trimmed.startsWith("/login?") ||
-    trimmed.startsWith("/login/") ||
-    trimmed.startsWith("/auth/")
-  ) {
+  // Backslash is treated as `/` by URL parsers (`/\evil.com` → https://evil.com/).
+  if (trimmed.includes("\\") || /[\u0000-\u001f\u007f]/.test(trimmed)) {
     return fallback;
   }
-  return trimmed;
+  try {
+    const parsed = new URL(trimmed, "https://placeholder.invalid");
+    if (parsed.origin !== "https://placeholder.invalid") return fallback;
+    const safe = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    if (!safe.startsWith("/") || safe.startsWith("//")) return fallback;
+    // Never send people back into the auth chrome after sign-in.
+    if (
+      safe === "/login" ||
+      safe.startsWith("/login?") ||
+      safe.startsWith("/login/") ||
+      safe.startsWith("/auth/")
+    ) {
+      return fallback;
+    }
+    return safe;
+  } catch {
+    return fallback;
+  }
 }
 
 export function loginPath(next: string = "/"): string {

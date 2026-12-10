@@ -963,6 +963,20 @@ export type Database = {
         }
         Returns: string
       }
+      insert_missed_call_dm: {
+        Args: {
+          p_conversation_id: string;
+          p_content: string;
+        }
+        Returns: string
+      }
+      transfer_server_ownership: {
+        Args: {
+          p_server_id: string;
+          p_new_owner_id: string;
+        }
+        Returns: undefined
+      }
       notify_message_mentions: {
         Args: {
           p_message_id: string;

@@ -553,16 +553,26 @@ export function ServerSettingsModal({
     setSaving(true);
     setError(null);
     const supabase = createClient();
-    const { data, error: updateError } = await supabase
+    const { error: transferError } = await supabase.rpc(
+      "transfer_server_ownership",
+      {
+        p_server_id: server.id,
+        p_new_owner_id: transferTo,
+      },
+    );
+    if (transferError) {
+      setSaving(false);
+      setError(transferError.message ?? "Could not transfer ownership.");
+      return;
+    }
+    const { data, error: reloadError } = await supabase
       .from("servers")
-      .update({ owner_id: transferTo })
-      .eq("id", server.id)
-      .eq("owner_id", userId)
       .select("*")
+      .eq("id", server.id)
       .single();
     setSaving(false);
-    if (updateError || !data) {
-      setError(updateError?.message ?? "Could not transfer ownership.");
+    if (reloadError || !data) {
+      setError(reloadError?.message ?? "Ownership transferred, but reload failed.");
       return;
     }
     void supabase.from("server_audit_log").insert({

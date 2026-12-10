@@ -989,23 +989,41 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     async function enforcePermissions() {
       if (!connectionRef.current || userIdRef.current !== userId) return;
       if (connectionRef.current.channelId !== channelId) return;
-      const [{ data: canView }, { data: canConnect }, { data: canSpeak }] =
-        await Promise.all([
-          supabase.rpc("user_has_channel_permission", {
-            p_channel_id: channelId,
-            p_permission: "VIEW_CHANNEL",
-          }),
-          supabase.rpc("user_has_channel_permission", {
-            p_channel_id: channelId,
-            p_permission: "CONNECT",
-          }),
-          supabase.rpc("user_has_channel_permission", {
-            p_channel_id: channelId,
-            p_permission: "SPEAK",
-          }),
-        ]);
+      const serverId = connectionRef.current.serverId;
+      const [
+        { data: canView },
+        { data: canConnect },
+        { data: canSpeak },
+        { data: membership },
+      ] = await Promise.all([
+        supabase.rpc("user_has_channel_permission", {
+          p_channel_id: channelId,
+          p_permission: "VIEW_CHANNEL",
+        }),
+        supabase.rpc("user_has_channel_permission", {
+          p_channel_id: channelId,
+          p_permission: "CONNECT",
+        }),
+        supabase.rpc("user_has_channel_permission", {
+          p_channel_id: channelId,
+          p_permission: "SPEAK",
+        }),
+        supabase
+          .from("server_members")
+          .select("timed_out_until")
+          .eq("server_id", serverId)
+          .eq("user_id", userId)
+          .maybeSingle(),
+      ]);
       if (!connectionRef.current || userIdRef.current !== userId) return;
       if (connectionRef.current.channelId !== channelId) return;
+      const timedOutUntil = membership?.timed_out_until
+        ? Date.parse(membership.timed_out_until)
+        : NaN;
+      if (!Number.isNaN(timedOutUntil) && timedOutUntil > Date.now()) {
+        void leaveVoice();
+        return;
+      }
       if (canView !== true || canConnect !== true) {
         void leaveVoice();
         return;
