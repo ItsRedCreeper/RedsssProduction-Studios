@@ -935,6 +935,15 @@ export type Database = {
         Args: { max_age?: string }
         Returns: number
       }
+      list_forward_channels: {
+        Args: Record<string, never>
+        Returns: {
+          id: string
+          server_id: string
+          name: string
+          type: string
+        }[]
+      }
       list_channel_threads: {
         Args: { p_server_id: string }
         Returns: {

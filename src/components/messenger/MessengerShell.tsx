@@ -474,6 +474,9 @@ export function MessengerShell({
   const lastMessageAtRef = useRef(lastMessageAt);
   lastMessageAtRef.current = lastMessageAt;
   const [forwardMessage, setForwardMessage] = useState<ChatMessage | null>(null);
+  const [forwardChannelsByServer, setForwardChannelsByServer] = useState<
+    Record<string, Channel[]> | null
+  >(null);
   const [groupDmOpen, setGroupDmOpen] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
@@ -2635,6 +2638,7 @@ export function MessengerShell({
     let cancelled = false;
 
     async function reloadChannelsAndCategories() {
+      const requestId = ++channelReloadSeq;
       const [channelResult, categoryResult] = await Promise.all([
         supabase.from("channels").select("*").eq("server_id", serverId),
         supabase
@@ -2642,7 +2646,13 @@ export function MessengerShell({
           .select("*")
           .eq("server_id", serverId),
       ]);
-      if (cancelled || routeServerRef.current !== serverId) return;
+      if (
+        cancelled ||
+        requestId !== channelReloadSeq ||
+        routeServerRef.current !== serverId
+      ) {
+        return;
+      }
       if (channelResult.data) {
         setChannels(channelResult.data as Channel[]);
       }
@@ -2651,6 +2661,7 @@ export function MessengerShell({
       }
     }
 
+    let channelReloadSeq = 0;
     const channel = supabase
       .channel(`channels-visibility:${serverId}`)
       .on(
@@ -2683,6 +2694,32 @@ export function MessengerShell({
       void supabase.removeChannel(channel);
     };
   }, [activeServerId, previewMode]);
+
+  useEffect(() => {
+    if (!forwardMessage || !user) {
+      setForwardChannelsByServer(null);
+      return;
+    }
+    let cancelled = false;
+    const supabase = createClient();
+    void supabase.rpc("list_forward_channels").then(({ data, error }) => {
+      if (cancelled || error || !data) return;
+      const grouped: Record<string, Channel[]> = {};
+      for (const row of data) {
+        const channel = {
+          id: row.id,
+          server_id: row.server_id,
+          name: row.name,
+          type: row.type,
+        } as Channel;
+        grouped[row.server_id] = [...(grouped[row.server_id] ?? []), channel];
+      }
+      setForwardChannelsByServer(grouped);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [forwardMessage, user]);
 
   // Live channel threads (new / archived) for the open server.
   useEffect(() => {
@@ -8464,8 +8501,8 @@ export function MessengerShell({
             : ""
         }
         servers={servers}
-        channelsByServer={channelsByServerForForward}
-        threads={threads}
+        channelsByServer={forwardChannelsByServer ?? channelsByServerForForward}
+        threads={visibleThreads}
         onClose={() => setForwardMessage(null)}
         onForward={(target) => void forwardToTarget(target)}
       />
