@@ -1703,25 +1703,15 @@ export function ServerSettingsModal({
     const supabase = createClient();
     const ext = stickerFile.type === "image/webp" ? "webp" : "png";
     const id = crypto.randomUUID();
-    let bucket = "server-stickers";
-    let path = `${server.id}/${id}.${ext}`;
-    let uploadError = (
+    // server-emojis policies key off the first folder being the server id.
+    const bucket = "server-emojis";
+    const path = `${server.id}/stickers/${id}.${ext}`;
+    const uploadError = (
       await supabase.storage.from(bucket).upload(path, stickerFile, {
         contentType: stickerFile.type || "image/png",
         upsert: false,
       })
     ).error;
-    if (uploadError) {
-      // Fallback: use server-emojis bucket with stickers/ path prefix
-      bucket = "server-emojis";
-      path = `stickers/${server.id}/${id}.${ext}`;
-      uploadError = (
-        await supabase.storage.from(bucket).upload(path, stickerFile, {
-          contentType: stickerFile.type || "image/png",
-          upsert: false,
-        })
-      ).error;
-    }
     if (uploadError) {
       setStickerBusy(false);
       setError(uploadError.message);

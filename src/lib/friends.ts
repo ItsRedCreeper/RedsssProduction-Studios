@@ -358,9 +358,7 @@ export async function declineOrCancelFriendRequest(requestId: string) {
     row.status === "pending" && row.friend_id === user.id; // I was the recipient
   const requesterId = row.user_id;
 
-  const { error } = await supabase.from("friends").delete().eq("id", requestId);
-  if (error) return { error: error.message };
-
+  // Notify while the pending row still exists so the server can verify it.
   if (declining && requesterId !== user.id) {
     const { data: me } = await supabase
       .from("profiles")
@@ -382,6 +380,9 @@ export async function declineOrCancelFriendRequest(requestId: string) {
     });
   }
 
+  const { error } = await supabase.from("friends").delete().eq("id", requestId);
+  if (error) return { error: error.message };
+
   return { error: null as string | null };
 }
 
@@ -400,6 +401,29 @@ export async function removeFriendship(edgeId: string) {
   }
 
   const otherId = row.user_id === user.id ? row.friend_id : row.user_id;
+
+  // Notify while the accepted friendship still exists so the server can verify it.
+  if (row.status === "accepted" && otherId !== user.id) {
+    const { data: me } = await supabase
+      .from("profiles")
+      .select("username, avatar_url")
+      .eq("id", user.id)
+      .maybeSingle();
+    const actorName = me?.username ?? "Someone";
+    await supabase.rpc("create_notification", {
+      p_user_id: otherId,
+      p_type: "friend_removed",
+      p_title: `${actorName} removed you as a friend`,
+      p_body: null,
+      p_link: "/messenger/channels/@me?friends=friends",
+      p_meta: {
+        actor_id: user.id,
+        actor_name: actorName,
+        actor_avatar_url: me?.avatar_url ?? null,
+      },
+    });
+  }
+
   const { error } = await supabase.from("friends").delete().eq("id", edgeId);
   if (error) return { error: error.message };
 
@@ -426,27 +450,6 @@ export async function removeFriendship(edgeId: string) {
       }
     }
     notifyDmInboxChanged();
-  }
-
-  if (row.status === "accepted" && otherId !== user.id) {
-    const { data: me } = await supabase
-      .from("profiles")
-      .select("username, avatar_url")
-      .eq("id", user.id)
-      .maybeSingle();
-    const actorName = me?.username ?? "Someone";
-    await supabase.rpc("create_notification", {
-      p_user_id: otherId,
-      p_type: "friend_removed",
-      p_title: `${actorName} removed you as a friend`,
-      p_body: null,
-      p_link: "/messenger/channels/@me?friends=friends",
-      p_meta: {
-        actor_id: user.id,
-        actor_name: actorName,
-        actor_avatar_url: me?.avatar_url ?? null,
-      },
-    });
   }
 
   return { error: null as string | null };

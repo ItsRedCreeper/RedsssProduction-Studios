@@ -2,6 +2,7 @@
 
 import { StatusPresenceBadge } from "@/components/messenger/StatusPresenceBadge";
 import { useUserPresence } from "@/components/presence/PresenceFeed";
+import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
 
 type LiveStatusDotProps = {
   userId: string;
@@ -29,6 +30,8 @@ export function LiveStatusDot({
   size = "sm",
 }: LiveStatusDotProps) {
   const live = useUserPresence(userId);
+  const { hidesPresence } = useInboundBlockedUsers();
+  const hidden = hidesPresence(userId);
 
   const propSeen = lastSeenAt ? Date.parse(lastSeenAt) : Number.NaN;
   const liveSeen = live?.lastSeenAt ? Date.parse(live.lastSeenAt) : Number.NaN;
@@ -58,9 +61,9 @@ export function LiveStatusDot({
 
   return (
     <StatusPresenceBadge
-      status={mergedStatus}
-      lastSeenAt={mergedLastSeen}
-      typing={typing}
+      status={hidden ? "offline" : mergedStatus}
+      lastSeenAt={hidden ? null : mergedLastSeen}
+      typing={hidden ? false : typing}
       ringClassName={ringClassName}
       className={className}
       size={size}

@@ -369,6 +369,7 @@ export async function loadChannelMessages(
       .from("messages")
       .select("*")
       .eq("channel_id", channelId)
+      .is("thread_id", null)
       .order("created_at", { ascending: false })
       .limit(limit);
     if (before) query = query.lt("created_at", before);
@@ -596,6 +597,30 @@ export async function loadPublicChannelMessages(
   return {
     messages,
     hasMore: rows.length >= limit,
+    error: null as string | null,
+  };
+}
+
+export async function loadThreadMessages(channelId: string, threadId: string) {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("messages")
+    .select("*")
+    .eq("channel_id", channelId)
+    .eq("thread_id", threadId)
+    .order("created_at", { ascending: false })
+    .limit(CHANNEL_MESSAGE_PAGE_SIZE);
+  if (error || !data) {
+    return {
+      messages: [] as ChatMessage[],
+      hasMore: false,
+      error: error?.message ?? "Failed to load thread messages",
+    };
+  }
+  const messages = await hydrateMessageRows(data);
+  return {
+    messages,
+    hasMore: data.length >= CHANNEL_MESSAGE_PAGE_SIZE,
     error: null as string | null,
   };
 }
@@ -830,7 +855,8 @@ export async function resolveAttachmentUrl(url: string) {
   const { data } = await supabase.storage
     .from("message-attachments")
     .createSignedUrl(path, 60 * 60);
-  return data?.signedUrl ?? url;
+  // Do not fall back to a stored signed URL — that token can be copied across channels.
+  return data?.signedUrl ?? "";
 }
 
 export async function saveChannelRead(

@@ -53,6 +53,7 @@ function buildActivity(opts: {
   } else if (opts.pane === "server" && opts.activeServer) {
     type = "server";
     contextId = opts.activeServer.id;
+    contextExtra = opts.activeChannel?.id ?? null;
     const channelLabel = opts.activeChannel
       ? `#${opts.activeChannel.name}`
       : null;

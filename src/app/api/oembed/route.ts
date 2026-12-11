@@ -1,3 +1,5 @@
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { NextResponse } from "next/server";
 
 export type LinkPreviewPayload = {
@@ -49,46 +51,96 @@ function absoluteUrl(base: URL, maybe: string | undefined) {
 }
 
 function isPrivateHost(hostname: string) {
-  const host = hostname.toLowerCase();
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (
     host === "localhost" ||
     host.endsWith(".localhost") ||
     host.endsWith(".local") ||
-    host === "0.0.0.0"
+    host === "0.0.0.0" ||
+    host === "::1" ||
+    host === "::"
   ) {
     return true;
   }
-  // Basic IPv4 private/link-local ranges
-  const ipv4 = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-  if (ipv4) {
-    const a = Number(ipv4[1]);
-    const b = Number(ipv4[2]);
-    if (a === 10 || a === 127 || a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
+  return isPrivateIp(host);
+}
+
+function isPrivateIp(value: string) {
+  const host = value.toLowerCase().replace(/^\[|\]$/g, "");
+  if (host.startsWith("::ffff:")) return isPrivateIp(host.slice(7));
+  if (host.includes(":")) {
+    if (
+      host === "::1" ||
+      host === "::" ||
+      host.startsWith("fc") ||
+      host.startsWith("fd") ||
+      host.startsWith("fe80:")
+    ) {
+      return true;
+    }
   }
+  const ipv4 = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (!ipv4) return false;
+  const a = Number(ipv4[1]);
+  const b = Number(ipv4[2]);
+  if (a === 10 || a === 127 || a === 0) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
   return false;
 }
 
-async function scrapeOpenGraph(
-  target: URL,
-): Promise<LinkPreviewPayload | null> {
-  if (isPrivateHost(target.hostname)) return null;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+async function resolvesToPrivate(hostname: string) {
+  if (isPrivateHost(hostname)) return true;
+  const bare = hostname.replace(/^\[|\]$/g, "");
+  if (isIP(bare)) return isPrivateIp(bare);
   try {
-    const res = await fetch(target.toString(), {
-      signal: controller.signal,
-      redirect: "follow",
+    const records = await lookup(bare, { all: true });
+    return records.length === 0 || records.some((row) => isPrivateIp(row.address));
+  } catch {
+    return true;
+  }
+}
+
+async function fetchPublicHtml(start: URL, signal: AbortSignal) {
+  let current = start;
+  for (let hop = 0; hop < 5; hop += 1) {
+    if (current.protocol !== "http:" && current.protocol !== "https:") return null;
+    if (await resolvesToPrivate(current.hostname)) return null;
+    const res = await fetch(current.toString(), {
+      signal,
+      redirect: "manual",
       headers: {
         Accept: "text/html,application/xhtml+xml",
         "User-Agent":
           "Mozilla/5.0 (compatible; RedsssBot/1.0; +https://redsss.gg)",
       },
     });
-    if (!res.ok) return null;
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location) return null;
+      try {
+        current = new URL(location, current);
+      } catch {
+        return null;
+      }
+      continue;
+    }
+    return res;
+  }
+  return null;
+}
+
+async function scrapeOpenGraph(
+  target: URL,
+): Promise<LinkPreviewPayload | null> {
+  if (await resolvesToPrivate(target.hostname)) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetchPublicHtml(target, controller.signal);
+    if (!res || !res.ok) return null;
     const type = res.headers.get("content-type") ?? "";
     if (!type.includes("text/html") && !type.includes("application/xhtml")) {
       return null;
@@ -142,7 +194,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Invalid protocol" }, { status: 400 });
   }
 
-  if (isPrivateHost(target.hostname)) {
+  if (await resolvesToPrivate(target.hostname)) {
     return NextResponse.json({ error: "Blocked host" }, { status: 400 });
   }
 

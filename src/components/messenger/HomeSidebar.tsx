@@ -9,6 +9,7 @@ import { StatusPresenceBadge } from "@/components/messenger/StatusPresenceBadge"
 import { useOptionalProfileUi } from "@/components/profile/ProfileProvider";
 import { PresenceCaption } from "@/components/presence/PresenceCaption";
 import { useOptionalPresenceFeed } from "@/components/presence/PresenceFeed";
+import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
 import { UnreadBadge } from "@/components/ui/UnreadBadge";
 
 type HomeSidebarProps = {
@@ -49,6 +50,7 @@ export function HomeSidebar({
 }: HomeSidebarProps) {
   void typingUserIdsKey;
   const profileUi = useOptionalProfileUi();
+  const { hidesPresence } = useInboundBlockedUsers();
   const feed = useOptionalPresenceFeed();
   void feed?.version;
 
@@ -125,9 +127,12 @@ export function HomeSidebar({
               const live = thread.isGroup
                 ? null
                 : feed?.get(thread.otherUserId);
+              const hidePresence =
+                !thread.isGroup && hidesPresence(thread.otherUserId);
               const typing = thread.isGroup
                 ? false
-                : (typingUserIds?.has(thread.otherUserId) ?? false);
+                : !hidePresence &&
+                  (typingUserIds?.has(thread.otherUserId) ?? false);
               return (
                 <li key={thread.id} className="group/thread relative">
                   <button
@@ -150,8 +155,14 @@ export function HomeSidebar({
                       />
                       {!thread.isGroup ? (
                         <StatusPresenceBadge
-                          status={live?.status ?? thread.status}
-                          lastSeenAt={live?.lastSeenAt ?? thread.last_seen_at}
+                          status={
+                            hidePresence ? "offline" : (live?.status ?? thread.status)
+                          }
+                          lastSeenAt={
+                            hidePresence
+                              ? null
+                              : (live?.lastSeenAt ?? thread.last_seen_at)
+                          }
                           typing={typing}
                           ringClassName="ring-[#2b2d31]"
                         />

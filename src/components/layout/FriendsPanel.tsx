@@ -208,9 +208,19 @@ export function FriendsPanel({
         : blockedResult.users
       ).map((person) => person.id),
     );
-    // Hide anyone you've blocked from friends/pending lists.
+    const ignoredIds = new Set(
+      (ignoredResult.error ? ignoredUsers : ignoredResult.users).map(
+        (person) => person.id,
+      ),
+    );
+    // Hide anyone you've blocked or ignored from friends/pending lists.
     if (!loadError) {
-      setEdges(next.filter((edge) => !blockedIds.has(edge.other.id)));
+      setEdges(
+        next.filter(
+          (edge) =>
+            !blockedIds.has(edge.other.id) && !ignoredIds.has(edge.other.id),
+        ),
+      );
     }
     setError(loadError ?? blockedResult.error ?? ignoredResult.error);
     if (!silent) setLoading(false);

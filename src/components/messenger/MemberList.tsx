@@ -9,6 +9,7 @@ import type { MemberView, Role } from "@/components/messenger/types";
 import { useOptionalProfileUi } from "@/components/profile/ProfileProvider";
 import { PresenceCaption } from "@/components/presence/PresenceCaption";
 import { useOptionalPresenceFeed } from "@/components/presence/PresenceFeed";
+import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
 import { resolveDisplayStatus } from "@/lib/presence";
 import {
   compareRolePositionDesc,
@@ -47,6 +48,7 @@ function MemberButton({
   online,
   typing,
   onClick,
+  hidePresence = false,
 }: {
   member: MemberView;
   owner: boolean;
@@ -55,6 +57,7 @@ function MemberButton({
   online: boolean;
   typing: boolean;
   onClick: (element: HTMLButtonElement) => void;
+  hidePresence?: boolean;
 }) {
   const feed = useOptionalPresenceFeed();
   const live = feed?.get(member.user_id);
@@ -73,9 +76,11 @@ function MemberButton({
           className="!h-8 !w-8"
         />
         <StatusPresenceBadge
-          status={live?.status ?? member.status}
-          lastSeenAt={live?.lastSeenAt ?? member.last_seen_at}
-          typing={typing}
+          status={hidePresence ? "offline" : (live?.status ?? member.status)}
+          lastSeenAt={
+            hidePresence ? null : (live?.lastSeenAt ?? member.last_seen_at)
+          }
+          typing={hidePresence ? false : typing}
           ringClassName="ring-[#2b2d31]"
         />
       </span>
@@ -122,6 +127,7 @@ export function MemberList({
   const profileUi = useOptionalProfileUi();
   const feed = useOptionalPresenceFeed();
   const feedVersion = feed?.version ?? 0;
+  const { hidesPresence, inboundBlockedIds } = useInboundBlockedUsers();
   // Recompute online/offline as heartbeats go stale without a new render.
   // 30s is enough for stale dots and avoids regroup thrash on large servers.
   const [nowTick, setNowTick] = useState(0);
@@ -142,6 +148,7 @@ export function MemberList({
   const groups = useMemo(() => {
     const now = Date.now();
     const statusOf = (member: MemberView) => {
+      if (hidesPresence(member.user_id)) return "offline";
       const live = feed?.get(member.user_id);
       return resolveDisplayStatus(
         live?.status ?? member.status,
@@ -210,7 +217,7 @@ export function MemberList({
     return result;
     // feedVersion/nowTick intentionally included for live + stale flips.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [members, roles, nowTick, feedVersion, feed]);
+  }, [members, roles, nowTick, feedVersion, feed, hidesPresence, inboundBlockedIds]);
 
   function openPopover(member: MemberView, element: HTMLButtonElement) {
     void profileUi?.openSmallProfile(member.user_id, element);
@@ -226,13 +233,16 @@ export function MemberList({
           {group.members.map((member) => {
             const now = Date.now();
             const live = feed?.get(member.user_id);
-            const online = isPresenceOnline(
-              resolveDisplayStatus(
-                live?.status ?? member.status,
-                live?.lastSeenAt ?? member.last_seen_at,
-                now,
-              ),
-            );
+            const hidden = hidesPresence(member.user_id);
+            const online =
+              !hidden &&
+              isPresenceOnline(
+                resolveDisplayStatus(
+                  live?.status ?? member.status,
+                  live?.lastSeenAt ?? member.last_seen_at,
+                  now,
+                ),
+              );
             return (
               <li key={member.user_id}>
                 <MemberButton
@@ -241,7 +251,8 @@ export function MemberList({
                   nameColor={roleColorForMember(roles, member.roleIds)}
                   owner={member.user_id === ownerId}
                   online={online}
-                  typing={Boolean(typingUserIds?.has(member.user_id))}
+                  hidePresence={hidden}
+                  typing={!hidden && Boolean(typingUserIds?.has(member.user_id))}
                   onClick={(el) => openPopover(member, el)}
                 />
               </li>

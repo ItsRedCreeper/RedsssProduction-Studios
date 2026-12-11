@@ -677,7 +677,6 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       };
 
       if (op !== voiceOpRef.current) return;
-      void publishVoiceRoster(args.serverId, { type: "upsert", state: row });
       const voiceError = await saveVoiceState(row);
       // After await: a newer join/leave may own the seat. Drop this upsert if stale.
       if (op !== voiceOpRef.current) {
@@ -716,9 +715,14 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       }
       if (voiceError) {
         setMicError(voiceError);
+        if (/timed out/i.test(voiceError)) {
+          void leaveVoice();
+        }
+        return;
       }
+      void publishVoiceRoster(args.serverId, { type: "upsert", state: row });
     },
-    [attachBroadcast, detachBroadcast, startSession, stopSession],
+    [attachBroadcast, detachBroadcast, leaveVoice, startSession, stopSession],
   );
 
   const toggleMute = useCallback(() => {
@@ -1022,6 +1026,28 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         void leaveVoice();
         return;
       }
+      const { data: channelRow } = await supabase
+        .from("channels")
+        .select("server_id")
+        .eq("id", channelId)
+        .maybeSingle();
+      if (channelRow?.server_id) {
+        const { data: membership } = await supabase
+          .from("server_members")
+          .select("timed_out_until")
+          .eq("server_id", channelRow.server_id)
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (
+          membership?.timed_out_until &&
+          Date.parse(membership.timed_out_until) > Date.now()
+        ) {
+          void leaveVoice();
+          return;
+        }
+      }
+      if (!connectionRef.current || userIdRef.current !== userId) return;
+      if (connectionRef.current.channelId !== channelId) return;
       if (canSpeak !== true) {
         speakLockedRef.current = true;
         setSpeakLocked(true);

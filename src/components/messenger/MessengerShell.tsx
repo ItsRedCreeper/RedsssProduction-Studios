@@ -151,6 +151,7 @@ import {
   groupReactions,
   hydrateMessages,
   loadChannelMessages,
+  loadThreadMessages,
   loadOlderChannelMessages,
   loadOlderDmMessages,
   loadProfiles,
@@ -475,6 +476,9 @@ export function MessengerShell({
   const [groupDmOpen, setGroupDmOpen] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [threadMessagesLoadedFor, setThreadMessagesLoadedFor] = useState<
+    string | null
+  >(null);
   const [channelThreads, setChannelThreads] = useState<
     import("@/components/messenger/types").ChannelThread[]
   >([]);
@@ -1606,6 +1610,47 @@ export function MessengerShell({
     },
     [user, refreshThreads, isBlocked, isIgnored],
   );
+
+  useEffect(() => {
+    if (!user || pane !== "home" || !activeConversationId) return;
+    let cancelled = false;
+    void (async () => {
+      const supabase = createClient();
+      const { data: peers } = await supabase
+        .from("dm_participants")
+        .select("user_id")
+        .eq("conversation_id", activeConversationId)
+        .neq("user_id", user.id);
+      if (cancelled || !peers || peers.length !== 1) return;
+      const otherId = peers[0]?.user_id;
+      if (!otherId) return;
+      if (isBlocked(otherId) || isIgnored(otherId)) {
+        setError(
+          isBlocked(otherId)
+            ? "You blocked this user. Unblock them to send messages."
+            : "You ignored this user. Unignore them to message them.",
+        );
+        navigate(messengerHomePath(), "replace");
+        return;
+      }
+      const { blockedByThem } = await loadIsBlockedBy(otherId);
+      if (cancelled) return;
+      if (blockedByThem) {
+        setError("This user has blocked you.");
+        navigate(messengerHomePath(), "replace");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    user,
+    pane,
+    activeConversationId,
+    isBlocked,
+    isIgnored,
+    navigate,
+  ]);
 
   useEffect(() => {
     if (!user || !dmParam || pane !== "home") return;
@@ -4831,6 +4876,48 @@ export function MessengerShell({
     setThreadHasMore(true);
   }, [activeThreadId]);
 
+  // Channel pages omit thread replies, so load the open thread on its own.
+  useEffect(() => {
+    if (!activeThreadId || !activeChannelId || previewMode) return;
+    const channelId = activeChannelId;
+    const threadId = activeThreadId;
+    let cancelled = false;
+    setThreadMessagesLoadedFor(null);
+    void (async () => {
+      const result = await loadThreadMessages(channelId, threadId);
+      if (cancelled) return;
+      if (result.error) {
+        setThreadMessagesLoadedFor(threadId);
+        return;
+      }
+      if (activeChannelRef.current !== channelId) return;
+      setMessages((prev) => {
+        const map = new Map(prev.map((row) => [row.id, row]));
+        for (const row of result.messages) map.set(row.id, row);
+        return [...map.values()].sort(
+          (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+        );
+      });
+      setThreadHasMore(result.hasMore);
+      setThreadMessagesLoadedFor(threadId);
+      const starterId = channelThreads.find((thread) => thread.id === threadId)
+        ?.starter_message_id;
+      if (starterId && !result.messages.some((row) => row.id === starterId)) {
+        const starter = await loadSingleMessage(starterId);
+        if (cancelled || !starter || activeChannelRef.current !== channelId) return;
+        setMessages((prev) => {
+          if (prev.some((row) => row.id === starter.id)) return prev;
+          return [...prev, starter].sort(
+            (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+          );
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeThreadId, activeChannelId, previewMode, channelThreads]);
+
   const loadOlderDm = useCallback(async () => {
     if (!activeConversationId || loadingOlderMessages || !dmHasMore) return;
     const conversationId = activeConversationId;
@@ -5383,6 +5470,7 @@ export function MessengerShell({
     if (loadingChannels || loadingChannelMessages) return;
     // Channel threads only apply on server panes — ignore on home/DM routes.
     if (threadId && pane !== "server") return;
+    if (threadId && threadMessagesLoadedFor !== threadId) return;
 
     if (threadId && threadId !== activeThreadId) {
       // Only open threads that belong to the visible active channel.
@@ -5452,6 +5540,7 @@ export function MessengerShell({
     activeChannelId,
     activeConversationId,
     activeThreadId,
+    threadMessagesLoadedFor,
     pane,
     dmMode,
     dmHasMore,

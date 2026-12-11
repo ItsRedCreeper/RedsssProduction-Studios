@@ -1,0 +1,126 @@
+"use client";
+
+import { useEffect, useId, useSyncExternalStore } from "react";
+import { createClient } from "@/lib/supabase/client";
+import { useCurrentProfile } from "@/hooks/useCurrentProfile";
+
+type Snapshot = {
+  ids: string[];
+  userId: string | null;
+};
+
+let snapshot: Snapshot = { ids: [], userId: null };
+const listeners = new Set<() => void>();
+let startedForUser: string | null = null;
+let loadGeneration = 0;
+let realtimeChannel: ReturnType<ReturnType<typeof createClient>["channel"]> | null =
+  null;
+let bootTimer: number | null = null;
+
+function emit() {
+  for (const listener of listeners) listener();
+}
+
+function setSnapshot(next: Snapshot) {
+  snapshot = next;
+  emit();
+}
+
+async function refreshInbound(userId: string) {
+  const generation = ++loadGeneration;
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("blocked_users")
+    .select("blocker_id")
+    .eq("blocked_id", userId);
+  if (generation !== loadGeneration) return;
+  if (snapshot.userId !== userId) return;
+  if (error) return;
+  setSnapshot({
+    ids: (data ?? []).map((row) => row.blocker_id),
+    userId,
+  });
+}
+
+function ensureInboundStore(userId: string | null) {
+  if (typeof window === "undefined") return;
+  if (bootTimer) {
+    window.clearTimeout(bootTimer);
+    bootTimer = null;
+  }
+  if (!userId) {
+    startedForUser = null;
+    loadGeneration += 1;
+    if (realtimeChannel) {
+      const supabase = createClient();
+      void supabase.removeChannel(realtimeChannel);
+      realtimeChannel = null;
+    }
+    setSnapshot({ ids: [], userId: null });
+    return;
+  }
+  if (startedForUser === userId) return;
+  startedForUser = userId;
+  setSnapshot({ ids: snapshot.userId === userId ? snapshot.ids : [], userId });
+
+  bootTimer = window.setTimeout(() => {
+    bootTimer = null;
+    void refreshInbound(userId);
+    if (realtimeChannel) {
+      const supabase = createClient();
+      void supabase.removeChannel(realtimeChannel);
+      realtimeChannel = null;
+    }
+    const supabase = createClient();
+    realtimeChannel = supabase
+      .channel(`blocked-users:inbound:${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "blocked_users",
+          filter: `blocked_id=eq.${userId}`,
+        },
+        () => {
+          void refreshInbound(userId);
+        },
+      )
+      .subscribe();
+  }, 400);
+}
+
+function subscribe(onStoreChange: () => void) {
+  listeners.add(onStoreChange);
+  return () => {
+    listeners.delete(onStoreChange);
+  };
+}
+
+function getSnapshot() {
+  return snapshot;
+}
+
+const serverSnapshot: Snapshot = { ids: [], userId: null };
+
+function getServerSnapshot() {
+  return serverSnapshot;
+}
+
+/** People who have blocked the current user. Used to hide their presence. */
+export function useInboundBlockedUsers() {
+  const { user } = useCurrentProfile();
+  const state = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+
+  useEffect(() => {
+    ensureInboundStore(user?.id ?? null);
+  }, [user?.id]);
+
+  useId();
+
+  return {
+    inboundBlockedIds: state.ids,
+    hidesPresence: (userId: string | null | undefined) =>
+      !!userId && userId !== user?.id && state.ids.includes(userId),
+  };
+}

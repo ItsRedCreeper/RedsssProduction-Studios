@@ -757,17 +757,14 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           const callerName = profile?.username ?? "Someone";
           const peerName =
             args.peerNames?.[peerUserId] ?? args.label ?? "Someone";
-          await supabase.from("dm_messages").insert({
-            conversation_id: args.conversationId,
-            user_id: user.id,
-            content: encodeMissedCallMessage({
+          await supabase.rpc("insert_missed_call_dm", {
+            p_conversation_id: args.conversationId,
+            p_content: encodeMissedCallMessage({
               withVideo,
               callerName,
               peerName,
               durationSec: Math.round(RING_TIMEOUT_MS / 1000),
             }),
-            is_system: true,
-            pinned: false,
           });
           await leaveCall();
         })();
@@ -1084,6 +1081,15 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         };
         // Already in a DM call or server voice — decline so caller stops ringing.
         if (connectionRef.current || voiceBusyRef.current) {
+          declineBusyOrHidden();
+          return;
+        }
+        if (
+          (incomingRef.current &&
+            incomingRef.current.conversationId !== msg.conversationId) ||
+          (outgoingRef.current &&
+            outgoingRef.current.conversationId !== msg.conversationId)
+        ) {
           declineBusyOrHidden();
           return;
         }

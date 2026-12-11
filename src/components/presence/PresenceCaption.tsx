@@ -11,6 +11,7 @@ import {
   useOptionalPresenceFeed,
   useUserPresence,
 } from "@/components/presence/PresenceFeed";
+import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
 
 type PresenceCaptionProps = {
   userId: string;
@@ -42,6 +43,8 @@ export function PresenceCaption({
 }: PresenceCaptionProps) {
   const feed = useOptionalPresenceFeed();
   const live = useUserPresence(userId);
+  const { hidesPresence } = useInboundBlockedUsers();
+  const hidden = hidesPresence(userId);
 
   useEffect(() => {
     if (!feed || !userId) return;
@@ -71,14 +74,24 @@ export function PresenceCaption({
     live?.activityLabel ??
     (activityLabelProp !== undefined ? activityLabelProp : null);
 
-  const displayStatus = resolveDisplayStatus(mergedStatus, mergedLastSeen);
-  const caption = presenceCaption({
-    status: mergedStatus,
-    lastSeenAt: mergedLastSeen,
-    activityLabel: mergedActivity,
-    customStatus: mergedCustom,
-    activityUpdatedAt: live?.activity?.updated_at ?? null,
-  });
+  const displayStatus = hidden
+    ? "offline"
+    : resolveDisplayStatus(mergedStatus, mergedLastSeen);
+  const caption = hidden
+    ? presenceCaption({
+        status: "offline",
+        lastSeenAt: null,
+        activityLabel: null,
+        customStatus: null,
+        activityUpdatedAt: null,
+      })
+    : presenceCaption({
+        status: mergedStatus,
+        lastSeenAt: mergedLastSeen,
+        activityLabel: mergedActivity,
+        customStatus: mergedCustom,
+        activityUpdatedAt: live?.activity?.updated_at ?? null,
+      });
 
   const tone =
     displayStatus === "offline"
