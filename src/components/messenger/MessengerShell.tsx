@@ -15,6 +15,7 @@ import { createPortal } from "react-dom";
 import { Hash, MessagesSquare, Volume2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
+import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
 import { loginPath } from "@/lib/login-url";
 import {
   isMessengerHomeId,
@@ -393,6 +394,7 @@ export function MessengerShell({
   const profileUi = useOptionalProfileUi();
   const blockedIds = profileUi?.blockedIds ?? EMPTY_BLOCKED_IDS;
   const ignoredIds = profileUi?.ignoredIds ?? EMPTY_BLOCKED_IDS;
+  const { inboundBlockedIds } = useInboundBlockedUsers();
   const isBlocked = useCallback(
     (userId: string | null | undefined) =>
       !!userId && blockedIds.includes(userId),
@@ -750,6 +752,7 @@ export function MessengerShell({
       // Keep your own seat while connected even between heartbeats.
       if (user && connection && state.user_id === user.id) return true;
       if (isBlocked(state.user_id)) return false;
+      if (inboundBlockedIds.includes(state.user_id)) return false;
       const age = now - new Date(state.updated_at).getTime();
       return !Number.isFinite(age) || age <= VOICE_STALE_AFTER_MS;
     });
@@ -787,6 +790,7 @@ export function MessengerShell({
     voice.cameraOn,
     voice.screenSharing,
     isBlocked,
+    inboundBlockedIds,
   ]);
 
   // Include thread so drafts/reply don't leak between main channel and a thread.
@@ -1998,7 +2002,10 @@ export function MessengerShell({
               .from("channel_categories")
               .select("*")
               .eq("server_id", serverId),
-            supabase.from("server_members").select("*").eq("server_id", serverId),
+            supabase
+              .from("server_members")
+              .select("user_id, server_id, nickname, joined_at, role_id")
+              .eq("server_id", serverId),
             supabase.from("member_roles").select("*").eq("server_id", serverId),
             supabase.from("roles").select("*").eq("server_id", serverId),
           ]);
@@ -2087,6 +2094,14 @@ export function MessengerShell({
         return;
       }
       const memberRows = memberResult.data ?? [];
+      const { data: timeoutRows } = await supabase.rpc(
+        "get_server_member_timeouts",
+        { p_server_id: serverId },
+      );
+      if (cancelled || routeServerRef.current !== serverId) return;
+      const timeoutByUser = new Map(
+        (timeoutRows ?? []).map((row) => [row.user_id, row.timed_out_until]),
+      );
       const stubMembers = memberRows.map((row) => {
         // Real role grants live on member_roles only — never trust legacy role_id.
         const roleIds = [...new Set(rolesByUser.get(row.user_id) ?? [])];
@@ -2094,7 +2109,7 @@ export function MessengerShell({
           user_id: row.user_id,
           nickname: row.nickname,
           joined_at: row.joined_at,
-          timed_out_until: row.timed_out_until ?? null,
+          timed_out_until: timeoutByUser.get(row.user_id) ?? null,
           username: "",
           avatar_url: null as string | null,
           status: "offline",
@@ -2497,11 +2512,32 @@ export function MessengerShell({
                   ? {
                       ...member,
                       nickname: row.nickname ?? null,
-                      timed_out_until: row.timed_out_until ?? null,
+                      timed_out_until:
+                        row.timed_out_until !== undefined
+                          ? row.timed_out_until
+                          : member.timed_out_until ?? null,
                     }
                   : member,
               ),
             );
+            void createClient()
+              .rpc("get_server_member_timeouts", { p_server_id: serverId })
+              .then(({ data }) => {
+                if (routeServerRef.current !== serverId || !data) return;
+                const timeoutByUser = new Map(
+                  data.map((item) => [item.user_id, item.timed_out_until]),
+                );
+                setMembers((prev) =>
+                  prev.map((member) => ({
+                    ...member,
+                    timed_out_until:
+                      timeoutByUser.get(member.user_id) ??
+                      (member.user_id === user.id
+                        ? member.timed_out_until ?? null
+                        : null),
+                  })),
+                );
+              });
           },
         )
         .on(
@@ -2551,7 +2587,7 @@ export function MessengerShell({
                     user_id: row.user_id!,
                     nickname: row.nickname ?? null,
                     joined_at: row.joined_at ?? new Date().toISOString(),
-                    timed_out_until: row.timed_out_until ?? null,
+                    timed_out_until: null,
                     username: profile?.username ?? "Unknown",
                     avatar_url: profile?.avatar_url ?? null,
                     status: profile?.status ?? "offline",

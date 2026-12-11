@@ -55,16 +55,22 @@ export async function POST(request: Request) {
     }
     const { data: membership, error: memberError } = await supabase
       .from("server_members")
-      .select("user_id, timed_out_until")
+      .select("user_id")
       .eq("server_id", channel.server_id)
       .eq("user_id", user.id)
       .maybeSingle();
     if (memberError || !membership) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
+    const { data: timeouts } = await supabase.rpc("get_server_member_timeouts", {
+      p_server_id: channel.server_id,
+    });
+    const ownTimeout = (timeouts ?? []).find(
+      (row) => row.user_id === user.id,
+    )?.timed_out_until;
     if (
-      membership.timed_out_until &&
-      Date.parse(membership.timed_out_until) > Date.now()
+      ownTimeout &&
+      Date.parse(ownTimeout) > Date.now()
     ) {
       return NextResponse.json({ error: "Timed out" }, { status: 403 });
     }
@@ -148,7 +154,7 @@ export async function POST(request: Request) {
   try {
     const token = await mintLiveKitToken({
       identity: user.id,
-      name: profile?.username || user.email || user.id,
+      name: profile?.username || "Member",
       roomName,
       canPublish,
     });

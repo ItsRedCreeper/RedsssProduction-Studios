@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-10 (Pass 12 follow-up: stale chrome, voice seats, and group call roster)
+**Last updated:** 2026-12-10 (Pass 12 follow-up: timeout visibility, roster payloads, and leftover write paths)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` respond. Unauthenticated visits to the main app routes redirect to `/login` with a safe `next`, and the sign-in form renders, including a 390px mobile viewport. Signed-in messenger, voice, and call flows were not exercised in this session because the browser had no account session.
@@ -29,6 +29,16 @@ Fresh hunt after Pass 11 (`34bcefc`). Migration `20261210170000_pass12_access_co
 | **P12-14** | Low | Channel history loads replaced reactions and poll votes, dropping updates that arrived during the load | History loads merge reactions and poll votes that arrived while the request was in flight |
 | **P12-15** | Low | Overlapping mute or deafen writes could land out of order and show the previous state | Mute and deafen writes run in order and persist the latest flags |
 | **P12-16** | Low | A block or ignore change that arrived as a refresh finished could be dropped until the next change | A change that arrives while a refresh is finishing starts another refresh |
+| **P12-17** | Med | Every server member could read timeout end times | Timeout end times are served only to the timed-out member and to moderators |
+| **P12-18** | Med | A timed-out member could still delete messages, reactions, and poll votes, and could pin or move a message into a thread | Those writes are rejected while the member is timed out |
+| **P12-19** | Med | An author who could no longer view a channel could still replace attachment bytes other members can see | Attachment replacement requires current channel or conversation access |
+| **P12-20** | Med | Voice roster broadcasts included private channel ids, mute, camera, and screen state for every server member | Roster broadcasts send only the user and server id; clients refetch seats they are allowed to see |
+| **P12-21** | Med | Public server preview returned live member presence to people who were not members | Preview presence is offline for non-members |
+| **P12-22** | High | `funding_contributions_public` exposed every donor user id, amount, and method to anonymous callers | SELECT on that view is revoked from anon and authenticated |
+| **P12-23** | Med | Any signed-in user could delete stale voice seats on servers they do not belong to | Stale cleanup only removes the caller’s own seat and seats in servers they belong to |
+| **P12-24** | Med | Group DM participant rows stayed visible across a block | Co-participant rows are hidden when either user has blocked the other |
+| **P12-25** | Low | People who blocked the viewer still appeared in voice channels the viewer can see | Those seats are hidden, matching presence hiding |
+| **P12-26** | Low | A missing username put the account email into the LiveKit display name | The token uses the username, or “Member” when none is set |
 
 ### Intentional / left alone
 - **Preview guest history** still returns scrollback via `get_public_channel_messages` (public preview UX).
@@ -52,6 +62,11 @@ Fresh hunt after Pass 11 (`34bcefc`). Migration `20261210170000_pass12_access_co
 - **Users without READ_MESSAGE_HISTORY can still see messages from the last minute**, including voting on a poll they can already see.
 - **Authors can still react on a message they cannot read** when they know the id. Reactions from blocked or ignored authors stay hidden from the other person.
 - **Invite `channel_id` may point at a private channel.** Join navigation opens that channel only when the joiner has VIEW_CHANNEL.
+- **Members without READ_MESSAGE_HISTORY** can still read messages from the last minute, including messages that arrive while they can view the channel. That window is what lets those messages show up live.
+- **Profile realtime** publishes identity columns only. Presence stays on `get_profile_presence`.
+- **Ignored users still show presence.** Ignore hides messages and activity; the member list still shows the person.
+- **Public server rows** already expose owner id, invite pause, and verification level to signed-in users, so the preview payload matches that visibility.
+- **Authors who can no longer select a message** also cannot update its text, because updates require the row to be readable. Attachment replacement was the remaining write path.
 
 ### Remaining limitations
 - Year-long legacy attachment signed URLs issued before Pass 9 remain valid until expiry.
@@ -64,6 +79,7 @@ Fresh hunt after Pass 11 (`34bcefc`). Migration `20261210170000_pass12_access_co
 - Table TRUNCATE grants remain on messaging tables, but the client API does not expose TRUNCATE.
 - Timeout audit rows still require MANAGE_SERVER, so a timeout moderator without that permission cannot write the audit entry.
 - Public realtime channels remain available to clients that do not opt into private topics. Legitimate call, typing, speaking, and roster traffic now uses the private channel of the same name, which public subscribers do not receive.
+- Members without READ_MESSAGE_HISTORY can rebuild recent history by reading the last-minute window repeatedly. Closing that window would also hide messages as they arrive.
 
 ## Pass 11
 

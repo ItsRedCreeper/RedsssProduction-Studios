@@ -670,15 +670,16 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (already) return;
 
       const supabase = createClient();
-      const { data: membership } = await supabase
-        .from("server_members")
-        .select("timed_out_until")
-        .eq("server_id", args.serverId)
-        .eq("user_id", userId)
-        .maybeSingle();
+      const { data: timeouts } = await supabase.rpc(
+        "get_server_member_timeouts",
+        { p_server_id: args.serverId },
+      );
+      const ownTimeout = (timeouts ?? []).find(
+        (row) => row.user_id === userId,
+      )?.timed_out_until;
       if (
-        membership?.timed_out_until &&
-        Date.parse(membership.timed_out_until) > Date.now()
+        ownTimeout &&
+        Date.parse(ownTimeout) > Date.now()
       ) {
         setMicError("You are timed out in this server.");
         return;
@@ -995,15 +996,16 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const { data: membership } = await supabase
-        .from("server_members")
-        .select("timed_out_until")
-        .eq("server_id", data.server_id)
-        .eq("user_id", uid)
-        .maybeSingle();
+      const { data: timeouts } = await supabase.rpc(
+        "get_server_member_timeouts",
+        { p_server_id: data.server_id },
+      );
+      const ownTimeout = (timeouts ?? []).find(
+        (row) => row.user_id === uid,
+      )?.timed_out_until;
       if (
-        membership?.timed_out_until &&
-        Date.parse(membership.timed_out_until) > Date.now()
+        ownTimeout &&
+        Date.parse(ownTimeout) > Date.now()
       ) {
         await supabase
           .from("voice_states")
@@ -1129,16 +1131,17 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         .maybeSingle();
       if (channelError) return;
       if (channelRow?.server_id) {
-        const { data: membership, error: membershipError } = await supabase
-          .from("server_members")
-          .select("timed_out_until")
-          .eq("server_id", channelRow.server_id)
-          .eq("user_id", userId)
-          .maybeSingle();
+        const { data: timeouts, error: membershipError } = await supabase.rpc(
+          "get_server_member_timeouts",
+          { p_server_id: channelRow.server_id },
+        );
         if (membershipError) return;
+        const ownTimeout = (timeouts ?? []).find(
+          (row) => row.user_id === userId,
+        )?.timed_out_until;
         if (
-          membership?.timed_out_until &&
-          Date.parse(membership.timed_out_until) > Date.now()
+          ownTimeout &&
+          Date.parse(ownTimeout) > Date.now()
         ) {
           void leaveVoice();
           return;

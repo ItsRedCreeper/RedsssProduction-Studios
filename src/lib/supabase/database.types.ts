@@ -1125,6 +1125,13 @@ export type Database = {
         Args: Record<string, never>
         Returns: undefined
       }
+      get_server_member_timeouts: {
+        Args: { p_server_id: string }
+        Returns: {
+          user_id: string
+          timed_out_until: string | null
+        }[]
+      }
       get_profile_presence: {
         Args: { p_user_ids: string[] }
         Returns: {

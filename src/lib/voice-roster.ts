@@ -63,10 +63,32 @@ export async function publishVoiceRoster(
   }
 
   try {
+    // Members without View Channel still share this server topic. Send only
+    // the identity needed to refetch voice_states under row security.
+    const safePayload: VoiceRosterPayload =
+      payload.type === "upsert"
+        ? {
+            type: "upsert",
+            state: {
+              user_id: payload.state.user_id,
+              server_id: payload.state.server_id,
+              channel_id: "",
+              muted: false,
+              deafened: false,
+              camera_on: false,
+              screen_on: false,
+              updated_at: payload.state.updated_at,
+            },
+          }
+        : {
+            type: "remove",
+            user_id: payload.user_id,
+            server_id: payload.server_id,
+          };
     await channel.send({
       type: "broadcast",
       event: VOICE_ROSTER_EVENT,
-      payload,
+      payload: safePayload,
     });
   } catch {
     /* postgres_changes remains the fallback */
