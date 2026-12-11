@@ -43,6 +43,7 @@ Fresh hunt after Pass 8 (`7b1a6d6` + `4ef7c86`). Migrations `20261210110000_pass
 | **P9-26** | Med | Public preview returned category permission overrides | Preview categories redact `permission_overrides` |
 | **P9-27** | Med | Ignored DM attachments stayed readable through storage | DM attachment reads hide files uploaded by ignored users |
 | **P9-28** | Med | Forwarded attachments would fail after signatures were stripped | Storage SELECT allows a file when it is attached to a message the viewer can already read |
+| **P9-29** | Med | Timed-out members could still start a voice join before the seat write failed | Join and session restore refuse an active timeout before LiveKit starts |
 
 ### Intentional / left alone
 - **Preview guest history** still returns scrollback via `get_public_channel_messages` (public preview UX). Blocked and ignored authors are now hidden.

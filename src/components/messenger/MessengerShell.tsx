@@ -5282,6 +5282,11 @@ export function MessengerShell({
         navigate(messengerChannelPath(activeServerId, channelId));
         return;
       }
+      if (isTimedOut) {
+        setError("You are timed out in this server.");
+        navigate(messengerChannelPath(activeServerId, channelId));
+        return;
+      }
       // Explicit click joins / switches voice; clear any prior leave skip.
       voice.clearSkipAutoJoin(channelId);
       void voice.joinVoice({
@@ -8002,6 +8007,10 @@ export function MessengerShell({
                   if (!activeServer) return;
                   if (!canConnectVoice) {
                     setError("You don't have permission to connect to voice.");
+                    return;
+                  }
+                  if (isTimedOut) {
+                    setError("You are timed out in this server.");
                     return;
                   }
                   voice.clearSkipAutoJoin(visibleActiveChannel.id);

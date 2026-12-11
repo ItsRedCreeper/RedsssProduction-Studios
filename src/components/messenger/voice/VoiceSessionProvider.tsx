@@ -651,6 +651,21 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         connectionRef.current?.serverId === args.serverId;
       if (already) return;
 
+      const supabase = createClient();
+      const { data: membership } = await supabase
+        .from("server_members")
+        .select("timed_out_until")
+        .eq("server_id", args.serverId)
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (
+        membership?.timed_out_until &&
+        Date.parse(membership.timed_out_until) > Date.now()
+      ) {
+        setMicError("You are timed out in this server.");
+        return;
+      }
+
       const op = ++voiceOpRef.current;
 
       const next: VoiceConnection = {
@@ -913,6 +928,24 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       ]);
       if (cancelled || connectionRef.current) return;
       if (canView !== true || canConnect !== true) {
+        await supabase
+          .from("voice_states")
+          .delete()
+          .eq("user_id", uid)
+          .eq("channel_id", data.channel_id);
+        return;
+      }
+
+      const { data: membership } = await supabase
+        .from("server_members")
+        .select("timed_out_until")
+        .eq("server_id", data.server_id)
+        .eq("user_id", uid)
+        .maybeSingle();
+      if (
+        membership?.timed_out_until &&
+        Date.parse(membership.timed_out_until) > Date.now()
+      ) {
         await supabase
           .from("voice_states")
           .delete()
