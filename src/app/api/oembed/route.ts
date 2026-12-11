@@ -1,4 +1,6 @@
 import { lookup } from "node:dns/promises";
+import http from "node:http";
+import https from "node:https";
 import { isIP } from "node:net";
 import { NextResponse } from "next/server";
 
@@ -102,20 +104,102 @@ async function resolvesToPrivate(hostname: string) {
   }
 }
 
+function pinnedLookup(
+  hostname: string,
+  options: { all?: boolean } | number | undefined,
+  callback: (
+    err: NodeJS.ErrnoException | null,
+    address: string | { address: string; family: number }[],
+    family?: number,
+  ) => void,
+) {
+  lookup(hostname, { all: true })
+    .then((records) => {
+      if (
+        records.length === 0 ||
+        records.some((row) => isPrivateIp(row.address))
+      ) {
+        callback(new Error("Blocked host"), "", 4);
+        return;
+      }
+      const wantAll =
+        typeof options === "object" && options != null && options.all === true;
+      if (wantAll) {
+        callback(
+          null,
+          records.map((row) => ({ address: row.address, family: row.family })),
+        );
+        return;
+      }
+      callback(null, records[0].address, records[0].family);
+    })
+    .catch((error: NodeJS.ErrnoException) => {
+      callback(error, "", 4);
+    });
+}
+
+function requestPublicHtml(target: URL, signal: AbortSignal) {
+  return new Promise<Response>((resolve, reject) => {
+    const lib = target.protocol === "https:" ? https : http;
+    const req = lib.request(
+      target,
+      {
+        method: "GET",
+        headers: {
+          Accept: "text/html,application/xhtml+xml",
+          "User-Agent":
+            "Mozilla/5.0 (compatible; RedsssBot/1.0; +https://redsss.gg)",
+        },
+        lookup: pinnedLookup as never,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        res.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > 1_000_000) {
+            req.destroy();
+            reject(new Error("Response too large"));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on("end", () => {
+          const headers = new Headers();
+          for (const [key, value] of Object.entries(res.headers)) {
+            if (typeof value === "string") headers.set(key, value);
+            else if (Array.isArray(value)) headers.set(key, value.join(", "));
+          }
+          resolve(
+            new Response(Buffer.concat(chunks), {
+              status: res.statusCode ?? 502,
+              headers,
+            }),
+          );
+        });
+        res.on("error", reject);
+      },
+    );
+    const onAbort = () => {
+      req.destroy();
+      reject(new Error("Aborted"));
+    };
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
 async function fetchPublicHtml(start: URL, signal: AbortSignal) {
   let current = start;
   for (let hop = 0; hop < 5; hop += 1) {
     if (current.protocol !== "http:" && current.protocol !== "https:") return null;
     if (await resolvesToPrivate(current.hostname)) return null;
-    const res = await fetch(current.toString(), {
-      signal,
-      redirect: "manual",
-      headers: {
-        Accept: "text/html,application/xhtml+xml",
-        "User-Agent":
-          "Mozilla/5.0 (compatible; RedsssBot/1.0; +https://redsss.gg)",
-      },
-    });
+    const res = await requestPublicHtml(current, signal);
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get("location");
       if (!location) return null;

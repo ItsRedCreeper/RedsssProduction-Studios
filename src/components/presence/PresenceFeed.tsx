@@ -339,12 +339,22 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
           { event: "*", schema: "public", table: "user_activity" },
           (payload) => {
             const row = payload.new as UserActivityRow | null;
-            if (!row?.user_id) return;
-            if (!watchedRef.current.has(row.user_id) && row.user_id !== user.id) {
+            const removed = payload.old as { user_id?: string } | null;
+            const activityUserId = row?.user_id ?? removed?.user_id;
+            if (!activityUserId) return;
+            if (
+              !watchedRef.current.has(activityUserId) &&
+              activityUserId !== user.id
+            ) {
               return;
             }
-            watchedRef.current.add(row.user_id);
-            upsert(row.user_id, { activity: row });
+            watchedRef.current.add(activityUserId);
+            // Friend rows are redacted by get_user_activities; never apply raw payloads.
+            if (activityUserId !== user.id || !row) {
+              void fetchUsers([activityUserId]);
+              return;
+            }
+            upsert(activityUserId, { activity: row });
           },
         )
         .subscribe();

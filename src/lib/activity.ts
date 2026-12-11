@@ -70,12 +70,9 @@ export async function loadActivitiesFor(userIds: string[]) {
     return { rows: [] as UserActivityRow[], error: null as string | null };
   }
   const supabase = createClient();
-  const { data, error } = await supabase
-    .from("user_activity")
-    .select(
-      "user_id, activity_type, context_id, context_name, context_extra, is_public_context, updated_at",
-    )
-    .in("user_id", userIds);
+  const { data, error } = await supabase.rpc("get_user_activities", {
+    p_user_ids: userIds,
+  });
   if (error) return { rows: [] as UserActivityRow[], error: error.message };
   return { rows: (data ?? []) as UserActivityRow[], error: null as string | null };
 }

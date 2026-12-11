@@ -34,6 +34,7 @@ import {
 } from "@/lib/presence";
 import { HoverTip } from "@/components/ui/HoverTip";
 import { avatarLetter } from "@/lib/avatar";
+import { serverAssetSrc } from "@/lib/server-asset";
 import { ProfileTagsPills } from "@/components/profile/ProfileTagsPills";
 import type { MutualFocus } from "@/components/profile/SmallProfileCard";
 import {
@@ -1007,7 +1008,7 @@ export function BigProfileModal({
                               {server.icon_url ? (
                                 // eslint-disable-next-line @next/next/no-img-element
                                 <img
-                                  src={server.icon_url}
+                                  src={serverAssetSrc(server.icon_url)}
                                   alt=""
                                   className="h-8 w-8 shrink-0 rounded-md object-cover"
                                 />

@@ -306,9 +306,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   );
 
   const startSession = useCallback(
-    async (channelId: string) => {
+    async (channelId: string): Promise<boolean> => {
       const userId = userIdRef.current;
-      if (!userId) return;
+      if (!userId) return false;
       await stopSession();
       const gen = ++sessionGenRef.current;
 
@@ -462,7 +462,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         ) {
           await session.dispose();
           if (sessionRef.current === session) sessionRef.current = null;
-          return;
+          return false;
         }
         await session.connect({ url, token, identity: userId });
         if (
@@ -471,12 +471,13 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         ) {
           await session.dispose();
           if (sessionRef.current === session) sessionRef.current = null;
-          return;
+          return false;
         }
         peersLive = true;
         if (devices.inputDeviceId) {
           void session.setInputDeviceId(devices.inputDeviceId);
         }
+        return true;
       } catch (error) {
         setMicError(
           error instanceof Error ? error.message : "Could not join voice.",
@@ -505,7 +506,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             void supabase.from("voice_states").delete().eq("user_id", uid);
           }
         }
+        return false;
       }
+      return false;
     },
     [
       applyRemoteMedia,
@@ -678,7 +681,15 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       connectionRef.current = next;
       playSound("voice-join");
       attachBroadcast(args.channelId);
-      void startSession(args.channelId);
+      const connected = await startSession(args.channelId);
+      if (op !== voiceOpRef.current) return;
+      if (
+        !connected ||
+        connectionRef.current?.channelId !== args.channelId ||
+        connectionRef.current?.serverId !== args.serverId
+      ) {
+        return;
+      }
 
       const row: VoiceState = {
         user_id: userId,
@@ -691,22 +702,46 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         updated_at: new Date().toISOString(),
       };
 
-      if (op !== voiceOpRef.current) return;
       const voiceError = await saveVoiceState(row);
       // After await: a newer join/leave may own the seat. Drop this upsert if stale.
       if (op !== voiceOpRef.current) {
-        const supabase = createClient();
-        await supabase
+        const client = createClient();
+        const current = connectionRef.current;
+        const { data: existing } = await client
           .from("voice_states")
-          .delete()
+          .select("channel_id")
           .eq("user_id", userId)
-          .eq("channel_id", args.channelId);
-        void publishVoiceRoster(args.serverId, {
-          type: "remove",
-          user_id: userId,
-          server_id: args.serverId,
-          channel_id: args.channelId,
-        });
+          .maybeSingle();
+        if (
+          current &&
+          current.channelId !== args.channelId &&
+          existing?.channel_id === args.channelId
+        ) {
+          await saveVoiceState({
+            user_id: userId,
+            channel_id: current.channelId,
+            server_id: current.serverId,
+            muted: mutedRef.current,
+            deafened: deafenedRef.current,
+            camera_on: cameraOnRef.current,
+            screen_on: screenSharingRef.current,
+            updated_at: new Date().toISOString(),
+          });
+          return;
+        }
+        if (!current && existing?.channel_id === args.channelId) {
+          await client
+            .from("voice_states")
+            .delete()
+            .eq("user_id", userId)
+            .eq("channel_id", args.channelId);
+          void publishVoiceRoster(args.serverId, {
+            type: "remove",
+            user_id: userId,
+            server_id: args.serverId,
+            channel_id: args.channelId,
+          });
+        }
         return;
       }
       if (skipAutoJoinRef.current.has(args.channelId)) {
@@ -714,8 +749,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           connectionRef.current?.channelId === args.channelId &&
           connectionRef.current?.serverId === args.serverId;
         if (!stillOurs) return;
-        const supabase = createClient();
-        await supabase.from("voice_states").delete().eq("user_id", userId);
+        const client = createClient();
+        await client.from("voice_states").delete().eq("user_id", userId);
         void publishVoiceRoster(args.serverId, {
           type: "remove",
           user_id: userId,
@@ -730,9 +765,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       }
       if (voiceError) {
         setMicError(voiceError);
-        if (/timed out/i.test(voiceError)) {
-          void leaveVoice();
-        }
+        void leaveVoice();
         return;
       }
       void publishVoiceRoster(args.serverId, { type: "upsert", state: row });

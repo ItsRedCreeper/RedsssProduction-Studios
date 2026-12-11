@@ -1116,6 +1116,18 @@ export type Database = {
         Args: Record<string, never>
         Returns: undefined
       }
+      get_user_activities: {
+        Args: { p_user_ids: string[] }
+        Returns: {
+          user_id: string
+          activity_type: string
+          context_id: string | null
+          context_name: string | null
+          context_extra: string | null
+          is_public_context: boolean
+          updated_at: string
+        }[]
+      }
       set_user_activity: {
         Args: {
           p_activity_type: string

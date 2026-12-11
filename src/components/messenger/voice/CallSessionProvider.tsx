@@ -166,6 +166,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const ringtoneRef = useRef<RingtoneHandle | null>(null);
   const desktopNotifRef = useRef<Notification | null>(null);
   const incomingRef = useRef<IncomingCall | null>(null);
+  const pendingIncomingRef = useRef<string | null>(null);
   const inviteResendRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   connectionRef.current = connection;
@@ -1100,39 +1101,86 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           declineBusyOrHidden();
           return;
         }
+        if (
+          pendingIncomingRef.current &&
+          pendingIncomingRef.current !== msg.conversationId
+        ) {
+          declineBusyOrHidden();
+          return;
+        }
+        pendingIncomingRef.current = msg.conversationId;
         void (async () => {
-          const supabase = createClient();
-          const { data: sender } = await supabase
-            .from("dm_participants")
-            .select("user_id")
-            .eq("conversation_id", msg.conversationId)
-            .eq("user_id", msg.from)
-            .maybeSingle();
-          if (!sender) return;
-          const { data: profile } = await supabase
-            .from("profiles")
-            .select("username")
-            .eq("id", msg.from)
-            .maybeSingle();
-          const { blockedByThem } = await loadIsBlockedBy(msg.from);
-          if (blockedByThem) {
-            declineBusyOrHidden();
-            return;
-          }
-          if (connectionRef.current || voiceBusyRef.current) {
-            declineBusyOrHidden();
-            return;
-          }
-          setIncoming((prev) => {
-            if (prev?.conversationId === msg.conversationId) return prev;
-            return {
+          try {
+            const supabase = createClient();
+            const { data: sender } = await supabase
+              .from("dm_participants")
+              .select("user_id")
+              .eq("conversation_id", msg.conversationId)
+              .eq("user_id", msg.from)
+              .maybeSingle();
+            if (!sender) {
+              if (pendingIncomingRef.current === msg.conversationId) {
+                pendingIncomingRef.current = null;
+              }
+              return;
+            }
+            const { data: profile } = await supabase
+              .from("profiles")
+              .select("username")
+              .eq("id", msg.from)
+              .maybeSingle();
+            const { blockedByThem } = await loadIsBlockedBy(msg.from);
+            const busyElsewhere =
+              (incomingRef.current &&
+                incomingRef.current.conversationId !== msg.conversationId) ||
+              (outgoingRef.current &&
+                outgoingRef.current.conversationId !== msg.conversationId) ||
+              (pendingIncomingRef.current &&
+                pendingIncomingRef.current !== msg.conversationId);
+            if (blockedByThem || busyElsewhere) {
+              declineBusyOrHidden();
+              if (pendingIncomingRef.current === msg.conversationId) {
+                pendingIncomingRef.current = null;
+              }
+              return;
+            }
+            if (connectionRef.current || voiceBusyRef.current) {
+              declineBusyOrHidden();
+              if (pendingIncomingRef.current === msg.conversationId) {
+                pendingIncomingRef.current = null;
+              }
+              return;
+            }
+            const nextIncoming = {
               conversationId: msg.conversationId,
               fromUserId: msg.from,
               fromUsername: profile?.username || "Someone",
               withVideo: msg.withVideo,
               label: msg.label,
             };
-          });
+            incomingRef.current = nextIncoming;
+            if (
+              incomingRef.current &&
+              incomingRef.current.conversationId !== msg.conversationId
+            ) {
+              declineBusyOrHidden();
+              if (pendingIncomingRef.current === msg.conversationId) {
+                pendingIncomingRef.current = null;
+              }
+              return;
+            }
+            setIncoming((prev) => {
+              if (prev && prev.conversationId !== msg.conversationId) return prev;
+              return nextIncoming;
+            });
+            if (pendingIncomingRef.current === msg.conversationId) {
+              pendingIncomingRef.current = null;
+            }
+          } catch {
+            if (pendingIncomingRef.current === msg.conversationId) {
+              pendingIncomingRef.current = null;
+            }
+          }
         })();
         return;
       }

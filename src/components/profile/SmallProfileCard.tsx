@@ -9,6 +9,7 @@ import { ProfileFriendButton } from "@/components/profile/ProfileFriendButton";
 import { PresenceCaption } from "@/components/presence/PresenceCaption";
 import { LiveStatusDot } from "@/components/presence/LiveStatusDot";
 import { avatarLetter } from "@/lib/avatar";
+import { serverAssetSrc } from "@/lib/server-asset";
 import type {
   FriendProfile,
   FriendStatus,
@@ -277,7 +278,7 @@ export function SmallProfileCard({
                       <HoverTip key={server.id} label={server.name} delayMs={40}>
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
-                          src={server.icon_url}
+                          src={serverAssetSrc(server.icon_url)}
                           alt=""
                           className="h-6 w-6 rounded-[6px] object-cover ring-2 ring-[#111214]"
                         />

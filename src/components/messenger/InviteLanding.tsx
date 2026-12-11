@@ -14,6 +14,7 @@ import {
   serverInitials,
   serverInitialsClass,
 } from "@/lib/server-initials";
+import { serverAssetSrc } from "@/lib/server-asset";
 
 type InvitePreview = {
   invite: {
@@ -200,7 +201,7 @@ export function InviteLanding({ code }: InviteLandingProps) {
               {server.icon_url ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={server.icon_url}
+                  src={serverAssetSrc(server.icon_url, code)}
                   alt=""
                   className="absolute inset-0 h-full w-full object-cover opacity-35"
                 />
@@ -211,7 +212,7 @@ export function InviteLanding({ code }: InviteLandingProps) {
               <div className="-mt-10 mb-4 flex h-20 w-20 items-center justify-center overflow-hidden rounded-2xl border-4 border-[#2b2d31] bg-[var(--ms-chat)] text-lg font-bold text-white shadow-lg shadow-black/40 ring-2 ring-accent/30">
                 {server.icon_url ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={server.icon_url} alt="" className="h-full w-full object-cover" />
+                  <img src={serverAssetSrc(server.icon_url, code)} alt="" className="h-full w-full object-cover" />
                 ) : (
                   <span className={serverInitialsClass(server.name)}>
                     {serverInitials(server.name)}

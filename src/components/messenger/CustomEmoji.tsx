@@ -8,6 +8,7 @@ import {
   invalidateEmojiCache,
   resolveServerEmojiById,
 } from "@/lib/emoji-resolve";
+import { serverAssetSrc } from "@/lib/server-asset";
 
 type CustomEmojiProps = {
   token?: string;
@@ -140,7 +141,7 @@ export function CustomEmoji({
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
-      src={resolved.url}
+      src={serverAssetSrc(resolved.url)}
       alt={`:${resolved.name}:`}
       title={tip}
       width={sizedExternally ? undefined : size}

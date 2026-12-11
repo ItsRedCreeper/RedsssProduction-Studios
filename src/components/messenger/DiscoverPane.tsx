@@ -16,6 +16,7 @@ import {
 } from "@/lib/server-initials";
 import { ResizableSidebar } from "@/components/messenger/ResizableSidebar";
 import type { Tables } from "@/lib/supabase/database.types";
+import { serverAssetSrc } from "@/lib/server-asset";
 
 type DiscoverPaneProps = {
   onJoined: (serverId: string) => void;
@@ -383,7 +384,7 @@ export function DiscoverPane({
                         {server.icon_url ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
-                            src={server.icon_url}
+                            src={serverAssetSrc(server.icon_url)}
                             alt=""
                             className="h-full w-full object-cover"
                           />

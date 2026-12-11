@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-10 (Pass 10 access control, visibility, invites, and voice roster)
+**Last updated:** 2026-12-10 (Pass 10 follow-up: voice seats, activity privacy, attachments, and server assets)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login` → **200**.
@@ -9,7 +9,7 @@ Unauthenticated browser visits redirect to `/login` with a safe `next` and the s
 
 ## Pass 10
 
-Fresh hunt after Pass 9 (`29400bb`, plus `51466b2`). Migrations `20261210140000_pass10_access_control`, `20261210150000_pass10_followup_visibility`, and `20261210151000_pass10_thread_realtime_columns`.
+Fresh hunt after Pass 9 (`29400bb`, plus `51466b2`). Migrations `20261210140000_pass10_access_control`, `20261210150000_pass10_followup_visibility`, `20261210151000_pass10_thread_realtime_columns`, `20261210153000_pass10_activity_privacy`, and `20261210154000_pass10_permission_followup`.
 
 ### Issues found and fixed
 
@@ -32,6 +32,14 @@ Fresh hunt after Pass 9 (`29400bb`, plus `51466b2`). Migrations `20261210140000_
 | **P10-15** | Med | Missed-call notices could still be written into a 1:1 DM across an ignore | 1:1 missed-call inserts reject blocks and ignores |
 | **P10-16** | High | 1:1 LiveKit tokens ignored either-side ignores, unlike the block check | Token minting refuses 1:1 calls when either user ignored the other |
 | **P10-17** | Med | Voice roster broadcasts were applied as truth, so a member could spoof another user’s seat until the next reload | Roster upserts and removals are confirmed against `voice_states` before the UI changes |
+| **P10-18** | High | Voice join wrote the seat before LiveKit connected, and a stale join could delete or overwrite a newer seat | The seat is written only after the current join connects; seat errors leave voice; a stale write restores the current seat or deletes only the abandoned row |
+| **P10-19** | Med | A second incoming call during the invite lookup replaced the first without declining it | A pending invite reserves the ring, and a different conversation is declined until that lookup finishes |
+| **P10-20** | High | Friends could read raw activity rows, including DM partner name and id and private server names | Friends read `get_user_activities`, which redacts those fields; direct SELECT is limited to the owner’s own row |
+| **P10-21** | High | A failed role refresh treated missing data as no roles, reset permissions to defaults, and could drop private voice | Failed role or member-role reads leave the current role state unchanged |
+| **P10-22** | High | Blocked or ignored attachment paths became readable again when pasted into a visible message, including unsent files in the same folder | Reads require a visible message reference or the uploader’s own file, ignore hidden authors and uploaders, and match the stored path on a boundary |
+| **P10-23** | High | Preview guests could see channels when the @everyone role had View Channel turned off | Guest preview uses the same @everyone visibility rules as members |
+| **P10-24** | Med | Private server emojis, stickers, and icons were public files and could be listed | Those buckets are private, readable by members or for public servers, and served through an access-checked route; invite icons stay available for a valid invite |
+| **P10-25** | High | Link preview DNS checks could be bypassed by resolving a different address at fetch time | Preview requests connect only through a lookup that rejects private addresses |
 
 ### Intentional / left alone
 - **Preview guest history** still returns scrollback via `get_public_channel_messages` (public preview UX).
@@ -46,6 +54,7 @@ Fresh hunt after Pass 9 (`29400bb`, plus `51466b2`). Migrations `20261210140000_
 - **Search** still filters messages already loaded in the open channel or DM.
 - **Legacy `role_id` updates** stay frozen after the default fill. Real roles live in `member_roles`.
 - **Group calls** stay joinable when a participant is blocked or ignored; those peers are muted in the client.
+- **Profiles stay readable** to signed-in users, including status. The UI hides presence of people who blocked the viewer. Username and avatar still need to load for shared servers and DMs.
 
 ### Remaining limitations
 - Year-long legacy attachment signed URLs issued before Pass 9 remain valid until expiry.
@@ -53,3 +62,5 @@ Fresh hunt after Pass 9 (`29400bb`, plus `51466b2`). Migrations `20261210140000_
 - Audit rows remain client-written for managers.
 - Signed-in messenger, voice, and call flows still need a logged-in browser pass.
 - Channel managers with MANAGE_CHANNELS can still read channels they cannot view, so they can manage them.
+- Friend activity updates arrive by the presence poll after the raw row is no longer readable to friends.
+- A pasted attachment path can still be opened by someone who can already see the uploader, when that path is copied into a message they can read. Blocked and ignored uploaders stay hidden.

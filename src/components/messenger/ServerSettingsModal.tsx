@@ -25,6 +25,7 @@ import { UserAvatar } from "@/components/ui/UserAvatar";
 import { DirtySaveButton } from "@/components/ui/DirtySaveButton";
 import { ImageCropModal } from "@/components/ui/ImageCropModal";
 import { CustomEmoji } from "@/components/messenger/CustomEmoji";
+import { serverAssetSrc } from "@/lib/server-asset";
 import {
   byPosition,
   inviteUrl,
@@ -1950,7 +1951,7 @@ export function ServerSettingsModal({
                     {server.icon_url ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={server.icon_url}
+                        src={serverAssetSrc(server.icon_url)}
                         alt=""
                         className="h-full w-full object-cover"
                       />
@@ -3548,7 +3549,7 @@ export function ServerSettingsModal({
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={sticker.url}
+                        src={serverAssetSrc(sticker.url)}
                         alt=""
                         className="h-14 w-14 rounded-md object-contain"
                       />

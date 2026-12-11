@@ -222,6 +222,7 @@ import {
 } from "@/lib/blocking";
 import { previewMissedCallContent } from "@/lib/missed-call";
 import { playSound } from "@/lib/ui-sounds";
+import { serverAssetSrc } from "@/lib/server-asset";
 import {
   VOICE_ROSTER_EVENT,
   voiceRosterTopic,
@@ -2567,7 +2568,11 @@ export function MessengerShell({
         ]);
       if (cancelled || requestId !== rolesReloadRequest.current) return;
       if (routeServerRef.current !== serverId) return;
-      const nextRoles = (rolesTable.data as Role[] | null) ?? [];
+      // A failed refresh must not wipe roles and drop private voice access.
+      if (roleResult.error || rolesTable.error || !rolesTable.data || !roleResult.data) {
+        return;
+      }
+      const nextRoles = rolesTable.data as Role[];
       setServerRoles(nextRoles);
       if (channelResult.data) {
         setChannels(channelResult.data as Channel[]);
@@ -7060,7 +7065,7 @@ export function MessengerShell({
       return;
     }
     try {
-      const res = await fetch(sticker.url);
+      const res = await fetch(serverAssetSrc(sticker.url));
       if (!res.ok) throw new Error("Could not download sticker");
       const blob = await res.blob();
       const mime = blob.type.startsWith("image/") ? blob.type : "image/png";

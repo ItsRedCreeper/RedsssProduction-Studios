@@ -50,6 +50,7 @@ const GifPicker = dynamic(
   { ssr: false },
 );
 import { CustomEmoji } from "@/components/messenger/CustomEmoji";
+import { serverAssetSrc } from "@/lib/server-asset";
 import { HoverTip } from "@/components/ui/HoverTip";
 import { MESSAGE_MAX, MESSAGE_MAX_REACHED } from "@/lib/field-limits";
 import {
@@ -1261,7 +1262,7 @@ export function MessageComposer({
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={sticker.url}
+                        src={serverAssetSrc(sticker.url)}
                         alt={sticker.name}
                         className="h-16 w-full object-contain"
                       />

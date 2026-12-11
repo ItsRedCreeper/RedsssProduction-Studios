@@ -7,6 +7,7 @@ import {
   serverInitialsClass,
 } from "@/lib/server-initials";
 import type { Server } from "@/components/messenger/types";
+import { serverAssetSrc } from "@/lib/server-asset";
 
 type ServerRailProps = {
   servers: Server[];
@@ -90,7 +91,7 @@ export function ServerRail({
               {server.icon_url ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={server.icon_url}
+                  src={serverAssetSrc(server.icon_url)}
                   alt=""
                   className="h-full w-full object-cover"
                 />
