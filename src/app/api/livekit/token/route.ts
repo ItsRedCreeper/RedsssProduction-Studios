@@ -120,6 +120,13 @@ export async function POST(request: Request) {
         if (blocked === true) {
           return NextResponse.json({ error: "Forbidden" }, { status: 403 });
         }
+        const { data: ignored } = await supabase.rpc("are_users_ignored", {
+          a: user.id,
+          b: otherId,
+        });
+        if (ignored === true) {
+          return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        }
       }
     }
   }

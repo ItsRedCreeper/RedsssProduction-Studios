@@ -919,6 +919,10 @@ export type Database = {
         Args: { a: string; b: string }
         Returns: boolean
       }
+      are_users_ignored: {
+        Args: { a: string; b: string }
+        Returns: boolean
+      }
       block_user: {
         Args: { target_id: string }
         Returns: undefined
@@ -930,6 +934,19 @@ export type Database = {
       cleanup_stale_voice_states: {
         Args: { max_age?: string }
         Returns: number
+      }
+      list_channel_threads: {
+        Args: { p_server_id: string }
+        Returns: {
+          id: string
+          channel_id: string
+          server_id: string
+          starter_message_id: string | null
+          name: string
+          creator_id: string | null
+          archived: boolean
+          created_at: string
+        }[]
       }
       ensure_dm_conversation: {
         Args: { other_user_id: string }

@@ -2045,13 +2045,10 @@ export function MessengerShell({
           setAutomodRules((data as AutomodRule[]) ?? []);
         });
       void supabase
-        .from("channel_threads")
-        .select("*")
-        .eq("server_id", serverId)
-        .eq("archived", false)
+        .rpc("list_channel_threads", { p_server_id: serverId })
         .then(({ data }) => {
           if (cancelled || routeServerRef.current !== serverId) return;
-          setChannelThreads(data ?? []);
+          setChannelThreads((data ?? []).filter((thread) => !thread.archived));
         });
       void supabase
         .from("server_stickers")
@@ -2700,13 +2697,10 @@ export function MessengerShell({
         () => {
           if (routeServerRef.current !== serverId) return;
           void supabase
-            .from("channel_threads")
-            .select("*")
-            .eq("server_id", serverId)
-            .eq("archived", false)
+            .rpc("list_channel_threads", { p_server_id: serverId })
             .then(({ data }) => {
               if (routeServerRef.current !== serverId) return;
-              setChannelThreads(data ?? []);
+              setChannelThreads((data ?? []).filter((thread) => !thread.archived));
             });
         },
       )
@@ -2878,13 +2872,37 @@ export function MessengerShell({
         const msg = payload as VoiceRosterPayload;
         if (!msg || typeof msg !== "object") return;
         if (msg.type === "upsert") {
-          upsertLocal(msg.state);
+          const userId = msg.state?.user_id;
+          if (!userId) return;
+          void supabase
+            .from("voice_states")
+            .select("*")
+            .eq("user_id", userId)
+            .eq("server_id", serverId)
+            .maybeSingle()
+            .then(({ data }) => {
+              if (cancelled || !data) return;
+              upsertLocal(data as VoiceState);
+            });
           scheduleReconcile(1_200);
           return;
         }
         if (msg.type === "remove") {
           if (msg.server_id && msg.server_id !== serverId) return;
-          removeLocal(msg.user_id, new Date().toISOString());
+          if (!msg.user_id) return;
+          void supabase
+            .from("voice_states")
+            .select("*")
+            .eq("user_id", msg.user_id)
+            .maybeSingle()
+            .then(({ data }) => {
+              if (cancelled) return;
+              if (data && data.server_id === serverId) {
+                upsertLocal(data as VoiceState);
+                return;
+              }
+              removeLocal(msg.user_id, new Date().toISOString());
+            });
           scheduleReconcile(800);
         }
       })
@@ -3181,14 +3199,8 @@ export function MessengerShell({
           if (!stillCurrent()) return;
           const row = payload.new as Tables<"messages">;
           const full = await loadSingleMessage(row.id);
-          if (!stillCurrent()) return;
-          const nextMessage =
-            full ??
-            ({
-              ...row,
-              profiles: null,
-              reply_to: null,
-            } as ChatMessage);
+          if (!stillCurrent() || !full) return;
+          const nextMessage = full;
           setMessages((prev) => mergeIncoming(prev, nextMessage));
           setLastMessageAt((prev) => ({
             ...prev,
@@ -6622,23 +6634,28 @@ export function MessengerShell({
       displayUserFacingText(message.content, mentionMaps).trim().slice(0, 80) ||
       `thread-${message.id.slice(0, 6)}`;
     const supabase = createClient();
-    const { data, error: insertError } = await supabase
-      .from("channel_threads")
-      .insert({
-        channel_id: activeChannelId,
-        server_id: activeServer.id,
-        starter_message_id: message.id,
-        name,
-        creator_id: user.id,
-      })
-      .select("*")
-      .single();
-    if (insertError || !data) {
-      setError(insertError?.message ?? "Could not create thread.");
+    const { error: insertError } = await supabase.from("channel_threads").insert({
+      channel_id: activeChannelId,
+      server_id: activeServer.id,
+      starter_message_id: message.id,
+      name,
+      creator_id: user.id,
+    });
+    if (insertError) {
+      setError(insertError.message ?? "Could not create thread.");
       return;
     }
-    setChannelThreads((prev) => [data, ...prev]);
-    setActiveThreadId(data.id);
+    const { data, error: listError } = await supabase.rpc("list_channel_threads", {
+      p_server_id: activeServer.id,
+    });
+    if (listError) {
+      setError(listError.message);
+      return;
+    }
+    const rows = (data ?? []).filter((thread) => !thread.archived);
+    setChannelThreads(rows);
+    const created = rows.find((thread) => thread.starter_message_id === message.id);
+    if (created) setActiveThreadId(created.id);
     setToast(`Thread “${name}” created`);
   }
 

@@ -338,6 +338,7 @@ export function ServerSettingsModal({
             .from("server_bans")
             .select("user_id, reason, expires_at, created_at")
             .eq("server_id", server.id)
+            .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
             .order("created_at", { ascending: false }),
           supabase
             .from("server_stickers")
