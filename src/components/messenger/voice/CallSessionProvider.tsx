@@ -161,6 +161,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const connectionRef = useRef(connection);
   const outgoingRef = useRef(outgoing);
   const mutedRef = useRef(muted);
+  /** True when deafen forced mute so undeafen can restore prior mute. */
+  const muteLinkedRef = useRef(false);
   const userIdRef = useRef(user?.id ?? null);
   const ringTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ringtoneRef = useRef<RingtoneHandle | null>(null);
@@ -428,6 +430,19 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       skipEnsure?: boolean;
     }): Promise<boolean> => {
       if (!user) return false;
+      {
+        const supabase = createClient();
+        const { data: part } = await supabase
+          .from("dm_participants")
+          .select("hidden")
+          .eq("conversation_id", args.conversationId)
+          .eq("user_id", user.id)
+          .maybeSingle();
+        if (!part || part.hidden === true) {
+          setMicError("This DM is closed.");
+          return false;
+        }
+      }
       playSound("voice-join");
       if (!args.skipEnsure) await ensureLeftOtherSessions();
       else {
@@ -947,6 +962,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     setMuted((prev) => {
       const next = !prev;
       mutedRef.current = next;
+      muteLinkedRef.current = false;
       sessionRef.current?.setMuted(next);
       playSound(next ? "mute" : "unmute");
       return next;
@@ -959,16 +975,18 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       sessionRef.current?.setDeafened(next);
       playSound(next ? "deafen" : "undeafen");
       if (next) {
-        // Deafen implies mute (Discord-style).
+        // Deafen implies mute (Discord-style); remember if mute was linked.
+        muteLinkedRef.current = !mutedRef.current;
         setMuted(true);
         mutedRef.current = true;
         sessionRef.current?.setMuted(true);
-      } else {
-        // Undeafen restores mic so you're not stuck muted.
+      } else if (muteLinkedRef.current) {
+        muteLinkedRef.current = false;
         setMuted(false);
         mutedRef.current = false;
         sessionRef.current?.setMuted(false);
       }
+      // else: was muted before deafen — stay muted
       return next;
     });
   }, []);
@@ -1504,9 +1522,15 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
 
     const { data: mine } = await supabase
       .from("dm_participants")
-      .select("conversation_id")
+      .select("conversation_id, hidden")
       .eq("user_id", user.id);
-    const ids = [...new Set((mine ?? []).map((row) => row.conversation_id))];
+    const ids = [
+      ...new Set(
+        (mine ?? [])
+          .filter((row) => row.hidden !== true)
+          .map((row) => row.conversation_id),
+      ),
+    ];
     if (ids.length === 0) return;
 
     const { data: sessions } = await supabase

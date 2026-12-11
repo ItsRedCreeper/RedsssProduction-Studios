@@ -1167,6 +1167,23 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       }
       if (!connectionRef.current || userIdRef.current !== userId) return;
       if (connectionRef.current.channelId !== channelId) return;
+      // Mid-call block with a seated peer — Pass 14 only gated join.
+      const { data: blockedOccupant } = await supabase.rpc(
+        "voice_channel_blocked_for_me",
+        { p_channel_id: channelId },
+      );
+      if (
+        !connectionRef.current ||
+        userIdRef.current !== userId ||
+        connectionRef.current.channelId !== channelId
+      ) {
+        return;
+      }
+      if (blockedOccupant === true) {
+        void leaveVoice();
+        return;
+      }
+
       if (canSpeak !== true) {
         speakLockedRef.current = true;
         setSpeakLocked(true);
@@ -1220,6 +1237,22 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       window.clearInterval(permTimer);
     };
   }, [connection, user, leaveVoice, persistFlags, persistMediaFlags]);
+
+  // Leave when blocked with a seated LiveKit peer (outgoing or inbound).
+  useEffect(() => {
+    if (!connection) return;
+    const peers = sessionRef.current?.peerIds() ?? [];
+    for (const peerId of peers) {
+      if (!peerId || peerId === userIdRef.current) continue;
+      if (
+        blockedIds.includes(peerId) ||
+        inboundBlockedIds.includes(peerId)
+      ) {
+        void leaveVoice();
+        return;
+      }
+    }
+  }, [connection, blockedIds, inboundBlockedIds, leaveVoice]);
 
   // Re-scan peers for either-direction blocks (covers mid-call inbound blocks).
   useEffect(() => {

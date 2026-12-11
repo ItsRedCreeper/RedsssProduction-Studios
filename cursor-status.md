@@ -1,9 +1,37 @@
 # Cursor Status
 
-**Last updated:** 2026-12-11 (Pass 14 follow-up: voice block join, anon RPC revoke)
+**Last updated:** 2026-12-11 (Pass 15: closed-DM calls, mid-voice block eject, call fail-closed)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` respond (200 after login redirect). Unauthenticated `/api/oembed`, `/api/media-search`, and `/api/m/*` return 401. Signed-in messenger, voice, and call flows were not exercised in this session because the browser had no account session.
+
+## Pass 15
+
+Fresh hunt after Pass 14 (`fb6bd45` + `a6a053e` + `1a992f8`). Migration `20261211180000_pass15_hidden_dm_voice_block`.
+
+### Issues found and fixed
+
+| ID | Severity | Issue | Fix |
+|---|---|---|---|
+| **P15-1** | High | Closed (hidden) DMs still recovered rings, minted LiveKit call tokens, and authorized call/typing realtime topics | Recovery skips hidden rows; LiveKit requires `hidden !== true`; `can_use_realtime_topic` requires a visible participant for DM call/typing topics; `joinMesh` refuses closed DMs |
+| **P15-2** | Med | Call/voice block checks failed open when `is_blocked_by` / `are_users_blocked` RPC errored | Those helpers treat transport errors as blocked |
+| **P15-3** | Med | Blocking someone already in the same server voice channel did not eject seats; the blocked user could keep hearing the blocker | `block_user` deletes shared-channel seats; client leaves when a seated peer is blocked either way; permission poll uses `voice_channel_blocked_for_me` |
+| **P15-4** | Med | Voice roster postgres/broadcast channels had no `CHANNEL_ERROR` recovery (unlike message realtime) | Status handlers reconcile + remount; tab focus / online refetches seats |
+| **P15-5** | Low | DM call undeafen always unmuted, even when mute was intentional before deafen | Linked-mute restore matches server voice |
+
+### Intentional / left alone
+- **LiveKit SPEAK mid-call JWT** still needs remint/rejoin for hard `canPublish` revoke.
+- **Group calls** stay joinable when a participant is blocked or ignored; those peers are muted in the client.
+- **Unsigned call control** `from` spoofing until signaling is server-side.
+- **Ignored users** still show presence and voice roster occupancy.
+- **Google link confirm**, preview guest history, MANAGE_CHANNELS private reads unchanged.
+
+### Remaining limitations
+- LiveKit `canPublish` after SPEAK revoke still requires remint/rejoin.
+- Hard tab kill can leave brief voice roster ghosts until heartbeat/stale cleanup.
+- Orphan `dm_call_sessions` after a hard crash still need a stale sweep.
+- Call control messages are still Realtime broadcasts, not authenticated events.
+- Signed-in messenger, voice, and call flows still need a logged-in browser pass.
 
 ## Pass 14
 
@@ -29,7 +57,6 @@ Fresh hunt after Pass 13 (`51aaa21`). Migrations `20261211160000_pass14_friend_i
 ### Intentional / left alone
 - **LiveKit SPEAK mid-call JWT** still needs rejoin or remint for hard `canPublish` revoke; client now mutes mic and stops camera/screen, but a non-browser client could keep audio publish until the token expires.
 - **Group calls** stay joinable when a participant is blocked or ignored; those peers are muted in the client.
-- **Already-seated server voice** after a mid-call block still relies on client mute (join into an occupied blocked channel is denied).
 - **Unsigned call control broadcasts** — membership is checked; spoofed `from` remains until signaling is server-side.
 - **Google link confirm** still cookie + RPC window.
 - **Ignored users still show presence and voice roster occupancy.** Ignore hides messages and activity only.

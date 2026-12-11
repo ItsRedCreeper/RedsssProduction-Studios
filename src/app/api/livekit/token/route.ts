@@ -105,11 +105,12 @@ export async function POST(request: Request) {
   } else {
     const { data: participant, error: partError } = await supabase
       .from("dm_participants")
-      .select("user_id")
+      .select("user_id, hidden")
       .eq("conversation_id", parsed.id)
       .eq("user_id", user.id)
       .maybeSingle();
-    if (partError || !participant) {
+    // Closed DMs (hidden) match dm_call_* RLS — no LiveKit after close.
+    if (partError || !participant || participant.hidden === true) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
     // 1:1: refuse tokens when either side has blocked the other.

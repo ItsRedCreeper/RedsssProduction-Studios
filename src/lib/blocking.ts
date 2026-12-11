@@ -120,7 +120,8 @@ export async function loadAreUsersBlocked(otherUserId: string) {
     a: user.id,
     b: otherUserId,
   });
-  if (error) return { blocked: false, error: error.message };
+  // Fail closed: transport errors must not look like "unblocked" for voice/calls.
+  if (error) return { blocked: true, error: error.message };
   return { blocked: Boolean(data), error: null as string | null };
 }
 
@@ -134,7 +135,8 @@ export async function loadIsBlockedBy(otherUserId: string) {
   const { data, error } = await supabase.rpc("is_blocked_by", {
     other_id: otherUserId,
   });
-  if (error) return { blockedByThem: false, error: error.message };
+  // Fail closed: call/voice paths treat unknown as blocked.
+  if (error) return { blockedByThem: true, error: error.message };
   return { blockedByThem: Boolean(data), error: null as string | null };
 }
 

@@ -3057,7 +3057,12 @@ export function MessengerShell({
           if (payload.eventType === "INSERT") scheduleReconcile(2_000);
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          scheduleReconcile(0);
+          bumpReconnect({ resubscribe: true });
+        }
+      });
 
     // Fast path: join/leave/mute broadcast from VoiceSessionProvider.
     const roster = supabase
@@ -3102,17 +3107,31 @@ export function MessengerShell({
           scheduleReconcile(800);
         }
       })
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          scheduleReconcile(0);
+          bumpReconnect({ resubscribe: true });
+        }
+      });
+
+    function onVisibleOrOnline() {
+      if (document.visibilityState === "hidden") return;
+      void load(true);
+    }
+    document.addEventListener("visibilitychange", onVisibleOrOnline);
+    window.addEventListener("online", onVisibleOrOnline);
 
     return () => {
       cancelled = true;
       window.clearTimeout(boot);
       window.clearTimeout(catchup);
       if (reconcileTimer != null) window.clearTimeout(reconcileTimer);
+      document.removeEventListener("visibilitychange", onVisibleOrOnline);
+      window.removeEventListener("online", onVisibleOrOnline);
       void supabase.removeChannel(channel);
       void supabase.removeChannel(roster);
     };
-  }, [activeServerId, previewMode, blockedIds, inboundBlockedIds]);
+  }, [activeServerId, previewMode, blockedIds, inboundBlockedIds, realtimeEpoch]);
 
   // Listen for speaking rings on occupied voice channels you are NOT joined to.
   // (Joined channel is already handled by VoiceSessionProvider's speaking subscription.)
