@@ -1,9 +1,44 @@
 # Cursor Status
 
-**Last updated:** 2026-12-10 (Pass 13: timeout realtime, preview presence, reports-owner username, block visibility)
+**Last updated:** 2026-12-11 (Pass 14: friend-ignore race, history window, speak lock, API auth)
 
 ## Localhost health
-**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` respond. Unauthenticated visits to the main app routes, including invite links, redirect to `/login` with a safe `next`, and the sign-in form renders, including a 390px mobile viewport. Signed-in messenger, voice, and call flows were not exercised in this session because the browser had no account session.
+**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` respond (200 after login redirect). Unauthenticated `/api/oembed`, `/api/media-search`, and `/api/m/*` return 401. Signed-in messenger, voice, and call flows were not exercised in this session because the browser had no account session.
+
+## Pass 14
+
+Fresh hunt after Pass 13 (`51aaa21`). Migrations `20261211160000_pass14_friend_ignore_dm` and `20261211161000_pass14_group_dm_owner_delete`.
+
+### Issues found and fixed
+
+| ID | Severity | Issue | Fix |
+|---|---|---|---|
+| **P14-1** | High | Accepting a friend request could race with ignore and still create friendship + unhide a 1:1 DM (`accept_friend_request` / `private.ensure_dm_conversation` only checked block) | Both paths refuse when either side is ignored; pending request is dropped on accept |
+| **P14-2** | Med | Without `READ_MESSAGE_HISTORY`, realtime kept every live message in client state past the DB 60s window | Shell prunes and filters to the live window once channel permissions are loaded |
+| **P14-3** | Med | Undeafen (and QA mute hooks) could unmute after SPEAK was revoked because only `toggleMute` honored `speakLocked` | `persistFlags` and undeafen paths stay muted while Speak is locked |
+| **P14-4** | Med | Leaving a server deleted membership/voice rows but did not tear down LiveKit until realtime caught up | `leaveServer` calls `leaveVoice` before membership delete |
+| **P14-5** | Med | Group call join muted blocked peers immediately but ignored peers only after the next effect tick | Initial LiveKit mute set includes blocked and ignored ids |
+| **P14-6** | Med | Failed group DM participant insert left an orphan conversation with no members | Modal deletes the conversation; owners can DELETE their own group DMs |
+| **P14-7** | Med | `/api/oembed`, `/api/media-search`, and `/api/m/[id]` were usable without a session (open proxy / quota burn) | Those routes require an authenticated user |
+
+### Intentional / left alone
+- **LiveKit SPEAK mid-call JWT** still needs rejoin or remint; client mute lock is enforced, but a non-browser client could keep publishing until the token expires.
+- **Group calls** stay joinable when a participant is blocked or ignored; those peers are muted in the client.
+- **Unsigned call control broadcasts** — membership is checked; spoofed `from` remains until signaling is server-side.
+- **Google link confirm** still cookie + RPC window.
+- **Ignored users still show presence and voice roster occupancy.** Ignore hides messages and activity only.
+- **Users without READ_MESSAGE_HISTORY** can still see the last-minute live window (including new messages as they arrive); they can no longer accumulate older realtime rows in the open channel.
+- **Preview guest history**, **MANAGE_CHANNELS** private channel reads, and **reports owner username** model unchanged from Pass 13.
+
+### Remaining limitations
+- LiveKit `canPublish` after SPEAK revoke still requires remint/rejoin for hard enforcement.
+- Hard tab kill can leave brief voice roster ghosts until heartbeat/stale cleanup.
+- Orphan `dm_call_sessions` after a hard crash still need a stale sweep (unlike `cleanup_stale_voice_states`).
+- Year-long legacy attachment signed URLs issued before Pass 9 remain valid until expiry.
+- Call control messages are still Realtime broadcasts, not authenticated events.
+- Audit rows remain client-written for managers.
+- Signed-in messenger, voice, and call flows still need a logged-in browser pass.
+- Members without READ_MESSAGE_HISTORY can still observe the rolling last-minute window while the channel is open.
 
 ## Pass 13
 

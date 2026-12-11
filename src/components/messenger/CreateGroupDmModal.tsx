@@ -76,11 +76,14 @@ export function CreateGroupDmModal({
     const { error: partError } = await supabase
       .from("dm_participants")
       .insert(participants);
-    setSaving(false);
     if (partError) {
+      // Match CreateServerModal: drop the conversation if members never landed.
+      await supabase.from("dm_conversations").delete().eq("id", convo.id);
+      setSaving(false);
       setError(partError.message);
       return;
     }
+    setSaving(false);
     onCreated(convo.id);
     onClose();
   }

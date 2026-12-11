@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { createClient } from "@/lib/supabase/server";
 
 type Variant = "p" | "f";
 
@@ -101,6 +102,15 @@ export async function GET(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+  if (authError || !user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   const { id: rawId } = await context.params;
   const id = rawId?.trim();
   if (!id || id.length > 64 || !/^[a-zA-Z0-9_-]+$/.test(id)) {

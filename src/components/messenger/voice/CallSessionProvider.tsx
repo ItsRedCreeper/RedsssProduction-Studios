@@ -597,7 +597,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         return false;
       }
 
-      session.setBlockedPeerIds(blockedIds);
+      session.setBlockedPeerIds([
+        ...new Set([...blockedIds, ...ignoredIds]),
+      ]);
       await upsertPresence(args.conversationId, {
         withVideo: args.withVideo,
         cameraOn: cameraOnRef.current,
@@ -654,6 +656,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     },
     [
       blockedIds,
+      ignoredIds,
       cleanupMedia,
       clearRingTimer,
       deafened,

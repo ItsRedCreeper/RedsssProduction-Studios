@@ -526,6 +526,10 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
 
   const persistFlags = useCallback(
     async (nextMuted: boolean, nextDeafened: boolean) => {
+      // Speak revoked — never unmute via deafen/QA hooks either.
+      if (!nextMuted && speakLockedRef.current) {
+        nextMuted = true;
+      }
       setMuted(nextMuted);
       setDeafened(nextDeafened);
       mutedRef.current = nextMuted;
@@ -897,7 +901,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (muteLinkedRef.current) {
         setMuteLinked(false);
         muteLinkedRef.current = false;
-        void persistFlags(false, false);
+        // Stay muted when Speak is locked; only clear deafen+linked mute.
+        void persistFlags(speakLockedRef.current, false);
         return;
       }
       void persistFlags(mutedRef.current, false);
@@ -1321,6 +1326,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       void leaveVoice();
     };
     w.__REDSSS_SET_MUTED__ = (muted: boolean) => {
+      if (!muted && speakLockedRef.current) return;
       void persistFlags(muted, deafenedRef.current);
     };
     w.__REDSSS_SET_DEAFENED__ = (deafened: boolean) => {
@@ -1332,7 +1338,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       } else if (muteLinkedRef.current) {
         muteLinkedRef.current = false;
         setMuteLinked(false);
-        void persistFlags(false, false);
+        void persistFlags(speakLockedRef.current, false);
       } else {
         void persistFlags(mutedRef.current, false);
       }

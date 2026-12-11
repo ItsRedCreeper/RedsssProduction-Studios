@@ -4393,6 +4393,19 @@ export function MessengerShell({
     roleIds: myRoleIds,
     userId: user?.id,
   });
+  const canReadMessageHistory = can(myPerms, PERMISSIONS.READ_MESSAGE_HISTORY, {
+    isOwner: isServerOwner,
+    overrides: activeOverrides,
+    roleIds: myRoleIds,
+    userId: user?.id,
+  });
+  // Do not enforce the live window until role chrome for this server is loaded.
+  const enforceLiveHistoryWindow =
+    pane === "server" &&
+    !!activeServerId &&
+    !channelPending &&
+    loadedServerId === activeServerId &&
+    !canReadMessageHistory;
 
   const canSpeakInConnectedChannel = useMemo(() => {
     if (!connection) return true;
@@ -5308,10 +5321,36 @@ export function MessengerShell({
     unreadChannelIds,
   ]);
 
-  const unblockedMessages = useMemo(
-    () => messages.filter((message) => !isMessageHidden(message.user_id)),
-    [messages, isMessageHidden],
-  );
+  // Match RLS live window when READ_MESSAGE_HISTORY is denied — realtime
+  // would otherwise accumulate a full session of messages past 60s.
+  useEffect(() => {
+    if (!activeChannelId || previewMode || !enforceLiveHistoryWindow) {
+      return;
+    }
+    const prune = () => {
+      const cutoff = Date.now() - 60_000;
+      setMessages((prev) => {
+        const next = prev.filter(
+          (message) => Date.parse(message.created_at) >= cutoff,
+        );
+        return next.length === prev.length ? prev : next;
+      });
+    };
+    prune();
+    const timer = window.setInterval(prune, 15_000);
+    return () => window.clearInterval(timer);
+  }, [activeChannelId, previewMode, enforceLiveHistoryWindow]);
+
+  const unblockedMessages = useMemo(() => {
+    const cutoff = enforceLiveHistoryWindow ? Date.now() - 60_000 : null;
+    return messages.filter((message) => {
+      if (isMessageHidden(message.user_id)) return false;
+      if (cutoff !== null && Date.parse(message.created_at) < cutoff) {
+        return false;
+      }
+      return true;
+    });
+  }, [messages, isMessageHidden, enforceLiveHistoryWindow]);
   const unblockedDmMessages = useMemo(
     () => dmMessages.filter((message) => !isMessageHidden(message.user_id)),
     [dmMessages, isMessageHidden],
@@ -7155,6 +7194,10 @@ export function MessengerShell({
       setError("Owners can't leave their server yet.");
       setLeaveOpen(false);
       return;
+    }
+    // Tear down LiveKit immediately — do not wait for membership DELETE realtime.
+    if (voice.connection?.serverId === activeServer.id) {
+      await voice.leaveVoice();
     }
     const supabase = createClient();
     const { error: deleteError } = await supabase

@@ -346,6 +346,12 @@ export async function acceptFriendRequest(requestId: string) {
         error: "You can't accept this request while a block is in place.",
       };
     }
+    if (/ignored/i.test(message)) {
+      return {
+        conversationId: null as string | null,
+        error: "You can't accept this request while ignore is in place.",
+      };
+    }
     return { conversationId: null as string | null, error: message };
   }
   // RPC creates the shared DM (if missing) and unhides it for both users.

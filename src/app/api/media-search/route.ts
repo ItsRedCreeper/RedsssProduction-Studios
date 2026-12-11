@@ -1,4 +1,15 @@
 import { NextResponse } from "next/server";
+import { createClient } from "@/lib/supabase/server";
+
+async function requireUser() {
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser();
+  if (error || !user) return null;
+  return user;
+}
 
 type GiphyImage = {
   url?: string;
@@ -124,6 +135,9 @@ function parsePaging(input: {
 
 /** Prefer POST — keeps search off filterable query strings. */
 export async function POST(request: Request) {
+  if (!(await requireUser())) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   let body: { q?: unknown; limit?: unknown; offset?: unknown } = {};
   try {
     body = (await request.json()) as typeof body;
@@ -135,6 +149,9 @@ export async function POST(request: Request) {
 }
 
 export async function GET(request: Request) {
+  if (!(await requireUser())) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   const { searchParams } = new URL(request.url);
   const { q, limit, offset } = parsePaging({
     q: searchParams.get("q") ?? "",
