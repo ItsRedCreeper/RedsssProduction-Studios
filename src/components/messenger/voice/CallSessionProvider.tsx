@@ -89,7 +89,7 @@ async function broadcastOnTopic(topic: string, payload: CtrlPayload) {
     return;
   }
   const channel = supabase.channel(topic, {
-    config: { broadcast: { self: false } },
+    config: { private: true, broadcast: { self: false } },
   });
   await new Promise<void>((resolve) => {
     channel.subscribe((status) => {
@@ -1565,7 +1565,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     const supabase = createClient();
     const channel = supabase
       .channel(`call-ctrl:${watchId}`, {
-        config: { broadcast: { self: false } },
+        config: { private: true, broadcast: { self: false } },
       })
       .on("broadcast", { event: "ctrl" }, ({ payload }) => {
         const msg = payload as CtrlPayload;
@@ -1583,7 +1583,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     const supabase = createClient();
     const channel = supabase
       .channel(`call-inbox:${user.id}`, {
-        config: { broadcast: { self: false } },
+        config: { private: true, broadcast: { self: false } },
       })
       .on("broadcast", { event: "ctrl" }, ({ payload }) => {
         handleCtrlMessage(payload as CtrlPayload);

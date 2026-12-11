@@ -1514,7 +1514,6 @@ export function MessengerShell({
           event: "*",
           schema: "public",
           table: "dm_participants",
-          filter: `user_id=eq.${user.id}`,
         },
         () => {
           void refreshThreads({ silent: true });
@@ -2908,7 +2907,7 @@ export function MessengerShell({
     // Fast path: join/leave/mute broadcast from VoiceSessionProvider.
     const roster = supabase
       .channel(voiceRosterTopic(serverId), {
-        config: { broadcast: { self: true } },
+        config: { private: true, broadcast: { self: true } },
       })
       .on("broadcast", { event: VOICE_ROSTER_EVENT }, ({ payload }) => {
         const msg = payload as VoiceRosterPayload;
@@ -3013,7 +3012,9 @@ export function MessengerShell({
       if (owned) return [];
       return [
         supabase
-          .channel(topic)
+          .channel(topic, {
+            config: { private: true, broadcast: { ack: false, self: false } },
+          })
           .on("broadcast", { event: "speaking" }, ({ payload }) => {
             const userId = (payload as { userId?: string })?.userId;
             if (!userId) return;
@@ -3870,7 +3871,7 @@ export function MessengerShell({
     const supabase = createClient();
     const channel = supabase
       .channel(`typing:${typingKey}`, {
-        config: { broadcast: { self: false } },
+        config: { private: true, broadcast: { self: false } },
       })
       .on("broadcast", { event: "typing" }, (message) => {
         applyTypingBroadcast(message, selfId, setTypingUsers);
@@ -3968,7 +3969,7 @@ export function MessengerShell({
     const channels = watchIds.map((conversationId) =>
       supabase
         .channel(`typing:dm:${conversationId}`, {
-          config: { broadcast: { self: false } },
+          config: { private: true, broadcast: { self: false } },
         })
         .on("broadcast", { event: "typing" }, (message) => {
           applyTypingBroadcast(message, selfId, setInboxTypingUsers);

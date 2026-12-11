@@ -45,7 +45,7 @@ export async function publishVoiceRoster(
   if (!channel) {
     // channel() reuses by topic if MessengerShell already opened it.
     channel = supabase.channel(topic, {
-      config: { broadcast: { self: true } },
+      config: { private: true, broadcast: { self: true } },
     });
     await new Promise<void>((resolve) => {
       const timer = window.setTimeout(() => resolve(), 600);

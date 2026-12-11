@@ -280,7 +280,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       }
       const channel = supabase
         .channel(topic, {
-          config: { broadcast: { ack: false, self: false } },
+          config: { private: true, broadcast: { ack: false, self: false } },
         })
         .on("broadcast", { event: "speaking" }, ({ payload }) => {
           const speakingUserId = (payload as { userId?: string })?.userId;

@@ -26,8 +26,8 @@ export function getCachedEmoji(id: string): ServerEmoji | null | undefined {
 
 /**
  * Resolve custom emoji rows by id for display.
- * RLS already allows authenticated SELECT on all server_emojis so viewers
- * can render emojis from servers they don't belong to (Discord-style).
+ * Members can read their own servers' emojis. Public server emoji rows are
+ * also readable so recipients outside that server can render them.
  */
 export async function resolveServerEmojisByIds(
   ids: string[],

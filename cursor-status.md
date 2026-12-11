@@ -1,9 +1,59 @@
 # Cursor Status
 
-**Last updated:** 2026-12-10 (Pass 11: timeouts, activity privacy, and forward targets)
+**Last updated:** 2026-12-10 (Pass 12: private call signaling, live call badges, and category scope)
 
 ## Localhost health
-**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` respond. Unauthenticated visits to the main app routes redirect to `/login` with a safe `next`, and the sign-in form renders, including a 390px mobile viewport. Signed-in messenger flows were not exercised in this session because the browser had no account session.
+**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` respond. Unauthenticated visits to the main app routes redirect to `/login` with a safe `next`, and the sign-in form renders, including a 390px mobile viewport. Signed-in messenger, voice, and call flows were not exercised in this session because the browser had no account session.
+
+## Pass 12
+
+Fresh hunt after Pass 11 (`34bcefc`). Migration `20261210170000_pass12_access_control`.
+
+### Issues found and fixed
+
+| ID | Severity | Issue | Fix |
+|---|---|---|---|
+| **P12-1** | High | Call inbox, call control, typing, speaking, and voice roster used public realtime broadcasts, so any signed-in user who knew the topic could listen | Those topics now use private channels, and only the inbox owner, conversation participants, channel viewers, or server members can receive or send them |
+| **P12-2** | Med | Open-call badges stayed stale for other participants because `dm_call_sessions` and `dm_call_participants` were not in the realtime publication | Both tables are published with full replica identity so session and participant changes refresh the badge |
+| **P12-3** | Med | Other members did not receive thread creates, archives, or renames live because `channel_threads` SELECT was fully revoked | Authenticated users can select thread columns except `name`, so realtime can refresh the list while copied names stay hidden |
+| **P12-4** | High | A channel manager could point a channel at another server’s category, and synced permission checks used that category’s overrides | Category assignment must belong to the same server, and synced checks only inherit a category from that server |
+| **P12-5** | Med | Group DM participant lists stayed stale when someone else joined or left, because the inbox only listened for the current user’s participant row | The inbox refreshes on participant changes the viewer is allowed to see |
+| **P12-6** | Med | Custom emojis from a public server did not render for recipients who were not members, including people reading them in DMs | Public server emoji rows are readable, matching storage visibility. Private server emoji rows stay member-only |
+
+### Intentional / left alone
+- **Preview guest history** still returns scrollback via `get_public_channel_messages` (public preview UX).
+- **Google link confirm** still cookie + RPC window (auth redesign).
+- **LiveKit SPEAK mid-call JWT** still needs rejoin.
+- **Audit log client insert** — managers can still write rows; server-side audit triggers deferred.
+- **Reports owner username check** — deferred (fixed owner id needs a product decision).
+- **Unsigned call hangup broadcasts** — names and membership are checked; a participant can still spoof another participant’s `from` until signaling is stored server-side.
+- **Invite pause** remains owner-only, matching the settings UI.
+- **Private channel activity** still shows the server name instead of the channel name for channels hidden from @everyone, including friends who can view that channel. Those names are replaced before they are stored.
+- **Search** still filters messages already loaded in the open channel or DM.
+- **Legacy `role_id` updates** stay frozen after the default fill. Real roles live in `member_roles`.
+- **Group calls** stay joinable when a participant is blocked or ignored; those peers are muted in the client.
+- **Profile identity stays readable** to signed-in users so username and avatar still load for shared servers and DMs. Presence is served separately and hidden across a block.
+- **Public funding contributions** stay visible as recent donor name and amount on the funding page.
+- **Authors may delete their own messages** after losing channel access. That removes their own content and does not expose it.
+- **Voice rosters still show ignored users.** Ignore hides messages and activity; channel occupancy stays visible so the voice list stays accurate.
+- **Channel managers with MANAGE_CHANNELS** can still read channels they cannot view, so they can manage them.
+- **AutoMod keywords stay hidden from ordinary members.** The send path still enforces block rules on the server. Showing the keyword list to every member would make the filter easier to evade.
+- **Private server emojis stay member-only**, matching private emoji file access. Recipients outside that server see the emoji name instead of the image.
+- **Users without READ_MESSAGE_HISTORY can still see messages from the last minute**, including voting on a poll they can already see.
+- **Authors can still react on a message they cannot read** when they know the id. Reactions from blocked or ignored authors stay hidden from the other person.
+- **Invite `channel_id` may point at a private channel.** Join navigation opens that channel only when the joiner has VIEW_CHANNEL.
+
+### Remaining limitations
+- Year-long legacy attachment signed URLs issued before Pass 9 remain valid until expiry.
+- Call control messages are still Realtime broadcasts, not authenticated events.
+- Audit rows remain client-written for managers.
+- Signed-in messenger, voice, and call flows still need a logged-in browser pass.
+- Friend activity updates arrive by the presence poll after the raw row is no longer readable to friends.
+- Member and friend presence still refresh from the presence poll after status columns left realtime payloads.
+- A pasted attachment path can still be opened by someone who can already see the uploader, when that path is copied into a message they can read. Blocked and ignored uploaders stay hidden.
+- Table TRUNCATE grants remain on messaging tables, but the client API does not expose TRUNCATE.
+- Timeout audit rows still require MANAGE_SERVER, so a timeout moderator without that permission cannot write the audit entry.
+- Public realtime channels remain available to clients that do not opt into private topics. Legitimate call, typing, speaking, and roster traffic now uses the private channel of the same name, which public subscribers do not receive.
 
 ## Pass 11
 
