@@ -826,6 +826,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       await persistMediaFlags(false, screenSharingRef.current);
       return;
     }
+    // Speak revoked — do not start new camera publish.
+    if (speakLockedRef.current) return;
     const stream = await session.setCameraEnabled(true, {
       quality: mediaQualityRef.current.cameraQuality,
     });
@@ -848,6 +850,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       await persistMediaFlags(cameraOnRef.current, false);
       return;
     }
+    // Speak revoked — do not start new screen publish.
+    if (speakLockedRef.current) return;
     if (screenSharePendingRef.current) return;
     screenSharePendingRef.current = true;
     try {
@@ -1163,6 +1167,32 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           sessionRef.current?.setMuted(true);
           void persistFlags(true, deafenedRef.current);
         }
+        // Stop camera / screen — SPEAK revoke must not leave video publishing.
+        const session = sessionRef.current;
+        if (session && (cameraOnRef.current || screenSharingRef.current)) {
+          void (async () => {
+            if (
+              !connectionRef.current ||
+              connectionRef.current.channelId !== channelId
+            ) {
+              return;
+            }
+            if (cameraOnRef.current) {
+              await session.setCameraEnabled(false);
+            }
+            if (screenSharingRef.current) {
+              playSound("screenshare-stop");
+              await session.setScreenShareEnabled(false);
+            }
+            if (
+              !connectionRef.current ||
+              connectionRef.current.channelId !== channelId
+            ) {
+              return;
+            }
+            await persistMediaFlags(false, false);
+          })();
+        }
       } else if (speakLockedRef.current) {
         speakLockedRef.current = false;
         setSpeakLocked(false);
@@ -1180,7 +1210,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       window.clearInterval(timer);
       window.clearInterval(permTimer);
     };
-  }, [connection, user, leaveVoice, persistFlags]);
+  }, [connection, user, leaveVoice, persistFlags, persistMediaFlags]);
 
   // Re-scan peers for either-direction blocks (covers mid-call inbound blocks).
   useEffect(() => {

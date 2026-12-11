@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-11 (Pass 14: friend-ignore race, history window, speak lock, API auth)
+**Last updated:** 2026-12-11 (Pass 14 follow-up: thread deep links, SPEAK media stop, realtime edits)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` respond (200 after login redirect). Unauthenticated `/api/oembed`, `/api/media-search`, and `/api/m/*` return 401. Signed-in messenger, voice, and call flows were not exercised in this session because the browser had no account session.
@@ -20,9 +20,12 @@ Fresh hunt after Pass 13 (`51aaa21`). Migrations `20261211160000_pass14_friend_i
 | **P14-5** | Med | Group call join muted blocked peers immediately but ignored peers only after the next effect tick | Initial LiveKit mute set includes blocked and ignored ids |
 | **P14-6** | Med | Failed group DM participant insert left an orphan conversation with no members | Modal deletes the conversation; owners can DELETE their own group DMs |
 | **P14-7** | Med | `/api/oembed`, `/api/media-search`, and `/api/m/[id]` were usable without a session (open proxy / quota burn) | Those routes require an authenticated user |
+| **P14-8** | High | `?thread=` deep links never opened: the effect required `threadMessagesLoadedFor === threadId` before `setActiveThreadId`, but that flag is only set after the thread is open | Open the thread first; gate only `?msg=` highlight on the loaded flag |
+| **P14-9** | Med | SPEAK revoke force-muted mic but left camera/screen publishing and `voice_states` media flags on | Enforce path stops camera/screen and persists them off; toggles refuse new publish while locked |
+| **P14-10** | Low | Channel/DM realtime UPDATE handlers applied edits without `keepNewerEdit` (P13-6 gap) | Live UPDATEs keep the newer edit; pin/reply still follow the live row |
 
 ### Intentional / left alone
-- **LiveKit SPEAK mid-call JWT** still needs rejoin or remint; client mute lock is enforced, but a non-browser client could keep publishing until the token expires.
+- **LiveKit SPEAK mid-call JWT** still needs rejoin or remint for hard `canPublish` revoke; client now mutes mic and stops camera/screen, but a non-browser client could keep audio publish until the token expires.
 - **Group calls** stay joinable when a participant is blocked or ignored; those peers are muted in the client.
 - **Unsigned call control broadcasts** — membership is checked; spoofed `from` remains until signaling is server-side.
 - **Google link confirm** still cookie + RPC window.

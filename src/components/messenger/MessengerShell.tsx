@@ -3459,15 +3459,19 @@ export function MessengerShell({
           setMessages((prev) =>
             prev.map((message) => {
               if (message.id === row.id) {
-                return {
+                const kept = keepNewerEdit(message, {
                   ...message,
                   content: row.content,
                   edited_at: row.edited_at,
-                  pinned: row.pinned,
-                  reply_to_id: row.reply_to_id,
                   attachment_url: row.attachment_url,
                   attachment_type: row.attachment_type,
                   attachments: row.attachments ?? [],
+                });
+                // Pin / reply metadata always follow the live row.
+                return {
+                  ...kept,
+                  pinned: row.pinned,
+                  reply_to_id: row.reply_to_id,
                 };
               }
               if (message.reply_to_id === row.id && message.reply_to) {
@@ -3830,15 +3834,18 @@ export function MessengerShell({
           setDmMessages((prev) =>
             prev.map((message) => {
               if (message.id === row.id) {
-                return {
+                const kept = keepNewerEdit(message, {
                   ...message,
                   content: row.content,
                   edited_at: row.edited_at,
-                  pinned: row.pinned,
-                  reply_to_id: row.reply_to_id,
                   attachment_url: row.attachment_url ?? null,
                   attachment_type: row.attachment_type ?? null,
                   attachments: row.attachments ?? [],
+                });
+                return {
+                  ...kept,
+                  pinned: row.pinned,
+                  reply_to_id: row.reply_to_id,
                 };
               }
               if (message.reply_to_id === row.id && message.reply_to) {
@@ -5765,6 +5772,8 @@ export function MessengerShell({
   // Deep-link ?msg= / ?thread= from copied message links.
   // Thread-only (?thread= without ?msg=) must still open the thread pane —
   // channel/server loads clear activeThreadId, so re-apply after chrome is ready.
+  // Do not gate thread open on threadMessagesLoadedFor — that flag is only set
+  // after activeThreadId is set (otherwise ?thread= deadlocks).
   useEffect(() => {
     const msgId = searchParams.get("msg");
     const threadId = searchParams.get("thread");
@@ -5772,9 +5781,8 @@ export function MessengerShell({
     if (loadingChannels || loadingChannelMessages) return;
     // Channel threads only apply on server panes — ignore on home/DM routes.
     if (threadId && pane !== "server") return;
-    if (threadId && threadMessagesLoadedFor !== threadId) return;
 
-    if (threadId && threadId !== activeThreadId) {
+    if (threadId) {
       // Only open threads that belong to the visible active channel.
       const threadOk =
         !!activeChannelId &&
@@ -5783,10 +5791,14 @@ export function MessengerShell({
           unblockedMessages.some(
             (m) => m.id === threadId || m.thread_id === threadId,
           ));
-      if (threadOk) {
+      if (threadOk && threadId !== activeThreadId) {
         setActiveThreadId(threadId);
+        return;
       }
+      // Thread-only links are done once the pane is selected.
       if (!msgId) return;
+      // ?thread=&msg= waits for that thread's messages before highlighting.
+      if (threadOk && threadMessagesLoadedFor !== threadId) return;
     }
 
     if (!msgId) return;
