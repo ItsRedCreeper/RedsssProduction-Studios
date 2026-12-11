@@ -37,9 +37,11 @@ export function ResizableSidebar({
   const handleSide = side === "left" ? "right" : "left";
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const previouslyFocused = useRef<HTMLElement | null>(null);
+  const onMobileCloseRef = useRef(onMobileClose);
+  onMobileCloseRef.current = onMobileClose;
 
   useEffect(() => {
-    if (!mobileOpen || !onMobileClose) return;
+    if (!mobileOpen || !onMobileCloseRef.current) return;
     previouslyFocused.current =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -61,7 +63,7 @@ export function ResizableSidebar({
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape") {
         event.preventDefault();
-        onMobileClose?.();
+        onMobileCloseRef.current?.();
         return;
       }
       if (event.key !== "Tab" || !sheet) return;
@@ -83,7 +85,7 @@ export function ResizableSidebar({
       window.removeEventListener("keydown", onKey);
       previouslyFocused.current?.focus();
     };
-  }, [mobileOpen, onMobileClose]);
+  }, [mobileOpen]);
 
   return (
     <>

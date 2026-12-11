@@ -563,6 +563,7 @@ export function MessengerShell({
   const dmMessagesRequest = useRef(0);
   const threadsRequest = useRef(0);
   const rolesReloadRequest = useRef(0);
+  const channelApplySeqRef = useRef(0);
   const sendRequest = useRef(0);
   const sendingRef = useRef(false);
   const messagesChannelRef = useRef<string | null>(null);
@@ -1986,6 +1987,8 @@ export function MessengerShell({
     }
 
     async function load() {
+      const sameServer = loadedServerId === serverId;
+      const channelApplyId = ++channelApplySeqRef.current;
       const { onceInflight } = await import("@/lib/supabase/inflight");
       const chrome = await onceInflight(`server-chrome:${serverId}`, async () => {
         const [channelResult, categoryResult, memberResult, roleResult, rolesTable] =
@@ -2027,18 +2030,34 @@ export function MessengerShell({
       // Unlock the chat pane as soon as channel chrome is ready — don't wait
       // on member profile hydration (that was a major open-channel delay).
       setPreviewServer(null);
-      setChannels(nextChannels);
-      setCategories(categoryResult.data ?? []);
-      setServerRoles((rolesTable.data as Role[] | null) ?? []);
-      setChannelServerMap((prev) => {
-        const next = { ...prev };
-        for (const channel of nextChannels) next[channel.id] = serverId;
-        return next;
-      });
+      const channelsAreCurrent =
+        channelApplyId === channelApplySeqRef.current;
+      if (channelResult.error) {
+        if (!sameServer) setChannels([]);
+      } else if (channelsAreCurrent) {
+        setChannels(nextChannels);
+        setChannelServerMap((prev) => {
+          const next = { ...prev };
+          for (const channel of nextChannels) next[channel.id] = serverId;
+          return next;
+        });
+      }
+      if (categoryResult.error) {
+        if (!sameServer) setCategories([]);
+      } else if (channelsAreCurrent && categoryResult.data) {
+        setCategories(categoryResult.data);
+      }
+      if (rolesTable.error) {
+        if (!sameServer) setServerRoles([]);
+      } else if (channelsAreCurrent) {
+        setServerRoles((rolesTable.data as Role[] | null) ?? []);
+      }
       setLoadedServerId(serverId);
       setLoadingChannels(false);
-      setViewAsRoleId(null);
-      setActiveThreadId(null);
+      if (!sameServer) {
+        setViewAsRoleId(null);
+        setActiveThreadId(null);
+      }
       void supabase
         .from("server_automod_rules")
         .select("id, enabled, keywords, action")
@@ -2062,6 +2081,11 @@ export function MessengerShell({
           setServerStickers(data ?? []);
         });
 
+      if (memberResult.error || roleResult.error) {
+        if (memberResult.error) setError(memberResult.error.message);
+        if (!sameServer) setMembers([]);
+        return;
+      }
       const memberRows = memberResult.data ?? [];
       const stubMembers = memberRows.map((row) => {
         // Real role grants live on member_roles only — never trust legacy role_id.
@@ -2084,28 +2108,64 @@ export function MessengerShell({
         };
       });
       if (cancelled || routeServerRef.current !== serverId) return;
-      setMembers(stubMembers);
+      setMembers((prev) => {
+        if (!sameServer || prev.length === 0) return stubMembers;
+        const previous = new Map(prev.map((member) => [member.user_id, member]));
+        return stubMembers.map((row) => {
+          const live = previous.get(row.user_id);
+          if (!live?.username) return row;
+          return {
+            ...row,
+            username: live.username,
+            avatar_url: live.avatar_url,
+            status: live.status,
+            status_text: live.status_text,
+            last_seen_at: live.last_seen_at,
+            bio: live.bio,
+            banner_url: live.banner_url,
+            banner_color: live.banner_color,
+            profile_tags: live.profile_tags,
+          };
+        });
+      });
 
       const profiles = await loadProfiles(memberRows.map((row) => row.user_id));
       if (cancelled || routeServerRef.current !== serverId) return;
       const profileMap = new Map(profiles.map((item) => [item.id, item]));
-      setMembers(
-        stubMembers.map((row) => {
+      setMembers((prev) => {
+        const liveById = new Map(prev.map((member) => [member.user_id, member]));
+        const hydrated = stubMembers.flatMap((row) => {
+          const live = liveById.get(row.user_id);
+          // A leave that landed during hydration stays gone.
+          if (!live) return [];
           const memberProfile = profileMap.get(row.user_id);
-          return {
-            ...row,
-            username: memberProfile?.username ?? "Unknown",
-            avatar_url: memberProfile?.avatar_url ?? null,
-            status: memberProfile?.status ?? "offline",
-            status_text: memberProfile?.status_text ?? null,
-            last_seen_at: memberProfile?.last_seen_at ?? null,
-            bio: memberProfile?.bio ?? null,
-            banner_url: memberProfile?.banner_url ?? null,
-            banner_color: memberProfile?.banner_color ?? null,
-            profile_tags: memberProfile?.profile_tags ?? [],
-          };
-        }),
-      );
+          return [
+            {
+              ...row,
+              nickname: live.nickname,
+              joined_at: live.joined_at,
+              timed_out_until: live.timed_out_until ?? null,
+              roleIds: live.roleIds.length > 0 ? live.roleIds : row.roleIds,
+              username: memberProfile?.username ?? live.username ?? "Unknown",
+              avatar_url: memberProfile?.avatar_url ?? live.avatar_url ?? null,
+              status: memberProfile?.status ?? live.status ?? "offline",
+              status_text: memberProfile?.status_text ?? live.status_text ?? null,
+              last_seen_at:
+                memberProfile?.last_seen_at ?? live.last_seen_at ?? null,
+              bio: memberProfile?.bio ?? live.bio ?? null,
+              banner_url: memberProfile?.banner_url ?? live.banner_url ?? null,
+              banner_color:
+                memberProfile?.banner_color ?? live.banner_color ?? null,
+              profile_tags: memberProfile?.profile_tags ?? live.profile_tags ?? [],
+            },
+          ];
+        });
+        const known = new Set(stubMembers.map((row) => row.user_id));
+        const joinedDuringLoad = prev.filter(
+          (member) => !known.has(member.user_id),
+        );
+        return [...hydrated, ...joinedDuringLoad];
+      });
     }
 
     if (previewLoadReady) {
@@ -2128,7 +2188,7 @@ export function MessengerShell({
     wantsPreview,
     loadingServers,
     isMemberOfActiveServer,
-    user,
+    user?.id,
     router,
   ]);
 
@@ -2557,6 +2617,7 @@ export function MessengerShell({
 
     async function reloadRoles() {
       const requestId = ++rolesReloadRequest.current;
+      const channelApplyId = ++channelApplySeqRef.current;
       const [roleResult, rolesTable, channelResult, categoryResult] =
         await Promise.all([
           supabase.from("member_roles").select("*").eq("server_id", serverId),
@@ -2572,14 +2633,36 @@ export function MessengerShell({
       if (routeServerRef.current !== serverId) return;
       // A failed refresh must not wipe roles and drop private voice access.
       if (roleResult.error || rolesTable.error || !rolesTable.data || !roleResult.data) {
+        if (
+          channelApplyId === channelApplySeqRef.current &&
+          channelResult.data &&
+          !channelResult.error
+        ) {
+          setChannels(channelResult.data as Channel[]);
+        }
+        if (
+          channelApplyId === channelApplySeqRef.current &&
+          categoryResult.data &&
+          !categoryResult.error
+        ) {
+          setCategories(categoryResult.data as Category[]);
+        }
         return;
       }
       const nextRoles = rolesTable.data as Role[];
       setServerRoles(nextRoles);
-      if (channelResult.data) {
+      if (
+        channelApplyId === channelApplySeqRef.current &&
+        channelResult.data &&
+        !channelResult.error
+      ) {
         setChannels(channelResult.data as Channel[]);
       }
-      if (categoryResult.data) {
+      if (
+        channelApplyId === channelApplySeqRef.current &&
+        categoryResult.data &&
+        !categoryResult.error
+      ) {
         setCategories(categoryResult.data as Category[]);
       }
       const rolesByUser = new Map<string, string[]>();
@@ -2637,7 +2720,7 @@ export function MessengerShell({
     let cancelled = false;
 
     async function reloadChannelsAndCategories() {
-      const requestId = ++channelReloadSeq;
+      const requestId = ++channelApplySeqRef.current;
       const [channelResult, categoryResult] = await Promise.all([
         supabase.from("channels").select("*").eq("server_id", serverId),
         supabase
@@ -2647,20 +2730,18 @@ export function MessengerShell({
       ]);
       if (
         cancelled ||
-        requestId !== channelReloadSeq ||
+        requestId !== channelApplySeqRef.current ||
         routeServerRef.current !== serverId
       ) {
         return;
       }
-      if (channelResult.data) {
+      if (channelResult.data && !channelResult.error) {
         setChannels(channelResult.data as Channel[]);
       }
-      if (categoryResult.data) {
+      if (categoryResult.data && !categoryResult.error) {
         setCategories(categoryResult.data as Category[]);
       }
     }
-
-    let channelReloadSeq = 0;
     const channel = supabase
       .channel(`channels-visibility:${serverId}`)
       .on(
@@ -3116,7 +3197,11 @@ export function MessengerShell({
           (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
         );
       });
-      setReactions(reactionRows ?? []);
+      setReactions((prev) => {
+        const map = new Map(prev.map((row) => [row.id, row]));
+        for (const row of reactionRows ?? []) map.set(row.id, row);
+        return [...map.values()];
+      });
       setChannelHasMore(hasMore);
       const newest = nextMessages[nextMessages.length - 1]?.created_at;
       if (newest) {
@@ -3166,13 +3251,14 @@ export function MessengerShell({
         .filter((message) => message.message_kind === "poll")
         .map((message) => message.id);
       if (pollIds.length > 0) {
-        const { data: votes } = await supabase
+        const { data: votes, error: votesError } = await supabase
           .from("poll_votes")
           .select("message_id, user_id, option_index")
           .in("message_id", pollIds);
-        if (!stillCurrent()) return;
+        if (!stillCurrent() || votesError) return;
         const map: Record<string, { user_id: string; option_index: number }[]> =
           {};
+        for (const id of pollIds) map[id] = [];
         for (const vote of votes ?? []) {
           const list = map[vote.message_id] ?? [];
           list.push({
@@ -3181,7 +3267,25 @@ export function MessengerShell({
           });
           map[vote.message_id] = list;
         }
-        setPollVotesByMessage((prev) => ({ ...prev, ...map }));
+        setPollVotesByMessage((prev) => {
+          const next = { ...prev };
+          for (const [messageId, list] of Object.entries(map)) {
+            const merged = [...list];
+            for (const vote of prev[messageId] ?? []) {
+              if (
+                !merged.some(
+                  (item) =>
+                    item.user_id === vote.user_id &&
+                    item.option_index === vote.option_index,
+                )
+              ) {
+                merged.push(vote);
+              }
+            }
+            next[messageId] = merged;
+          }
+          return next;
+        });
       }
     }
 

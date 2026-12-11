@@ -131,6 +131,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const persistMediaFlagsRef = useRef<
     ((camera: boolean, screen: boolean) => Promise<void>) | null
   >(null);
+  const muteWriteRef = useRef(Promise.resolve());
 
   connectionRef.current = connection;
   mutedRef.current = muted;
@@ -536,27 +537,41 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (nextMuted) setLocalSpeaking(false);
       const conn = connectionRef.current;
       if (!userId || !conn) return;
-      const updatedAt = new Date().toISOString();
-      const supabase = createClient();
-      const { error } = await supabase
-        .from("voice_states")
-        .update({ muted: nextMuted, deafened: nextDeafened, updated_at: updatedAt })
-        .eq("user_id", userId);
-      if (muteOp !== muteOpRef.current) return;
-      void error;
-      void publishVoiceRoster(conn.serverId, {
-        type: "upsert",
-        state: {
-          user_id: userId,
-          channel_id: conn.channelId,
-          server_id: conn.serverId,
-          muted: nextMuted,
-          deafened: nextDeafened,
-          camera_on: cameraOnRef.current,
-          screen_on: screenSharingRef.current,
-          updated_at: updatedAt,
-        },
+      const write = muteWriteRef.current.then(async () => {
+        if (muteOp !== muteOpRef.current) return;
+        const updatedAt = new Date().toISOString();
+        const supabase = createClient();
+        const { error } = await supabase
+          .from("voice_states")
+          .update({
+            muted: mutedRef.current,
+            deafened: deafenedRef.current,
+            updated_at: updatedAt,
+          })
+          .eq("user_id", userId);
+        if (muteOp !== muteOpRef.current) return;
+        void error;
+        const live = connectionRef.current;
+        if (!live) return;
+        void publishVoiceRoster(live.serverId, {
+          type: "upsert",
+          state: {
+            user_id: userId,
+            channel_id: live.channelId,
+            server_id: live.serverId,
+            muted: mutedRef.current,
+            deafened: deafenedRef.current,
+            camera_on: cameraOnRef.current,
+            screen_on: screenSharingRef.current,
+            updated_at: updatedAt,
+          },
+        });
       });
+      muteWriteRef.current = write.then(
+        () => undefined,
+        () => undefined,
+      );
+      await write;
     },
     [setLocalSpeaking],
   );
@@ -706,41 +721,52 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       // After await: a newer join/leave may own the seat. Drop this upsert if stale.
       if (op !== voiceOpRef.current) {
         const client = createClient();
-        const current = connectionRef.current;
         const { data: existing } = await client
           .from("voice_states")
           .select("channel_id")
           .eq("user_id", userId)
           .maybeSingle();
-        if (
-          current &&
-          current.channelId !== args.channelId &&
-          existing?.channel_id === args.channelId
-        ) {
-          await saveVoiceState({
-            user_id: userId,
-            channel_id: current.channelId,
-            server_id: current.serverId,
-            muted: mutedRef.current,
-            deafened: deafenedRef.current,
-            camera_on: cameraOnRef.current,
-            screen_on: screenSharingRef.current,
-            updated_at: new Date().toISOString(),
-          });
-          return;
-        }
-        if (!current && existing?.channel_id === args.channelId) {
-          await client
-            .from("voice_states")
-            .delete()
-            .eq("user_id", userId)
-            .eq("channel_id", args.channelId);
-          void publishVoiceRoster(args.serverId, {
-            type: "remove",
-            user_id: userId,
-            server_id: args.serverId,
-            channel_id: args.channelId,
-          });
+        const current = connectionRef.current;
+        if (existing?.channel_id === args.channelId) {
+          for (let attempt = 0; attempt < 4; attempt += 1) {
+            const live = connectionRef.current;
+            if (!live) {
+              await client
+                .from("voice_states")
+                .delete()
+                .eq("user_id", userId)
+                .eq("channel_id", args.channelId);
+              void publishVoiceRoster(args.serverId, {
+                type: "remove",
+                user_id: userId,
+                server_id: args.serverId,
+                channel_id: args.channelId,
+              });
+              break;
+            }
+            if (live.channelId === args.channelId && current?.channelId === args.channelId) {
+              break;
+            }
+            await saveVoiceState({
+              user_id: userId,
+              channel_id: live.channelId,
+              server_id: live.serverId,
+              muted: mutedRef.current,
+              deafened: deafenedRef.current,
+              camera_on: cameraOnRef.current,
+              screen_on: screenSharingRef.current,
+              updated_at: new Date().toISOString(),
+            });
+            const after = connectionRef.current;
+            if (
+              after &&
+              after.channelId === live.channelId &&
+              after.serverId === live.serverId
+            ) {
+              break;
+            }
+            if (!after) continue;
+          }
         }
         return;
       }
@@ -1071,39 +1097,45 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     async function enforcePermissions() {
       if (!connectionRef.current || userIdRef.current !== userId) return;
       if (connectionRef.current.channelId !== channelId) return;
-      const [{ data: canView }, { data: canConnect }, { data: canSpeak }] =
-        await Promise.all([
-          supabase.rpc("user_has_channel_permission", {
-            p_channel_id: channelId,
-            p_permission: "VIEW_CHANNEL",
-          }),
-          supabase.rpc("user_has_channel_permission", {
-            p_channel_id: channelId,
-            p_permission: "CONNECT",
-          }),
-          supabase.rpc("user_has_channel_permission", {
-            p_channel_id: channelId,
-            p_permission: "SPEAK",
-          }),
-        ]);
+      const [viewRes, connectRes, speakRes] = await Promise.all([
+        supabase.rpc("user_has_channel_permission", {
+          p_channel_id: channelId,
+          p_permission: "VIEW_CHANNEL",
+        }),
+        supabase.rpc("user_has_channel_permission", {
+          p_channel_id: channelId,
+          p_permission: "CONNECT",
+        }),
+        supabase.rpc("user_has_channel_permission", {
+          p_channel_id: channelId,
+          p_permission: "SPEAK",
+        }),
+      ]);
       if (!connectionRef.current || userIdRef.current !== userId) return;
       if (connectionRef.current.channelId !== channelId) return;
+      // A transport failure is not a permission denial.
+      if (viewRes.error || connectRes.error || speakRes.error) return;
+      const canView = viewRes.data;
+      const canConnect = connectRes.data;
+      const canSpeak = speakRes.data;
       if (canView !== true || canConnect !== true) {
         void leaveVoice();
         return;
       }
-      const { data: channelRow } = await supabase
+      const { data: channelRow, error: channelError } = await supabase
         .from("channels")
         .select("server_id")
         .eq("id", channelId)
         .maybeSingle();
+      if (channelError) return;
       if (channelRow?.server_id) {
-        const { data: membership } = await supabase
+        const { data: membership, error: membershipError } = await supabase
           .from("server_members")
           .select("timed_out_until")
           .eq("server_id", channelRow.server_id)
           .eq("user_id", userId)
           .maybeSingle();
+        if (membershipError) return;
         if (
           membership?.timed_out_until &&
           Date.parse(membership.timed_out_until) > Date.now()

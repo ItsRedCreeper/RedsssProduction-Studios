@@ -64,7 +64,11 @@ async function refreshIgnored(userId: string) {
       setSnapshot({ ids: next, loading: false, userId });
     } while (dirtyWhileLoading && generation === loadGeneration);
   })().finally(() => {
-    if (generation === loadGeneration) loadPromise = null;
+    if (generation !== loadGeneration) return;
+    loadPromise = null;
+    if (dirtyWhileLoading && snapshot.userId === userId) {
+      void refreshIgnored(userId);
+    }
   });
   return loadPromise;
 }

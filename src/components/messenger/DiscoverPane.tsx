@@ -59,6 +59,7 @@ export function DiscoverPane({
     if (!user) return;
     const supabase = createClient();
     let cancelled = false;
+    let loadRequest = 0;
     let statsTimer: number | null = null;
 
     async function refreshStats() {
@@ -77,6 +78,7 @@ export function DiscoverPane({
 
     async function load() {
       if (!user) return;
+      const requestId = ++loadRequest;
       setLoading(true);
       setError(null);
 
@@ -92,18 +94,19 @@ export function DiscoverPane({
           .eq("user_id", user.id),
       ]);
 
-      if (cancelled) return;
+      if (cancelled || requestId !== loadRequest) return;
 
       if (publicRes.error) {
         setError(publicRes.error.message);
-        setServers([]);
       } else {
         setServers(publicRes.data ?? []);
       }
 
-      setMemberIds((membershipRes.data ?? []).map((row) => row.server_id));
+      if (!membershipRes.error) {
+        setMemberIds((membershipRes.data ?? []).map((row) => row.server_id));
+      }
       await refreshStats();
-      if (!cancelled) setLoading(false);
+      if (!cancelled && requestId === loadRequest) setLoading(false);
     }
 
     void load();

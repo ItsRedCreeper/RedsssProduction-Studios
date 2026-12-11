@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-10 (Pass 12: private call signaling, live call badges, and category scope)
+**Last updated:** 2026-12-10 (Pass 12 follow-up: stale chrome, voice seats, and group call roster)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` respond. Unauthenticated visits to the main app routes redirect to `/login` with a safe `next`, and the sign-in form renders, including a 390px mobile viewport. Signed-in messenger, voice, and call flows were not exercised in this session because the browser had no account session.
@@ -19,6 +19,16 @@ Fresh hunt after Pass 11 (`34bcefc`). Migration `20261210170000_pass12_access_co
 | **P12-4** | High | A channel manager could point a channel at another server’s category, and synced permission checks used that category’s overrides | Category assignment must belong to the same server, and synced checks only inherit a category from that server |
 | **P12-5** | Med | Group DM participant lists stayed stale when someone else joined or left, because the inbox only listened for the current user’s participant row | The inbox refreshes on participant changes the viewer is allowed to see |
 | **P12-6** | Med | Custom emojis from a public server did not render for recipients who were not members, including people reading them in DMs | Public server emoji rows are readable, matching storage visibility. Private server emoji rows stay member-only |
+| **P12-7** | Med | A server chrome reload, including one caused by token refresh, could empty channels after a failed fetch, close the open thread, and drop joins, leaves, nicknames, or timeouts that arrived while members were loading | Failed chrome fetches keep the current lists, same-server reloads keep the open thread, token refresh no longer reloads chrome, and member hydration keeps live membership changes |
+| **P12-8** | Med | A failed voice permission check treated the failure as a denial and left the call or force-muted the user | Permission and timeout checks ignore transport errors and only act on a real denial |
+| **P12-9** | Med | A late voice join could write an older channel over a newer seat | A stale join restores the channel the user is actually in, and corrects the seat again if it changes during that write |
+| **P12-10** | Med | Group calls showed a tile for every group member, including people who had not joined | Group call tiles follow people who are actually in the call |
+| **P12-11** | Med | An in-flight open-call refresh could put a hung-up call badge back, or hide a call that had just started | Local join and leave updates invalidate an older open-call refresh |
+| **P12-12** | Low | An older Discover load could replace a newer public server list | Discover ignores list responses that are no longer the latest |
+| **P12-13** | Med | The mobile channel sheet moved focus back to the first control on every messenger render | The sheet focuses the first control only when it opens |
+| **P12-14** | Low | Channel history loads replaced reactions and poll votes, dropping updates that arrived during the load | History loads merge reactions and poll votes that arrived while the request was in flight |
+| **P12-15** | Low | Overlapping mute or deafen writes could land out of order and show the previous state | Mute and deafen writes run in order and persist the latest flags |
+| **P12-16** | Low | A block or ignore change that arrived as a refresh finished could be dropped until the next change | A change that arrives while a refresh is finishing starts another refresh |
 
 ### Intentional / left alone
 - **Preview guest history** still returns scrollback via `get_public_channel_messages` (public preview UX).

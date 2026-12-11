@@ -347,6 +347,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         }
       }
       await removeSelfPresence(conn.conversationId);
+      openCallsRequestRef.current += 1;
       setOpenCalls((prev) => {
         const cur = prev[conn.conversationId];
         if (!cur) return prev;
@@ -439,6 +440,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
 
       const gen = ++sessionGenRef.current;
+      callJoinedPeersRef.current = new Set();
       let peersLive = false;
       const session = new LiveKitMediaSession({
         onPeerJoined: (peerId) => {
@@ -452,9 +454,34 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             clearRingTimerRef.current();
             setOutgoing(null);
           }
+          if (!peerId || peerId === userIdRef.current) return;
+          callJoinedPeersRef.current.add(peerId);
+          setConnection((prev) => {
+            if (!prev || !prev.isGroup || prev.peerUserIds.includes(peerId)) {
+              return prev;
+            }
+            return {
+              ...prev,
+              peerUserIds: [...prev.peerUserIds, peerId],
+              participantIds: [...new Set([...prev.participantIds, peerId])],
+            };
+          });
         },
-        onPeerLeft: () => {
+        onPeerLeft: (peerId) => {
           if (peersLive) playSound("voice-user-leave");
+          if (!peerId) return;
+          callJoinedPeersRef.current.delete(peerId);
+          setConnection((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  peerUserIds: prev.peerUserIds.filter((id) => id !== peerId),
+                  participantIds: prev.participantIds.filter(
+                    (id) => id !== peerId,
+                  ),
+                }
+              : prev,
+          );
         },
         onRemoteMedia: (peerId, media) => {
           setRemoteMedia((prev) => {
@@ -582,22 +609,38 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         if (sessionRef.current === session) sessionRef.current = null;
         return false;
       }
+      let seatedPeerIds = args.peerUserIds.filter((id) => id !== user.id);
+      if (args.isGroup) {
+        const supabase = createClient();
+        const { data: seated } = await supabase
+          .from("dm_call_participants")
+          .select("user_id")
+          .eq("conversation_id", args.conversationId);
+        if (gen !== sessionGenRef.current) return false;
+        seatedPeerIds = [
+          ...new Set([
+            ...(seated ?? []).map((row) => row.user_id),
+            ...callJoinedPeersRef.current,
+          ]),
+        ].filter((id) => id !== user.id);
+      }
       setConnection({
         conversationId: args.conversationId,
         label: args.label,
         withVideo: args.withVideo,
         isGroup: args.isGroup,
-        peerUserIds: args.peerUserIds,
-        participantIds: [user.id, ...args.peerUserIds],
+        peerUserIds: seatedPeerIds,
+        participantIds: [user.id, ...seatedPeerIds],
         peerNames: args.peerNames ?? {},
       });
       setStageExpanded(true);
+      openCallsRequestRef.current += 1;
       setOpenCalls((prev) => ({
         ...prev,
         [args.conversationId]: {
           conversationId: args.conversationId,
           withVideo: args.withVideo,
-          participantCount: 1 + args.peerUserIds.length,
+          participantCount: 1 + seatedPeerIds.length,
           startedBy: user.id,
         },
       }));
@@ -1031,6 +1074,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const openCallsRequestRef = useRef(0);
+  const callJoinedPeersRef = useRef(new Set<string>());
   const refreshOpenCalls = useCallback(async (conversationIds: string[]) => {
     const requestId = ++openCallsRequestRef.current;
     if (conversationIds.length === 0) {
@@ -1195,6 +1239,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
 
       if (msg.kind === "left") {
+        openCallsRequestRef.current += 1;
         setConnection((prev) =>
           prev && prev.conversationId === msg.conversationId
             ? {
@@ -1234,6 +1279,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           active?.isGroup &&
           active.conversationId === msg.conversationId
         ) {
+          openCallsRequestRef.current += 1;
           setConnection((prev) =>
             prev && prev.conversationId === msg.conversationId
               ? {
@@ -1261,6 +1307,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           });
           return;
         }
+        openCallsRequestRef.current += 1;
         setOpenCalls((prev) => {
           if (!(msg.conversationId in prev)) return prev;
           const next = { ...prev };
