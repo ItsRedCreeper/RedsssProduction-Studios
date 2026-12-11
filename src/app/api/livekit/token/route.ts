@@ -92,6 +92,15 @@ export async function POST(request: Request) {
     if (canView !== true || canConnect !== true) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
+    // Either-direction block with a current occupant — RLS hides those seats
+    // from SELECT, so use a definer RPC before minting a publish token.
+    const { data: blockedOccupant } = await supabase.rpc(
+      "voice_channel_blocked_for_me",
+      { p_channel_id: channel.id },
+    );
+    if (blockedOccupant === true) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
     canPublish = canSpeak === true;
   } else {
     const { data: participant, error: partError } = await supabase

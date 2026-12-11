@@ -919,6 +919,10 @@ export type Database = {
         Args: { a: string; b: string }
         Returns: boolean
       }
+      voice_channel_blocked_for_me: {
+        Args: { p_channel_id: string }
+        Returns: boolean
+      }
       are_users_ignored: {
         Args: { a: string; b: string }
         Returns: boolean

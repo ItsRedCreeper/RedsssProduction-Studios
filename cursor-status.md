@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-11 (Pass 14 follow-up: thread deep links, SPEAK media stop, realtime edits)
+**Last updated:** 2026-12-11 (Pass 14 follow-up: voice block join, anon RPC revoke)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` respond (200 after login redirect). Unauthenticated `/api/oembed`, `/api/media-search`, and `/api/m/*` return 401. Signed-in messenger, voice, and call flows were not exercised in this session because the browser had no account session.
@@ -23,10 +23,13 @@ Fresh hunt after Pass 13 (`51aaa21`). Migrations `20261211160000_pass14_friend_i
 | **P14-8** | High | `?thread=` deep links never opened: the effect required `threadMessagesLoadedFor === threadId` before `setActiveThreadId`, but that flag is only set after the thread is open | Open the thread first; gate only `?msg=` highlight on the loaded flag |
 | **P14-9** | Med | SPEAK revoke force-muted mic but left camera/screen publishing and `voice_states` media flags on | Enforce path stops camera/screen and persists them off; toggles refuse new publish while locked |
 | **P14-10** | Low | Channel/DM realtime UPDATE handlers applied edits without `keepNewerEdit` (P13-6 gap) | Live UPDATEs keep the newer edit; pin/reply still follow the live row |
+| **P14-11** | Med | Server voice still issued LiveKit tokens and allowed `voice_states` writes across a block (SELECT hid seats; others could still hear the joiner) | Token + join path call `voice_channel_blocked_for_me`; INSERT/UPDATE trigger refuses seats next to a blocked occupant |
+| **P14-12** | Low | `anon` still had `EXECUTE` on owner-only password-reset and ownership RPCs (auth.uid checks mitigated exploit) | Revoked from `anon` / `PUBLIC`; authenticated (+ service_role where needed) only |
 
 ### Intentional / left alone
 - **LiveKit SPEAK mid-call JWT** still needs rejoin or remint for hard `canPublish` revoke; client now mutes mic and stops camera/screen, but a non-browser client could keep audio publish until the token expires.
 - **Group calls** stay joinable when a participant is blocked or ignored; those peers are muted in the client.
+- **Already-seated server voice** after a mid-call block still relies on client mute (join into an occupied blocked channel is denied).
 - **Unsigned call control broadcasts** — membership is checked; spoofed `from` remains until signaling is server-side.
 - **Google link confirm** still cookie + RPC window.
 - **Ignored users still show presence and voice roster occupancy.** Ignore hides messages and activity only.

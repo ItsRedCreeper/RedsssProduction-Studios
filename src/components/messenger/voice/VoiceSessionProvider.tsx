@@ -689,6 +689,15 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      const { data: blockedOccupant } = await supabase.rpc(
+        "voice_channel_blocked_for_me",
+        { p_channel_id: args.channelId },
+      );
+      if (blockedOccupant === true) {
+        setMicError("You can't join voice while blocked with someone here.");
+        return;
+      }
+
       const op = ++voiceOpRef.current;
 
       const next: VoiceConnection = {
