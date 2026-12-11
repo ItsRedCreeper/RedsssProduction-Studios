@@ -97,21 +97,29 @@ export async function POST(request: Request) {
     if (partError || !participant) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
-    // Refuse tokens when blocked with any other participant (1:1 or group).
-    const { data: peers } = await supabase
-      .from("dm_participants")
-      .select("user_id")
-      .eq("conversation_id", parsed.id);
-    const others = (peers ?? [])
-      .map((row) => row.user_id)
-      .filter((id) => id !== user.id);
-    for (const otherId of others) {
-      const { data: blocked } = await supabase.rpc("are_users_blocked", {
-        a: user.id,
-        b: otherId,
-      });
-      if (blocked === true) {
-        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    // 1:1: refuse tokens when either side has blocked the other.
+    // Group calls stay joinable; blocked peers are muted client-side.
+    const { data: convo } = await supabase
+      .from("dm_conversations")
+      .select("is_group")
+      .eq("id", parsed.id)
+      .maybeSingle();
+    if (!convo?.is_group) {
+      const { data: peers } = await supabase
+        .from("dm_participants")
+        .select("user_id")
+        .eq("conversation_id", parsed.id);
+      const others = (peers ?? [])
+        .map((row) => row.user_id)
+        .filter((id) => id !== user.id);
+      for (const otherId of others) {
+        const { data: blocked } = await supabase.rpc("are_users_blocked", {
+          a: user.id,
+          b: otherId,
+        });
+        if (blocked === true) {
+          return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        }
       }
     }
   }

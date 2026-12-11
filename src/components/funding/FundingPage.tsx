@@ -186,8 +186,14 @@ export function FundingPage() {
       )
       .subscribe();
 
+    // Visitors cannot SELECT the private table; poll the redacted RPC so the wall stays current.
+    const poll = window.setInterval(() => {
+      void refreshFundingStats();
+    }, 8_000);
+
     return () => {
       if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      window.clearInterval(poll);
       void supabase.removeChannel(channel);
     };
   }, [refreshFundingStats]);

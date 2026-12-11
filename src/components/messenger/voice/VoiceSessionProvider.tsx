@@ -413,9 +413,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             setLocalSpeaking(false);
             setMicLevel(0);
             await stopSession();
+            // stopSession bumps sessionGenRef — do not treat that as a newer join.
             if (
               op !== voiceOpRef.current ||
-              gen !== sessionGenRef.current ||
               connectionRef.current?.channelId !== channelId
             ) {
               return;
@@ -679,8 +679,20 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (op !== voiceOpRef.current) return;
       void publishVoiceRoster(args.serverId, { type: "upsert", state: row });
       const voiceError = await saveVoiceState(row);
-      // After await: a newer joinVoice may own the seat. Never tear down theirs.
+      // After await: a newer join/leave may own the seat. Drop this upsert if stale.
       if (op !== voiceOpRef.current) {
+        const supabase = createClient();
+        await supabase
+          .from("voice_states")
+          .delete()
+          .eq("user_id", userId)
+          .eq("channel_id", args.channelId);
+        void publishVoiceRoster(args.serverId, {
+          type: "remove",
+          user_id: userId,
+          server_id: args.serverId,
+          channel_id: args.channelId,
+        });
         return;
       }
       if (skipAutoJoinRef.current.has(args.channelId)) {
@@ -989,41 +1001,23 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     async function enforcePermissions() {
       if (!connectionRef.current || userIdRef.current !== userId) return;
       if (connectionRef.current.channelId !== channelId) return;
-      const serverId = connectionRef.current.serverId;
-      const [
-        { data: canView },
-        { data: canConnect },
-        { data: canSpeak },
-        { data: membership },
-      ] = await Promise.all([
-        supabase.rpc("user_has_channel_permission", {
-          p_channel_id: channelId,
-          p_permission: "VIEW_CHANNEL",
-        }),
-        supabase.rpc("user_has_channel_permission", {
-          p_channel_id: channelId,
-          p_permission: "CONNECT",
-        }),
-        supabase.rpc("user_has_channel_permission", {
-          p_channel_id: channelId,
-          p_permission: "SPEAK",
-        }),
-        supabase
-          .from("server_members")
-          .select("timed_out_until")
-          .eq("server_id", serverId)
-          .eq("user_id", userId)
-          .maybeSingle(),
-      ]);
+      const [{ data: canView }, { data: canConnect }, { data: canSpeak }] =
+        await Promise.all([
+          supabase.rpc("user_has_channel_permission", {
+            p_channel_id: channelId,
+            p_permission: "VIEW_CHANNEL",
+          }),
+          supabase.rpc("user_has_channel_permission", {
+            p_channel_id: channelId,
+            p_permission: "CONNECT",
+          }),
+          supabase.rpc("user_has_channel_permission", {
+            p_channel_id: channelId,
+            p_permission: "SPEAK",
+          }),
+        ]);
       if (!connectionRef.current || userIdRef.current !== userId) return;
       if (connectionRef.current.channelId !== channelId) return;
-      const timedOutUntil = membership?.timed_out_until
-        ? Date.parse(membership.timed_out_until)
-        : NaN;
-      if (!Number.isNaN(timedOutUntil) && timedOutUntil > Date.now()) {
-        void leaveVoice();
-        return;
-      }
       if (canView !== true || canConnect !== true) {
         void leaveVoice();
         return;

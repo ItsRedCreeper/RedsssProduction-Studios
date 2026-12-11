@@ -2774,7 +2774,14 @@ export function MessengerShell({
         if (!silent) setError(voiceError.message);
         return;
       }
-      setVoiceStates(data ?? []);
+      setVoiceStates(
+        (data ?? []).filter((row) => {
+          const tomb = leftTombstones.get(row.user_id);
+          if (tomb == null) return true;
+          const ts = Date.parse(row.updated_at || "") || 0;
+          return ts > tomb;
+        }),
+      );
     }
 
     // Initial snapshot — short yield so servers/messages keep pool priority.
@@ -4166,13 +4173,6 @@ export function MessengerShell({
     if (!connection || canRemainInConnectedVoice) return;
     void voice.leaveVoice();
   }, [connection, canRemainInConnectedVoice, voice]);
-
-  // Timeout mid-call: DB clears voice_states; drop the LiveKit seat locally too.
-  useEffect(() => {
-    if (!isTimedOut || !connection) return;
-    if (connection.serverId !== activeServerId) return;
-    void voice.leaveVoice();
-  }, [isTimedOut, connection, activeServerId, voice]);
 
   const canCreateInvites = can(myPerms, PERMISSIONS.CREATE_INVITES, {
     isOwner: isServerOwner,

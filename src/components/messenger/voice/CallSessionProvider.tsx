@@ -757,14 +757,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           const callerName = profile?.username ?? "Someone";
           const peerName =
             args.peerNames?.[peerUserId] ?? args.label ?? "Someone";
-          await supabase.rpc("insert_missed_call_dm", {
-            p_conversation_id: args.conversationId,
-            p_content: encodeMissedCallMessage({
+          await supabase.from("dm_messages").insert({
+            conversation_id: args.conversationId,
+            user_id: user.id,
+            content: encodeMissedCallMessage({
               withVideo,
               callerName,
               peerName,
               durationSec: Math.round(RING_TIMEOUT_MS / 1000),
             }),
+            is_system: true,
+            pinned: false,
           });
           await leaveCall();
         })();
@@ -1063,20 +1066,6 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     setOpenCalls(next);
   }, []);
 
-  const assertCtrlParticipant = useCallback(
-    async (conversationId: string, fromUserId: string) => {
-      const supabase = createClient();
-      const { data } = await supabase
-        .from("dm_participants")
-        .select("user_id")
-        .eq("conversation_id", conversationId)
-        .eq("user_id", fromUserId)
-        .maybeSingle();
-      return !!data;
-    },
-    [],
-  );
-
   const handleCtrlMessage = useCallback(
     (msg: CtrlPayload) => {
       if (!user || !msg || msg.from === user.id) return;
@@ -1106,27 +1095,19 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           return;
         }
         void (async () => {
-          const allowed = await assertCtrlParticipant(
-            msg.conversationId,
-            msg.from,
-          );
-          if (!allowed) return;
-          // Require a live ringing session started by the claimed caller.
           const supabase = createClient();
-          const { data: session } = await supabase
-            .from("dm_call_sessions")
-            .select("started_by, with_video, updated_at, created_at")
+          const { data: sender } = await supabase
+            .from("dm_participants")
+            .select("user_id")
             .eq("conversation_id", msg.conversationId)
-            .eq("started_by", msg.from)
+            .eq("user_id", msg.from)
             .maybeSingle();
-          if (!session) return;
-          const stamped = Date.parse(session.updated_at || session.created_at);
-          if (
-            !Number.isNaN(stamped) &&
-            stamped < Date.now() - (RING_TIMEOUT_MS + 8_000)
-          ) {
-            return;
-          }
+          if (!sender) return;
+          const { data: profile } = await supabase
+            .from("profiles")
+            .select("username")
+            .eq("id", msg.from)
+            .maybeSingle();
           const { blockedByThem } = await loadIsBlockedBy(msg.from);
           if (blockedByThem) {
             declineBusyOrHidden();
@@ -1141,8 +1122,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             return {
               conversationId: msg.conversationId,
               fromUserId: msg.from,
-              fromUsername: msg.fromUsername,
-              withVideo: !!session.with_video || msg.withVideo,
+              fromUsername: profile?.username || "Someone",
+              withVideo: msg.withVideo,
               label: msg.label,
             };
           });
@@ -1151,28 +1132,54 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
 
       if (msg.kind === "decline") {
-        void (async () => {
-          const allowed = await assertCtrlParticipant(
-            msg.conversationId,
-            msg.from,
-          );
-          if (!allowed) return;
-          if (outgoingRef.current?.conversationId === msg.conversationId) {
-            clearRingTimer();
-            setOutgoing(null);
-            void leaveCall();
-          }
-        })();
+        if (outgoingRef.current?.conversationId === msg.conversationId) {
+          clearRingTimer();
+          setOutgoing(null);
+          void leaveCall();
+        }
         return;
       }
 
       if (msg.kind === "left") {
-        void (async () => {
-          const allowed = await assertCtrlParticipant(
-            msg.conversationId,
-            msg.from,
-          );
-          if (!allowed) return;
+        setConnection((prev) =>
+          prev && prev.conversationId === msg.conversationId
+            ? {
+                ...prev,
+                participantIds: prev.participantIds.filter(
+                  (id) => id !== msg.from,
+                ),
+                peerUserIds: prev.peerUserIds.filter((id) => id !== msg.from),
+              }
+            : prev,
+        );
+        setOpenCalls((prev) => {
+          const cur = prev[msg.conversationId];
+          if (!cur) return prev;
+          const nextCount = Math.max(0, (cur.participantCount ?? 1) - 1);
+          if (nextCount <= 0) {
+            const next = { ...prev };
+            delete next[msg.conversationId];
+            return next;
+          }
+          return {
+            ...prev,
+            [msg.conversationId]: { ...cur, participantCount: nextCount },
+          };
+        });
+        return;
+      }
+
+      if (msg.kind === "cancel" || msg.kind === "end") {
+        setIncoming((prev) =>
+          prev?.conversationId === msg.conversationId ? null : prev,
+        );
+        const active = connectionRef.current;
+        // Group peers may still send legacy "end" — treat as a single leave.
+        if (
+          msg.kind === "end" &&
+          active?.isGroup &&
+          active.conversationId === msg.conversationId
+        ) {
           setConnection((prev) =>
             prev && prev.conversationId === msg.conversationId
               ? {
@@ -1198,96 +1205,40 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               [msg.conversationId]: { ...cur, participantCount: nextCount },
             };
           });
-        })();
-        return;
-      }
-
-      if (msg.kind === "cancel" || msg.kind === "end") {
-        void (async () => {
-          const allowed = await assertCtrlParticipant(
-            msg.conversationId,
-            msg.from,
-          );
-          if (!allowed) return;
-          setIncoming((prev) =>
-            prev?.conversationId === msg.conversationId ? null : prev,
-          );
-          const active = connectionRef.current;
-          // Group peers may still send legacy "end" — treat as a single leave.
-          if (
-            msg.kind === "end" &&
-            active?.isGroup &&
-            active.conversationId === msg.conversationId
-          ) {
-            setConnection((prev) =>
-              prev && prev.conversationId === msg.conversationId
-                ? {
-                    ...prev,
-                    participantIds: prev.participantIds.filter(
-                      (id) => id !== msg.from,
-                    ),
-                    peerUserIds: prev.peerUserIds.filter(
-                      (id) => id !== msg.from,
-                    ),
-                  }
-                : prev,
-            );
-            setOpenCalls((prev) => {
-              const cur = prev[msg.conversationId];
-              if (!cur) return prev;
-              const nextCount = Math.max(0, (cur.participantCount ?? 1) - 1);
-              if (nextCount <= 0) {
-                const next = { ...prev };
-                delete next[msg.conversationId];
-                return next;
-              }
-              return {
-                ...prev,
-                [msg.conversationId]: { ...cur, participantCount: nextCount },
-              };
-            });
-            return;
-          }
-          setOpenCalls((prev) => {
-            if (!(msg.conversationId in prev)) return prev;
-            const next = { ...prev };
-            delete next[msg.conversationId];
-            return next;
-          });
-          if (active?.conversationId === msg.conversationId) {
-            void leaveCall();
-          }
-        })();
+          return;
+        }
+        setOpenCalls((prev) => {
+          if (!(msg.conversationId in prev)) return prev;
+          const next = { ...prev };
+          delete next[msg.conversationId];
+          return next;
+        });
+        if (active?.conversationId === msg.conversationId) {
+          void leaveCall();
+        }
         return;
       }
 
       if (msg.kind === "joined") {
-        void (async () => {
-          const allowed = await assertCtrlParticipant(
-            msg.conversationId,
-            msg.from,
-          );
-          if (!allowed) return;
-          clearRingTimer();
-          setOutgoing(null);
-          setConnection((prev) =>
-            prev && prev.conversationId === msg.conversationId
-              ? {
-                  ...prev,
-                  participantIds: [
-                    ...new Set([...prev.participantIds, msg.from]),
-                  ],
-                  peerUserIds: [
-                    ...new Set([...prev.peerUserIds, msg.from]),
-                  ].filter((id) => id !== user?.id),
-                }
-              : prev,
-          );
-        })();
+        clearRingTimer();
+        setOutgoing(null);
+        setConnection((prev) =>
+          prev && prev.conversationId === msg.conversationId
+            ? {
+                ...prev,
+                participantIds: [
+                  ...new Set([...prev.participantIds, msg.from]),
+                ],
+                peerUserIds: [
+                  ...new Set([...prev.peerUserIds, msg.from]),
+                ].filter((id) => id !== user?.id),
+              }
+            : prev,
+        );
         // LiveKit SFU: remote joins appear via ParticipantConnected — no mesh hello.
       }
     },
-    [assertCtrlParticipant, clearRingTimer, leaveCall, user],
+    [clearRingTimer, leaveCall, user],
   );
 
   useEffect(() => {
@@ -1340,6 +1291,63 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
     })();
   }, [blockedIds, ignoredIds, isBlocked, isIgnored, leaveCall, connection]);
+
+  // Re-check inbound blocks while a call is live (group mute / 1:1 hangup).
+  useEffect(() => {
+    if (!connection || !user) return;
+    let cancelled = false;
+
+    async function rescan() {
+      const active = connectionRef.current;
+      if (!active) return;
+      const muteIds = [...new Set([...blockedIds, ...ignoredIds])];
+      const inbound: string[] = [];
+      for (const peerId of active.peerUserIds) {
+        if (muteIds.includes(peerId)) continue;
+        const { blockedByThem } = await loadIsBlockedBy(peerId);
+        if (cancelled) return;
+        if (blockedByThem) inbound.push(peerId);
+      }
+      if (cancelled) return;
+      sessionRef.current?.setBlockedPeerIds([...muteIds, ...inbound]);
+      if (!active.isGroup) {
+        const peerId = active.peerUserIds[0];
+        if (
+          peerId &&
+          (inbound.includes(peerId) ||
+            muteIds.includes(peerId)) &&
+          connectionRef.current?.conversationId === active.conversationId
+        ) {
+          void leaveCall();
+        }
+      }
+    }
+
+    void rescan();
+    const timer = window.setInterval(() => void rescan(), 5_000);
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`call-inbound-blocks:${user.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "blocked_users",
+          filter: `blocked_id=eq.${user.id}`,
+        },
+        () => {
+          void rescan();
+        },
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      void supabase.removeChannel(channel);
+    };
+  }, [connection, user, blockedIds, ignoredIds, leaveCall]);
 
   /**
    * Background tabs often miss ephemeral invite broadcasts. When the user
@@ -1398,18 +1406,19 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       .neq("started_by", user.id);
     if (!sessions?.length) return;
 
-    const sessionIds = sessions.map((row) => row.conversation_id);
-    const { data: convoRows } = await supabase
+    const { data: convos } = await supabase
       .from("dm_conversations")
       .select("id, is_group")
-      .in("id", sessionIds);
+      .in(
+        "id",
+        sessions.map((session) => session.conversation_id),
+      );
     const groupIds = new Set(
-      (convoRows ?? []).filter((row) => row.is_group).map((row) => row.id),
+      (convos ?? []).filter((row) => row.is_group).map((row) => row.id),
     );
 
     const cutoff = Date.now() - (RING_TIMEOUT_MS + 8_000);
     for (const session of sessions) {
-      // Group calls use in-thread join UX — never surface as a 1:1 ring modal.
       if (groupIds.has(session.conversation_id)) continue;
       const stamped = Date.parse(session.updated_at || session.created_at);
       if (!Number.isNaN(stamped) && stamped < cutoff) continue;
