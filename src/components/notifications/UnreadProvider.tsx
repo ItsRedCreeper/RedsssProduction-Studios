@@ -130,12 +130,20 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       supabase.rpc("get_unread_summary"),
     ]);
     if (requestId !== refreshRequestRef.current) return;
-    const [blocked, ignored] = await Promise.all([
+    const [blocked, ignored, inbound] = await Promise.all([
       loadBlockedIds(),
       loadIgnoredIds(),
+      createClient()
+        .from("blocked_users")
+        .select("blocker_id")
+        .eq("blocked_id", user.id),
     ]);
     if (requestId !== refreshRequestRef.current) return;
-    const hideActors = new Set([...blocked.ids, ...ignored.ids]);
+    const hideActors = new Set([
+      ...blocked.ids,
+      ...ignored.ids,
+      ...((inbound.data ?? []).map((row) => row.blocker_id)),
+    ]);
     const nextNotifs = ((notifs.data as AppNotification[] | null) ?? []).filter(
       (item) => {
         const actor =
@@ -311,13 +319,18 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
             // Match refresh filtering — don't ding for blocked/ignored actors.
             void (async () => {
               if (actor) {
-                const [blocked, ignored] = await Promise.all([
+                const [blocked, ignored, inbound] = await Promise.all([
                   loadBlockedIds(),
                   loadIgnoredIds(),
+                  createClient()
+                    .from("blocked_users")
+                    .select("blocker_id")
+                    .eq("blocked_id", user.id),
                 ]);
                 if (
                   blocked.ids.includes(actor) ||
-                  ignored.ids.includes(actor)
+                  ignored.ids.includes(actor) ||
+                  (inbound.data ?? []).some((row) => row.blocker_id === actor)
                 ) {
                   return;
                 }

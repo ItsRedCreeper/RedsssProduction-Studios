@@ -1,9 +1,71 @@
 # Cursor Status
 
-**Last updated:** 2026-12-10 (Pass 12 follow-up: timeout visibility, roster payloads, and leftover write paths)
+**Last updated:** 2026-12-10 (Pass 13: timeout realtime, preview presence, reports-owner username, block visibility)
 
 ## Localhost health
-**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` respond. Unauthenticated visits to the main app routes redirect to `/login` with a safe `next`, and the sign-in form renders, including a 390px mobile viewport. Signed-in messenger, voice, and call flows were not exercised in this session because the browser had no account session.
+**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` respond. Unauthenticated visits to the main app routes, including invite links, redirect to `/login` with a safe `next`, and the sign-in form renders, including a 390px mobile viewport. Signed-in messenger, voice, and call flows were not exercised in this session because the browser had no account session.
+
+## Pass 13
+
+Fresh hunt after Pass 12 (`1ca89e5` + `92cadbe`). Migrations `20261210180000_pass13_access_control` and `20261210183000_pass13_voice_block_visibility`.
+
+### Issues found and fixed
+
+| ID | Severity | Issue | Fix |
+|---|---|---|---|
+| **P13-1** | Med | Membership realtime updates still published `timed_out_until`, even though column SELECT was revoked | `server_members` realtime now publishes membership columns except the timeout time |
+| **P13-2** | Med | Public channel preview returned live author presence to people who were not members | Preview message authors are offline for non-members and across a block |
+| **P13-3** | High | Reports owner access follows the username `Red Creeper`, so another account could claim that name and read private reports if the owner renamed | That exact username is reserved for the current owner account |
+| **P13-4** | Med | Unread DM summaries could name a blocked group member, including username and avatar | Those summaries skip participants blocked with the viewer |
+| **P13-5** | Med | Reactions and poll votes from blocked or ignored people stayed on screen until reload | The timeline hides those reactions and votes immediately |
+| **P13-6** | Med | A history, thread, DM, or reconnect load could overwrite a newer edit that arrived while the request was in flight | Loads keep the local message when its edit is newer than the snapshot |
+| **P13-7** | Low | DM history loads replaced reactions and dropped updates that arrived during the load | DM loads merge reactions that arrived while the request was in flight |
+| **P13-8** | Low | Overlapping timeout refreshes could apply out of order and show a stale timeout | Older timeout refresh responses are ignored |
+| **P13-9** | Med | Members who could view a voice channel could still read seats of people blocked in either direction | Voice state reads hide those seats, matching presence hiding |
+| **P13-10** | Med | Messages, previews, unread dots, sounds, typing, and notifications from someone who blocked the viewer stayed visible until reload | Those surfaces hide inbound blockers the same way they hide blocked authors |
+| **P13-11** | Med | Reply previews still showed quoted text from someone who had blocked the viewer | Those reply previews use the blocked-message placeholder |
+| **P13-12** | Low | A recovered incoming call stayed on screen after the caller blocked the viewer | Recovery dismisses the ring when the caller has blocked the viewer |
+
+### Intentional / left alone
+- **Preview guest history** still returns scrollback via `get_public_channel_messages` (public preview UX).
+- **Google link confirm** still cookie + RPC window (auth redesign).
+- **LiveKit SPEAK mid-call JWT** still needs rejoin.
+- **Audit log client insert** — managers can still write rows; server-side audit triggers deferred.
+- **Reports owner username check** stays the product model. The reserved name keeps another account from taking that ownership.
+- **Unsigned call hangup broadcasts** — names and membership are checked; a participant can still spoof another participant’s `from` until signaling is stored server-side.
+- **Invite pause** remains owner-only, matching the settings UI.
+- **Private channel activity** still shows the server name instead of the channel name for channels hidden from @everyone, including friends who can view that channel. Those names are replaced before they are stored.
+- **Search** still filters messages already loaded in the open channel or DM.
+- **Legacy `role_id` updates** stay frozen after the default fill. Real roles live in `member_roles`.
+- **Group calls** stay joinable when a participant is blocked or ignored; those peers are muted in the client.
+- **Profile identity stays readable** to signed-in users so username and avatar still load for shared servers and DMs. Presence is served separately and hidden across a block.
+- **Public funding contributions** stay visible as recent donor name and amount on the funding page.
+- **Authors may delete their own messages** after losing channel access. That removes their own content and does not expose it.
+- **Voice rosters still show ignored users.** Ignore hides messages and activity; channel occupancy stays visible so the voice list stays accurate.
+- **Channel managers with MANAGE_CHANNELS** can still read channels they cannot view, so they can manage them.
+- **AutoMod keywords stay hidden from ordinary members.** The send path still enforces block rules on the server.
+- **Private server emojis stay member-only**, matching private emoji file access.
+- **Users without READ_MESSAGE_HISTORY can still see messages from the last minute**, including voting on a poll they can already see.
+- **Authors can still react on a message they cannot read** when they know the id. Reactions from blocked or ignored authors stay hidden from the other person.
+- **Invite `channel_id` may point at a private channel.** Join navigation opens that channel only when the joiner has VIEW_CHANNEL.
+- **Ignored users still show presence.** Ignore hides messages and activity; the member list still shows the person.
+- **Profile realtime** publishes identity columns only. Presence stays on `get_profile_presence`.
+- **Public server rows** already expose owner id, invite pause, and verification level to signed-in users.
+- **Authors who can no longer select a message** also cannot update its text, because updates require the row to be readable.
+- **Invite preview online counts** stay aggregate counts for anyone who has the invite code.
+
+### Remaining limitations
+- Year-long legacy attachment signed URLs issued before Pass 9 remain valid until expiry.
+- Call control messages are still Realtime broadcasts, not authenticated events.
+- Audit rows remain client-written for managers.
+- Signed-in messenger, voice, and call flows still need a logged-in browser pass.
+- Friend activity updates arrive by the presence poll after the raw row is no longer readable to friends.
+- Member and friend presence still refresh from the presence poll after status columns left realtime payloads.
+- A pasted attachment path can still be opened by someone who can already see the uploader, when that path is copied into a message they can read. Blocked and ignored uploaders stay hidden.
+- Table TRUNCATE grants remain on messaging tables, but the client API does not expose TRUNCATE.
+- Timeout audit rows still require MANAGE_SERVER, so a timeout moderator without that permission cannot write the audit entry.
+- Public realtime channels remain available to clients that do not opt into private topics. Legitimate call, typing, speaking, and roster traffic uses the private channel of the same name.
+- Members without READ_MESSAGE_HISTORY can rebuild recent history by reading the last-minute window repeatedly. Closing that window would also hide messages as they arrive.
 
 ## Pass 12
 

@@ -1471,6 +1471,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         setIncoming(null);
         return;
       }
+      const { blockedByThem } = await loadIsBlockedBy(existing.fromUserId);
+      if (blockedByThem) {
+        stopIncomingAlerts();
+        setIncoming(null);
+        return;
+      }
       const { data: stillRinging } = await supabase
         .from("dm_call_sessions")
         .select("conversation_id, updated_at, created_at")

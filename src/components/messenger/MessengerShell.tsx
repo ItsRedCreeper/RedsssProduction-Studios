@@ -251,6 +251,27 @@ import type {
 
 const EMPTY_BLOCKED_IDS: string[] = [];
 
+function keepNewerEdit(
+  existing: ChatMessage | undefined,
+  incoming: ChatMessage,
+): ChatMessage {
+  if (!existing) return incoming;
+  const existingEdit = existing.edited_at ? Date.parse(existing.edited_at) : 0;
+  const incomingEdit = incoming.edited_at ? Date.parse(incoming.edited_at) : 0;
+  if (existingEdit > incomingEdit) {
+    return {
+      ...incoming,
+      content: existing.content,
+      edited_at: existing.edited_at,
+      attachment_url: existing.attachment_url,
+      attachment_type: existing.attachment_type,
+      attachments: existing.attachments,
+      pinned: existing.pinned,
+    };
+  }
+  return incoming;
+}
+
 function mergeIncoming(prev: ChatMessage[], incoming: ChatMessage): ChatMessage[] {
   if (prev.some((message) => message.id === incoming.id)) {
     return prev.map((message) =>
@@ -562,6 +583,7 @@ export function MessengerShell({
   const dmLocks = useRef(new Map<string, Promise<string | null>>());
   const serversRequest = useRef(0);
   const messagesRequest = useRef(0);
+  const timeoutRefreshSeq = useRef(0);
   const dmMessagesRequest = useRef(0);
   const threadsRequest = useRef(0);
   const rolesReloadRequest = useRef(0);
@@ -576,12 +598,14 @@ export function MessengerShell({
   const typingWantedRef = useRef(false);
   const blockedIdsRef = useRef(blockedIds);
   const ignoredIdsRef = useRef(ignoredIds);
+  const inboundBlockedIdsRef = useRef(inboundBlockedIds);
   const threadsRef = useRef(threads);
   const voiceConnectionRef = useRef(voice.connection);
   const leaveVoiceRef = useRef(voice.leaveVoice);
   const canViewActiveChannelRef = useRef(true);
   blockedIdsRef.current = blockedIds;
   ignoredIdsRef.current = ignoredIds;
+  inboundBlockedIdsRef.current = inboundBlockedIds;
   threadsRef.current = threads;
   voiceConnectionRef.current = voice.connection;
   leaveVoiceRef.current = voice.leaveVoice;
@@ -646,11 +670,12 @@ export function MessengerShell({
     (userId: string | null | undefined) => {
       if (!userId) return false;
       if (isBlocked(userId) || isIgnored(userId)) return true;
+      if (userId !== user?.id && inboundBlockedIds.includes(userId)) return true;
       if (!dmOtherId || userId !== dmOtherId) return false;
       // While the blocked-by check is in flight, treat peer content as hidden.
       return dmBlockedByThem !== false;
     },
-    [isBlocked, isIgnored, dmBlockedByThem, dmOtherId],
+    [isBlocked, isIgnored, inboundBlockedIds, user?.id, dmBlockedByThem, dmOtherId],
   );
   const textMode = pane === "server" && activeChannel?.type === "text";
   const voiceMode = pane === "server" && activeChannel?.type === "voice";
@@ -882,7 +907,9 @@ export function MessengerShell({
         if (!canViewActiveChannelRef.current) return;
         setMessages((prev) => {
           const map = new Map(prev.map((row) => [row.id, row]));
-          for (const row of result.messages) map.set(row.id, row);
+          for (const row of result.messages) {
+            map.set(row.id, keepNewerEdit(map.get(row.id), row));
+          }
           return [...map.values()].sort(
             (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
           );
@@ -955,7 +982,9 @@ export function MessengerShell({
         if (conversationRef.current !== conversationId) return;
         setDmMessages((prev) => {
           const map = new Map(prev.map((row) => [row.id, row]));
-          for (const row of hydrated) map.set(row.id, row);
+          for (const row of hydrated) {
+            map.set(row.id, keepNewerEdit(map.get(row.id), row));
+          }
           return [...map.values()].sort(
             (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
           );
@@ -1308,7 +1337,8 @@ export function MessengerShell({
             preview:
             last?.user_id &&
             (blockedIdsRef.current.includes(last.user_id) ||
-              ignoredIdsRef.current.includes(last.user_id))
+              ignoredIdsRef.current.includes(last.user_id) ||
+              inboundBlockedIdsRef.current.includes(last.user_id))
               ? null
               : previewMissedCallContent(last?.content, {
                   currentUserId: user.id,
@@ -1317,7 +1347,8 @@ export function MessengerShell({
             previewAt:
               last?.user_id &&
               (blockedIdsRef.current.includes(last.user_id) ||
-                ignoredIdsRef.current.includes(last.user_id))
+                ignoredIdsRef.current.includes(last.user_id) ||
+                inboundBlockedIdsRef.current.includes(last.user_id))
                 ? null
                 : (last?.created_at ?? null),
             isGroup: true,
@@ -1330,7 +1361,8 @@ export function MessengerShell({
         const hidePeerPreview =
           !!last?.user_id &&
           (blockedIdsRef.current.includes(last.user_id) ||
-            ignoredIdsRef.current.includes(last.user_id));
+            ignoredIdsRef.current.includes(last.user_id) ||
+            inboundBlockedIdsRef.current.includes(last.user_id));
         return {
           id: conversationId,
           otherUserId: part?.user_id ?? conversationId,
@@ -1485,7 +1517,8 @@ export function MessengerShell({
           const hiddenSender =
             !!row.user_id &&
             (blockedIdsRef.current.includes(row.user_id) ||
-              ignoredIdsRef.current.includes(row.user_id));
+              ignoredIdsRef.current.includes(row.user_id) ||
+              inboundBlockedIdsRef.current.includes(row.user_id));
           // Still refresh inbox for new threads; skip preview/unread for hidden senders.
           if (!hiddenSender) {
             patchThreadPreview(row);
@@ -2334,6 +2367,7 @@ export function MessengerShell({
       const lastMap = await fetchLastMessageMap(textIds, [
         ...blockedIdsRef.current,
         ...ignoredIdsRef.current,
+        ...inboundBlockedIdsRef.current,
       ]);
       if (!cancelled) setLastMessageAt((prev) => ({ ...prev, ...lastMap }));
     })();
@@ -2370,7 +2404,8 @@ export function MessengerShell({
             row.user_id &&
             row.user_id !== user.id &&
             (blockedIdsRef.current.includes(row.user_id) ||
-              ignoredIdsRef.current.includes(row.user_id))
+              ignoredIdsRef.current.includes(row.user_id) ||
+              inboundBlockedIdsRef.current.includes(row.user_id))
           ) {
             return;
           }
@@ -2390,7 +2425,8 @@ export function MessengerShell({
             if (
               row.user_id &&
               (blockedIdsRef.current.includes(row.user_id) ||
-                ignoredIdsRef.current.includes(row.user_id))
+                ignoredIdsRef.current.includes(row.user_id) ||
+                inboundBlockedIdsRef.current.includes(row.user_id))
             ) {
               return;
             }
@@ -2520,9 +2556,11 @@ export function MessengerShell({
                   : member,
               ),
             );
+            const timeoutSeq = ++timeoutRefreshSeq.current;
             void createClient()
               .rpc("get_server_member_timeouts", { p_server_id: serverId })
               .then(({ data }) => {
+                if (timeoutSeq !== timeoutRefreshSeq.current) return;
                 if (routeServerRef.current !== serverId || !data) return;
                 const timeoutByUser = new Map(
                   data.map((item) => [item.user_id, item.timed_out_until]),
@@ -3074,7 +3112,7 @@ export function MessengerShell({
       void supabase.removeChannel(channel);
       void supabase.removeChannel(roster);
     };
-  }, [activeServerId, previewMode]);
+  }, [activeServerId, previewMode, blockedIds, inboundBlockedIds]);
 
   // Listen for speaking rings on occupied voice channels you are NOT joined to.
   // (Joined channel is already handled by VoiceSessionProvider's speaking subscription.)
@@ -3228,7 +3266,9 @@ export function MessengerShell({
       // Merge by id so a realtime insert during the query is not wiped.
       setMessages((prev) => {
         const map = new Map(prev.map((row) => [row.id, row]));
-        for (const row of nextMessages) map.set(row.id, row);
+        for (const row of nextMessages) {
+          map.set(row.id, keepNewerEdit(map.get(row.id), row));
+        }
         return [...map.values()].sort(
           (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
         );
@@ -3393,7 +3433,8 @@ export function MessengerShell({
           if (nextMessage.user_id && nextMessage.user_id !== userIdRef.current) {
             const hidden =
               blockedIdsRef.current.includes(nextMessage.user_id) ||
-              ignoredIdsRef.current.includes(nextMessage.user_id);
+              ignoredIdsRef.current.includes(nextMessage.user_id) ||
+              inboundBlockedIdsRef.current.includes(nextMessage.user_id);
             if (!hidden) playSound("message-receive");
             setTypingUsers((prev) => {
               if (!prev[nextMessage.user_id]) return prev;
@@ -3694,12 +3735,18 @@ export function MessengerShell({
       const hydrated = hydrateMessages(rows, profiles, parents);
       setDmMessages((prev) => {
         const map = new Map(prev.map((row) => [row.id, row]));
-        for (const row of hydrated) map.set(row.id, row);
+        for (const row of hydrated) {
+          map.set(row.id, keepNewerEdit(map.get(row.id), row));
+        }
         return [...map.values()].sort(
           (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
         );
       });
-      setReactions((reactionRows as Reaction[]) ?? []);
+      setReactions((prev) => {
+        const map = new Map(prev.map((row) => [row.id, row]));
+        for (const row of (reactionRows as Reaction[]) ?? []) map.set(row.id, row);
+        return [...map.values()];
+      });
       setDmHasMore(data.length >= CHANNEL_MESSAGE_PAGE_SIZE);
       setLoadingDmMessages(false);
     }
@@ -3750,7 +3797,8 @@ export function MessengerShell({
           if (hydrated.user_id && hydrated.user_id !== userIdRef.current) {
             const hidden =
               blockedIdsRef.current.includes(hydrated.user_id) ||
-              ignoredIdsRef.current.includes(hydrated.user_id);
+              ignoredIdsRef.current.includes(hydrated.user_id) ||
+              inboundBlockedIdsRef.current.includes(hydrated.user_id);
             if (!hidden) playSound("message-receive");
             const clearId = hydrated.user_id;
             setTypingUsers((prev) => {
@@ -3965,7 +4013,8 @@ export function MessengerShell({
     if (!userId || userId === selfId) return;
     if (
       blockedIdsRef.current.includes(userId) ||
-      ignoredIdsRef.current.includes(userId)
+      ignoredIdsRef.current.includes(userId) ||
+      inboundBlockedIdsRef.current.includes(userId)
     ) {
       return;
     }
@@ -4254,9 +4303,21 @@ export function MessengerShell({
   );
 
   const reactionMap = useMemo(
-    () => groupReactions(reactions, user?.id ?? null),
-    [reactions, user?.id],
+    () =>
+      groupReactions(
+        reactions.filter((reaction) => !isMessageHidden(reaction.user_id)),
+        user?.id ?? null,
+      ),
+    [reactions, user?.id, isMessageHidden],
   );
+
+  const visiblePollVotesByMessage = useMemo(() => {
+    const next: typeof pollVotesByMessage = {};
+    for (const [messageId, votes] of Object.entries(pollVotesByMessage)) {
+      next[messageId] = votes.filter((vote) => !isMessageHidden(vote.user_id));
+    }
+    return next;
+  }, [pollVotesByMessage, isMessageHidden]);
 
   const isServerOwner = !!user && !!activeServer && activeServer.owner_id === user.id;
   const myRoleIds = useMemo(() => {
@@ -5088,7 +5149,9 @@ export function MessengerShell({
       if (activeChannelRef.current !== channelId) return;
       setMessages((prev) => {
         const map = new Map(prev.map((row) => [row.id, row]));
-        for (const row of result.messages) map.set(row.id, row);
+        for (const row of result.messages) {
+          map.set(row.id, keepNewerEdit(map.get(row.id), row));
+        }
         return [...map.values()].sort(
           (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
         );
@@ -8111,7 +8174,7 @@ export function MessengerShell({
                   searchNeedle || previewMode ? null : firstUnreadMessageId
                 }
                 onUnreadDividerDismiss={dismissUnreadDivider}
-                pollVotesByMessage={pollVotesByMessage}
+                pollVotesByMessage={visiblePollVotesByMessage}
                 onReply={setReplyTo}
                 onEdit={editChannel}
                 onDelete={deleteChannel}
@@ -8470,7 +8533,7 @@ export function MessengerShell({
                 }
                 threadIdByStarterMessageId={threadIdByStarterMessageId}
                 onCopyLink={(message) => copyMessageLink(message)}
-                pollVotesByMessage={pollVotesByMessage}
+                pollVotesByMessage={visiblePollVotesByMessage}
                 onPollVote={(messageId, optionIndex) =>
                   void votePoll(messageId, optionIndex)
                 }

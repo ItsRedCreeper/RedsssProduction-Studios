@@ -51,6 +51,7 @@ const EmojiPicker = dynamic(
 );
 import { ReactionInfoTip } from "@/components/messenger/EmojiInfo";
 import { useOptionalProfileUi } from "@/components/profile/ProfileProvider";
+import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
 import { displayUserFacingText, type MentionMaps } from "@/lib/mentions";
 import { MESSAGE_MAX, MESSAGE_MAX_REACHED } from "@/lib/field-limits";
 import {
@@ -231,6 +232,7 @@ export function MessageItem({
   const emojiBtnRef = useRef<HTMLButtonElement | null>(null);
   const emojiMenuRef = useRef<HTMLDivElement | null>(null);
   const profileUi = useOptionalProfileUi();
+  const { inboundBlockedIds } = useInboundBlockedUsers();
   const authorBase = message.profiles?.username ?? "Unknown";
   const author = preferFriendNickname
     ? profileUi?.nicknameFor(message.user_id)?.trim() || authorBase
@@ -250,7 +252,9 @@ export function MessageItem({
     !!reply && (profileUi?.blockedIds?.includes(reply.user_id) ?? false);
   const replyIgnored =
     !!reply && (profileUi?.ignoredIds?.includes(reply.user_id) ?? false);
-  const replyHidden = replyBlocked || replyIgnored;
+  const replyInboundBlocked =
+    !!reply && inboundBlockedIds.includes(reply.user_id);
+  const replyHidden = replyBlocked || replyIgnored || replyInboundBlocked;
   const showToolbar = !readOnly && !message.optimistic && !editing;
 
   function openAuthorProfile(element: HTMLElement) {
@@ -488,7 +492,7 @@ export function MessageItem({
                 aria-hidden
               />
               <span className="min-w-0 truncate text-xs italic text-[var(--ms-text-muted)]">
-                {replyBlocked
+                {replyBlocked || replyInboundBlocked
                   ? "Original message was sent by a blocked user."
                   : "Original message was sent by an ignored user."}
               </span>
