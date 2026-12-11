@@ -2,6 +2,10 @@ import { createClient } from "@/lib/supabase/client";
 import { getClientUser } from "@/lib/supabase/auth-user";
 import type { PresenceStatus } from "@/components/messenger/data";
 import { notifyProfileUpdated } from "@/hooks/useCurrentProfile";
+import {
+  loadProfilePresence,
+  presenceOrOffline,
+} from "@/lib/profile-presence";
 
 const CUSTOM_STATUS_MAX = 128;
 
@@ -286,20 +290,12 @@ export async function setManualStatus(opts: {
   let status: string | null | undefined;
   let statusText: string | null | undefined;
   if (user) {
-    const { data } = await supabase
-      .from("profiles")
-      .select(
-        "manual_status, status, status_text, manual_status_expires_at, status_text_expires_at",
-      )
-      .eq("id", user.id)
-      .maybeSingle();
-    if (data) {
-      manualStatusExpiresAt = data.manual_status_expires_at ?? null;
-      statusTextExpiresAt = data.status_text_expires_at ?? null;
-      manualStatus = data.manual_status ?? null;
-      status = data.status ?? null;
-      statusText = data.status_text ?? null;
-    }
+    const data = presenceOrOffline(await loadProfilePresence([user.id]), user.id);
+    manualStatusExpiresAt = data.manual_status_expires_at ?? null;
+    statusTextExpiresAt = data.status_text_expires_at ?? null;
+    manualStatus = data.manual_status ?? null;
+    status = data.status ?? null;
+    statusText = data.status_text ?? null;
   }
 
   notifyProfileUpdated();

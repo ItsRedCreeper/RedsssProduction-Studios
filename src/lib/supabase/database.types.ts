@@ -1116,6 +1116,18 @@ export type Database = {
         Args: Record<string, never>
         Returns: undefined
       }
+      get_profile_presence: {
+        Args: { p_user_ids: string[] }
+        Returns: {
+          id: string
+          status: string
+          status_text: string | null
+          last_seen_at: string | null
+          manual_status: string | null
+          manual_status_expires_at: string | null
+          status_text_expires_at: string | null
+        }[]
+      }
       get_user_activities: {
         Args: { p_user_ids: string[] }
         Returns: {

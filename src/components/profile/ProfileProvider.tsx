@@ -32,6 +32,10 @@ import {
   type MutualServer,
 } from "@/lib/friends";
 import { messengerDmPath, messengerHomePath } from "@/lib/messenger-routes";
+import {
+  loadProfilePresence,
+  presenceOrOffline,
+} from "@/lib/profile-presence";
 import dynamic from "next/dynamic";
 import type {
   MutualFocus,
@@ -142,21 +146,22 @@ async function fetchProfile(userId: string): Promise<FriendProfile | null> {
   const { data } = await supabase
     .from("profiles")
     .select(
-      "id, username, avatar_url, status, status_text, last_seen_at, manual_status, manual_status_expires_at, status_text_expires_at, bio, banner_url, banner_color, created_at, profile_tags",
+      "id, username, avatar_url, bio, banner_url, banner_color, created_at, profile_tags",
     )
     .eq("id", userId)
     .maybeSingle();
   if (!data) return null;
+  const presence = presenceOrOffline(await loadProfilePresence([userId]), userId);
   return {
     id: data.id,
     username: data.username,
     avatar_url: data.avatar_url,
-    status: data.status,
-    status_text: data.status_text,
-    last_seen_at: data.last_seen_at,
-    manual_status: data.manual_status,
-    manual_status_expires_at: data.manual_status_expires_at,
-    status_text_expires_at: data.status_text_expires_at,
+    status: presence.status,
+    status_text: presence.status_text,
+    last_seen_at: presence.last_seen_at,
+    manual_status: presence.manual_status,
+    manual_status_expires_at: presence.manual_status_expires_at,
+    status_text_expires_at: presence.status_text_expires_at,
     bio: data.bio,
     banner_url: data.banner_url,
     banner_color: data.banner_color,
@@ -338,7 +343,11 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           if (!row?.id || !openIds.includes(row.id)) return;
           if (cancelled) return;
           const merged = {
-            ...row,
+            username: row.username,
+            avatar_url: row.avatar_url,
+            bio: row.bio,
+            banner_url: row.banner_url,
+            banner_color: row.banner_color,
             profile_tags: normalizeProfileTags(row.profile_tags),
           };
           setSmall((prev) =>
@@ -351,6 +360,20 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
               ? { ...prev, profile: { ...prev.profile, ...merged } }
               : prev,
           );
+          void loadProfilePresence([row.id]).then((map) => {
+            if (cancelled) return;
+            const presence = presenceOrOffline(map, row.id);
+            setSmall((prev) =>
+              prev && prev.profile.id === row.id
+                ? { ...prev, profile: { ...prev.profile, ...presence } }
+                : prev,
+            );
+            setBig((prev) =>
+              prev && prev.profile.id === row.id
+                ? { ...prev, profile: { ...prev.profile, ...presence } }
+                : prev,
+            );
+          });
         },
       )
       .subscribe();

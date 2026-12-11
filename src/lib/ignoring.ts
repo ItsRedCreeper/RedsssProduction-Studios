@@ -1,6 +1,10 @@
 import { createClient } from "@/lib/supabase/client";
 import { getClientUser } from "@/lib/supabase/auth-user";
 import type { FriendProfile } from "@/lib/friends";
+import {
+  loadProfilePresence,
+  presenceOrOffline,
+} from "@/lib/profile-presence";
 
 export type IgnoredUser = FriendProfile & {
   ignored_at: string;
@@ -60,14 +64,20 @@ export async function loadIgnoredUsers() {
   const { data: profiles, error: profileError } = await supabase
     .from("profiles")
     .select(
-      "id, username, avatar_url, status, status_text, bio, banner_url, banner_color, created_at",
+      "id, username, avatar_url, bio, banner_url, banner_color, created_at",
     )
     .in("id", ids);
   if (profileError) {
     return { users: [] as IgnoredUser[], error: profileError.message };
   }
 
-  const map = new Map((profiles ?? []).map((profile) => [profile.id, profile]));
+  const presenceMap = await loadProfilePresence(ids);
+  const map = new Map(
+    (profiles ?? []).map((profile) => [
+      profile.id,
+      { ...profile, ...presenceOrOffline(presenceMap, profile.id) },
+    ]),
+  );
   const users: IgnoredUser[] = [];
   for (const row of rows) {
     const profile = map.get(row.ignored_id);

@@ -4,6 +4,10 @@ import { useCallback, useSyncExternalStore } from "react";
 import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import type { Tables } from "@/lib/supabase/database.types";
+import {
+  loadProfilePresence,
+  presenceOrOffline,
+} from "@/lib/profile-presence";
 
 export type CurrentProfile = Tables<"profiles">;
 
@@ -48,11 +52,31 @@ async function fetchProfile(userId: string) {
     const supabase = createClient();
     const { data } = await supabase
       .from("profiles")
-      .select("*")
+      .select(
+        "id, username, avatar_url, created_at, bio, banner_url, banner_color, profile_tags",
+      )
       .eq("id", userId)
       .maybeSingle();
     if (snapshot.user?.id !== userId) return;
-    setSnapshot({ ...snapshot, profile: data, loading: false });
+    if (!data) {
+      setSnapshot({ ...snapshot, profile: null, loading: false });
+      return;
+    }
+    const presence = presenceOrOffline(await loadProfilePresence([userId]), userId);
+    if (snapshot.user?.id !== userId) return;
+    setSnapshot({
+      ...snapshot,
+      profile: {
+        ...data,
+        status: presence.status,
+        status_text: presence.status_text,
+        last_seen_at: presence.last_seen_at,
+        manual_status: presence.manual_status ?? "offline",
+        manual_status_expires_at: presence.manual_status_expires_at,
+        status_text_expires_at: presence.status_text_expires_at,
+      },
+      loading: false,
+    });
   })().finally(() => {
     profileInflight = null;
   });

@@ -17,6 +17,10 @@ import {
   resolveBannerColor,
 } from "@/lib/profile-banner";
 import { notifyProfileUpdated } from "@/hooks/useCurrentProfile";
+import {
+  loadProfilePresence,
+  presenceOrOffline,
+} from "@/lib/profile-presence";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { DirtySaveButton } from "@/components/ui/DirtySaveButton";
 import { HoverTip } from "@/components/ui/HoverTip";
@@ -151,7 +155,7 @@ export function EditProfileModal({
       })
       .eq("id", profile.id)
       .select(
-        "id, username, avatar_url, status, status_text, bio, banner_url, banner_color, created_at",
+        "id, username, avatar_url, bio, banner_url, banner_color, created_at",
       )
       .single();
     setSaving(false);
@@ -169,12 +173,16 @@ export function EditProfileModal({
       }
       return;
     }
+    const presence = presenceOrOffline(
+      await loadProfilePresence([profile.id]),
+      profile.id,
+    );
     onSaved({
       id: data.id,
       username: data.username,
       avatar_url: data.avatar_url,
-      status: data.status,
-      status_text: data.status_text,
+      status: presence.status,
+      status_text: presence.status_text,
       bio: data.bio,
       banner_url: data.banner_url,
       banner_color: data.banner_color,

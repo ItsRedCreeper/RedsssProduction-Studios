@@ -8,6 +8,10 @@ import type {
   ReplyPreview,
 } from "@/components/messenger/types";
 import { normalizeProfileTags } from "@/lib/profile-tags";
+import {
+  loadProfilePresence,
+  presenceOrOffline,
+} from "@/lib/profile-presence";
 
 const MONTHS = [
   "Jan",
@@ -188,22 +192,26 @@ export async function loadProfiles(ids: string[]): Promise<MiniProfile[]> {
   const { data, error } = await supabase
     .from("profiles")
     .select(
-      "id, username, avatar_url, status, status_text, last_seen_at, bio, banner_url, banner_color, profile_tags",
+      "id, username, avatar_url, bio, banner_url, banner_color, profile_tags",
     )
     .in("id", unique);
   if (error || !data) return [];
-  return data.map((row) => ({
+  const presenceMap = await loadProfilePresence(unique);
+  return data.map((row) => {
+    const presence = presenceOrOffline(presenceMap, row.id);
+    return {
     id: row.id,
     username: row.username,
     avatar_url: row.avatar_url,
-    status: row.status,
-    status_text: row.status_text,
-    last_seen_at: row.last_seen_at,
+    status: presence.status,
+    status_text: presence.status_text,
+    last_seen_at: presence.last_seen_at,
     bio: row.bio,
     banner_url: row.banner_url,
     banner_color: row.banner_color,
     profile_tags: normalizeProfileTags(row.profile_tags),
-  }));
+    };
+  });
 }
 
 export function hydrateMessages(

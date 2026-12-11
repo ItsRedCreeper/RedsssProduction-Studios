@@ -5,6 +5,10 @@ import {
   normalizeProfileTags,
   type ProfileTagId,
 } from "@/lib/profile-tags";
+import {
+  loadProfilePresence,
+  presenceOrOffline,
+} from "@/lib/profile-presence";
 
 export type FriendStatus = "none" | "outgoing" | "incoming" | "friends";
 
@@ -119,11 +123,17 @@ export async function loadFriendEdges(userId: string) {
 
   const { data: profiles, error: profileError } = await supabase
     .from("profiles")
-    .select("id, username, avatar_url, status, status_text, last_seen_at, manual_status, bio, banner_url, banner_color, profile_tags")
+    .select("id, username, avatar_url, bio, banner_url, banner_color, profile_tags")
     .in("id", unique);
   if (profileError) return { edges: [] as FriendEdge[], error: profileError.message };
 
-  const map = new Map((profiles ?? []).map((profile) => [profile.id, asProfile(profile)]));
+  const presenceMap = await loadProfilePresence(unique);
+  const map = new Map(
+    (profiles ?? []).map((profile) => [
+      profile.id,
+      asProfile({ ...profile, ...presenceOrOffline(presenceMap, profile.id) }),
+    ]),
+  );
   const edges: FriendEdge[] = [];
   for (const row of rows) {
     const otherId = row.user_id === userId ? row.friend_id : row.user_id;
@@ -242,13 +252,16 @@ export async function searchProfiles(query: string, excludeId: string) {
   const supabase = createClient();
   const { data, error } = await supabase
     .from("profiles")
-    .select("id, username, avatar_url, status, status_text, last_seen_at, manual_status, bio, banner_url, banner_color, profile_tags")
+    .select("id, username, avatar_url, bio, banner_url, banner_color, profile_tags")
     .ilike("username", `%${trimmed}%`)
     .neq("id", excludeId)
     .limit(20);
   if (error) return { results: [] as FriendProfile[], error: error.message };
+  const presenceMap = await loadProfilePresence((data ?? []).map((row) => row.id));
   return {
-    results: (data ?? []).map((row) => asProfile(row)),
+    results: (data ?? []).map((row) =>
+      asProfile({ ...row, ...presenceOrOffline(presenceMap, row.id) }),
+    ),
     error: null as string | null,
   };
 }

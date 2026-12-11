@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-10 (Pass 10 follow-up: voice seats, activity privacy, attachments, and server assets)
+**Last updated:** 2026-12-10 (Pass 10 follow-up: presence privacy across blocks)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login` → **200**.
@@ -9,7 +9,7 @@ Unauthenticated browser visits redirect to `/login` with a safe `next` and the s
 
 ## Pass 10
 
-Fresh hunt after Pass 9 (`29400bb`, plus `51466b2`). Migrations `20261210140000_pass10_access_control`, `20261210150000_pass10_followup_visibility`, `20261210151000_pass10_thread_realtime_columns`, `20261210153000_pass10_activity_privacy`, and `20261210154000_pass10_permission_followup`.
+Fresh hunt after Pass 9 (`29400bb`, plus `51466b2`). Migrations `20261210140000_pass10_access_control`, `20261210150000_pass10_followup_visibility`, `20261210151000_pass10_thread_realtime_columns`, `20261210153000_pass10_activity_privacy`, `20261210154000_pass10_permission_followup`, and `20261210155000_pass10_presence_privacy`.
 
 ### Issues found and fixed
 
@@ -40,6 +40,7 @@ Fresh hunt after Pass 9 (`29400bb`, plus `51466b2`). Migrations `20261210140000_
 | **P10-23** | High | Preview guests could see channels when the @everyone role had View Channel turned off | Guest preview uses the same @everyone visibility rules as members |
 | **P10-24** | Med | Private server emojis, stickers, and icons were public files and could be listed | Those buckets are private, readable by members or for public servers, and served through an access-checked route; invite icons stay available for a valid invite |
 | **P10-25** | High | Link preview DNS checks could be bypassed by resolving a different address at fetch time | Preview requests connect only through a lookup that rejects private addresses |
+| **P10-26** | High | Blocked users could still read status, custom status, and last-seen from profile rows, realtime, and public server preview | Presence columns are no longer selectable or published; `get_profile_presence` and public preview return offline across a block |
 
 ### Intentional / left alone
 - **Preview guest history** still returns scrollback via `get_public_channel_messages` (public preview UX).
@@ -50,11 +51,10 @@ Fresh hunt after Pass 9 (`29400bb`, plus `51466b2`). Migrations `20261210140000_
 - **Unsigned call hangup broadcasts** — names and membership are checked; a participant can still spoof another participant’s `from` until signaling is stored server-side.
 - **Invite pause** remains owner-only, matching the settings UI.
 - **Private channel activity** shows the server name instead of the channel name for every friend, including members who can view that channel.
-- **Profiles stay readable** to signed-in users, including status. The UI hides presence of people who blocked the viewer.
 - **Search** still filters messages already loaded in the open channel or DM.
 - **Legacy `role_id` updates** stay frozen after the default fill. Real roles live in `member_roles`.
 - **Group calls** stay joinable when a participant is blocked or ignored; those peers are muted in the client.
-- **Profiles stay readable** to signed-in users, including status. The UI hides presence of people who blocked the viewer. Username and avatar still need to load for shared servers and DMs.
+- **Profile identity stays readable** to signed-in users so username and avatar still load for shared servers and DMs. Presence is served separately and hidden across a block.
 
 ### Remaining limitations
 - Year-long legacy attachment signed URLs issued before Pass 9 remain valid until expiry.
@@ -63,4 +63,5 @@ Fresh hunt after Pass 9 (`29400bb`, plus `51466b2`). Migrations `20261210140000_
 - Signed-in messenger, voice, and call flows still need a logged-in browser pass.
 - Channel managers with MANAGE_CHANNELS can still read channels they cannot view, so they can manage them.
 - Friend activity updates arrive by the presence poll after the raw row is no longer readable to friends.
+- Member and friend presence still refresh from the presence poll after status columns left realtime payloads.
 - A pasted attachment path can still be opened by someone who can already see the uploader, when that path is copied into a message they can read. Blocked and ignored uploaders stay hidden.

@@ -23,6 +23,10 @@ import {
 import { loadFriendEdges } from "@/lib/friends";
 import { loadFriendNicknames } from "@/lib/nicknames";
 import {
+  loadProfilePresence,
+  presenceOrOffline,
+} from "@/lib/profile-presence";
+import {
   asPresenceStatus,
   presenceCaption,
   resolveDisplayStatus,
@@ -158,19 +162,19 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
       const unique = [...new Set(ids.filter(Boolean))];
       if (unique.length === 0) return;
       const supabase = createClient();
-      const [{ data: profiles }, { rows: activities }] = await Promise.all([
-        supabase
-          .from("profiles")
-          .select("id, status, status_text, last_seen_at")
-          .in("id", unique),
-        loadActivitiesFor(unique),
-      ]);
+      const [{ data: profiles }, presenceMap, { rows: activities }] =
+        await Promise.all([
+          supabase.from("profiles").select("id").in("id", unique),
+          loadProfilePresence(unique),
+          loadActivitiesFor(unique),
+        ]);
       const activityMap = new Map(activities.map((row) => [row.user_id, row]));
       for (const profile of profiles ?? []) {
+        const presence = presenceOrOffline(presenceMap, profile.id);
         upsert(profile.id, {
-          status: profile.status ?? "offline",
-          statusText: profile.status_text ?? null,
-          lastSeenAt: profile.last_seen_at ?? null,
+          status: presence.status ?? "offline",
+          statusText: presence.status_text ?? null,
+          lastSeenAt: presence.last_seen_at ?? null,
           activity: activityMap.get(profile.id) ?? null,
         });
       }
@@ -328,10 +332,8 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
               lastSeenAt: string | null;
             }> = {};
             // Never invent "offline" from a partial payload — that caused the flicker.
-            if (typeof row.status === "string") patch.status = row.status;
-            if (row.status_text !== undefined) patch.statusText = row.status_text;
-            if (row.last_seen_at !== undefined) patch.lastSeenAt = row.last_seen_at;
             if (Object.keys(patch).length) upsert(row.id, patch);
+            void fetchUsers([row.id]);
           },
         )
         .on(
