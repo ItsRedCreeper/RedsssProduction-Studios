@@ -1,9 +1,45 @@
 # Cursor Status
 
-**Last updated:** 2026-12-11 (Pass 17: call block gates, seat-before-token, invite/roster leaks, call races)
+**Last updated:** 2026-12-11 (Pass 18: attachment scope, threads, group DM blocks, Google link, call spoof hardening)
 
 ## Localhost health
-**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` respond 200. Unauthenticated `/api/oembed` and `/api/media-search` return 401. Typecheck clean. Signed-in messenger, voice, and call flows were not exercised in this session (no browser account session).
+**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` respond 200. Typecheck clean. Signed-in messenger, voice, and call flows were not exercised in this session (no browser account session).
+
+## Pass 18
+
+Fresh hunt after Pass 17 (`56055f5`). Migrations `20261211210000_pass18_attachments_threads_dm` and `20261211211000_pass18_drop_old_attachment_overload`.
+
+### Issues found and fixed
+
+| ID | Severity | Issue | Fix |
+|---|---|---|---|
+| **P18-1** | High | Private attachment URLs could be pasted into a wider channel; uploader short-circuit ignored destination scope / history | `attachment_path_allowed` requires folder scope = destination (forwards exempt); drop old 4-arg overload; storage SELECT scoped to same-channel mentions + own uploads with VIEW |
+| **P18-2** | High | Thread names with null starter skipped the history gate; insert allowed null starter | `threads_insert` requires starter; `list_channel_threads` returns `'Thread'` without a readable starter |
+| **P18-3** | High | Authors/managers could null `thread_id` and dump thread replies onto the main timeline | Freeze `thread_id` after insert |
+| **P18-4** | Med | Group DM invites ignored other members' blocks; reveal unhid blocked peers | Insert guard checks all participants; reveal skips blocked/ignored with sender |
+| **P18-5** | Med | Mention/reply notifications could be replayed; DM replies notified hidden peers | Dedupe on `meta.message_id`; skip hidden DM targets |
+| **P18-6** | Med | Author edits did not require SEND_MESSAGES | `enforce_message_content_author_only` requires send + not timed out |
+| **P18-7** | Med | `og:image` thumbnails could point at private hosts | oembed scrapes only public http(s) thumbnail hosts |
+| **P18-8** | Med | Google link confirm was a skippable 10‑min JS cookie; DB pending expired at 15‑min | Proxy gates on `pending_google_email_link` RPC; remove 15‑min expiry |
+| **P18-9** | Med | Voice heartbeat treated timeout update errors as success; timeout poll fail-open | Re-read seat on error; leave on timeout RPC error |
+| **P18-10** | Med | Timeout while seated left LiveKit up; member list stale (`timed_out_until` not published) | Leave on `isTimedOut`; 15s timeout poll |
+| **P18-11** | Med | Spoofed call `cancel`/`end`/`decline`/`left`/`invite` trusted broadcast `from` | Verify callee, session `started_by`, and participant seats before hangup/UI |
+
+### Intentional / left alone
+- **LiveKit SPEAK mid-call JWT** still needs remint/rejoin for hard `canPublish` revoke.
+- **Group calls** stay joinable across block/ignore; peers muted client-side.
+- **Unsigned speaking rings** still paint client-side until server signaling.
+- **Forwarded attachments** still reuse source storage paths (readers of the forward can download); paste-without-forward is blocked.
+- **Full `permission_overrides` SELECT** for View Channel members left alone this pass (larger API reshape).
+- **Ignored users** still show presence and voice roster occupancy.
+- **Google link confirm**, preview history, MANAGE_CHANNELS private reads otherwise unchanged.
+
+### Remaining limitations
+- LiveKit `canPublish` after SPEAK revoke still requires remint/rejoin.
+- Ban/timeout/block does not call LiveKit Room Service to kick identities holding an old JWT.
+- Orphan `dm_call_sessions` after hard crash still need a stale sweep.
+- Call control messages are still Realtime broadcasts (now verified against seats/sessions).
+- Signed-in messenger, voice, and call flows still need a logged-in browser pass.
 
 ## Pass 17
 

@@ -120,14 +120,23 @@ export async function updateSession(request: NextRequest) {
     request.nextUrl.searchParams.get("googleLink") === "1";
   const pendingGoogleLinkCookie =
     request.cookies.get(PENDING_GOOGLE_LINK_COOKIE)?.value === "1";
-  // Only the pending cookie keeps a signed-in user on auth screens. A bare
+  // DB is the source of truth — JS cookie alone must not be skippable.
+  let pendingGoogleLinkDb = false;
+  if (user && !path.startsWith("/auth/callback")) {
+    const { data: pendingLink } = await supabase.rpc(
+      "pending_google_email_link",
+    );
+    pendingGoogleLinkDb = pendingLink === true;
+  }
+  const pendingGoogleLink = pendingGoogleLinkDb || pendingGoogleLinkCookie;
+  // Only a real pending link keeps a signed-in user on auth screens. A bare
   // ?googleLink=1 (shared URL / stale bookmark) must not trap them in the
   // confirm dialog — Cancel unlinks Google.
   if (
     user &&
     isAuthRoute &&
     !path.startsWith("/auth/callback") &&
-    !pendingGoogleLinkCookie
+    !pendingGoogleLink
   ) {
     const safeNext = safeNextPath(
       request.nextUrl.searchParams.get("next"),
@@ -142,7 +151,7 @@ export async function updateSession(request: NextRequest) {
   // Includes /login without ?googleLink=1 (same request rewrite, no home hop).
   if (
     user &&
-    pendingGoogleLinkCookie &&
+    pendingGoogleLink &&
     !pendingGoogleLinkParam &&
     !path.startsWith("/auth/")
   ) {

@@ -1232,6 +1232,18 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               }
               return;
             }
+            // Require a real call session started by the claimed caller.
+            const { data: session } = await supabase
+              .from("dm_call_sessions")
+              .select("started_by")
+              .eq("conversation_id", msg.conversationId)
+              .maybeSingle();
+            if (!session || session.started_by !== msg.from) {
+              if (pendingIncomingRef.current === msg.conversationId) {
+                pendingIncomingRef.current = null;
+              }
+              return;
+            }
             const { data: profile } = await supabase
               .from("profiles")
               .select("username")
@@ -1295,7 +1307,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
 
       if (msg.kind === "decline") {
-        if (outgoingRef.current?.conversationId === msg.conversationId) {
+        // Only the intended callee can end the outgoing ring.
+        if (
+          outgoingRef.current?.conversationId === msg.conversationId &&
+          msg.from === outgoingRef.current.peerUserId
+        ) {
           clearRingTimer();
           setOutgoing(null);
           void leaveCall();
@@ -1304,46 +1320,16 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
 
       if (msg.kind === "left") {
-        openCallsRequestRef.current += 1;
-        setConnection((prev) =>
-          prev && prev.conversationId === msg.conversationId
-            ? {
-                ...prev,
-                participantIds: prev.participantIds.filter(
-                  (id) => id !== msg.from,
-                ),
-                peerUserIds: prev.peerUserIds.filter((id) => id !== msg.from),
-              }
-            : prev,
-        );
-        setOpenCalls((prev) => {
-          const cur = prev[msg.conversationId];
-          if (!cur) return prev;
-          const nextCount = Math.max(0, (cur.participantCount ?? 1) - 1);
-          if (nextCount <= 0) {
-            const next = { ...prev };
-            delete next[msg.conversationId];
-            return next;
-          }
-          return {
-            ...prev,
-            [msg.conversationId]: { ...cur, participantCount: nextCount },
-          };
-        });
-        return;
-      }
-
-      if (msg.kind === "cancel" || msg.kind === "end") {
-        setIncoming((prev) =>
-          prev?.conversationId === msg.conversationId ? null : prev,
-        );
-        const active = connectionRef.current;
-        // Group peers may still send legacy "end" — treat as a single leave.
-        if (
-          msg.kind === "end" &&
-          active?.isGroup &&
-          active.conversationId === msg.conversationId
-        ) {
+        // Broadcast is a hint — confirm the peer seat is actually gone.
+        void (async () => {
+          const supabase = createClient();
+          const { data: seat } = await supabase
+            .from("dm_call_participants")
+            .select("user_id")
+            .eq("conversation_id", msg.conversationId)
+            .eq("user_id", msg.from)
+            .maybeSingle();
+          if (seat) return;
           openCallsRequestRef.current += 1;
           setConnection((prev) =>
             prev && prev.conversationId === msg.conversationId
@@ -1370,18 +1356,124 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               [msg.conversationId]: { ...cur, participantCount: nextCount },
             };
           });
+        })();
+        return;
+      }
+
+      if (msg.kind === "cancel" || msg.kind === "end") {
+        setIncoming((prev) =>
+          prev?.conversationId === msg.conversationId ? null : prev,
+        );
+        const active = connectionRef.current;
+        // Group peers may still send legacy "end" — treat as a single leave.
+        if (
+          msg.kind === "end" &&
+          active?.isGroup &&
+          active.conversationId === msg.conversationId
+        ) {
+          void (async () => {
+            const supabase = createClient();
+            const { data: seat } = await supabase
+              .from("dm_call_participants")
+              .select("user_id")
+              .eq("conversation_id", msg.conversationId)
+              .eq("user_id", msg.from)
+              .maybeSingle();
+            if (seat) return;
+            openCallsRequestRef.current += 1;
+            setConnection((prev) =>
+              prev && prev.conversationId === msg.conversationId
+                ? {
+                    ...prev,
+                    participantIds: prev.participantIds.filter(
+                      (id) => id !== msg.from,
+                    ),
+                    peerUserIds: prev.peerUserIds.filter(
+                      (id) => id !== msg.from,
+                    ),
+                  }
+                : prev,
+            );
+            setOpenCalls((prev) => {
+              const cur = prev[msg.conversationId];
+              if (!cur) return prev;
+              const nextCount = Math.max(0, (cur.participantCount ?? 1) - 1);
+              if (nextCount <= 0) {
+                const next = { ...prev };
+                delete next[msg.conversationId];
+                return next;
+              }
+              return {
+                ...prev,
+                [msg.conversationId]: { ...cur, participantCount: nextCount },
+              };
+            });
+          })();
           return;
         }
-        openCallsRequestRef.current += 1;
-        setOpenCalls((prev) => {
-          if (!(msg.conversationId in prev)) return prev;
-          const next = { ...prev };
-          delete next[msg.conversationId];
-          return next;
-        });
-        if (active?.conversationId === msg.conversationId) {
-          void leaveCall();
-        }
+        // 1:1 cancel/end or group cancel: hang up only when the session is gone
+        // (or, for cancel of an outgoing ring, the claimed caller matches).
+        void (async () => {
+          const supabase = createClient();
+          if (
+            msg.kind === "cancel" &&
+            outgoingRef.current?.conversationId === msg.conversationId &&
+            msg.from !== outgoingRef.current.peerUserId &&
+            msg.from !== userIdRef.current
+          ) {
+            // Spoofed cancel from a third party — ignore.
+            return;
+          }
+          const { data: session } = await supabase
+            .from("dm_call_sessions")
+            .select("conversation_id, started_by")
+            .eq("conversation_id", msg.conversationId)
+            .maybeSingle();
+          const stillActive =
+            connectionRef.current?.conversationId === msg.conversationId;
+          if (session && stillActive && msg.kind === "end") {
+            // Session still live — treat as peer leave only if their seat is gone.
+            const { data: seat } = await supabase
+              .from("dm_call_participants")
+              .select("user_id")
+              .eq("conversation_id", msg.conversationId)
+              .eq("user_id", msg.from)
+              .maybeSingle();
+            if (seat) return;
+            openCallsRequestRef.current += 1;
+            setConnection((prev) =>
+              prev && prev.conversationId === msg.conversationId
+                ? {
+                    ...prev,
+                    participantIds: prev.participantIds.filter(
+                      (id) => id !== msg.from,
+                    ),
+                    peerUserIds: prev.peerUserIds.filter(
+                      (id) => id !== msg.from,
+                    ),
+                  }
+                : prev,
+            );
+            return;
+          }
+          if (session && msg.kind === "cancel") {
+            // Caller cancel should delete session; if still present, ignore spoof.
+            if (session.started_by !== msg.from) return;
+          }
+          openCallsRequestRef.current += 1;
+          setOpenCalls((prev) => {
+            if (!(msg.conversationId in prev)) return prev;
+            const next = { ...prev };
+            delete next[msg.conversationId];
+            return next;
+          });
+          if (
+            connectionRef.current?.conversationId === msg.conversationId ||
+            outgoingRef.current?.conversationId === msg.conversationId
+          ) {
+            void leaveCall();
+          }
+        })();
         return;
       }
 

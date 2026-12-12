@@ -1158,7 +1158,6 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         .eq("user_id", userId)
         .eq("channel_id", channelId)
         .select("user_id");
-      if (error) return;
       if (
         !connectionRef.current ||
         connectionRef.current.channelId !== channelId
@@ -1166,7 +1165,23 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         return;
       }
       // Seat deleted by timeout/block — leave LiveKit immediately.
-      if (!updatedRows || updatedRows.length === 0) {
+      if (!error && updatedRows && updatedRows.length > 0) {
+        return;
+      }
+      // Update error (e.g. timeout trigger) or zero rows — confirm seat.
+      const { data: seat, error: seatError } = await supabase
+        .from("voice_states")
+        .select("user_id")
+        .eq("user_id", userId)
+        .eq("channel_id", channelId)
+        .maybeSingle();
+      if (
+        !connectionRef.current ||
+        connectionRef.current.channelId !== channelId
+      ) {
+        return;
+      }
+      if (seatError || !seat) {
         void leaveVoice();
       }
     }
@@ -1210,7 +1225,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           "get_server_member_timeouts",
           { p_server_id: channelRow.server_id },
         );
-        if (membershipError) return;
+        // Fail closed — match LiveKit token route.
+        if (membershipError) {
+          void leaveVoice();
+          return;
+        }
         const ownTimeout = (timeouts ?? []).find(
           (row) => row.user_id === userId,
         )?.timed_out_until;

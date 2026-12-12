@@ -245,11 +245,26 @@ async function scrapeOpenGraph(
       metaContent(html, "twitter:image");
     const siteName =
       metaContent(html, "og:site_name") || target.hostname.replace(/^www\./, "");
+    const thumb = absoluteUrl(target, image);
+    let safeThumb: string | undefined;
+    if (thumb) {
+      try {
+        const thumbUrl = new URL(thumb);
+        if (
+          (thumbUrl.protocol === "http:" || thumbUrl.protocol === "https:") &&
+          !(await resolvesToPrivate(thumbUrl.hostname))
+        ) {
+          safeThumb = thumb;
+        }
+      } catch {
+        safeThumb = undefined;
+      }
+    }
 
     return {
       title: title ? decodeHtml(title) : undefined,
       description,
-      thumbnail_url: absoluteUrl(target, image),
+      thumbnail_url: safeThumb,
       site_name: siteName,
       provider_name: siteName,
       url: target.toString(),

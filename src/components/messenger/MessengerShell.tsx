@@ -4492,6 +4492,52 @@ export function MessengerShell({
     if (!muted) voice.toggleMute();
   }, [connection, canSpeakInConnectedChannel, muted, voice]);
 
+  // Timeout while seated — leave immediately (realtime may not publish timed_out_until).
+  useEffect(() => {
+    if (!connection || !isTimedOut) return;
+    if (connection.serverId !== activeServerId) return;
+    void leaveVoiceRef.current();
+  }, [connection, isTimedOut, activeServerId]);
+
+  // Poll timeouts — timed_out_until is excluded from realtime publication.
+  useEffect(() => {
+    if (!user || !activeServerId || previewMode || pane !== "server") return;
+    const serverId = activeServerId;
+    const selfId = user.id;
+    const supabase = createClient();
+    let cancelled = false;
+    async function refreshTimeouts() {
+      const timeoutSeq = ++timeoutRefreshSeq.current;
+      const { data, error } = await supabase.rpc("get_server_member_timeouts", {
+        p_server_id: serverId,
+      });
+      if (cancelled || error) return;
+      if (timeoutSeq !== timeoutRefreshSeq.current) return;
+      if (routeServerRef.current !== serverId || !data) return;
+      const timeoutByUser = new Map(
+        data.map((item) => [item.user_id, item.timed_out_until]),
+      );
+      setMembers((prev) =>
+        prev.map((member) => ({
+          ...member,
+          timed_out_until: timeoutByUser.has(member.user_id)
+            ? (timeoutByUser.get(member.user_id) ?? null)
+            : member.user_id === selfId
+              ? (member.timed_out_until ?? null)
+              : null,
+        })),
+      );
+    }
+    void refreshTimeouts();
+    const timer = window.setInterval(() => {
+      void refreshTimeouts();
+    }, 15_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [user, activeServerId, previewMode, pane]);
+
   const canRemainInConnectedVoice = useMemo(() => {
     if (!connection) return true;
     // Off-server seats are owned by VoiceSessionProvider permission polling.
