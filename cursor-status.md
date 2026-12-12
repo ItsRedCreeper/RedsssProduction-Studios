@@ -1,9 +1,52 @@
 # Cursor Status
 
-**Last updated:** 2026-12-11 (Pass 16: storage path binding, forward forgery, missed-call gate, voice/call races)
+**Last updated:** 2026-12-11 (Pass 17: call block gates, seat-before-token, invite/roster leaks, call races)
 
 ## Localhost health
-**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` respond (200 after login redirect). Unauthenticated `/api/oembed`, `/api/media-search`, and `/api/m/*` return 401. Signed-in messenger, voice, and call flows were not exercised in this session because the browser had no account session.
+**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` respond 200. Unauthenticated `/api/oembed` and `/api/media-search` return 401. Typecheck clean. Signed-in messenger, voice, and call flows were not exercised in this session (no browser account session).
+
+## Pass 17
+
+Fresh hunt after Pass 16 (`90a1235`). Migrations `20261211200000_pass17_call_block_activity` and `20261211201000_pass17_invites_call_roster`.
+
+### Issues found and fixed
+
+| ID | Severity | Issue | Fix |
+|---|---|---|---|
+| **P17-1** | High | 1:1 LiveKit tokens skipped block/ignore when peer `dm_participants` rows were hidden by RLS | `dm_conversation_peer_blocked_or_ignored` SECURITY DEFINER RPC; token route fail-closed |
+| **P17-2** | High | Clients could INSERT `dm_call_sessions` and forge rings/missed calls without server block checks | `ensure_dm_call_session`; revoke client insert policy; `insert_missed_call_dm` one-shot consume |
+| **P17-3** | High | CREATE_INVITES members could SELECT every invite code (one-time / channel-targeted) | Invite creators policy limited to `is_permanent` |
+| **P17-4** | High | LiveKit tokens minted without a roster seat (ghost listen) | Require `voice_states` / `dm_call_participants`; seat upsert before token fetch |
+| **P17-5** | High | Blocked/ignored peers could still upsert call roster seats and bump `dm_call_sessions` | Participant insert/update + session update policies gate on peer block/ignore |
+| **P17-6** | Med | Voice join heartbeat left before the seat row existed (join race) | `seatReadyRef` gates zero-row leave |
+| **P17-7** | Med | Mid-call `voice_channel_blocked_for_me` transport errors forced leave | Leave only when RPC returns `true` |
+| **P17-8** | Med | LiveKit timeout check and voice join timeout RPC failed open | Fail closed on timeout RPC error |
+| **P17-9** | Med | Group DM activity published titles/member names to mutual friends | Client + `set_user_activity` sanitize to `"a group DM"` |
+| **P17-10** | Med | 1:1 threads with no visible peer still appeared (blocked peer substituted) | Drop threads without a visible participant |
+| **P17-11** | Med | Any remote LiveKit identity cleared the outgoing 1:1 ring | Clear ring only when `peerId === outgoing.peerUserId` |
+| **P17-12** | Med | Ring timeout treated caller's own connection as answered — missed calls never fired | Answered = callee in `callJoinedPeersRef` only |
+| **P17-13** | Med | `leaveCall` / group join gen races could orphan LiveKit mic or skip seat cleanup | Dispose session before gen returns; cleanup presence on stale gen |
+| **P17-14** | Med | Accept during cancelled ring / block-check error could start a solo call | Fail closed on block RPC error; bail if invite/connection stale |
+| **P17-15** | Med | Cleared timeout kept prior `timed_out_until` for self (`??` treated null as missing) | Use map value when key present, including null |
+| **P17-16** | Med | DM `?msg=` deep links burned before first page loaded | Wait on `loadingDmMessages`; older-history wait without burning |
+| **P17-17** | Low | Invite "Open server" used join RPC (blocked when paused/expired) | `openJoined` navigates with VIEW_CHANNEL check |
+| **P17-18** | Low | Voice chat side panel used `sm` and crushed mobile layouts | Overlay through `lg` |
+
+### Intentional / left alone
+- **LiveKit SPEAK mid-call JWT** still needs remint/rejoin for hard `canPublish` revoke.
+- **Group calls** stay joinable across block/ignore; peers muted client-side.
+- **Unsigned call-control / speaking broadcasts** — membership checked; `from` spoofing until server signaling.
+- **Ignored users** still show presence and voice roster occupancy.
+- **Existing 2h LiveKit tokens** are not force-revoked server-side on ban/timeout/block (seat + mid-call polls eject; mint is gated).
+- **Google link confirm**, preview history, MANAGE_CHANNELS private reads unchanged.
+
+### Remaining limitations
+- LiveKit `canPublish` after SPEAK revoke still requires remint/rejoin.
+- Ban/timeout/block does not call LiveKit Room Service to kick identities holding an old JWT.
+- Orphan `dm_call_sessions` after hard crash still need a stale sweep.
+- Hard tab kill can leave brief voice roster ghosts until heartbeat/stale cleanup.
+- Call control messages are still Realtime broadcasts, not authenticated events.
+- Signed-in messenger, voice, and call flows still need a logged-in browser pass.
 
 ## Pass 16
 

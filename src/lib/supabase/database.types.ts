@@ -923,6 +923,17 @@ export type Database = {
         Args: { p_channel_id: string }
         Returns: boolean
       }
+      dm_conversation_peer_blocked_or_ignored: {
+        Args: { p_conversation_id: string }
+        Returns: boolean
+      }
+      ensure_dm_call_session: {
+        Args: {
+          p_conversation_id: string
+          p_with_video?: boolean
+        }
+        Returns: undefined
+      }
       are_users_ignored: {
         Args: { a: string; b: string }
         Returns: boolean

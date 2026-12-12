@@ -43,8 +43,14 @@ function buildActivity(opts: {
   } else if (opts.pane === "home" && opts.activeThread) {
     type = "dm";
     contextId = opts.activeThread.id;
-    contextName = opts.activeThread.username;
-    contextExtra = opts.activeThread.otherUserId;
+    // Group titles/member names must not leak to mutual friends.
+    if (opts.activeThread.isGroup) {
+      contextName = "a group DM";
+      contextExtra = null;
+    } else {
+      contextName = opts.activeThread.username;
+      contextExtra = opts.activeThread.otherUserId;
+    }
     isPublic = false;
   } else if (opts.pane === "home") {
     type = "other";

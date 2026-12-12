@@ -62,9 +62,14 @@ export async function POST(request: Request) {
     if (memberError || !membership) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
-    const { data: timeouts } = await supabase.rpc("get_server_member_timeouts", {
-      p_server_id: channel.server_id,
-    });
+    const { data: timeouts, error: timeoutError } = await supabase.rpc(
+      "get_server_member_timeouts",
+      { p_server_id: channel.server_id },
+    );
+    // Fail closed — a transport error must not mint a publish token.
+    if (timeoutError) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
     const ownTimeout = (timeouts ?? []).find(
       (row) => row.user_id === user.id,
     )?.timed_out_until;
@@ -102,6 +107,16 @@ export async function POST(request: Request) {
     if (blockedOccupantRes.error || blockedOccupantRes.data === true) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
+    // Require a roster seat so clients cannot ghost-listen without showing up.
+    const { data: seat, error: seatError } = await supabase
+      .from("voice_states")
+      .select("user_id")
+      .eq("user_id", user.id)
+      .eq("channel_id", channel.id)
+      .maybeSingle();
+    if (seatError || !seat) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
     canPublish = canSpeak === true;
   } else {
     const { data: participant, error: partError } = await supabase
@@ -122,29 +137,24 @@ export async function POST(request: Request) {
       .eq("id", parsed.id)
       .maybeSingle();
     if (!convo?.is_group) {
-      const { data: peers } = await supabase
-        .from("dm_participants")
-        .select("user_id")
-        .eq("conversation_id", parsed.id);
-      const others = (peers ?? [])
-        .map((row) => row.user_id)
-        .filter((id) => id !== user.id);
-      for (const otherId of others) {
-        const blockedRes = await supabase.rpc("are_users_blocked", {
-          a: user.id,
-          b: otherId,
-        });
-        if (blockedRes.error || blockedRes.data === true) {
-          return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-        }
-        const ignoredRes = await supabase.rpc("are_users_ignored", {
-          a: user.id,
-          b: otherId,
-        });
-        if (ignoredRes.error || ignoredRes.data === true) {
-          return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-        }
+      // Peer rows are hidden across a block — do not rely on SELECT peers.
+      const peerBlockedRes = await supabase.rpc(
+        "dm_conversation_peer_blocked_or_ignored",
+        { p_conversation_id: parsed.id },
+      );
+      if (peerBlockedRes.error || peerBlockedRes.data === true) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
+    }
+    // Require a call seat before minting — blocks ghost join without roster.
+    const { data: callSeat, error: callSeatError } = await supabase
+      .from("dm_call_participants")
+      .select("user_id")
+      .eq("conversation_id", parsed.id)
+      .eq("user_id", user.id)
+      .maybeSingle();
+    if (callSeatError || !callSeat) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
   }
 

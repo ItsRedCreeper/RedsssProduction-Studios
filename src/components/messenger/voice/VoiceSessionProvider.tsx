@@ -110,6 +110,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
 
   const voiceOpRef = useRef(0);
   const sessionGenRef = useRef(0);
+  /** True after saveVoiceState succeeds for the current connection channel. */
+  const seatReadyRef = useRef(false);
   const muteOpRef = useRef(0);
   const skipAutoJoinRef = useRef<Set<string>>(new Set());
   const connectionRef = useRef<VoiceConnection | null>(null);
@@ -585,6 +587,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       const userId = userIdRef.current;
       const conn = connectionRef.current;
       if (!userId || !conn) return;
+      const op = voiceOpRef.current;
+      const channelId = conn.channelId;
+      const serverId = conn.serverId;
       const updatedAt = new Date().toISOString();
       const supabase = createClient();
       const { error } = await supabase
@@ -594,14 +599,21 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           screen_on: screen,
           updated_at: updatedAt,
         })
-        .eq("user_id", userId);
-      void error;
-      void publishVoiceRoster(conn.serverId, {
+        .eq("user_id", userId)
+        .eq("channel_id", channelId);
+      if (error) return;
+      if (
+        op !== voiceOpRef.current ||
+        connectionRef.current?.channelId !== channelId
+      ) {
+        return;
+      }
+      void publishVoiceRoster(serverId, {
         type: "upsert",
         state: {
           user_id: userId,
-          channel_id: conn.channelId,
-          server_id: conn.serverId,
+          channel_id: channelId,
+          server_id: serverId,
           muted: mutedRef.current,
           deafened: deafenedRef.current,
           camera_on: camera,
@@ -629,6 +641,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     setMuteLinked(false);
     muteLinkedRef.current = false;
     speakingLocalRef.current = false;
+    seatReadyRef.current = false;
     setSelfSpeaking(false);
     setMicLevel(0);
     setConnection(null);
@@ -674,10 +687,14 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (already) return;
 
       const supabase = createClient();
-      const { data: timeouts } = await supabase.rpc(
+      const { data: timeouts, error: timeoutError } = await supabase.rpc(
         "get_server_member_timeouts",
         { p_server_id: args.serverId },
       );
+      if (timeoutError) {
+        setMicError("Could not verify timeout status. Try again.");
+        return;
+      }
       const ownTimeout = (timeouts ?? []).find(
         (row) => row.user_id === userId,
       )?.timed_out_until;
@@ -703,6 +720,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       }
 
       const op = ++voiceOpRef.current;
+      seatReadyRef.current = false;
 
       const next: VoiceConnection = {
         channelId: args.channelId,
@@ -714,16 +732,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       connectionRef.current = next;
       playSound("voice-join");
       attachBroadcast(args.channelId);
-      const connected = await startSession(args.channelId);
-      if (op !== voiceOpRef.current) return;
-      if (
-        !connected ||
-        connectionRef.current?.channelId !== args.channelId ||
-        connectionRef.current?.serverId !== args.serverId
-      ) {
-        return;
-      }
 
+      // Seat before LiveKit — token route refuses ghost listeners without a row.
       const row: VoiceState = {
         user_id: userId,
         channel_id: args.channelId,
@@ -734,8 +744,41 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         screen_on: false,
         updated_at: new Date().toISOString(),
       };
-
       const voiceError = await saveVoiceState(row);
+      if (op !== voiceOpRef.current) {
+        const client = createClient();
+        const { data: existing } = await client
+          .from("voice_states")
+          .select("channel_id")
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (existing?.channel_id === args.channelId) {
+          await client.from("voice_states").delete().eq("user_id", userId);
+        }
+        return;
+      }
+      if (voiceError) {
+        setMicError("Could not join voice channel.");
+        setConnection(null);
+        connectionRef.current = null;
+        detachBroadcast();
+        return;
+      }
+      seatReadyRef.current = true;
+
+      const connected = await startSession(args.channelId);
+      if (op !== voiceOpRef.current) return;
+      if (
+        !connected ||
+        connectionRef.current?.channelId !== args.channelId ||
+        connectionRef.current?.serverId !== args.serverId
+      ) {
+        // Token/connect failed after seat — tear down so we are not stuck.
+        if (op === voiceOpRef.current) {
+          void leaveVoice();
+        }
+        return;
+      }
       // After await: a newer join/leave may own the seat. Drop this upsert if stale.
       if (op !== voiceOpRef.current) {
         const client = createClient();
@@ -805,11 +848,6 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         detachBroadcast();
         setConnection(null);
         connectionRef.current = null;
-        return;
-      }
-      if (voiceError) {
-        setMicError(voiceError);
-        void leaveVoice();
         return;
       }
       void publishVoiceRoster(args.serverId, { type: "upsert", state: row });
@@ -1110,6 +1148,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
 
     async function beat() {
       if (!connectionRef.current || userIdRef.current !== userId) return;
+      if (connectionRef.current.channelId !== channelId) return;
+      // Do not leave before the seat row exists (join races startSession).
+      if (!seatReadyRef.current) return;
       const updatedAt = new Date().toISOString();
       const { data: updatedRows, error } = await supabase
         .from("voice_states")
@@ -1118,6 +1159,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         .eq("channel_id", channelId)
         .select("user_id");
       if (error) return;
+      if (
+        !connectionRef.current ||
+        connectionRef.current.channelId !== channelId
+      ) {
+        return;
+      }
       // Seat deleted by timeout/block — leave LiveKit immediately.
       if (!updatedRows || updatedRows.length === 0) {
         void leaveVoice();
@@ -1189,7 +1236,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       ) {
         return;
       }
-      if (blockedOccupantRes.error || blockedOccupantRes.data === true) {
+      // Transport failure is not a block — only leave on confirmed true.
+      if (blockedOccupantRes.error) return;
+      if (blockedOccupantRes.data === true) {
         void leaveVoice();
         return;
       }

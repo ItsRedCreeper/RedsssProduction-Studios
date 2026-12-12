@@ -113,6 +113,37 @@ export function InviteLanding({ code }: InviteLandingProps) {
   const memberCount = preview?.member_count ?? 0;
   const onlineCount = preview?.online_count ?? 0;
 
+  async function openServer(serverId: string, channelId: string | null) {
+    const supabase = createClient();
+    if (channelId) {
+      const { data: canView } = await supabase.rpc(
+        "user_has_channel_permission",
+        {
+          p_channel_id: channelId,
+          p_permission: "VIEW_CHANNEL",
+        },
+      );
+      if (canView === true) {
+        router.push(messengerChannelPath(serverId, channelId));
+        return;
+      }
+    }
+    // Private / no-view invite targets: land on the server and let the shell
+    // pick the first visible channel (never flash a hidden channel name).
+    router.push(messengerServerPath(serverId));
+  }
+
+  async function openJoined() {
+    if (!user || !invite || !server) return;
+    setJoining(true);
+    setError(null);
+    try {
+      await openServer(server.id, invite.channel_id);
+    } finally {
+      setJoining(false);
+    }
+  }
+
   async function join() {
     if (!user || !invite || !server || expired || paused) return;
     setJoining(true);
@@ -142,25 +173,10 @@ export function InviteLanding({ code }: InviteLandingProps) {
             already_member: boolean;
           } | null);
 
-    setJoining(false);
     const serverId = result?.server_id ?? server.id;
     const channelId = result?.channel_id ?? invite.channel_id;
-    if (channelId) {
-      const { data: canView } = await supabase.rpc(
-        "user_has_channel_permission",
-        {
-          p_channel_id: channelId,
-          p_permission: "VIEW_CHANNEL",
-        },
-      );
-      if (canView === true) {
-        router.push(messengerChannelPath(serverId, channelId));
-        return;
-      }
-    }
-    // Private / no-view invite targets: land on the server and let the shell
-    // pick the first visible channel (never flash a hidden channel name).
-    router.push(messengerServerPath(serverId));
+    await openServer(serverId, channelId);
+    setJoining(false);
   }
 
   return (
@@ -260,12 +276,14 @@ export function InviteLanding({ code }: InviteLandingProps) {
 
               <div className="mt-6 flex gap-2">
                 {joined ? (
-                  <Link
-                    href={messengerServerPath(server.id)}
-                    className="inline-flex flex-1 items-center justify-center rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover"
+                  <button
+                    type="button"
+                    disabled={joining}
+                    onClick={() => void openJoined()}
+                    className="inline-flex flex-1 items-center justify-center rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-60"
                   >
-                    Open server
-                  </Link>
+                    {joining ? "Opening…" : "Open server"}
+                  </button>
                 ) : (
                   <button
                     type="button"

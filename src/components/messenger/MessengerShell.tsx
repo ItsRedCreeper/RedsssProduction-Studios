@@ -1314,7 +1314,8 @@ export function MessengerShell({
           lastByConvo.set(conversationId, null);
         }
       }
-      const fetched = ids.map((conversationId) => {
+      const fetched: DmThread[] = [];
+      for (const conversationId of ids) {
         const convo = convoById.get(conversationId);
         const participants = byConvo.get(conversationId) ?? [];
         const last = lastByConvo.get(conversationId) ?? null;
@@ -1328,7 +1329,7 @@ export function MessengerShell({
             "Group DM";
           const first = participants[0];
           const firstProfile = first ? profileMap.get(first.user_id) : null;
-          return {
+          fetched.push({
             id: conversationId,
             otherUserId: first?.user_id ?? conversationId,
             username: label,
@@ -1356,18 +1357,21 @@ export function MessengerShell({
             isGroup: true,
             groupName: convo.name,
             participantIds: participants.map((part) => part.user_id),
-          } satisfies DmThread;
+          });
+          continue;
         }
         const part = participants[0];
-        const other = part ? profileMap.get(part.user_id) : null;
+        // Blocked peers are hidden by RLS — never substitute conversationId.
+        if (!part?.user_id) continue;
+        const other = profileMap.get(part.user_id);
         const hidePeerPreview =
           !!last?.user_id &&
           (blockedIdsRef.current.includes(last.user_id) ||
             ignoredIdsRef.current.includes(last.user_id) ||
             inboundBlockedIdsRef.current.includes(last.user_id));
-        return {
+        fetched.push({
           id: conversationId,
-          otherUserId: part?.user_id ?? conversationId,
+          otherUserId: part.user_id,
           username: other?.username ?? "Unknown",
           avatar_url: other?.avatar_url ?? null,
           status: other?.status ?? "offline",
@@ -1381,8 +1385,8 @@ export function MessengerShell({
               }),
           previewAt: hidePeerPreview ? null : (last?.created_at ?? null),
           isGroup: false,
-        } satisfies DmThread;
-      });
+        });
+      }
       fetched.sort((a, b) => compareDmThreads(a, b));
       if (requestId !== threadsRequest.current) return;
       // Reuse prior thread objects when unchanged so the sidebar doesn't remount rows.
@@ -2572,11 +2576,11 @@ export function MessengerShell({
                 setMembers((prev) =>
                   prev.map((member) => ({
                     ...member,
-                    timed_out_until:
-                      timeoutByUser.get(member.user_id) ??
-                      (member.user_id === user.id
-                        ? member.timed_out_until ?? null
-                        : null),
+                    timed_out_until: timeoutByUser.has(member.user_id)
+                      ? (timeoutByUser.get(member.user_id) ?? null)
+                      : member.user_id === user.id
+                        ? (member.timed_out_until ?? null)
+                        : null,
                   })),
                 );
               });
@@ -5825,6 +5829,8 @@ export function MessengerShell({
     const threadId = searchParams.get("thread");
     if (!threadId && !msgId) return;
     if (loadingChannels || loadingChannelMessages) return;
+    // DM ?msg= must wait for the first page — otherwise the link burns empty.
+    if (dmMode && loadingDmMessages) return;
     // Channel threads only apply on server panes — ignore on home/DM routes.
     if (threadId && pane !== "server") return;
 
@@ -5870,7 +5876,11 @@ export function MessengerShell({
         : activeThreadId
           ? threadHasMore
           : channelHasMore;
-      if (canPage && !loadingOlderMessages && pages < 20) {
+      if (loadingOlderMessages) {
+        // History page in flight — retry when the effect re-runs; do not burn the link.
+        return;
+      }
+      if (canPage && pages < 20) {
         pages += 1;
         if (dmMode) await loadOlderDm();
         else await loadOlderChannel();
@@ -5902,6 +5912,7 @@ export function MessengerShell({
     searchParams,
     loadingChannels,
     loadingChannelMessages,
+    loadingDmMessages,
     activeChannelId,
     activeConversationId,
     activeServerId,
@@ -8571,7 +8582,7 @@ export function MessengerShell({
         ) : null}
         {voiceMode && !channelPending && voiceChatOpen && (
           <aside
-            className="absolute inset-y-0 right-0 z-20 flex w-full max-w-full flex-col overflow-hidden border-l border-black/30 bg-[var(--ms-sidebar)] shadow-2xl shadow-black/40 sm:relative sm:z-auto sm:w-[var(--voice-chat-w)] sm:min-w-[340px] sm:max-w-[520px] sm:shrink-0 sm:shadow-none"
+            className="absolute inset-y-0 right-0 z-20 flex w-full max-w-full flex-col overflow-hidden border-l border-black/30 bg-[var(--ms-sidebar)] shadow-2xl shadow-black/40 lg:relative lg:z-auto lg:w-[var(--voice-chat-w)] lg:min-w-[340px] lg:max-w-[520px] lg:shrink-0 lg:shadow-none"
             style={
               {
                 ["--voice-chat-w"]: `${Math.max(VOICE_CHAT_MIN, Math.min(VOICE_CHAT_MAX, voiceChatWidth))}px`,
