@@ -562,6 +562,8 @@ export function MessengerShell({
   const [threadHasMore, setThreadHasMore] = useState(false);
   const [dmHasMore, setDmHasMore] = useState(false);
   const [loadingThreads, setLoadingThreads] = useState(false);
+  /** Server id whose channel thread list has finished loading (deep-link gate). */
+  const [threadsReadyFor, setThreadsReadyFor] = useState<string | null>(null);
   const [authTimedOut, setAuthTimedOut] = useState(false);
   const [mobileListOpen, setMobileListOpen] = useState(false);
   const pinsButtonRef = useRef<HTMLButtonElement>(null);
@@ -1971,6 +1973,7 @@ export function MessengerShell({
       setLoadingChannels(true);
       // Drop prior server's thread index immediately so affordances don't leak.
       setChannelThreads([]);
+      setThreadsReadyFor(null);
       setActiveThreadId(null);
     }
 
@@ -2111,6 +2114,7 @@ export function MessengerShell({
         .then(({ data }) => {
           if (cancelled || routeServerRef.current !== serverId) return;
           setChannelThreads((data ?? []).filter((thread) => !thread.archived));
+          setThreadsReadyFor(serverId);
         });
       void supabase
         .from("server_stickers")
@@ -3045,9 +3049,24 @@ export function MessengerShell({
               updated_at?: string;
             };
             if (oldRow?.user_id) {
-              removeLocal(oldRow.user_id, oldRow.updated_at);
+              const leftUserId = oldRow.user_id;
+              // Refetch before tombstone — a fast rejoin INSERT can race the
+              // DELETE handler and get dropped by a processing-time tombstone.
+              void supabase
+                .from("voice_states")
+                .select("*")
+                .eq("user_id", leftUserId)
+                .eq("server_id", serverId)
+                .maybeSingle()
+                .then(({ data }) => {
+                  if (cancelled) return;
+                  if (data) {
+                    upsertLocal(data as VoiceState);
+                    return;
+                  }
+                  removeLocal(leftUserId, oldRow.updated_at);
+                });
             }
-            // Catch missed deletes from replica/RLS edge cases.
             scheduleReconcile(2_000);
             return;
           }
@@ -5722,6 +5741,14 @@ export function MessengerShell({
 
   async function closeThread(threadId: string) {
     if (!user) return;
+    // Closing the DM must drop LiveKit / ring — token mint already refuses hidden.
+    if (
+      call.connection?.conversationId === threadId ||
+      call.outgoing?.conversationId === threadId ||
+      call.incoming?.conversationId === threadId
+    ) {
+      await call.leaveCall();
+    }
     const supabase = createClient();
     const { error: hideError } = await supabase
       .from("dm_participants")
@@ -5802,6 +5829,9 @@ export function MessengerShell({
     if (threadId && pane !== "server") return;
 
     if (threadId) {
+      // Wait until this server's thread list has loaded — otherwise ?thread=&msg=
+      // can burn deepLinkHandledRef against the main timeline too early.
+      if (threadsReadyFor !== activeServerId) return;
       // Only open threads that belong to the visible active channel.
       const threadOk =
         !!activeChannelId &&
@@ -5816,8 +5846,10 @@ export function MessengerShell({
       }
       // Thread-only links are done once the pane is selected.
       if (!msgId) return;
+      // Unknown thread after list load: skip highlight burn (wait or give up quietly).
+      if (!threadOk) return;
       // ?thread=&msg= waits for that thread's messages before highlighting.
-      if (threadOk && threadMessagesLoadedFor !== threadId) return;
+      if (threadMessagesLoadedFor !== threadId) return;
     }
 
     if (!msgId) return;
@@ -5872,8 +5904,10 @@ export function MessengerShell({
     loadingChannelMessages,
     activeChannelId,
     activeConversationId,
+    activeServerId,
     activeThreadId,
     threadMessagesLoadedFor,
+    threadsReadyFor,
     pane,
     dmMode,
     dmHasMore,

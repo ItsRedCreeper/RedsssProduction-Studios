@@ -689,12 +689,16 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const { data: blockedOccupant } = await supabase.rpc(
+      const blockedOccupantRes = await supabase.rpc(
         "voice_channel_blocked_for_me",
         { p_channel_id: args.channelId },
       );
-      if (blockedOccupant === true) {
-        setMicError("You can't join voice while blocked with someone here.");
+      if (blockedOccupantRes.error || blockedOccupantRes.data === true) {
+        setMicError(
+          blockedOccupantRes.error
+            ? "Could not verify voice access. Try again."
+            : "You can't join voice while blocked with someone here.",
+        );
         return;
       }
 
@@ -1107,11 +1111,17 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     async function beat() {
       if (!connectionRef.current || userIdRef.current !== userId) return;
       const updatedAt = new Date().toISOString();
-      const { error } = await supabase
+      const { data: updatedRows, error } = await supabase
         .from("voice_states")
         .update({ updated_at: updatedAt })
-        .eq("user_id", userId);
-      void error;
+        .eq("user_id", userId)
+        .eq("channel_id", channelId)
+        .select("user_id");
+      if (error) return;
+      // Seat deleted by timeout/block — leave LiveKit immediately.
+      if (!updatedRows || updatedRows.length === 0) {
+        void leaveVoice();
+      }
     }
 
     async function enforcePermissions() {
@@ -1168,7 +1178,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (!connectionRef.current || userIdRef.current !== userId) return;
       if (connectionRef.current.channelId !== channelId) return;
       // Mid-call block with a seated peer — Pass 14 only gated join.
-      const { data: blockedOccupant } = await supabase.rpc(
+      const blockedOccupantRes = await supabase.rpc(
         "voice_channel_blocked_for_me",
         { p_channel_id: channelId },
       );
@@ -1179,7 +1189,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       ) {
         return;
       }
-      if (blockedOccupant === true) {
+      if (blockedOccupantRes.error || blockedOccupantRes.data === true) {
         void leaveVoice();
         return;
       }

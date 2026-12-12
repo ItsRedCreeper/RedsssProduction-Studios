@@ -472,9 +472,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           if (!peerId || peerId === userIdRef.current) return;
           callJoinedPeersRef.current.add(peerId);
           setConnection((prev) => {
-            if (!prev || !prev.isGroup || prev.peerUserIds.includes(peerId)) {
+            if (!prev || prev.peerUserIds.includes(peerId)) {
               return prev;
             }
+            // 1:1 and group: re-attach after LiveKit reconnect drops peerUserIds.
             return {
               ...prev,
               peerUserIds: [...prev.peerUserIds, peerId],
@@ -1173,6 +1174,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           declineBusyOrHidden();
           return;
         }
+        // Invite resends every 2.5s — ignore duplicates for the active ring.
+        if (incomingRef.current?.conversationId === msg.conversationId) {
+          return;
+        }
         pendingIncomingRef.current = msg.conversationId;
         void (async () => {
           try {
@@ -1235,6 +1240,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               return;
             }
             setIncoming((prev) => {
+              if (prev?.conversationId === msg.conversationId) return prev;
               if (prev && prev.conversationId !== msg.conversationId) return prev;
               return nextIncoming;
             });

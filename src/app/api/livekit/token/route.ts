@@ -94,11 +94,12 @@ export async function POST(request: Request) {
     }
     // Either-direction block with a current occupant — RLS hides those seats
     // from SELECT, so use a definer RPC before minting a publish token.
-    const { data: blockedOccupant } = await supabase.rpc(
+    const blockedOccupantRes = await supabase.rpc(
       "voice_channel_blocked_for_me",
       { p_channel_id: channel.id },
     );
-    if (blockedOccupant === true) {
+    // Fail closed: RPC errors must not mint a publish token.
+    if (blockedOccupantRes.error || blockedOccupantRes.data === true) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
     canPublish = canSpeak === true;
@@ -129,18 +130,18 @@ export async function POST(request: Request) {
         .map((row) => row.user_id)
         .filter((id) => id !== user.id);
       for (const otherId of others) {
-        const { data: blocked } = await supabase.rpc("are_users_blocked", {
+        const blockedRes = await supabase.rpc("are_users_blocked", {
           a: user.id,
           b: otherId,
         });
-        if (blocked === true) {
+        if (blockedRes.error || blockedRes.data === true) {
           return NextResponse.json({ error: "Forbidden" }, { status: 403 });
         }
-        const { data: ignored } = await supabase.rpc("are_users_ignored", {
+        const ignoredRes = await supabase.rpc("are_users_ignored", {
           a: user.id,
           b: otherId,
         });
-        if (ignored === true) {
+        if (ignoredRes.error || ignoredRes.data === true) {
           return NextResponse.json({ error: "Forbidden" }, { status: 403 });
         }
       }

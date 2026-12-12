@@ -1,9 +1,43 @@
 # Cursor Status
 
-**Last updated:** 2026-12-11 (Pass 15: closed-DM calls, mid-voice block eject, call fail-closed)
+**Last updated:** 2026-12-11 (Pass 16: storage path binding, forward forgery, missed-call gate, voice/call races)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` respond (200 after login redirect). Unauthenticated `/api/oembed`, `/api/media-search`, and `/api/m/*` return 401. Signed-in messenger, voice, and call flows were not exercised in this session because the browser had no account session.
+
+## Pass 16
+
+Fresh hunt after Pass 15 (`1ea7951`). Migrations `20261211190000_pass16_storage_forward_missed` and `20261211191000_pass16_storage_objects_name_qualify`.
+
+### Issues found and fixed
+
+| ID | Severity | Issue | Fix |
+|---|---|---|---|
+| **P16-1** | High | Server emoji/icon storage policies compared `servers.id` to `foldername(servers.name)` because unqualified `name` inside `FROM servers s` bound to the display name — private buckets were unreadable to members | Policies qualify `objects.name`; owner/manage branches fixed the same way |
+| **P16-2** | High | Forwarded channel messages stamped another user's name while keeping client-chosen text/attachments | `enforce_forwarded_from` copies content and attachment fields from the verified source |
+| **P16-3** | Med | `insert_missed_call_dm` let any participant forge a missed-call line (and reopen hidden DMs via reveal) without a real ring | Requires a recent self-started call session, visible participation, 1:1 only, clamped duration |
+| **P16-4** | Med | LiveKit token and voice join treated block/ignore RPC errors as allow | Fail closed on RPC error |
+| **P16-5** | Med | Timeout/block seat delete left the person publishing in LiveKit until a later poll | Heartbeat leave when own `voice_states` update matches zero rows |
+| **P16-6** | Med | 1:1 LiveKit reconnect dropped the peer from `peerUserIds` (tiles + mid-call hangup) | `onPeerJoined` re-attaches for 1:1 as well as group |
+| **P16-7** | Low | Invite resends restarted ringtone/desktop notification every 2.5s | Ignore duplicate invites for the active ring |
+| **P16-8** | Med | `?thread=&msg=` could burn the deep-link handler before the thread list loaded | Wait for `threadsReadyFor`; unknown thread does not consume the highlight |
+| **P16-9** | Med | Fast voice rejoin could vanish from the roster when DELETE raced INSERT | Refetch seat before tombstone on DELETE |
+| **P16-10** | Med | Closing a DM did not hang up an active call/ring | `closeThread` calls `leaveCall` when that conversation is live |
+
+### Intentional / left alone
+- **LiveKit SPEAK mid-call JWT** still needs remint/rejoin for hard `canPublish` revoke.
+- **Group calls** stay joinable across block/ignore; peers muted client-side.
+- **Unsigned call-control / speaking broadcasts** — membership checked; `from`/`userId` spoofing remains until server signaling.
+- **Ignored users** still show presence and voice roster occupancy.
+- **Channel permission polls** still treat VIEW/CONNECT transport errors as not a denial (block polls fail closed separately).
+- **Google link confirm**, preview history, MANAGE_CHANNELS private reads unchanged.
+
+### Remaining limitations
+- LiveKit `canPublish` after SPEAK revoke still requires remint/rejoin.
+- Orphan `dm_call_sessions` after hard crash still need a stale sweep.
+- Hard tab kill can leave brief voice roster ghosts until heartbeat/stale cleanup.
+- Call control messages are still Realtime broadcasts, not authenticated events.
+- Signed-in messenger, voice, and call flows still need a logged-in browser pass.
 
 ## Pass 15
 
