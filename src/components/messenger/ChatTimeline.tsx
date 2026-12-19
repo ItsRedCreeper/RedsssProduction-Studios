@@ -308,8 +308,11 @@ export function ChatTimeline({
     if (!stickToBottomRef.current) return;
     jumpToLatest(false);
     const frame = requestAnimationFrame(() => {
+      if (!stickToBottomRef.current) return;
       jumpToLatest(false);
-      requestAnimationFrame(() => jumpToLatest(false));
+      requestAnimationFrame(() => {
+        if (stickToBottomRef.current) jumpToLatest(false);
+      });
     });
     // Layout often settles a beat after paint when the window/messenger is scaled.
     const settle = window.setTimeout(() => {

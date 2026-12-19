@@ -217,7 +217,12 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
   // realtime, and always track self so own profiles show true activity.
   // Deferred slightly so messenger server/message loads win the connection pool.
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      snapsRef.current.clear();
+      watchedRef.current.clear();
+      friendIdsRef.current.clear();
+      return;
+    }
     let cancelled = false;
     watchedRef.current.add(user.id);
 

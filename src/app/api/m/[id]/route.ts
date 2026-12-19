@@ -117,8 +117,8 @@ async function fetchBytes(target: string, maxBytes: number) {
     break;
   }
   if (!upstream || !upstream.ok) return null;
-  const bytes = await upstream.arrayBuffer();
-  if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) return null;
+  const contentLength = Number(upstream.headers.get("content-length") || "0");
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) return null;
   const upstreamType =
     (upstream.headers.get("content-type") || "")
       .split(";")[0]
@@ -132,6 +132,35 @@ async function fetchBytes(target: string, maxBytes: number) {
     upstreamType === "image/avif" ||
     upstreamType === "image/apng";
   if (!safeRaster) return null;
+  const reader = upstream.body?.getReader();
+  let bytes: ArrayBuffer;
+  if (reader) {
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          void reader.cancel();
+          return null;
+        }
+        chunks.push(value);
+      }
+    }
+    if (total === 0) return null;
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    bytes = merged.buffer;
+  } else {
+    bytes = await upstream.arrayBuffer();
+    if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) return null;
+  }
   return { bytes, type: upstreamType };
 }
 

@@ -568,8 +568,19 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               : prev,
           );
         },
-        onDisconnected: () => {
+        onDisconnected: (info) => {
           if (gen !== sessionGenRef.current) return;
+          if (info?.duplicateIdentity) {
+            // Second tab took over LiveKit — tear down locally without deleting the shared seat.
+            void session.dispose();
+            if (sessionRef.current === session) sessionRef.current = null;
+            cleanupMedia();
+            inboundBlockedRef.current = [];
+            setConnection(null);
+            setOutgoing(null);
+            setMicError("Call connected in another tab.");
+            return;
+          }
           // Full hangup — avoid zombie call UI with a dead LiveKit room.
           void leaveCallRef.current();
         },
@@ -834,7 +845,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
       {
         const { blockedByThem, error: blockErr } = await loadIsBlockedBy(peerUserId);
-        if (!blockErr && blockedByThem) {
+        if (blockErr) {
+          setMicError("Could not verify block status. Try again.");
+          await leaveCall();
+          return;
+        }
+        if (blockedByThem) {
           await leaveCall();
           return;
         }
@@ -934,12 +950,20 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         }
       }
       const supabase = createClient();
-      await supabase.rpc("cleanup_stale_dm_calls" as never);
+      const { error: cleanupErr } = await supabase.rpc("cleanup_stale_dm_calls" as never);
+      if (cleanupErr) {
+        setMicError("Could not join call. Try again.");
+        return;
+      }
       const { data: existing } = await supabase
         .from("dm_call_sessions")
         .select("with_video")
         .eq("conversation_id", args.conversationId)
         .maybeSingle();
+      if (!existing) {
+        setMicError("This call has already ended.");
+        return;
+      }
       await joinMesh({
         conversationId: args.conversationId,
         label: args.label,
@@ -1010,6 +1034,18 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       connectionRef.current ||
       voiceBusyRef.current
     ) {
+      return;
+    }
+    // Re-read session immediately before joinMesh so a cancelled call isn't recreated.
+    const { data: stillLive } = await createClient()
+      .from("dm_call_sessions")
+      .select("conversation_id")
+      .eq("conversation_id", invite.conversationId)
+      .eq("started_by", invite.fromUserId)
+      .maybeSingle();
+    if (!stillLive) {
+      stopIncomingAlerts();
+      setIncoming(null);
       return;
     }
     stopIncomingAlerts();
@@ -1106,11 +1142,16 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       await persistMediaFlags(false, screenSharingRef.current);
       return;
     }
-    const stream = await sessionRef.current.setCameraEnabled(true, {
+    const activeSession = sessionRef.current;
+    const stream = await activeSession.setCameraEnabled(true, {
       quality: mediaQualityRef.current.cameraQuality,
     });
     if (!stream) {
       setMicError("Camera failed to start.");
+      return;
+    }
+    if (sessionRef.current !== activeSession || !connectionRef.current) {
+      await activeSession.setCameraEnabled(false);
       return;
     }
     setMicError(null);
@@ -1130,10 +1171,15 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     if (screenSharePendingRef.current) return;
     screenSharePendingRef.current = true;
     try {
-      const stream = await sessionRef.current.setScreenShareEnabled(true, {
+      const activeSession = sessionRef.current;
+      const stream = await activeSession.setScreenShareEnabled(true, {
         quality: mediaQualityRef.current.screenQuality,
       });
       if (!stream) return;
+      if (sessionRef.current !== activeSession || !connectionRef.current) {
+        await activeSession.setScreenShareEnabled(false);
+        return;
+      }
       playSound("screenshare-start");
       setMicError(null);
       await persistMediaFlags(cameraOnRef.current, true);
@@ -1182,7 +1228,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const callJoinedPeersRef = useRef(new Set<string>());
   const refreshOpenCalls = useCallback(async (conversationIds: string[]) => {
     if (conversationIds.length > 0 && userIdRef.current) {
-      void createClient().rpc("cleanup_stale_dm_calls" as never);
+      await createClient().rpc("cleanup_stale_dm_calls" as never);
     }
     const requestId = ++openCallsRequestRef.current;
     if (conversationIds.length === 0) {
@@ -1652,11 +1698,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       // Also re-check inbound blocks for seated peers.
       void (async () => {
         const inbound: string[] = [];
+        const tempMuted: string[] = [];
         for (const peerId of active.peerUserIds) {
           if (muteIds.includes(peerId)) continue;
           const { blockedByThem, error } = await loadIsBlockedBy(peerId);
           if (error) {
-            // Keep previously known state on transient error; still mute peer.
+            tempMuted.push(peerId);
             if (inboundBlockedRef.current.includes(peerId)) inbound.push(peerId);
             continue;
           }
@@ -1664,7 +1711,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         }
         inboundBlockedRef.current = inbound;
         sessionRef.current?.setBlockedPeerIds([
-          ...new Set([...muteIds, ...inbound]),
+          ...new Set([...muteIds, ...inbound, ...tempMuted]),
         ]);
       })();
       return;

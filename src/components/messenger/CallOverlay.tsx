@@ -240,10 +240,9 @@ export function CallOverlay() {
       peers.filter(
         (id) =>
           !!call.remoteMedia[id] ||
-          !!call.connection?.peerUserIds.includes(id) ||
-          call.speakingPeerIds.has(id),
+          !!call.connection?.peerUserIds.includes(id),
       ),
-    [peers, call.remoteMedia, call.connection, call.speakingPeerIds],
+    [peers, call.remoteMedia, call.connection],
   );
 
   useEffect(() => {

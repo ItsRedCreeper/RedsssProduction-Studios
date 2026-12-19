@@ -225,48 +225,46 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const tempMutedPeerIdsRef = useRef<Set<string>>(new Set());
+
+  const applyEffectiveVoiceMutes = useCallback(() => {
+    sessionRef.current?.setBlockedPeerIds([
+      ...new Set([
+        ...blockedIdsRef.current,
+        ...ignoredIdsRef.current,
+        ...inboundBlockedRef.current,
+        ...tempMutedPeerIdsRef.current,
+      ]),
+    ]);
+  }, []);
+
   const checkPeerBlock = useCallback(async (peerId: string) => {
     if (!peerId || peerId === userIdRef.current) return;
     if (
       blockedIdsRef.current.includes(peerId) ||
       ignoredIdsRef.current.includes(peerId)
     ) {
-      sessionRef.current?.setBlockedPeerIds([
-        ...blockedIdsRef.current,
-        ...ignoredIdsRef.current,
-        ...inboundBlockedRef.current,
-      ]);
+      tempMutedPeerIdsRef.current.delete(peerId);
+      applyEffectiveVoiceMutes();
       return;
     }
     const { blocked, error } = await loadAreUsersBlocked(peerId);
     if (error) {
       // Transient RPC failure: fail closed on audio (mute peer), do not kick self out of voice.
-      sessionRef.current?.setBlockedPeerIds([
-        ...new Set([
-          ...blockedIdsRef.current,
-          ...ignoredIdsRef.current,
-          ...inboundBlockedRef.current,
-          peerId,
-        ]),
-      ]);
+      tempMutedPeerIdsRef.current.add(peerId);
+      applyEffectiveVoiceMutes();
       return;
     }
+    tempMutedPeerIdsRef.current.delete(peerId);
     if (!blocked) {
-      // Restore real mute list so a peer temp-muted by a transient error is unmuted.
-      sessionRef.current?.setBlockedPeerIds([
-        ...new Set([
-          ...blockedIdsRef.current,
-          ...ignoredIdsRef.current,
-          ...inboundBlockedRef.current,
-        ]),
-      ]);
+      applyEffectiveVoiceMutes();
       return;
     }
     setInboundBlockedIds((prev) => {
       if (prev.includes(peerId)) return prev;
       return [...prev, peerId];
     });
-  }, []);
+  }, [applyEffectiveVoiceMutes]);
 
   const stopSession = useCallback(async () => {
     sessionGenRef.current += 1;
@@ -311,6 +309,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           const speakingUserId = (payload as { userId?: string })?.userId;
           const speaking = Boolean((payload as { speaking?: boolean })?.speaking);
           if (!speakingUserId || speakingUserId === userIdRef.current) return;
+          // Ignore spoofed speaking rings for users not seated in the LiveKit room.
+          const peers = sessionRef.current?.peerIds() ?? [];
+          if (speaking && !peers.includes(speakingUserId)) return;
           setSpeakingUserIds((prev) => {
             const has = prev.has(speakingUserId);
             if (speaking === has) return prev;
@@ -1394,15 +1395,18 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         const { blocked, error } = await loadAreUsersBlocked(peerId);
         if (cancelled) return;
         if (error) {
-          // Transient error: keep existing inbound state instead of kicking on a blip.
+          // Transient error: fail closed on audio without kicking on a blip.
+          tempMutedPeerIdsRef.current.add(peerId);
           if (inboundBlockedRef.current.includes(peerId)) {
             nextInbound.push(peerId);
           }
           continue;
         }
+        tempMutedPeerIdsRef.current.delete(peerId);
         if (blocked) nextInbound.push(peerId);
       }
       if (cancelled) return;
+      applyEffectiveVoiceMutes();
       setInboundBlockedIds((prev) => {
         const same =
           prev.length === nextInbound.length &&
@@ -1482,11 +1486,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   }, [devices.outputVolume]);
 
   useEffect(() => {
-    sessionRef.current?.setBlockedPeerIds(audioBlockedPeerIds);
-  }, [audioBlockedPeerIds]);
+    applyEffectiveVoiceMutes();
+  }, [audioBlockedPeerIds, applyEffectiveVoiceMutes]);
 
   useEffect(() => {
     if (connection) return;
+    tempMutedPeerIdsRef.current.clear();
     setInboundBlockedIds([]);
     speakLockedRef.current = false;
     setSpeakLocked(false);

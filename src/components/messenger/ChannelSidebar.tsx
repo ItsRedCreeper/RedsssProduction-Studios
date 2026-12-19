@@ -347,7 +347,7 @@ export function ChannelSidebar({
   // category names when every channel inside is filtered by View Channel).
   const sections = [
     ...grouped.groups
-      .filter((group) => group.channels.length > 0)
+      .filter((group) => group.channels.length > 0 || canManageChannels)
       .map((group) => ({
         id: group.id,
         name: group.name,

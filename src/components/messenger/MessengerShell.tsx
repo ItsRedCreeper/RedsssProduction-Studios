@@ -318,7 +318,13 @@ function mergeIncoming(prev: ChatMessage[], incoming: ChatMessage): ChatMessage[
     copy[optimisticIndex] = { ...incoming, optimistic: false, failed: false };
     return copy;
   }
-  return [...prev, incoming];
+  const last = prev[prev.length - 1];
+  if (!last || Date.parse(incoming.created_at) >= Date.parse(last.created_at)) {
+    return [...prev, incoming];
+  }
+  return [...prev, incoming].sort(
+    (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+  );
 }
 
 /** Most recent activity first. Active typers float above everyone else. */
@@ -1148,7 +1154,26 @@ export function MessengerShell({
     setSearchOpen(false);
     setPinsOpen(false);
     setPinnedExtra([]);
+    setJumpTarget(null);
   }, [scope]);
+
+  // Prevent browser default navigation when dropping a file outside the composer.
+  useEffect(() => {
+    const isFileDrag = (e: DragEvent) =>
+      Array.from(e.dataTransfer?.types ?? []).includes("Files");
+    const onDragOver = (e: DragEvent) => {
+      if (isFileDrag(e)) e.preventDefault();
+    };
+    const onDrop = (e: DragEvent) => {
+      if (isFileDrag(e)) e.preventDefault();
+    };
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, []);
 
   const loadServers = useCallback(async () => {
     if (!user) {
@@ -4086,6 +4111,8 @@ export function MessengerShell({
     }
     const timer = window.setTimeout(() => {
       if (suppressAutoMarkRef.current[channelId]) return;
+      // Do not auto-mark read (and delete mention notifications) while tab is hidden or unfocused.
+      if (document.visibilityState !== "visible" || !document.hasFocus()) return;
       setReadAt((prev) => {
         const current = prev[channelId];
         if (current && Date.parse(current) >= Date.parse(at)) return prev;
@@ -5537,6 +5564,7 @@ export function MessengerShell({
     const conversationId = activeConversationId;
     const at = activeDmLatestAt;
     const timer = window.setTimeout(() => {
+      if (document.visibilityState !== "visible" || !document.hasFocus()) return;
       setDmReadAt((prev) => {
         const current = prev[conversationId];
         if (current && Date.parse(current) >= Date.parse(at)) return prev;
@@ -6540,6 +6568,7 @@ export function MessengerShell({
     };
     setDraft("");
     setReplyTo(null);
+    setReplyPing(true);
     setPendingFiles([]);
     setError(null);
     publishTypingStop();

@@ -96,7 +96,18 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
       // RPC is the single source of truth — if the 10-min cookie expired while
       // the DB flag is still pending, keep the confirm UI instead of looping.
       if (pendingError) {
-        if (!hasPendingGoogleLinkCookie()) return;
+        if (!hasPendingGoogleLinkCookie()) {
+          // Signed-out or no pending cookie — strip stale ?googleLink=1 cleanly.
+          const { data: sess } = await supabase.auth.getSession();
+          if (!sess.session && !cancelled) {
+            clearPendingGoogleLinkCookie();
+            const params = new URLSearchParams(searchParams.toString());
+            params.delete("googleLink");
+            const qs = params.toString();
+            router.replace(qs ? `/login?${qs}` : loginPath(nextPath));
+          }
+          return;
+        }
         setError("Couldn't verify Google linking. Try again.");
         setGoogleLinkPrompt(true);
         return;

@@ -497,6 +497,16 @@ export function MessageItem({
                   : "Original message was sent by an ignored user."}
               </span>
             </div>
+          ) : reply.content === "Original message was deleted." ? (
+            <div className="mb-1 flex max-w-full items-center gap-1.5 text-left opacity-70">
+              <span
+                className="mb-1 ml-2 mr-0.5 h-2.5 w-7 shrink-0 rounded-tl-md border-l-2 border-t-2 border-[#4e5058]"
+                aria-hidden
+              />
+              <span className="truncate text-xs italic text-[var(--ms-text-muted)]">
+                Original message was deleted.
+              </span>
+            </div>
           ) : (
             <button
               type="button"

@@ -270,10 +270,16 @@ export async function sendFriendRequest(fromUserId: string, toUserId: string) {
   const supabase = createClient();
 
   // Blocks are enforced in RLS too; fail friendly before the insert.
-  const { data: blockedEither } = await supabase.rpc("are_users_blocked", {
+  const { data: blockedEither, error: blockErr } = await supabase.rpc("are_users_blocked", {
     a: fromUserId,
     b: toUserId,
   });
+  if (blockErr) {
+    return {
+      edge: null,
+      error: "Could not verify block status. Try again.",
+    };
+  }
   if (blockedEither) {
     return {
       edge: null,

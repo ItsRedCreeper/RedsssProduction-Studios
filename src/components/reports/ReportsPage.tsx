@@ -567,6 +567,7 @@ export function ReportsPage() {
       setEditing(false);
       setEditError(null);
       setEditFiles([]);
+      setCommentFiles([]);
       setConfirmDelete(false);
       setLightboxUrl(null);
       const {
@@ -753,8 +754,8 @@ export function ReportsPage() {
       const uploadError = await uploadReportAttachments(detail.id, editFiles);
       if (uploadError) {
         setEditBusy(false);
+        await syncDetail(detail.id, { quiet: true, resetEditor: false });
         setEditError(uploadError);
-        await openDetail(detail.id);
         await refreshList();
         return;
       }
@@ -774,7 +775,7 @@ export function ReportsPage() {
       setEditError(error);
       return;
     }
-    if (detail) await openDetail(detail.id);
+    if (detail) await syncDetail(detail.id, { quiet: true, resetEditor: false });
   }
 
   async function handleDelete() {
@@ -874,7 +875,7 @@ export function ReportsPage() {
     }
     setCommentBody("");
     setCommentFiles([]);
-    await openDetail(detail.id);
+    await syncDetail(detail.id, { quiet: true, resetEditor: false });
     await refreshList();
   }
 

@@ -127,6 +127,9 @@ export async function recordPaidCheckoutSession(
   if (session.payment_status !== "paid") {
     return { contribution: null, error: "Checkout Session is not paid." };
   }
+  if (session.metadata?.purpose !== "project_funding") {
+    return { contribution: null, error: "Not a project funding Checkout Session." };
+  }
 
   const sessionId = session.id;
   if (!sessionId) {

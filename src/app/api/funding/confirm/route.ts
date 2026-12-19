@@ -72,6 +72,9 @@ export async function POST(request: Request) {
       if (!sessionUserId || sessionUserId !== user.id) {
         return NextResponse.json({ error: "Session mismatch." }, { status: 403 });
       }
+      if (session.metadata?.purpose !== "project_funding") {
+        return NextResponse.json({ error: "Invalid checkout session purpose." }, { status: 400 });
+      }
       const { contribution, error } = await recordPaidCheckoutSession(session);
       if (error || !contribution) {
         return NextResponse.json(

@@ -818,10 +818,18 @@ export async function uploadReportCommentAttachments(
   const { fitImageToMaxBytes } = await import("@/lib/compress-image");
   const errors: string[] = [];
 
+  const safeRasterTypes = new Set([
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/webp",
+    "image/gif",
+    "image/avif",
+  ]);
   for (let i = 0; i < files.length; i += 1) {
     const file = files[i];
-    if (!file.type.startsWith("image/")) {
-      errors.push(`${file.name}: images only`);
+    if (!safeRasterTypes.has((file.type || "").toLowerCase())) {
+      errors.push(`${file.name}: raster images only (PNG, JPEG, WebP, GIF, AVIF)`);
       continue;
     }
 
@@ -880,7 +888,8 @@ export async function uploadReportAttachments(
   const { count } = await supabase
     .from("report_attachments")
     .select("*", { count: "exact", head: true })
-    .eq("report_id", reportId);
+    .eq("report_id", reportId)
+    .is("comment_id", null);
 
   const existing = count ?? 0;
   if (existing + files.length > REPORT_ATTACHMENT_MAX_COUNT) {
@@ -890,10 +899,18 @@ export async function uploadReportAttachments(
   const { fitImageToMaxBytes } = await import("@/lib/compress-image");
   const errors: string[] = [];
 
+  const safeRasterTypes = new Set([
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/webp",
+    "image/gif",
+    "image/avif",
+  ]);
   for (let i = 0; i < files.length; i += 1) {
     const file = files[i];
-    if (!file.type.startsWith("image/")) {
-      errors.push(`${file.name}: images only`);
+    if (!safeRasterTypes.has((file.type || "").toLowerCase())) {
+      errors.push(`${file.name}: raster images only (PNG, JPEG, WebP, GIF, AVIF)`);
       continue;
     }
 

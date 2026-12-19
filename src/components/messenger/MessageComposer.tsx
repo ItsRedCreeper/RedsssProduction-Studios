@@ -556,6 +556,8 @@ export function MessageComposer({
     const before = draft.slice(0, cursor);
     const match = before.match(/(^|[\s])([@#])([^\n@#]*)$/);
     if (!match) return null;
+    // Close mention picker once the user types trailing whitespace (e.g. "thanks @bob ").
+    if (match[3].length > 0 && /\s$/.test(match[3])) return null;
     return {
       trigger: match[2] as "@" | "#",
       query: match[3].toLowerCase(),
@@ -571,11 +573,12 @@ export function MessageComposer({
     if (/<[a]?$/.test(before) || /<[a]?:[a-zA-Z0-9_]*$/.test(before)) {
       return null;
     }
-    const match = before.match(/:([a-zA-Z0-9_]{0,32})$/);
+    // Require start/whitespace before `:` and at least 2 chars so "Here's the list:" doesn't trigger.
+    const match = before.match(/(?:^|[\s]):([a-zA-Z0-9_]{2,32})$/);
     if (!match) return null;
     return {
       query: match[1].toLowerCase(),
-      start: before.length - match[0].length,
+      start: before.length - match[1].length - 1,
     };
   }, [draft, mentionQuery]);
 
@@ -1182,7 +1185,12 @@ export function MessageComposer({
                     }
                   }
                 }
-                if (event.key === "Enter" && !event.shiftKey) {
+                if (
+                  event.key === "Enter" &&
+                  !event.shiftKey &&
+                  !event.nativeEvent.isComposing &&
+                  event.keyCode !== 229
+                ) {
                   event.preventDefault();
                   if (canSend) {
                     clearTypingSoon();
@@ -1193,7 +1201,7 @@ export function MessageComposer({
               placeholder={
                 dragging ? "Drop files to attach…" : placeholder
               }
-              disabled={disabled || sending}
+              disabled={disabled}
               className="relative z-10 max-h-40 min-h-[24px] w-full resize-none overflow-y-auto bg-transparent text-[15px] leading-6 text-transparent caret-[#dbdee1] outline-none placeholder:text-[var(--ms-text-faint)] selection:bg-accent/30 [overflow-wrap:anywhere] whitespace-pre-wrap"
             />
           </div>

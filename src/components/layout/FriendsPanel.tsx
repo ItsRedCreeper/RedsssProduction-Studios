@@ -447,12 +447,17 @@ export function FriendsPanel({
       setError("This user has blocked you.");
       return;
     }
-    onMessage({
-      id: person.id,
-      username: person.username,
-      avatar_url: person.avatar_url,
-      status: person.status,
-    });
+    // onMessage opens the floating mini messenger when available (without leaving the page).
+    if (onMessage) {
+      onMessage({
+        id: person.id,
+        username: person.username,
+        avatar_url: person.avatar_url,
+        status: person.status,
+      });
+      onClose();
+      return;
+    }
     const result = await profileUi?.messageUser(person.id);
     if (result?.error) {
       setError(result.error);

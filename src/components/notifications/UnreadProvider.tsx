@@ -468,7 +468,8 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         .from("notifications")
         .delete()
         .eq("user_id", user.id)
-        .filter("meta->>channel_id", "eq", channelId);
+        .filter("meta->>channel_id", "eq", channelId)
+        .lte("created_at", when);
     },
     [user],
   );
@@ -495,7 +496,8 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         .from("notifications")
         .delete()
         .eq("user_id", user.id)
-        .filter("meta->>conversation_id", "eq", conversationId);
+        .filter("meta->>conversation_id", "eq", conversationId)
+        .lte("created_at", when);
     },
     [user],
   );
@@ -529,7 +531,8 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         .from("notifications")
         .delete()
         .eq("user_id", user.id)
-        .filter("meta->>server_id", "eq", serverId);
+        .filter("meta->>server_id", "eq", serverId)
+        .lte("created_at", now);
     },
     [user, channels],
   );

@@ -881,6 +881,7 @@ export class LiveKitMediaSession {
       lk.RoomEvent.DataReceived,
       (payload: Uint8Array, participant?: Participant) => {
         if (!participant?.identity) return;
+        if (this.blockedPeerIds.has(participant.identity)) return;
         try {
           const raw = new TextDecoder().decode(payload);
           const msg = JSON.parse(raw) as { t?: string; s?: boolean };
