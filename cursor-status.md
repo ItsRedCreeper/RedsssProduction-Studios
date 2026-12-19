@@ -1,9 +1,40 @@
 # Cursor Status
 
-**Last updated:** 2026-12-11 (Pass 18: attachment scope, threads, group DM blocks, Google link, call spoof hardening)
+**Last updated:** 2026-12-18 (Pass 19: 1:1 DM block RLS bypass, AutoMod order, storage, poll votes, open redirect, SVG XSS, call/screen-share races)
 
 ## Localhost health
-**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` respond 200. Typecheck clean. Signed-in messenger, voice, and call flows were not exercised in this session (no browser account session).
+**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` respond 200 (after login redirect). Unauthenticated `/api/oembed`, `/api/media-search`, `/api/m/*` return 401; invalid `/api/server-asset` returns 400. `CDN-Host: evil.com` redirect stays on `localhost:3000`. Typecheck clean (`npx tsc --noEmit`). Signed-in messenger, voice, and call flows were not exercised in this session (no browser account session).
+
+## Pass 19
+
+Fresh hunt after Pass 18 (`bf3f61e`). Migration `20261218190000_pass19_dm_block_automod_storage`.
+
+### Issues found and fixed
+
+| ID | Severity | Issue | Fix |
+|---|---|---|---|
+| **P19-1** | High | `dm_messages` INSERT/SELECT (and update/delete/pin) bypassed 1:1 blocks because `dm_participants` RLS hides the blocked peer's row, making `NOT EXISTS` evaluate `TRUE` | Added `private.dm_conversation_peer_blocked` (`SECURITY DEFINER`); updated `dm_messages` INSERT/SELECT/UPDATE/DELETE/pin and `dm_message_reactions` INSERT policies to use definer block/ignore checks (plus `is_dm_participant` and hidden-author/hidden-DM checks) |
+| **P19-2** | High | `trg_enforce_automod_on_message` fired alphabetically before `trg_enforce_forwarded_from_messages`, so forwarding a message with clean client text bypassed AutoMod; `forwarded_from` was also mutable on `UPDATE` | Renamed to `trg_z_enforce_automod_on_message` (including `forwarded_from` updates) and froze `forwarded_from` in `enforce_message_immutable_fields` |
+| **P19-3** | High | `message_attachments_upload_scoped` omitted `SEND_MESSAGES`/timeout/hidden-DM/1:1-block checks; `message_attachments_update_own` `WITH CHECK` allowed moving objects into other channels/DMs; `message_attachments_read_scoped` let uploaders read old channel uploads without `READ_MESSAGE_HISTORY` and omitted `'d'` on forwarded reads; unguarded `::uuid` casts | Tightened upload/update/read policies on `storage.objects`, added UUID regex guards, scoped own channel upload reads to `READ_MESSAGE_HISTORY` or 1-minute window, and allowed `'d'` paths in the forwarded-channel read branch |
+| **P19-4** | High | `poll_votes` SELECT and INSERT ignored `READ_MESSAGE_HISTORY` (1-min window) and hidden poll authors | Added history/1-min window and `NOT private.viewer_hides_author(m.user_id)` checks to both policies |
+| **P19-5** | High | `publicRequestOrigin` trusted arbitrary `CDN-Host` / `X-Forwarded-Host` / `X-Forwarded-Proto` headers, enabling open redirects in OAuth callback, proxy login redirect, and Stripe checkout URLs | Validated `proto` (`http`/`https`) and restricted forwarded hosts to valid host syntax matching `request.url.host`, `localhost`/`127.0.0.1`, `NEXT_PUBLIC_SITE_URL`, `*.b-cdn.net`, `*.vercel.app`, or `redsssproduction.com` |
+| **P19-6** | High | `/api/server-asset` served arbitrary `blob.type` (including `image/svg+xml`) inline without `nosniff`; `/api/m/[id]` accepted `image/svg+xml` via `startsWith("image/")` without `nosniff` | Allowlisted safe raster image MIME types, added `X-Content-Type-Options: nosniff` + `Content-Security-Policy: sandbox` (and `Content-Disposition: attachment` for non-raster server assets) |
+| **P19-7** | Med | `/api/oembed` YouTube and `noembed` branches skipped `resolvesToPrivate` on `thumbnail_url` and returned unused `html` | Added shared `safePublicThumbUrl` helper across YouTube and `noembed`; dropped unused `html` field |
+| **P19-8** | Med | Call broadcast `joined` cleared any outgoing ring without checking `conversationId`/`from` or seat; `cancel`/`end` dismissed `incoming` before verifying `from` and DB session absence | Verified `dm_call_participants` seat + matching `conversationId`/`peerUserId` on `joined`, and verified `from` + missing `dm_call_sessions` before dismissing `incoming` |
+| **P19-9** | Med | `LiveKitMediaSession.setScreenShareEnabled(false)` / `disconnect` / `dispose` did not abort an in-flight `getDisplayMedia` picker; `toggleCamera`/`toggleScreenShare` didn't re-check `speakLockedRef` after `await`; `leaveVoice` didn't reset `speakLocked` | Added `screenShareGen` cancellation guard (stopping tracks if cancelled mid-picker and scoping `screenShareStarting` reset), re-checked `speakLockedRef` after `await` in toggles, and cleared `speakLocked` in `leaveVoice` |
+| **P19-10** | Med | `server_friend_invites` INSERT lacked `CREATE_INVITES`, `invites_paused`, and ignore checks; `get_user_activities` trusted stale cached `is_public_context`; `get_invite_preview` counted stale online members without `last_seen_at`; `anon` still had `EXECUTE` on authenticated-only `SECURITY DEFINER` RPCs | Added permission/pause/ignore checks on `server_friend_invites`; joined live `servers.is_public` in `get_user_activities`; added 2-min `last_seen_at` filter to `get_invite_preview`; revoked `PUBLIC`/`anon` and granted `authenticated` on 23 auth-only RPCs |
+
+### Intentional / left alone
+- **`pending_google_email_link` RPC error in `proxy.ts`** stays fail-open (`pendingLink === true`) so a transient DB hiccup does not trap every signed-in user on the confirm dialog where Cancel unlinks Google.
+- **Public server preview history** (`get_public_channel_messages`), **Google link confirm**, **MANAGE_CHANNELS private reads**, and **ignored users on presence/roster** unchanged.
+- **LiveKit SPEAK mid-call JWT** still needs remint/rejoin for hard `canPublish` revoke; **group calls** stay joinable across block/ignore (muted client-side); **unsigned speaking rings** remain client-side.
+- **Full `permission_overrides` SELECT** for View Channel members remains deferred.
+
+### Remaining limitations
+- LiveKit `canPublish` after SPEAK revoke still requires remint/rejoin, and ban/timeout/block does not call LiveKit Room Service to kick identities holding an existing JWT.
+- Orphan `dm_call_sessions` after hard crash still need a stale sweep.
+- `CallSessionProvider` `decline` broadcast still cannot be distinguished from a spoof by a different peer who knows both `conversationId` and `peerUserId` while the callee's seat is absent (call control remains Realtime broadcast rather than server-signed events).
+- Signed-in messenger, voice, and call flows still need a logged-in browser pass.
 
 ## Pass 18
 

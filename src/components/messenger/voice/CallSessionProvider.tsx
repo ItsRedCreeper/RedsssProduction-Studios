@@ -1361,9 +1361,27 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
 
       if (msg.kind === "cancel" || msg.kind === "end") {
-        setIncoming((prev) =>
-          prev?.conversationId === msg.conversationId ? null : prev,
-        );
+        // Verify before dismissing an active incoming ring so a spoofed broadcast
+        // cannot silently hide a real call.
+        const currentIncoming = incomingRef.current;
+        if (
+          currentIncoming?.conversationId === msg.conversationId &&
+          msg.from === currentIncoming.fromUserId
+        ) {
+          void (async () => {
+            const supabase = createClient();
+            const { data: session } = await supabase
+              .from("dm_call_sessions")
+              .select("conversation_id")
+              .eq("conversation_id", msg.conversationId)
+              .maybeSingle();
+            if (!session) {
+              setIncoming((prev) =>
+                prev?.conversationId === msg.conversationId ? null : prev,
+              );
+            }
+          })();
+        }
         const active = connectionRef.current;
         // Group peers may still send legacy "end" — treat as a single leave.
         if (
@@ -1478,21 +1496,41 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
 
       if (msg.kind === "joined") {
-        clearRingTimer();
-        setOutgoing(null);
-        setConnection((prev) =>
-          prev && prev.conversationId === msg.conversationId
-            ? {
-                ...prev,
-                participantIds: [
-                  ...new Set([...prev.participantIds, msg.from]),
-                ],
-                peerUserIds: [
-                  ...new Set([...prev.peerUserIds, msg.from]),
-                ].filter((id) => id !== user?.id),
-              }
-            : prev,
-        );
+        // Broadcast is a hint — confirm the peer is actually seated in this call
+        // before clearing an outgoing ring or updating participants.
+        void (async () => {
+          if (!msg.from || msg.from === userIdRef.current) return;
+          const supabase = createClient();
+          const { data: seat } = await supabase
+            .from("dm_call_participants")
+            .select("user_id")
+            .eq("conversation_id", msg.conversationId)
+            .eq("user_id", msg.from)
+            .maybeSingle();
+          if (!seat) return;
+          const ring = outgoingRef.current;
+          if (
+            ring &&
+            ring.conversationId === msg.conversationId &&
+            ring.peerUserId === msg.from
+          ) {
+            clearRingTimer();
+            setOutgoing(null);
+          }
+          setConnection((prev) =>
+            prev && prev.conversationId === msg.conversationId
+              ? {
+                  ...prev,
+                  participantIds: [
+                    ...new Set([...prev.participantIds, msg.from]),
+                  ],
+                  peerUserIds: [
+                    ...new Set([...prev.peerUserIds, msg.from]),
+                  ].filter((id) => id !== user?.id),
+                }
+              : prev,
+          );
+        })();
         // LiveKit SFU: remote joins appear via ParticipantConnected — no mesh hello.
       }
     },

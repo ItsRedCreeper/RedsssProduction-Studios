@@ -640,6 +640,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     }
     setMuteLinked(false);
     muteLinkedRef.current = false;
+    speakLockedRef.current = false;
+    setSpeakLocked(false);
     speakingLocalRef.current = false;
     seatReadyRef.current = false;
     setSelfSpeaking(false);
@@ -886,6 +888,10 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       setMicError("Camera failed to start.");
       return;
     }
+    if (speakLockedRef.current || !connectionRef.current) {
+      await session.setCameraEnabled(false);
+      return;
+    }
     setMicError(null);
     await persistMediaFlags(true, screenSharingRef.current);
   }, [persistMediaFlags]);
@@ -910,6 +916,10 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         quality: mediaQualityRef.current.screenQuality,
       });
       if (!stream) return;
+      if (speakLockedRef.current || !connectionRef.current) {
+        await session.setScreenShareEnabled(false);
+        return;
+      }
       playSound("screenshare-start");
       setMicError(null);
       await persistMediaFlags(cameraOnRef.current, true);

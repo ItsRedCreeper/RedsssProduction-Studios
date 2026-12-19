@@ -276,6 +276,22 @@ async function scrapeOpenGraph(
   }
 }
 
+async function safePublicThumbUrl(raw: unknown): Promise<string | undefined> {
+  if (typeof raw !== "string" || !raw.trim()) return undefined;
+  try {
+    const thumbUrl = new URL(raw.trim());
+    if (
+      (thumbUrl.protocol === "http:" || thumbUrl.protocol === "https:") &&
+      !(await resolvesToPrivate(thumbUrl.hostname))
+    ) {
+      return thumbUrl.toString();
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 export async function GET(request: Request) {
   const supabase = await createClient();
   const {
@@ -327,10 +343,7 @@ export async function GET(request: Request) {
           title: typeof data.title === "string" ? data.title : undefined,
           author_name:
             typeof data.author_name === "string" ? data.author_name : undefined,
-          thumbnail_url:
-            typeof data.thumbnail_url === "string"
-              ? data.thumbnail_url
-              : undefined,
+          thumbnail_url: await safePublicThumbUrl(data.thumbnail_url),
           provider_name: "YouTube",
           site_name: "YouTube",
           url: target.toString(),
@@ -361,10 +374,7 @@ export async function GET(request: Request) {
             typeof data.description === "string" ? data.description : undefined,
           author_name:
             typeof data.author_name === "string" ? data.author_name : undefined,
-          thumbnail_url:
-            typeof data.thumbnail_url === "string"
-              ? data.thumbnail_url
-              : undefined,
+          thumbnail_url: await safePublicThumbUrl(data.thumbnail_url),
           provider_name:
             typeof data.provider_name === "string"
               ? data.provider_name
@@ -374,7 +384,6 @@ export async function GET(request: Request) {
               ? data.provider_name
               : target.hostname.replace(/^www\./, ""),
           url: target.toString(),
-          html: typeof data.html === "string" ? data.html : undefined,
         } satisfies LinkPreviewPayload);
       }
     }

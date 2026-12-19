@@ -91,10 +91,19 @@ async function fetchBytes(target: string, maxBytes: number) {
   if (!upstream.ok) return null;
   const bytes = await upstream.arrayBuffer();
   if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) return null;
-  const upstreamType = upstream.headers.get("content-type") || "";
-  const type = upstreamType.startsWith("image/")
-    ? upstreamType
-    : "image/gif";
+  const upstreamType =
+    (upstream.headers.get("content-type") || "")
+      .split(";")[0]
+      ?.trim()
+      .toLowerCase() ?? "";
+  const safeRaster =
+    upstreamType === "image/gif" ||
+    upstreamType === "image/webp" ||
+    upstreamType === "image/png" ||
+    upstreamType === "image/jpeg" ||
+    upstreamType === "image/avif" ||
+    upstreamType === "image/apng";
+  const type = safeRaster ? upstreamType : "image/gif";
   return { bytes, type };
 }
 
@@ -130,8 +139,10 @@ export async function GET(
         status: 200,
         headers: {
           "Content-Type": got.type,
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": "sandbox",
           "Cache-Control":
-            "public, max-age=86400, stale-while-revalidate=604800",
+            "private, max-age=86400, stale-while-revalidate=604800",
         },
       });
     }

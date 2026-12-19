@@ -1,3 +1,30 @@
+const VALID_HOST_RE = /^[a-z0-9.-]+(?::\d{1,5})?$/i;
+
+function isAllowedForwardedHost(candidate: string, requestHost: string): boolean {
+  if (!VALID_HOST_RE.test(candidate)) return false;
+  const lower = candidate.toLowerCase();
+  if (lower === requestHost.toLowerCase()) return true;
+  const hostname = lower.split(":")[0];
+  if (hostname === "localhost" || hostname === "127.0.0.1") return true;
+  if (
+    hostname.endsWith(".b-cdn.net") ||
+    hostname.endsWith(".vercel.app") ||
+    hostname === "redsssproduction.com" ||
+    hostname.endsWith(".redsssproduction.com")
+  ) {
+    return true;
+  }
+  const configured = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  if (configured) {
+    try {
+      if (new URL(configured).host.toLowerCase() === lower) return true;
+    } catch {
+      /* ignore malformed env */
+    }
+  }
+  return false;
+}
+
 /**
  * Public origin the browser is on (BunnyCDN / proxy aware).
  *
@@ -12,11 +39,18 @@ export function publicRequestOrigin(request: Request): string {
 
   const bunnyHost = headers.get("cdn-host")?.split(",")[0]?.trim();
   const forwardedHost = headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-  const host = bunnyHost || forwardedHost;
+  const candidate = bunnyHost || forwardedHost;
+  const host =
+    candidate && isAllowedForwardedHost(candidate, url.host) ? candidate : null;
 
+  const rawProto = headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  const safeForwardedProto =
+    rawProto === "http" || rawProto === "https" ? rawProto : null;
   const proto =
-    headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ||
-    (host && !host.includes("localhost") ? "https" : null) ||
+    safeForwardedProto ||
+    (host && !host.includes("localhost") && !host.startsWith("127.0.0.1")
+      ? "https"
+      : null) ||
     url.protocol.replace(":", "");
 
   if (host) {

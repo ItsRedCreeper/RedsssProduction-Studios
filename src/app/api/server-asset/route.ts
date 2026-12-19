@@ -23,13 +23,29 @@ function parseAsset(src: string) {
   return { bucket: match[1], path };
 }
 
+const SAFE_IMAGE_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "image/apng",
+]);
+
 function fileResponse(blob: Blob) {
-  return new NextResponse(blob, {
-    headers: {
-      "Content-Type": blob.type || "application/octet-stream",
-      "Cache-Control": "private, max-age=60",
-    },
-  });
+  const rawType = (blob.type || "").split(";")[0]?.trim().toLowerCase() ?? "";
+  const isSafeImage = SAFE_IMAGE_TYPES.has(rawType);
+  const headers: Record<string, string> = {
+    "Content-Type": isSafeImage ? rawType : "application/octet-stream",
+    "Cache-Control": "private, max-age=60",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "sandbox",
+  };
+  if (!isSafeImage) {
+    headers["Content-Disposition"] = "attachment";
+  }
+  return new NextResponse(blob, { headers });
 }
 
 export async function GET(request: Request) {

@@ -181,6 +181,7 @@ export class LiveKitMediaSession {
   private screenDisplayStream: MediaStream | null = null;
   /** Prevents a second getDisplayMedia while the Chromium picker is already open. */
   private screenShareStarting = false;
+  private screenShareGen = 0;
 
   constructor(opts: LiveKitMediaSessionOptions = {}) {
     this.opts = opts;
@@ -317,6 +318,7 @@ export class LiveKitMediaSession {
         /* ignore */
       }
     }
+    this.screenShareGen += 1;
     this.clearScreenDisplayStream();
     this.opts.onLocalStreams?.({ camera: null, screen: null });
     if (!opts?.silent) this.opts.onDisconnected?.();
@@ -324,6 +326,7 @@ export class LiveKitMediaSession {
 
   async dispose() {
     this.closed = true;
+    this.screenShareGen += 1;
     await this.disconnect({ silent: true });
   }
 
@@ -545,6 +548,7 @@ export class LiveKitMediaSession {
 
     if (!enabled) {
       console.info("[screenshare] stopping share");
+      this.screenShareGen += 1;
       this.screenShareStarting = false;
       try {
         await room.localParticipant.setScreenShareEnabled(false);
@@ -563,6 +567,7 @@ export class LiveKitMediaSession {
       return null;
     }
     this.screenShareStarting = true;
+    const shareGen = ++this.screenShareGen;
 
     if (room.options.publishDefaults) {
       room.options.publishDefaults.screenShareEncoding = preset.encoding;
@@ -593,6 +598,16 @@ export class LiveKitMediaSession {
       }
 
       const { videoTrack, displayStream } = display;
+      if (this.closed || this.screenShareGen !== shareGen || this.room !== room) {
+        for (const t of displayStream.getTracks()) {
+          try {
+            t.stop();
+          } catch {
+            /* ignore */
+          }
+        }
+        return null;
+      }
       console.info("[screenshare] capture ok — about to publish", {
         video: describeMediaTrack(videoTrack),
       });
@@ -687,7 +702,9 @@ export class LiveKitMediaSession {
       this.emitLocalStreams();
       return null;
     } finally {
-      this.screenShareStarting = false;
+      if (this.screenShareGen === shareGen) {
+        this.screenShareStarting = false;
+      }
       console.info("[screenshare] setScreenShareEnabled finally — lock released");
     }
   }
