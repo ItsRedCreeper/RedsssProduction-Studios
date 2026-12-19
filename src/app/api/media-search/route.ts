@@ -124,7 +124,7 @@ function parsePaging(input: {
   limit?: unknown;
   offset?: unknown;
 }) {
-  const q = typeof input.q === "string" ? input.q.trim() : "";
+  const q = typeof input.q === "string" ? input.q.trim().slice(0, 100) : "";
   const limit = Math.min(
     24,
     Math.max(1, Number(input.limit ?? 12) || 12),

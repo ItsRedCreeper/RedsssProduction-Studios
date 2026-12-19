@@ -677,6 +677,16 @@ export class LiveKitMediaSession {
         throw error;
       }
 
+      if (this.closed || this.screenShareGen !== shareGen || this.room !== room) {
+        try {
+          await room.localParticipant.unpublishTrack(videoTrack, true);
+        } catch {
+          /* ignore */
+        }
+        this.clearScreenDisplayStream();
+        return null;
+      }
+
       videoTrack.addEventListener(
         "ended",
         () => {
@@ -1287,13 +1297,14 @@ export class LiveKitMediaSession {
   }
 
   private createProbe(track: MediaStreamTrack): LevelProbe | null {
+    let ctx: AudioContext | null = null;
     try {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext })
           .webkitAudioContext;
       if (!AudioCtx) return null;
-      const ctx = new AudioCtx();
+      ctx = new AudioCtx();
       void ctx.resume().catch(() => undefined);
       const source = ctx.createMediaStreamSource(new MediaStream([track]));
       const analyser = ctx.createAnalyser();
@@ -1308,6 +1319,7 @@ export class LiveKitMediaSession {
         trackId: track.id,
       };
     } catch {
+      if (ctx) void ctx.close().catch(() => undefined);
       return null;
     }
   }

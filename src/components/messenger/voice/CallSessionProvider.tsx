@@ -174,6 +174,18 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const blockedIdsRef = useRef(blockedIds);
   const ignoredIdsRef = useRef(ignoredIds);
   const inboundBlockedRef = useRef<string[]>([]);
+  const tempMutedPeerIdsRef = useRef<Set<string>>(new Set());
+
+  const applyEffectiveCallMutes = useCallback(() => {
+    sessionRef.current?.setBlockedPeerIds([
+      ...new Set([
+        ...blockedIdsRef.current,
+        ...ignoredIdsRef.current,
+        ...inboundBlockedRef.current,
+        ...tempMutedPeerIdsRef.current,
+      ]),
+    ]);
+  }, []);
 
   connectionRef.current = connection;
   outgoingRef.current = outgoing;
@@ -186,6 +198,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   if (prevUserIdRef.current !== (user?.id ?? null)) {
     prevUserIdRef.current = user?.id ?? null;
     inboundBlockedRef.current = [];
+    tempMutedPeerIdsRef.current.clear();
   }
   userIdRef.current = user?.id ?? null;
   voiceBusyRef.current = !!voice?.connection;
@@ -268,26 +281,36 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const upsertPresence = useCallback(
     async (
       conversationId: string,
-      opts: { withVideo: boolean; cameraOn: boolean; screenOn: boolean },
+      opts: {
+        withVideo: boolean;
+        cameraOn: boolean;
+        screenOn: boolean;
+        createSession?: boolean;
+      },
     ) => {
       if (!user) return;
       const supabase = createClient();
-      // Definer RPC checks hidden/block/ignore; client INSERT on sessions revoked.
-      const { error: sessionError } = await supabase.rpc(
-        "ensure_dm_call_session",
-        {
-          p_conversation_id: conversationId,
-          p_with_video: opts.withVideo,
-        },
-      );
-      if (sessionError) throw new Error(sessionError.message);
-      await supabase.from("dm_call_participants").upsert({
-        conversation_id: conversationId,
-        user_id: user.id,
-        camera_on: opts.cameraOn,
-        screen_on: opts.screenOn,
-        updated_at: new Date().toISOString(),
-      } as never);
+      if (opts.createSession !== false) {
+        // Definer RPC checks hidden/block/ignore; client INSERT on sessions revoked.
+        const { error: sessionError } = await supabase.rpc(
+          "ensure_dm_call_session",
+          {
+            p_conversation_id: conversationId,
+            p_with_video: opts.withVideo,
+          },
+        );
+        if (sessionError) throw new Error(sessionError.message);
+      }
+      const { error: seatError } = await supabase
+        .from("dm_call_participants")
+        .upsert({
+          conversation_id: conversationId,
+          user_id: user.id,
+          camera_on: opts.cameraOn,
+          screen_on: opts.screenOn,
+          updated_at: new Date().toISOString(),
+        } as never);
+      if (seatError) throw new Error(seatError.message);
     },
     [user],
   );
@@ -383,6 +406,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     }
     cleanupMedia();
     inboundBlockedRef.current = [];
+    tempMutedPeerIdsRef.current.clear();
     if (leaveGen !== sessionGenRef.current) return;
     if (connectionRef.current?.conversationId === conn?.conversationId) {
       setConnection(null);
@@ -441,6 +465,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       peerNames?: Record<string, string>;
       /** Skip leave when caller already cleaned sessions (1:1 ring). */
       skipEnsure?: boolean;
+      /** False when accepting/joining an existing call so a cancelled session is never recreated. */
+      createSession?: boolean;
     }): Promise<boolean> => {
       if (!user) return false;
       {
@@ -572,10 +598,15 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           if (gen !== sessionGenRef.current) return;
           if (info?.duplicateIdentity) {
             // Second tab took over LiveKit — tear down locally without deleting the shared seat.
+            clearRingTimerRef.current();
+            stopIncomingAlerts();
+            outgoingRef.current = null;
+            connectionRef.current = null;
             void session.dispose();
             if (sessionRef.current === session) sessionRef.current = null;
             cleanupMedia();
             inboundBlockedRef.current = [];
+            tempMutedPeerIdsRef.current.clear();
             setConnection(null);
             setOutgoing(null);
             setMicError("Call connected in another tab.");
@@ -590,14 +621,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       session.setOutputDeviceId(devices.outputDeviceId);
       session.setOutputVolume(devices.outputVolume);
       session.setMediaQualityPrefs(mediaQualityRef.current);
-      session.setBlockedPeerIds([
-        ...new Set([
-          ...blockedIdsRef.current,
-          ...ignoredIdsRef.current,
-          ...inboundBlockedRef.current,
-        ]),
-      ]);
       sessionRef.current = session;
+      applyEffectiveCallMutes();
 
       try {
         setMicError(null);
@@ -606,6 +631,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           withVideo: args.withVideo,
           cameraOn: cameraOnRef.current,
           screenOn: false,
+          createSession: args.createSession,
         });
         if (gen !== sessionGenRef.current) {
           await removeSelfPresence(args.conversationId);
@@ -961,6 +987,13 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         .eq("conversation_id", args.conversationId)
         .maybeSingle();
       if (!existing) {
+        openCallsRequestRef.current += 1;
+        setOpenCalls((prev) => {
+          if (!(args.conversationId in prev)) return prev;
+          const next = { ...prev };
+          delete next[args.conversationId];
+          return next;
+        });
         setMicError("This call has already ended.");
         return;
       }
@@ -971,6 +1004,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         isGroup,
         peerUserIds: args.peerUserIds,
         peerNames: args.peerNames,
+        createSession: false,
       });
     },
     [joinMesh],
@@ -1043,9 +1077,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       .eq("conversation_id", invite.conversationId)
       .eq("started_by", invite.fromUserId)
       .maybeSingle();
-    if (!stillLive) {
-      stopIncomingAlerts();
-      setIncoming(null);
+    if (
+      !stillLive ||
+      incomingRef.current?.conversationId !== invite.conversationId ||
+      connectionRef.current ||
+      outgoingRef.current ||
+      voiceBusyRef.current
+    ) {
+      if (!stillLive) {
+        stopIncomingAlerts();
+        setIncoming(null);
+      }
       return;
     }
     stopIncomingAlerts();
@@ -1058,6 +1100,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       isGroup: false,
       peerUserIds: [invite.fromUserId],
       peerNames: { [invite.fromUserId]: invite.fromUsername },
+      createSession: false,
     });
   }, [clearRingTimer, incoming, joinMesh, stopIncomingAlerts, user]);
 
@@ -1690,29 +1733,30 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     const muteIds = [
       ...new Set([...blockedIds, ...ignoredIds]),
     ];
-    sessionRef.current?.setBlockedPeerIds([
-      ...new Set([...muteIds, ...inboundBlockedRef.current]),
-    ]);
+    applyEffectiveCallMutes();
     if (!active) return;
     if (active.isGroup) {
       // Also re-check inbound blocks for seated peers.
+      const gen = sessionGenRef.current;
       void (async () => {
         const inbound: string[] = [];
-        const tempMuted: string[] = [];
         for (const peerId of active.peerUserIds) {
-          if (muteIds.includes(peerId)) continue;
+          if (muteIds.includes(peerId)) {
+            tempMutedPeerIdsRef.current.delete(peerId);
+            continue;
+          }
           const { blockedByThem, error } = await loadIsBlockedBy(peerId);
+          if (gen !== sessionGenRef.current) return;
           if (error) {
-            tempMuted.push(peerId);
+            tempMutedPeerIdsRef.current.add(peerId);
             if (inboundBlockedRef.current.includes(peerId)) inbound.push(peerId);
             continue;
           }
+          tempMutedPeerIdsRef.current.delete(peerId);
           if (blockedByThem) inbound.push(peerId);
         }
         inboundBlockedRef.current = inbound;
-        sessionRef.current?.setBlockedPeerIds([
-          ...new Set([...muteIds, ...inbound, ...tempMuted]),
-        ]);
+        applyEffectiveCallMutes();
       })();
       return;
     }
@@ -1785,23 +1829,24 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         ...new Set([...blockedIdsRef.current, ...ignoredIdsRef.current]),
       ];
       const inbound: string[] = [];
-      const tempMuted: string[] = [];
       for (const peerId of active.peerUserIds) {
-        if (muteIds.includes(peerId)) continue;
+        if (muteIds.includes(peerId)) {
+          tempMutedPeerIdsRef.current.delete(peerId);
+          continue;
+        }
         const { blockedByThem, error } = await loadIsBlockedBy(peerId);
         if (cancelled) return;
         if (error) {
-          tempMuted.push(peerId);
+          tempMutedPeerIdsRef.current.add(peerId);
           if (inboundBlockedRef.current.includes(peerId)) inbound.push(peerId);
           continue;
         }
+        tempMutedPeerIdsRef.current.delete(peerId);
         if (blockedByThem) inbound.push(peerId);
       }
       if (cancelled) return;
       inboundBlockedRef.current = inbound;
-      sessionRef.current?.setBlockedPeerIds([
-        ...new Set([...muteIds, ...inbound, ...tempMuted]),
-      ]);
+      applyEffectiveCallMutes();
       if (!active.isGroup) {
         const peerId = active.peerUserIds[0];
         if (

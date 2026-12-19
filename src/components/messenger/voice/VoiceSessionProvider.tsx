@@ -248,7 +248,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       applyEffectiveVoiceMutes();
       return;
     }
+    const gen = sessionGenRef.current;
     const { blocked, error } = await loadAreUsersBlocked(peerId);
+    if (gen !== sessionGenRef.current) return;
     if (error) {
       // Transient RPC failure: fail closed on audio (mute peer), do not kick self out of voice.
       tempMutedPeerIdsRef.current.add(peerId);
@@ -268,6 +270,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
 
   const stopSession = useCallback(async () => {
     sessionGenRef.current += 1;
+    tempMutedPeerIdsRef.current.clear();
     const session = sessionRef.current;
     sessionRef.current = null;
     if (session) await session.dispose();
@@ -477,12 +480,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       session.setOutputDeviceId(devices.outputDeviceId);
       session.setOutputVolume(devices.outputVolume);
       session.setMediaQualityPrefs(mediaQualityRef.current);
-      session.setBlockedPeerIds([
-        ...blockedIdsRef.current,
-        ...ignoredIdsRef.current,
-        ...inboundBlockedRef.current,
-      ]);
       sessionRef.current = session;
+      applyEffectiveVoiceMutes();
 
       try {
         setMicError(null);

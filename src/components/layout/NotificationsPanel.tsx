@@ -383,7 +383,7 @@ export function NotificationsPanel({
               <button
                 type="button"
                 onClick={(event) => void dismissItem(entry, event)}
-                className="rounded-md p-1.5 text-[#b5bac1] opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100 hover:bg-white/10 hover:text-white"
+                className="pointer-events-none rounded-md p-1.5 text-[#b5bac1] opacity-0 transition group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 hover:bg-white/10 hover:text-white"
                 aria-label="Mark as read"
               >
                 <Check className="h-3.5 w-3.5" strokeWidth={2} />
@@ -394,7 +394,7 @@ export function NotificationsPanel({
                 <button
                   type="button"
                   onClick={(event) => void deleteItem(entry, event)}
-                  className="rounded-md p-1.5 text-[#b5bac1] opacity-0 transition group-hover:opacity-100 focus-visible:opacity-100 hover:bg-white/10 hover:text-[#ed4245]"
+                  className="pointer-events-none rounded-md p-1.5 text-[#b5bac1] opacity-0 transition group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 hover:bg-white/10 hover:text-[#ed4245]"
                   aria-label="Delete notification"
                 >
                   <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />

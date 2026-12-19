@@ -51,6 +51,8 @@ type ChatTimelineProps = {
    * the user scrolls.
    */
   firstUnreadMessageId?: string | null;
+  /** True while a deep-link jump is pending — suppress auto-scroll to bottom. */
+  jumpPending?: boolean;
   /** Fired once the user scrolls while an unread divider is visible. */
   onUnreadDividerDismiss?: () => void;
   onReply: (message: ChatMessage) => void;
@@ -147,6 +149,7 @@ export function ChatTimeline({
   readOnly = false,
   showChannelStart = true,
   firstUnreadMessageId = null,
+  jumpPending = false,
   onUnreadDividerDismiss,
   onReply,
   onEdit,
@@ -305,6 +308,11 @@ export function ChatTimeline({
       return;
     }
 
+    if (jumpPending) {
+      stickToBottomRef.current = false;
+      return;
+    }
+
     if (!stickToBottomRef.current) return;
     jumpToLatest(false);
     const frame = requestAnimationFrame(() => {
@@ -322,7 +330,7 @@ export function ChatTimeline({
       cancelAnimationFrame(frame);
       window.clearTimeout(settle);
     };
-  }, [scrollKey, loading, messages, firstUnreadMessageId]);
+  }, [scrollKey, loading, messages, firstUnreadMessageId, jumpPending]);
 
   useEffect(() => {
     const el = scrollerRef.current;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import type { Channel, DmThread, Server } from "@/components/messenger/types";
@@ -29,6 +29,9 @@ export function ForwardMessageModal({
   onForward,
 }: ForwardMessageModalProps) {
   const [query, setQuery] = useState("");
+  useEffect(() => {
+    if (open) setQuery("");
+  }, [open]);
   const q = query.trim().toLowerCase();
 
   useEscapeToClose(open, onClose);

@@ -106,6 +106,7 @@ async function fetchBytes(target: string, maxBytes: number) {
     });
     if (upstream.status >= 300 && upstream.status < 400) {
       const location = upstream.headers.get("location");
+      void upstream.body?.cancel();
       if (!location) return null;
       try {
         current = new URL(location, current).toString();

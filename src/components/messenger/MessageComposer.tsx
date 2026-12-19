@@ -566,7 +566,8 @@ export function MessageComposer({
   }, [draft]);
 
   const emojiQuery = useMemo(() => {
-    if (mentionQuery) return null;
+    // Popup and Enter/Tab handlers already gate on filteredMentions.length === 0,
+    // so an unmatched `@` earlier on the line won't disable `:emoji:` autocomplete.
     const cursor = inputRef.current?.selectionStart ?? draft.length;
     const before = draft.slice(0, cursor);
     // Don't treat <:name… as a typed shortcode query.

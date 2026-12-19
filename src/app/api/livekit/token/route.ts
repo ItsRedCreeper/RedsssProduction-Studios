@@ -146,14 +146,22 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
     }
-    // Require a call seat before minting — blocks ghost join without roster.
-    const { data: callSeat, error: callSeatError } = await supabase
-      .from("dm_call_participants")
-      .select("user_id")
-      .eq("conversation_id", parsed.id)
-      .eq("user_id", user.id)
-      .maybeSingle();
-    if (callSeatError || !callSeat) {
+    // Require a live call session AND a call seat before minting — blocks lurking without a call.
+    const [{ data: callSession, error: callSessionError }, { data: callSeat, error: callSeatError }] =
+      await Promise.all([
+        supabase
+          .from("dm_call_sessions")
+          .select("conversation_id")
+          .eq("conversation_id", parsed.id)
+          .maybeSingle(),
+        supabase
+          .from("dm_call_participants")
+          .select("user_id")
+          .eq("conversation_id", parsed.id)
+          .eq("user_id", user.id)
+          .maybeSingle(),
+      ]);
+    if (callSessionError || !callSession || callSeatError || !callSeat) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
   }

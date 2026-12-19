@@ -104,6 +104,8 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
   const friendNamesRef = useRef<Map<string, string>>(new Map());
   const nicknamesRef = useRef<Map<string, string>>(new Map());
   const serverIdsRef = useRef<Set<string>>(new Set());
+  const viewerIdRef = useRef<string | null>(user?.id ?? null);
+  viewerIdRef.current = user?.id ?? null;
   const bump = useCallback(() => setVersion((v) => v + 1), []);
 
   const labelFor = useCallback(
@@ -161,6 +163,7 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
     async (ids: string[]) => {
       const unique = [...new Set(ids.filter(Boolean))];
       if (unique.length === 0) return;
+      const viewerAtStart = viewerIdRef.current;
       const supabase = createClient();
       const [{ data: profiles }, presenceMap, { rows: activities }] =
         await Promise.all([
@@ -168,6 +171,7 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
           loadProfilePresence(unique),
           loadActivitiesFor(unique),
         ]);
+      if (viewerIdRef.current !== viewerAtStart) return;
       const activityMap = new Map(activities.map((row) => [row.user_id, row]));
       for (const profile of profiles ?? []) {
         const presence = presenceOrOffline(presenceMap, profile.id);
@@ -217,12 +221,15 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
   // realtime, and always track self so own profiles show true activity.
   // Deferred slightly so messenger server/message loads win the connection pool.
   useEffect(() => {
-    if (!user) {
-      snapsRef.current.clear();
-      watchedRef.current.clear();
-      friendIdsRef.current.clear();
-      return;
-    }
+    // Clear cached presence & privacy context on logout AND direct A->B account switch.
+    snapsRef.current.clear();
+    watchedRef.current.clear();
+    friendIdsRef.current.clear();
+    friendNamesRef.current.clear();
+    nicknamesRef.current.clear();
+    serverIdsRef.current.clear();
+    bump();
+    if (!user) return;
     let cancelled = false;
     watchedRef.current.add(user.id);
 

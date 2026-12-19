@@ -6,10 +6,12 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { useOptionalMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
 import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { useBlockedUsers } from "@/hooks/useBlockedUsers";
@@ -173,6 +175,8 @@ async function fetchProfile(userId: string): Promise<FriendProfile | null> {
 export function ProfileProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const mini = useOptionalMiniMessenger();
+  const openReqRef = useRef(0);
   const { user, profile: current } = useCurrentProfile();
   const {
     blockedIds,
@@ -224,6 +228,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     ? "messenger"
     : pathname.split("/")[1] || "home";
   useEffect(() => {
+    openReqRef.current += 1;
     setFriendsOpen(false);
     setSmall(null);
     setBig(null);
@@ -507,7 +512,13 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       }
       const { conversationId, error } = await ensureDmConversation(userId);
       if (!error && conversationId) {
-        router.push(messengerDmPath(conversationId));
+        const href = messengerDmPath(conversationId);
+        if (mini?.allowed) {
+          mini.setPath(href);
+          mini.openPanel();
+        } else {
+          router.push(href);
+        }
         return { error: null };
       }
       const blockedMsg = friendlyBlockDmMessage(error);
@@ -519,14 +530,21 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         setMessageNotice(error);
         return { error };
       }
-      router.push(`${messengerHomePath()}?dm=${userId}`);
+      const fallbackHref = `${messengerHomePath()}?dm=${userId}`;
+      if (mini?.allowed) {
+        mini.setPath(fallbackHref);
+        mini.openPanel();
+      } else {
+        router.push(fallbackHref);
+      }
       return { error: null };
     },
-    [user, router, isBlocked, isIgnored],
+    [user, router, mini, isBlocked, isIgnored],
   );
 
   const openSmallProfile = useCallback(
     async (userId: string, anchorEl?: HTMLElement | null) => {
+      const reqId = ++openReqRef.current;
       // Capture anchor before async work so scroll/layout can't move it.
       const anchorRect = anchorEl?.getBoundingClientRect() ?? null;
       const isSelf = !!user && user.id === userId;
@@ -556,6 +574,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           : loadFriendshipWith(userId),
       ]);
 
+      if (reqId !== openReqRef.current) return;
       const pos = clampCardPosition(anchorRect);
       setSmall({
         profile,
@@ -576,6 +595,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     userId: string,
     focus: MutualFocus | null = null,
   ) => {
+    const reqId = ++openReqRef.current;
     const isSelf = !!user && user.id === userId;
     const [profile, blockedByResult] = await Promise.all([
       fetchProfile(userId),
@@ -583,7 +603,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         ? Promise.resolve({ blockedByThem: false })
         : loadIsBlockedBy(userId),
     ]);
-    if (!profile) return;
+    if (!profile || reqId !== openReqRef.current) return;
 
     const restricted = blockedByResult.blockedByThem;
     const emptyFriends = { friends: [] as MutualFriend[] };
@@ -605,6 +625,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           : loadFriendsSince(userId),
       ]);
 
+    if (reqId !== openReqRef.current) return;
     setSmall(null);
     setBigFocus(focus);
     setBig({

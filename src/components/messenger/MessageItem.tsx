@@ -591,7 +591,12 @@ export function MessageItem({
                   setEditDraft(editFacingText());
                   setEditError(null);
                 }
-                if (event.key === "Enter" && !event.shiftKey) {
+                if (
+                  event.key === "Enter" &&
+                  !event.shiftKey &&
+                  !event.nativeEvent.isComposing &&
+                  event.keyCode !== 229
+                ) {
                   event.preventDefault();
                   void saveEdit();
                 }
@@ -821,7 +826,7 @@ export function MessageItem({
               </button>
             </HoverTip>
           )}
-          {isOwn && (
+          {isOwn && !message.forwarded_from && message.message_kind !== "poll" && (
             <HoverTip label="Edit" delayMs={40}>
               <button
                 type="button"
@@ -952,7 +957,7 @@ export function MessageItem({
                   Copy Message Link
                 </button>
               )}
-              {isOwn && (
+              {isOwn && !message.forwarded_from && message.message_kind !== "poll" && (
                 <button
                   type="button"
                   onClick={() => {

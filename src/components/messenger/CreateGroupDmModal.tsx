@@ -161,7 +161,7 @@ export function CreateGroupDmModal({
             </button>
             <button
               type="submit"
-              disabled={saving || selected.length < 1}
+              disabled={saving || selected.length < 2}
               className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
             >
               {saving ? "Creating…" : "Create Group"}

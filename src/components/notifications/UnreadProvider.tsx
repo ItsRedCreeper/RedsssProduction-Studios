@@ -95,6 +95,8 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   const { user } = useCurrentProfile();
   const [loading, setLoading] = useState(true);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const notificationsRef = useRef<AppNotification[]>(notifications);
+  notificationsRef.current = notifications;
   const [channels, setChannels] = useState<UnreadChannelRow[]>([]);
   const [dms, setDms] = useState<UnreadDmRow[]>([]);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -450,11 +452,20 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   const markChannelRead = useCallback(
     async (channelId: string, at?: string) => {
       if (!user) return;
-      const when = at ?? new Date().toISOString();
+      const nowIso = new Date().toISOString();
+      const rowLatest = channels.find((r) => r.channel_id === channelId)?.latest_at;
+      const when = at ?? (rowLatest && rowLatest > nowIso ? rowLatest : nowIso);
+      const matchingNotifIds = notificationsRef.current
+        .filter((item) => {
+          const meta = item.meta ?? {};
+          return meta.channel_id === channelId || !!item.link?.includes(channelId);
+        })
+        .map((item) => item.id);
       pendingChannelReadsRef.current.set(channelId, when);
       setChannels((prev) => prev.filter((row) => row.channel_id !== channelId));
-      // Remove from local state before publishReadSync (which fires synchronously)
-      // and delete directly from DB by metadata so mention/reply rows never refill.
+      // Remove from local state before publishReadSync (which fires synchronously).
+      // Delete exact loaded IDs (triggers insert notifications 100-700ms after message
+      // created_at, so <= when alone misses them), then sweep older unloaded rows.
       setNotifications((prev) =>
         prev.filter((item) => {
           const meta = item.meta ?? {};
@@ -464,20 +475,41 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       publishReadSync({ type: "channel", channelId, at: when });
       await saveChannelRead(user.id, channelId, when);
       const supabase = createClient();
-      await supabase
-        .from("notifications")
-        .delete()
-        .eq("user_id", user.id)
-        .filter("meta->>channel_id", "eq", channelId)
-        .lte("created_at", when);
+      const deletes: PromiseLike<unknown>[] = [
+        supabase
+          .from("notifications")
+          .delete()
+          .eq("user_id", user.id)
+          .filter("meta->>channel_id", "eq", channelId)
+          .lte("created_at", when),
+      ];
+      if (matchingNotifIds.length > 0) {
+        deletes.push(
+          supabase
+            .from("notifications")
+            .delete()
+            .eq("user_id", user.id)
+            .in("id", matchingNotifIds),
+        );
+      }
+      await Promise.all(deletes);
     },
-    [user],
+    [user, channels],
   );
 
   const markDmRead = useCallback(
     async (conversationId: string, at?: string) => {
       if (!user) return;
-      const when = at ?? new Date().toISOString();
+      const nowIso = new Date().toISOString();
+      const rowLatest = dms.find((r) => r.conversation_id === conversationId)?.latest_at;
+      const when = at ?? (rowLatest && rowLatest > nowIso ? rowLatest : nowIso);
+      const matchingNotifIds = notificationsRef.current
+        .filter(
+          (item) =>
+            item.meta?.conversation_id === conversationId ||
+            !!item.link?.includes(conversationId),
+        )
+        .map((item) => item.id);
       pendingDmReadsRef.current.set(conversationId, when);
       setDms((prev) =>
         prev.filter((row) => row.conversation_id !== conversationId),
@@ -492,23 +524,47 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       publishReadSync({ type: "dm", conversationId, at: when });
       await saveDmRead(user.id, conversationId, when);
       const supabase = createClient();
-      await supabase
-        .from("notifications")
-        .delete()
-        .eq("user_id", user.id)
-        .filter("meta->>conversation_id", "eq", conversationId)
-        .lte("created_at", when);
+      const deletes: PromiseLike<unknown>[] = [
+        supabase
+          .from("notifications")
+          .delete()
+          .eq("user_id", user.id)
+          .filter("meta->>conversation_id", "eq", conversationId)
+          .lte("created_at", when),
+      ];
+      if (matchingNotifIds.length > 0) {
+        deletes.push(
+          supabase
+            .from("notifications")
+            .delete()
+            .eq("user_id", user.id)
+            .in("id", matchingNotifIds),
+        );
+      }
+      await Promise.all(deletes);
     },
-    [user],
+    [user, dms],
   );
 
   const markServerRead = useCallback(
     async (serverId: string) => {
       if (!user) return;
-      const now = new Date().toISOString();
-      const ids = channels
-        .filter((c) => c.server_id === serverId)
-        .map((c) => c.channel_id);
+      const nowIso = new Date().toISOString();
+      const serverChannels = channels.filter((c) => c.server_id === serverId);
+      let now = nowIso;
+      for (const c of serverChannels) {
+        if (c.latest_at && c.latest_at > now) now = c.latest_at;
+      }
+      const ids = serverChannels.map((c) => c.channel_id);
+      const matchingNotifIds = notificationsRef.current
+        .filter((item) => {
+          const meta = item.meta ?? {};
+          return (
+            meta.server_id === serverId ||
+            !!item.link?.includes(`/channels/${serverId}/`)
+          );
+        })
+        .map((item) => item.id);
       for (const id of ids) {
         pendingChannelReadsRef.current.set(id, now);
       }
@@ -527,12 +583,24 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       }
       await Promise.all(ids.map((id) => saveChannelRead(user.id, id, now)));
       const supabase = createClient();
-      await supabase
-        .from("notifications")
-        .delete()
-        .eq("user_id", user.id)
-        .filter("meta->>server_id", "eq", serverId)
-        .lte("created_at", now);
+      const deletes: PromiseLike<unknown>[] = [
+        supabase
+          .from("notifications")
+          .delete()
+          .eq("user_id", user.id)
+          .filter("meta->>server_id", "eq", serverId)
+          .lte("created_at", now),
+      ];
+      if (matchingNotifIds.length > 0) {
+        deletes.push(
+          supabase
+            .from("notifications")
+            .delete()
+            .eq("user_id", user.id)
+            .in("id", matchingNotifIds),
+        );
+      }
+      await Promise.all(deletes);
     },
     [user, channels],
   );

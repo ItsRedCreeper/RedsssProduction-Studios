@@ -316,11 +316,15 @@ export function FriendsPanel({
   }, [open, userId, refresh]);
 
   useEffect(() => {
-    if (!open || tab !== "add" || !userId) return;
+    if (!open || tab !== "add" || !userId) {
+      setSearching(false);
+      return;
+    }
     const q = query.trim();
     if (q.length < 1) {
       setResults([]);
       setBlockedByThemIds(new Set());
+      setSearching(false);
       return;
     }
     let cancelled = false;
@@ -347,6 +351,7 @@ export function FriendsPanel({
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      setSearching(false);
     };
   }, [open, tab, query, userId]);
 

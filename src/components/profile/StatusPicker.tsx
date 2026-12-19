@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { statusDotClass, statusLabel } from "@/components/messenger/data";
 import {
   CUSTOM_STATUS_CLEAR_AFTER_DEFAULT,
@@ -162,23 +163,20 @@ export function StatusPicker({
       if (trigger?.contains(target)) return;
       onClose();
     }
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        if (pendingPresence) {
-          setPendingPresence(null);
-          setError(null);
-          return;
-        }
-        onClose();
-      }
-    }
     window.addEventListener("mousedown", onPointer);
-    window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("mousedown", onPointer);
-      window.removeEventListener("keydown", onKey);
     };
-  }, [open, onClose, pendingPresence]);
+  }, [open, onClose]);
+
+  useEscapeToClose(open, () => {
+    if (pendingPresence) {
+      setPendingPresence(null);
+      setError(null);
+      return;
+    }
+    onClose();
+  });
 
   const customMinutes = clearAfterToMinutes(customClearAfter);
   const currentPresence = (manualStatus ?? status ?? "online").toLowerCase();

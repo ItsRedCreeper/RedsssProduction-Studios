@@ -227,8 +227,8 @@ export function HomeSidebar({
                       delayMs={40}
                       className={`absolute right-1 top-1/2 z-10 -translate-y-1/2 ${
                         active
-                          ? "opacity-100"
-                          : "opacity-0 group-hover/thread:opacity-100 focus-visible:opacity-100"
+                          ? "opacity-100 pointer-events-auto"
+                          : "opacity-0 pointer-events-none group-hover/thread:opacity-100 group-hover/thread:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto"
                       }`}
                     >
                       <button

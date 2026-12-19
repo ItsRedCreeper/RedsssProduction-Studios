@@ -406,6 +406,7 @@ export function HoverTip({
           | ((event: React.FocusEvent<HTMLElement>) => void)
           | undefined;
         prev?.(event);
+        if (!event.currentTarget.matches(":focus-visible")) return;
         show(event.currentTarget);
       },
       onBlur: (event: React.FocusEvent<HTMLElement>) => {

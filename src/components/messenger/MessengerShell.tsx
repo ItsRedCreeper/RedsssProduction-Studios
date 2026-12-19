@@ -4092,6 +4092,21 @@ export function MessengerShell({
 
   // Auto-mark channel as read after a short delay. Divider stays until scroll.
   // Skip while a thread pane is focused — thread viewing must not clear
+  const [attentionTick, setAttentionTick] = useState(0);
+  useEffect(() => {
+    function onAttention() {
+      if (document.visibilityState === "visible" && document.hasFocus()) {
+        setAttentionTick((t) => t + 1);
+      }
+    }
+    window.addEventListener("focus", onAttention);
+    document.addEventListener("visibilitychange", onAttention);
+    return () => {
+      window.removeEventListener("focus", onAttention);
+      document.removeEventListener("visibilitychange", onAttention);
+    };
+  }, []);
+
   // channel-wide unread. Skip while suppressAutoMark is set (manual unread).
   useEffect(() => {
     if (
@@ -4130,6 +4145,7 @@ export function MessengerShell({
     activeChannel?.type,
     activeLast,
     activeThreadId,
+    attentionTick,
   ]);
 
   function applyTypingBroadcast(
@@ -5573,7 +5589,7 @@ export function MessengerShell({
       void unreadFeedRef.current?.markDmRead(conversationId, at);
     }, 1600);
     return () => window.clearTimeout(timer);
-  }, [user, pane, activeConversationId, activeDmLatestAt]);
+  }, [user, pane, activeConversationId, activeDmLatestAt, attentionTick]);
 
   // Keep suppressAutoMark across leave/re-enter until the unread divider is
   // dismissed (user scrolled) or the channel is explicitly marked read.
@@ -6231,10 +6247,10 @@ export function MessengerShell({
     const pingReply = replyPing;
     const sendScope = scopeRef.current;
     const restoreComposer = () => {
-      // Don't dump a failed draft into a different channel/DM.
+      // Don't dump a failed draft into a different channel/DM, or overwrite newly typed text.
       if (scopeRef.current !== sendScope) return;
-      setDraft(content);
-      setPendingFiles(filesSnapshot);
+      setDraft((cur) => (cur.trim() ? cur : content));
+      setPendingFiles((cur) => (cur.length ? cur : filesSnapshot));
       if (replySnapshot) setReplyTo(replySnapshot);
       setReplyPing(pingReply);
     };
@@ -6363,7 +6379,35 @@ export function MessengerShell({
 
     if (!sendStillCurrent()) {
       delete lastChannelSendAt.current[channelId];
-      restoreComposer();
+      if (!insertError && data) {
+        const savedId = (data as { id: string }).id;
+        const mentionBody = pingReply ? notifyContent : text;
+        if (
+          mentionBody.includes("<@") ||
+          content.includes("@") ||
+          (pingReply && replySnapshot)
+        ) {
+          void supabase.rpc("notify_message_mentions", {
+            p_message_id: savedId,
+            p_channel_id: channelId,
+            p_author_id: user.id,
+            p_content: mentionBody,
+          });
+        }
+        if (pingReply && replySnapshot) {
+          void supabase.rpc("notify_message_reply", {
+            p_message_id: savedId,
+            p_author_id: user.id,
+            p_reply_to_id: replySnapshot.id,
+            p_content: text,
+            p_channel_id: channelId,
+            p_conversation_id: null,
+          });
+        }
+      } else {
+        if (content) draftsByScopeRef.current.set(sendScope, content);
+        restoreComposer();
+      }
       sendingRef.current = false;
       setSending(false);
       return;
@@ -6531,8 +6575,8 @@ export function MessengerShell({
     const replySnapshot = replyTo;
     const restoreComposer = () => {
       if (scopeRef.current !== sendScope) return;
-      setDraft(content);
-      setPendingFiles(filesSnapshot);
+      setDraft((cur) => (cur.trim() ? cur : content));
+      setPendingFiles((cur) => (cur.length ? cur : filesSnapshot));
       if (replySnapshot) setReplyTo(replySnapshot);
     };
     const optimistic: ChatMessage = {
@@ -6566,7 +6610,11 @@ export function MessengerShell({
         : null,
       optimistic: true,
     };
-    setDraft("");
+    setDraft((cur) =>
+      !contentOverride && cur.startsWith(draftSnapshot)
+        ? cur.slice(draftSnapshot.length)
+        : "",
+    );
     setReplyTo(null);
     setReplyPing(true);
     setPendingFiles([]);
@@ -6960,6 +7008,8 @@ export function MessengerShell({
         message &&
         message.user_id === user.id &&
         !message.is_system &&
+        !message.forwarded_from &&
+        message.message_kind !== "poll" &&
         !message.id.startsWith("temp-")
       ) {
         setRequestEditMessageId(message.id);
@@ -7554,6 +7604,7 @@ export function MessengerShell({
 
   async function chooseFiles(files: File[]) {
     if (files.length === 0) return;
+    const startScope = scopeRef.current;
     setError(null);
     const remaining = MAX_ATTACHMENTS_PER_MESSAGE - pendingFiles.length;
     if (remaining <= 0) {
@@ -7591,6 +7642,12 @@ export function MessengerShell({
         previewUrl: inlinePreview ? URL.createObjectURL(ready) : null,
         spoiler: false,
       });
+    }
+    if (scopeRef.current !== startScope) {
+      for (const item of next) {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      }
+      return;
     }
     if (next.length > 0) {
       setPendingFiles((prev) => [...prev, ...next]);
@@ -8423,6 +8480,7 @@ export function MessengerShell({
               firstUnreadMessageId={
                 searchNeedle ? null : firstUnreadMessageId
               }
+              jumpPending={!!jumpTarget}
               onUnreadDividerDismiss={dismissUnreadDivider}
               onReply={setReplyTo}
               onEdit={editDm}
@@ -8512,6 +8570,7 @@ export function MessengerShell({
                 firstUnreadMessageId={
                   searchNeedle || previewMode ? null : firstUnreadMessageId
                 }
+                jumpPending={!!jumpTarget}
                 onUnreadDividerDismiss={dismissUnreadDivider}
                 pollVotesByMessage={visiblePollVotesByMessage}
                 onReply={setReplyTo}
