@@ -10,6 +10,7 @@ import {
   CHANNEL_NAME_MIN,
 } from "@/lib/field-limits";
 import {
+  asChannelOverrides,
   CHANNEL_PERMISSION_OPTIONS,
   EVERYONE_OVERRIDE_KEY,
   getOverrideState,
@@ -252,6 +253,7 @@ export function EditChannelModal({
       setError(updateError?.message ?? "Could not save permissions.");
       return;
     }
+    setOverrides(asChannelOverrides(data.permission_overrides));
     onSaved(data);
   }
 
@@ -499,7 +501,9 @@ export function EditChannelModal({
                         event.target.checked,
                       );
                       if (event.target.checked) {
+                        const defaultRoleId = roles.find((r) => r.is_default)?.id;
                         for (const roleId of actorRoleIds) {
+                          if (roleId === defaultRoleId) continue;
                           next = setRoleChannelView(next, roleId, true);
                         }
                       }

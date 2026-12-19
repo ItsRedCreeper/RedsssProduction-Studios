@@ -160,6 +160,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const voiceBusyRef = useRef(!!voice?.connection);
   const connectionRef = useRef(connection);
   const outgoingRef = useRef(outgoing);
+  const joiningConversationIdRef = useRef<string | null>(null);
+  const callOpBusyRef = useRef(false);
   const mutedRef = useRef(muted);
   /** True when deafen forced mute so undeafen can restore prior mute. */
   const muteLinkedRef = useRef(false);
@@ -405,6 +407,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
     }
     cleanupMedia();
+    joiningConversationIdRef.current = null;
     inboundBlockedRef.current = [];
     tempMutedPeerIdsRef.current.clear();
     if (leaveGen !== sessionGenRef.current) return;
@@ -425,7 +428,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     if (voice?.leaveVoice) {
       await voice.leaveVoice();
     }
-    if (connectionRef.current || outgoingRef.current) {
+    if (
+      connectionRef.current ||
+      outgoingRef.current ||
+      joiningConversationIdRef.current
+    ) {
       await leaveCall();
     }
   }, [leaveCall, voice]);
@@ -494,10 +501,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
 
       const gen = ++sessionGenRef.current;
+      joiningConversationIdRef.current = args.conversationId;
       callJoinedPeersRef.current = new Set();
       let peersLive = false;
       const session = new LiveKitMediaSession({
         onPeerJoined: (peerId) => {
+          if (gen !== sessionGenRef.current || sessionRef.current !== session) return;
           if (peersLive) playSound("voice-user-join");
           // Clear "Ringing…" only when the intended callee joins — not a
           // pre-joined stranger already in the LiveKit room.
@@ -526,6 +535,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           });
         },
         onPeerLeft: (peerId) => {
+          if (gen !== sessionGenRef.current || sessionRef.current !== session) return;
           if (peersLive) playSound("voice-user-leave");
           if (!peerId) return;
           callJoinedPeersRef.current.delete(peerId);
@@ -542,6 +552,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           );
         },
         onRemoteMedia: (peerId, media) => {
+          if (gen !== sessionGenRef.current || sessionRef.current !== session) return;
           setRemoteMedia((prev) => {
             if (!media || (!media.camera && !media.screen)) {
               if (!prev[peerId]) return prev;
@@ -553,6 +564,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           });
         },
         onSpeaking: (peerId, speaking) => {
+          if (gen !== sessionGenRef.current || sessionRef.current !== session) return;
           setSpeakingPeerIds((prev) => {
             const has = prev.has(peerId);
             if (speaking === has) return prev;
@@ -635,11 +647,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           createSession: args.createSession,
         });
         if (gen !== sessionGenRef.current) {
-          // Only remove the seat if no newer join took over this conversation.
+          // Only keep the seat if a newer join is targeting this exact same conversation.
           if (
             connectionRef.current?.conversationId !== args.conversationId &&
             outgoingRef.current?.conversationId !== args.conversationId &&
-            !sessionRef.current
+            joiningConversationIdRef.current !== args.conversationId
           ) {
             await removeSelfPresence(args.conversationId);
           }
@@ -651,11 +663,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           callRoomName(args.conversationId),
         );
         if (gen !== sessionGenRef.current) {
-          // Only remove the seat if no newer join took over this conversation.
+          // Only keep the seat if a newer join is targeting this exact same conversation.
           if (
             connectionRef.current?.conversationId !== args.conversationId &&
             outgoingRef.current?.conversationId !== args.conversationId &&
-            !sessionRef.current
+            joiningConversationIdRef.current !== args.conversationId
           ) {
             await removeSelfPresence(args.conversationId);
           }
@@ -665,11 +677,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         }
         await session.connect({ url, token, identity: user.id });
         if (gen !== sessionGenRef.current) {
-          // Only remove the seat if no newer join took over this conversation.
+          // Only keep the seat if a newer join is targeting this exact same conversation.
           if (
             connectionRef.current?.conversationId !== args.conversationId &&
             outgoingRef.current?.conversationId !== args.conversationId &&
-            !sessionRef.current
+            joiningConversationIdRef.current !== args.conversationId
           ) {
             await removeSelfPresence(args.conversationId);
           }
@@ -685,11 +697,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           await session.setCameraEnabled(true);
         }
         if (gen !== sessionGenRef.current) {
-          // Only remove the seat if no newer join took over this conversation.
+          // Only keep the seat if a newer join is targeting this exact same conversation.
           if (
             connectionRef.current?.conversationId !== args.conversationId &&
             outgoingRef.current?.conversationId !== args.conversationId &&
-            !sessionRef.current
+            joiningConversationIdRef.current !== args.conversationId
           ) {
             await removeSelfPresence(args.conversationId);
           }
@@ -701,7 +713,15 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         setMicError(
           error instanceof Error ? error.message : "Could not join call.",
         );
-        if (gen === sessionGenRef.current) {
+        if (gen === sessionGenRef.current && joiningConversationIdRef.current === args.conversationId) {
+          joiningConversationIdRef.current = null;
+        }
+        if (
+          gen === sessionGenRef.current ||
+          (connectionRef.current?.conversationId !== args.conversationId &&
+            outgoingRef.current?.conversationId !== args.conversationId &&
+            joiningConversationIdRef.current !== args.conversationId)
+        ) {
           await removeSelfPresence(args.conversationId);
         }
         await session.dispose();
@@ -718,7 +738,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         if (
           connectionRef.current?.conversationId !== args.conversationId &&
           outgoingRef.current?.conversationId !== args.conversationId &&
-          !sessionRef.current
+          joiningConversationIdRef.current !== args.conversationId
         ) {
           await removeSelfPresence(args.conversationId);
         }
@@ -736,11 +756,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           .select("user_id")
           .eq("conversation_id", args.conversationId);
         if (gen !== sessionGenRef.current) {
-          // Only remove the seat if no newer join took over this conversation.
+          // Only keep the seat if a newer join is targeting this exact same conversation.
           if (
             connectionRef.current?.conversationId !== args.conversationId &&
             outgoingRef.current?.conversationId !== args.conversationId &&
-            !sessionRef.current
+            joiningConversationIdRef.current !== args.conversationId
           ) {
             await removeSelfPresence(args.conversationId);
           }
@@ -754,6 +774,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             ...callJoinedPeersRef.current,
           ]),
         ].filter((id) => id !== user.id);
+      }
+      if (joiningConversationIdRef.current === args.conversationId) {
+        joiningConversationIdRef.current = null;
       }
       setConnection({
         conversationId: args.conversationId,
@@ -808,7 +831,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       isGroup?: boolean;
       withVideo?: boolean;
     }) => {
-      if (!user) return;
+      if (!user || callOpBusyRef.current) return;
+      callOpBusyRef.current = true;
+      try {
       const withVideo = !!args.withVideo;
       const isGroup = !!args.isGroup;
       // 1:1 defense: never ring someone you've blocked/ignored (UI should hide,
@@ -976,6 +1001,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           await leaveCall();
         })();
       }, RING_TIMEOUT_MS);
+      } finally {
+        callOpBusyRef.current = false;
+      }
     },
     [
       clearRingTimer,
@@ -995,6 +1023,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       peerNames?: Record<string, string>;
       isGroup?: boolean;
     }) => {
+      if (callOpBusyRef.current) return;
+      callOpBusyRef.current = true;
+      try {
       const isGroup = !!args.isGroup;
       // Match startCall — never join a 1:1 with a blocked/ignored peer.
       if (!isGroup) {
@@ -1045,6 +1076,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         peerNames: args.peerNames,
         createSession: false,
       });
+      } finally {
+        callOpBusyRef.current = false;
+      }
     },
     [joinMesh],
   );
@@ -1067,8 +1101,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   }, [clearRingTimer, leaveCall, user]);
 
   const acceptCall = useCallback(async () => {
-    const invite = incoming;
-    if (!invite || !user) return;
+    const invite = incomingRef.current ?? incoming;
+    if (!invite || !user || callOpBusyRef.current) return;
+    callOpBusyRef.current = true;
+    try {
     const declineHidden = () => {
       stopIncomingAlerts();
       const declinePayload: CtrlPayload = {
@@ -1141,6 +1177,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       peerNames: { [invite.fromUserId]: invite.fromUsername },
       createSession: false,
     });
+    } finally {
+      callOpBusyRef.current = false;
+    }
   }, [clearRingTimer, incoming, joinMesh, stopIncomingAlerts, user]);
 
   const declineCall = useCallback(() => {
@@ -2305,7 +2344,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     <CallSessionContext.Provider value={value}>
       {children}
       {incoming && !connection ? (
-        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[115] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
           <div className="w-full max-w-sm rounded-lg border border-[var(--ms-border)] bg-[var(--ms-chat)] p-6 shadow-2xl">
             <div className="flex flex-col items-center text-center">
               <div className="relative mb-4 flex h-16 w-16 items-center justify-center">

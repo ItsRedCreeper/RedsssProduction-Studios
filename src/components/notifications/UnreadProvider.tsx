@@ -104,6 +104,9 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   /** Optimistic read watermarks — refresh must not revive older badges. */
   const pendingChannelReadsRef = useRef(new Map<string, string>());
   const pendingDmReadsRef = useRef(new Map<string, string>());
+  /** Separate client-clock-clamped cutoff for filtering refreshed notifications only. */
+  const pendingChannelNotifCutoffRef = useRef(new Map<string, string>());
+  const pendingDmNotifCutoffRef = useRef(new Map<string, string>());
 
   const refresh = useCallback(async () => {
     if (!user) {
@@ -163,13 +166,17 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         const meta = item.meta ?? {};
         const chId = typeof meta.channel_id === "string" ? meta.channel_id : null;
         if (chId) {
-          const wm = pendingChannelReadsRef.current.get(chId);
+          const wm =
+            pendingChannelNotifCutoffRef.current.get(chId) ??
+            pendingChannelReadsRef.current.get(chId);
           if (wm && item.created_at <= wm) return false;
         }
         const convId =
           typeof meta.conversation_id === "string" ? meta.conversation_id : null;
         if (convId) {
-          const wm = pendingDmReadsRef.current.get(convId);
+          const wm =
+            pendingDmNotifCutoffRef.current.get(convId) ??
+            pendingDmReadsRef.current.get(convId);
           if (wm && item.created_at <= wm) return false;
         }
         return true;
@@ -483,7 +490,8 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
           return meta.channel_id === channelId || !!item.link?.includes(channelId);
         })
         .map((item) => item.id);
-      pendingChannelReadsRef.current.set(channelId, sweepCutoff);
+      pendingChannelReadsRef.current.set(channelId, when);
+      pendingChannelNotifCutoffRef.current.set(channelId, sweepCutoff);
       setChannels((prev) => prev.filter((row) => row.channel_id !== channelId));
       // Remove from local state before publishReadSync (which fires synchronously).
       // Delete exact loaded IDs (triggers insert notifications 100-700ms after message
@@ -533,7 +541,8 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
             !!item.link?.includes(conversationId),
         )
         .map((item) => item.id);
-      pendingDmReadsRef.current.set(conversationId, sweepCutoff);
+      pendingDmReadsRef.current.set(conversationId, when);
+      pendingDmNotifCutoffRef.current.set(conversationId, sweepCutoff);
       setDms((prev) =>
         prev.filter((row) => row.conversation_id !== conversationId),
       );

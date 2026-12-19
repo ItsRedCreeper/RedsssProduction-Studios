@@ -739,41 +739,27 @@ export function ServerSettingsModal({
     setSaving(true);
     setError(null);
     const supabase = createClient();
-    // Discord: new roles sit just above @everyone (the default role).
     const defaultRole = roles.find((role) => role.is_default);
     const newPosition = (defaultRole?.position ?? -1) + 1;
-    const toBump = roles.filter((role) => role.position >= newPosition);
-    for (const role of toBump) {
-      const { error: bumpError } = await supabase
-        .from("roles")
-        .update({ position: role.position + 1 })
-        .eq("id", role.id);
-      if (bumpError) {
-        setSaving(false);
-        setError(bumpError.message);
-        return;
-      }
-    }
     const templatePerms =
       defaultRole?.permissions &&
       typeof defaultRole.permissions === "object" &&
       !Array.isArray(defaultRole.permissions)
         ? (defaultRole.permissions as PermissionMap)
         : DEFAULT_MEMBER_PERMISSIONS;
-    const { data, error: insertError } = await supabase
-      .from("roles")
-      .insert({
-        server_id: server.id,
-        name: trimmed,
-        color: roleColor,
-        position: newPosition,
-        hoist: false,
-        permissions: templatePerms,
-      })
-      .select("*")
-      .single();
+    const { data, error: insertError } = await supabase.rpc(
+      "create_server_role" as never,
+      {
+        p_server_id: server.id,
+        p_name: trimmed,
+        p_color: roleColor,
+        p_permissions: templatePerms,
+        p_hoist: false,
+      } as never,
+    );
+    const createdRole = data as Role | null;
     setSaving(false);
-    if (insertError || !data) {
+    if (insertError || !createdRole) {
       setError(insertError?.message ?? "Could not create role.");
       return;
     }
@@ -782,11 +768,11 @@ export function ServerSettingsModal({
         ? { ...role, position: role.position + 1 }
         : role,
     );
-    const next = [...bumped, data].sort(compareRolePositionDesc);
+    const next = [...bumped, createdRole].sort(compareRolePositionDesc);
     setRoles(next);
     onRolesChanged?.(next);
     setRoleName("");
-    setSelectedRoleId(data.id);
+    setSelectedRoleId(createdRole.id);
   }
 
   async function saveRole(
@@ -834,10 +820,18 @@ export function ServerSettingsModal({
             }
             return acc;
           }, {});
+    const existingPerms =
+      role.permissions && typeof role.permissions === "object" && !Array.isArray(role.permissions)
+        ? (role.permissions as PermissionMap)
+        : {};
     const sanitized: PermissionMap = { ...nextPermissions };
     if (actorPerms && !actorPerms.ADMINISTRATOR) {
       for (const key of Object.values(PERMISSIONS)) {
-        if (sanitized[key] && !actorPerms[key]) sanitized[key] = false;
+        if (!actorPerms[key]) {
+          // Preserve existing permission values the editor does not hold.
+          if (existingPerms[key] !== undefined) sanitized[key] = existingPerms[key];
+          else if (sanitized[key]) sanitized[key] = false;
+        }
       }
     }
     setError(null);
@@ -1201,7 +1195,7 @@ export function ServerSettingsModal({
         creator_id: userId,
         max_uses: inviteMaxUses === "" ? null : Number(inviteMaxUses),
         expires_at: expiresAt,
-        is_permanent: inviteExpiryHours === "never" && inviteMaxUses === "",
+        is_permanent: false,
         channel_id: inviteChannelId || null,
         uses: 0,
       })
@@ -1418,7 +1412,9 @@ export function ServerSettingsModal({
         ? asChannelOverrides(categoryForChannel.permission_overrides)
         : undefined;
     if (newChannelPrivate && overrides && actorRoleIds.length > 0) {
+      const defaultRoleId = roles.find((r) => r.is_default)?.id;
       for (const roleId of actorRoleIds) {
+        if (roleId === defaultRoleId) continue;
         overrides = setRoleChannelView(overrides, roleId, true);
       }
     }

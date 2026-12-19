@@ -9135,7 +9135,9 @@ export function MessengerShell({
           categories={categories}
           channelCount={channels.length}
           existingNames={channels.map((channel) => channel.name)}
-          creatorRoleIds={myRoleIds}
+          creatorRoleIds={myRoleIds.filter(
+            (id) => !serverRoles.find((r) => r.id === id)?.is_default,
+          )}
           initialType={createChannelType}
           initialCategoryId={createChannelCategoryId}
           onClose={() => setCreateChannelOpen(false)}

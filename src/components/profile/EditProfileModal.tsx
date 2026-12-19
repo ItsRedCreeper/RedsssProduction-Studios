@@ -193,7 +193,7 @@ export function EditProfileModal({
   }
 
   return (
-    <div className="fixed inset-0 z-[95] flex items-center justify-center p-4" role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-[105] flex items-center justify-center p-4" role="dialog" aria-modal="true">
       <button
         type="button"
         className="absolute inset-0 bg-black/75"

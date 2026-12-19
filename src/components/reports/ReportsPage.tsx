@@ -534,15 +534,17 @@ export function ReportsPage() {
       if (!opts?.quiet) setDetailLoading(false);
 
       if (error || !report) {
-        // Deleted or no longer visible.
-        if (detailIdRef.current === id) {
-          detailIdRef.current = null;
-          setDetail(null);
-          setComments([]);
-          setAttachments([]);
-          setEditing(false);
-          setView({ kind: "list" });
-          setDetailError(null);
+        // Only close when actually deleted/not found; keep state on transient refresh errors.
+        if (error === "Report not found." || (!error && !report)) {
+          if (detailIdRef.current === id) {
+            detailIdRef.current = null;
+            setDetail(null);
+            setComments([]);
+            setAttachments([]);
+            setEditing(false);
+            setView({ kind: "list" });
+            setDetailError(null);
+          }
         }
         return;
       }

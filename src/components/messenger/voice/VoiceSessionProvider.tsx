@@ -343,8 +343,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
 
       let peersLive = false;
       const session = new LiveKitMediaSession({
-        onRemoteMedia: applyRemoteMedia,
+        onRemoteMedia: (peerId, media) => {
+          if (gen !== sessionGenRef.current) return;
+          applyRemoteMedia(peerId, media);
+        },
         onSpeaking: (peerId, speaking) => {
+          if (gen !== sessionGenRef.current) return;
           if (peerId === userIdRef.current) {
             if (!mutedRef.current) setLocalSpeaking(speaking);
             else setLocalSpeaking(false);
@@ -360,10 +364,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           });
         },
         onPeerJoined: (peerId) => {
+          if (gen !== sessionGenRef.current) return;
           void checkPeerBlock(peerId);
           if (peersLive) playSound("voice-user-join");
         },
         onPeerLeft: () => {
+          if (gen !== sessionGenRef.current) return;
           if (peersLive) playSound("voice-user-leave");
         },
         onLocalStreams: ({ camera, screen }) => {
@@ -776,14 +782,26 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       };
       const voiceError = await saveVoiceState(row);
       if (op !== voiceOpRef.current) {
-        const client = createClient();
-        const { data: existing } = await client
-          .from("voice_states")
-          .select("channel_id")
-          .eq("user_id", userId)
-          .maybeSingle();
-        if (existing?.channel_id === args.channelId) {
-          await client.from("voice_states").delete().eq("user_id", userId);
+        const live = connectionRef.current;
+        if (!live || live.channelId === args.channelId) {
+          // Only delete the stale channel row; never wipe a newer channel's seat.
+          await createClient()
+            .from("voice_states")
+            .delete()
+            .eq("user_id", userId)
+            .eq("channel_id", args.channelId);
+        } else {
+          // Stale upsert may have overwritten the newer channel's row; restore it.
+          await saveVoiceState({
+            user_id: userId,
+            channel_id: live.channelId,
+            server_id: live.serverId,
+            muted: mutedRef.current,
+            deafened: deafenedRef.current,
+            camera_on: cameraOnRef.current,
+            screen_on: screenSharingRef.current,
+            updated_at: new Date().toISOString(),
+          });
         }
         return;
       }
