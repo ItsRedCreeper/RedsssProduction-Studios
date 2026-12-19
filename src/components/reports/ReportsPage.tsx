@@ -451,8 +451,11 @@ export function ReportsPage() {
 
   editingRef.current = editing;
 
+  const listSeqRef = useRef(0);
+
   const refreshList = useCallback(
     async (opts?: { silent?: boolean }) => {
+      const seq = ++listSeqRef.current;
       if (!user) {
         setReports([]);
         setListLoading(false);
@@ -469,6 +472,7 @@ export function ReportsPage() {
         status: statusFilter,
         sort: sortMode,
       });
+      if (seq !== listSeqRef.current) return;
       if (!opts?.silent) setListLoading(false);
       if (error) {
         if (!opts?.silent) {

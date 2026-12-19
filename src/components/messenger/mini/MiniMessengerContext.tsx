@@ -71,8 +71,13 @@ export function MiniMessengerProvider({ children }: { children: ReactNode }) {
   // Leaving /messenger: keep last page path for the floating panel.
   useEffect(() => {
     if (isMessengerRoute(pathname) && pathname) {
-      rememberMessengerPath(pathname);
-      setPathState(pathname);
+      const isPreview =
+        typeof window !== "undefined" &&
+        new URLSearchParams(window.location.search).get("preview") === "1";
+      if (!isPreview) {
+        rememberMessengerPath(pathname);
+        setPathState(pathname);
+      }
       // Full messenger owns the experience — hide floating shell to avoid
       // double realtime subscriptions.
       setOpen(false);
@@ -118,7 +123,9 @@ export function MiniMessengerProvider({ children }: { children: ReactNode }) {
     const normalized =
       next.startsWith("/messenger") ? next : messengerHomePath();
     setPathState(normalized);
-    rememberMessengerPath(normalized.split("?")[0] ?? normalized);
+    const [base, query] = normalized.split("?");
+    if (query && new URLSearchParams(query).get("preview") === "1") return;
+    rememberMessengerPath(base ?? normalized);
   }, []);
 
   const value = useMemo<MiniMessengerContextValue>(

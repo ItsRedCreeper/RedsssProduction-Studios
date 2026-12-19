@@ -978,7 +978,7 @@ export function MessageComposer({
                       Upload a File
                     </button>
                   ) : null}
-                  {onPickGif ? (
+                  {allowAttach && onPickGif ? (
                     <button
                       type="button"
                       className="block w-full px-3 py-2 text-left text-sm text-[var(--ms-text)] hover:bg-[#404249]"
@@ -992,7 +992,7 @@ export function MessageComposer({
                       GIF
                     </button>
                   ) : null}
-                  {onPickSticker && stickers.length > 0 ? (
+                  {allowAttach && onPickSticker && stickers.length > 0 ? (
                     <button
                       type="button"
                       className="block w-full px-3 py-2 text-left text-sm text-[var(--ms-text)] hover:bg-[#404249]"

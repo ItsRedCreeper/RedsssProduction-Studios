@@ -38,7 +38,8 @@ export function AccountSessionGuard() {
         // Only kick when another browser truly owns the seat — not on key drift.
         await releaseAccountSession();
         clearAccountSessionKey();
-        await supabase.auth.signOut();
+        // Local-only sign-out so we do not revoke the browser that now holds the seat.
+        await supabase.auth.signOut({ scope: "local" });
         router.replace(loginPath("/"));
       }
     }

@@ -126,14 +126,14 @@ export async function claimOrRejectAccountSession(): Promise<string | null> {
   });
   if (error) {
     // Transport / RPC failure is not a seat conflict — do not mislabel it.
-    await supabase.auth.signOut();
+    await supabase.auth.signOut({ scope: "local" });
     // Drop the key so a retry mints a fresh claim instead of fighting a stale one.
     clearAccountSessionKey();
     return "Could not start your session. Check your connection and try again.";
   }
   const result = parseClaim(data);
   if (!result.ok) {
-    await supabase.auth.signOut();
+    await supabase.auth.signOut({ scope: "local" });
     clearAccountSessionKey();
     if (result.error === "already_in_use") return ACCOUNT_ALREADY_IN_USE;
     return "Could not start your session. Try again.";

@@ -137,7 +137,9 @@ export function EditChannelModal({
     );
     setTarget(EVERYONE_OVERRIDE_KEY);
     setError(null);
-  }, [open, channel]);
+    // Reset only when opening or switching channel — not on every refetch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, channel?.id]);
 
   const sortedRoles = useMemo(
     () => [...roles].sort(compareRolePositionDesc),

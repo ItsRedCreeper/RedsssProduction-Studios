@@ -66,7 +66,9 @@ export function CreateChannelModal({
           categories[0]?.id ??
           "";
     setCategoryId(preferred);
-  }, [open, initialType, initialCategoryId, categories]);
+    // Reset only when opening or initial defaults change — not on categories refetch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialType, initialCategoryId]);
 
   useEscapeToClose(open, onClose);
 

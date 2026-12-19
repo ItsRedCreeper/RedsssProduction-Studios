@@ -182,7 +182,8 @@ export async function GET(request: NextRequest) {
       : null;
   const claimOk = claimRow?.ok === true;
   if (!claimOk) {
-    await supabase.auth.signOut();
+    // Local-only sign-out so a rejected 2nd login never revokes the active session.
+    await supabase.auth.signOut({ scope: "local" });
     // Only seat conflicts map to already_in_use; RPC/transport failures
     // should not look like another browser stole the account.
     const seatTaken =

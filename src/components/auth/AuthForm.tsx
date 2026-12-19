@@ -177,7 +177,7 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
       if (blocked) {
         setError(blocked);
         setGoogleLinkPrompt(false);
-        await supabase.auth.signOut();
+        await supabase.auth.signOut({ scope: "local" });
         return;
       }
       setGoogleLinkPrompt(false);

@@ -124,6 +124,9 @@ type ServerSettingsModalProps = {
   canManageRoles?: boolean;
   canKickMembers?: boolean;
   canBanMembers?: boolean;
+  canTimeoutMembers?: boolean;
+  canManageNicknames?: boolean;
+  canChangeNickname?: boolean;
   canCreateInvites?: boolean;
   canManageEmojis?: boolean;
   /** Caller's role ids — used for Discord-style hierarchy checks. */
@@ -153,6 +156,9 @@ export function ServerSettingsModal({
   canManageRoles = false,
   canKickMembers = false,
   canBanMembers = false,
+  canTimeoutMembers = false,
+  canManageNicknames = false,
+  canChangeNickname = false,
   canCreateInvites = false,
   canManageEmojis = false,
   actorRoleIds = [],
@@ -246,7 +252,15 @@ export function ServerSettingsModal({
       case "roles":
         return canManageRoles || isOwner;
       case "members":
-        return canManageRoles || canKickMembers || canBanMembers || isOwner;
+        return (
+          canManageRoles ||
+          canKickMembers ||
+          canBanMembers ||
+          canTimeoutMembers ||
+          canManageNicknames ||
+          canChangeNickname ||
+          isOwner
+        );
       case "invites":
         return canCreateInvites || isOwner;
       case "channels":
@@ -2372,7 +2386,13 @@ export function ServerSettingsModal({
             )}
 
             {tab === "members" &&
-              (canManageRoles || canKickMembers || canBanMembers || isOwner) && (
+              (canManageRoles ||
+                canKickMembers ||
+                canBanMembers ||
+                canTimeoutMembers ||
+                canManageNicknames ||
+                canChangeNickname ||
+                isOwner) && (
               <div className="space-y-3">
                 <input
                   value={memberQuery}
@@ -2500,7 +2520,7 @@ export function ServerSettingsModal({
                                 Ban
                               </button>
                             )}
-                            {(canKickMembers || canBanMembers || isOwner) && (
+                            {(canTimeoutMembers || isOwner) && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -2512,7 +2532,7 @@ export function ServerSettingsModal({
                                 Timeout
                               </button>
                             )}
-                            {(canManageRoles || isOwner || member.user_id === userId) && (
+                            {(canManageNicknames || isOwner) && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -2526,6 +2546,19 @@ export function ServerSettingsModal({
                             )}
                           </div>
                         )}
+                        {member.user_id === userId &&
+                          (canChangeNickname || canManageNicknames || isOwner) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNickEditId(member.user_id);
+                                setNickDraft(member.nickname ?? "");
+                              }}
+                              className="rounded-md px-2 py-1 text-xs font-medium text-[var(--ms-text)] hover:bg-white/10"
+                            >
+                              Nick
+                            </button>
+                          )}
                       </div>
                       {member.timed_out_until &&
                       Date.parse(member.timed_out_until) > Date.now() ? (
@@ -2534,7 +2567,7 @@ export function ServerSettingsModal({
                             Timed out until{" "}
                             {new Date(member.timed_out_until).toLocaleString()}
                           </span>
-                          {(canKickMembers || canBanMembers || isOwner) && (
+                          {(canTimeoutMembers || isOwner) && (
                             <button
                               type="button"
                               onClick={() => void clearTimeout(member.user_id)}

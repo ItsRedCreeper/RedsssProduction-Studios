@@ -40,7 +40,7 @@ export type LiveKitMediaSessionOptions = {
   onAudioPlaybackBlocked?: (blocked: boolean) => void;
   onError?: (message: string) => void;
   onConnected?: () => void;
-  onDisconnected?: () => void;
+  onDisconnected?: (info?: { duplicateIdentity?: boolean }) => void;
   onReconnected?: () => void;
 };
 
@@ -264,6 +264,14 @@ export class LiveKitMediaSession {
     try {
       if (!this.muted) {
         await room.localParticipant.setMicrophoneEnabled(true);
+        // Re-check in case setMuted(true) ran while getUserMedia was pending.
+        if (this.muted && this.TrackSource) {
+          const pub = room.localParticipant.getTrackPublication(
+            this.TrackSource.Microphone as never,
+          );
+          if (pub?.track) await pub.mute();
+          else await room.localParticipant.setMicrophoneEnabled(false);
+        }
       }
     } catch (error) {
       console.warn("[livekit] mic enable failed", error);
@@ -348,13 +356,24 @@ export class LiveKitMediaSession {
           this.TrackSource!.Microphone as never,
         );
         if (pub?.track) {
-          if (muted) await pub.mute();
+          if (this.muted) await pub.mute();
           else await pub.unmute();
           this.ensureLocalMicProbe();
           return;
         }
-        if (!muted) {
-          await room.localParticipant.setMicrophoneEnabled(true);
+        if (this.muted) {
+          await room.localParticipant.setMicrophoneEnabled(false);
+          return;
+        }
+        await room.localParticipant.setMicrophoneEnabled(true);
+        // Re-check in case setMuted(true) ran while setMicrophoneEnabled was pending.
+        if (this.muted) {
+          const created = room.localParticipant.getTrackPublication(
+            this.TrackSource!.Microphone as never,
+          );
+          if (created?.track) await created.mute();
+          else await room.localParticipant.setMicrophoneEnabled(false);
+        } else {
           this.ensureLocalMicProbe();
         }
       } catch (error) {
@@ -872,8 +891,11 @@ export class LiveKitMediaSession {
         }
       },
     );
-    room.on(lk.RoomEvent.Disconnected, () => {
-      this.opts.onDisconnected?.();
+    room.on(lk.RoomEvent.Disconnected, (reason?: number) => {
+      const duplicateIdentity =
+        reason !== undefined &&
+        reason === lk.DisconnectReason?.DUPLICATE_IDENTITY;
+      this.opts.onDisconnected?.({ duplicateIdentity });
     });
     room.on(lk.RoomEvent.Reconnected, () => {
       this.syncAllRemoteParticipants();

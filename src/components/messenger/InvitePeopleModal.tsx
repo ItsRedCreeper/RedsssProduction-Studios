@@ -144,7 +144,8 @@ export function InvitePeopleModal({
     return () => {
       cancelled = true;
     };
-  }, [open, server.id, userId, memberUserIds]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- avoid wiping search/invite state on member array churn
+  }, [open, server.id, userId]);
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();

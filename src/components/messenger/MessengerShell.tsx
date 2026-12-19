@@ -907,8 +907,26 @@ export function MessengerShell({
         // Channel may have changed while the fetch was in flight.
         if (messagesChannelRef.current !== channelId) return;
         if (!canViewActiveChannelRef.current) return;
+        const fetchedIds = new Set(result.messages.map((row) => row.id));
+        const oldestFetchedTs = result.messages.reduce(
+          (min, row) => Math.min(min, Date.parse(row.created_at)),
+          Infinity,
+        );
         setMessages((prev) => {
-          const map = new Map(prev.map((row) => [row.id, row]));
+          const map = new Map<string, ChatMessage>();
+          for (const row of prev) {
+            // Keep optimistic sends, thread replies, and older paged history.
+            // Prune non-optimistic main-channel rows inside the fetched window that were deleted offline.
+            const isTemp = row.id.startsWith("temp-");
+            const isThreadReply = Boolean(row.thread_id);
+            const inWindow =
+              result.messages.length > 0 &&
+              Date.parse(row.created_at) >= oldestFetchedTs;
+            if (!isTemp && !isThreadReply && inWindow && !fetchedIds.has(row.id)) {
+              continue;
+            }
+            map.set(row.id, row);
+          }
           for (const row of result.messages) {
             map.set(row.id, keepNewerEdit(map.get(row.id), row));
           }
@@ -916,15 +934,14 @@ export function MessengerShell({
             (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
           );
         });
-        if (result.reactions?.length) {
-          setReactions((prev) => {
-            let next = prev;
-            for (const row of result.reactions) {
-              next = upsertReaction(next, row);
-            }
-            return next;
-          });
-        }
+        setReactions((prev) => {
+          // Replace reactions for fetched messages so offline removals disappear.
+          let next = prev.filter((row) => !fetchedIds.has(row.message_id));
+          for (const row of result.reactions ?? []) {
+            next = upsertReaction(next, row);
+          }
+          return next;
+        });
         const pollIds = result.messages
           .filter((message) => message.message_kind === "poll")
           .map((message) => message.id);
@@ -941,19 +958,13 @@ export function MessengerShell({
           ) {
             setPollVotesByMessage((prev) => {
               const next = { ...prev };
+              // Replace votes for fetched polls so offline unvotes disappear.
+              for (const pid of pollIds) {
+                next[pid] = [];
+              }
               for (const vote of votes) {
-                const list = next[vote.message_id] ?? [];
-                if (
-                  list.some(
-                    (row) =>
-                      row.user_id === vote.user_id &&
-                      row.option_index === vote.option_index,
-                  )
-                ) {
-                  continue;
-                }
                 next[vote.message_id] = [
-                  ...list,
+                  ...(next[vote.message_id] ?? []),
                   {
                     user_id: vote.user_id,
                     option_index: vote.option_index,
@@ -3528,6 +3539,24 @@ export function MessengerShell({
               return message;
             }),
           );
+          // Keep pinnedExtra in sync with remote unpins/edits.
+          setPinnedExtra((prev) => {
+            if (!row.pinned) {
+              return prev.some((m) => m.id === row.id)
+                ? prev.filter((m) => m.id !== row.id)
+                : prev;
+            }
+            return prev.map((m) =>
+              m.id === row.id
+                ? keepNewerEdit(m, {
+                    ...m,
+                    content: row.content,
+                    edited_at: row.edited_at,
+                    pinned: row.pinned,
+                  })
+                : m,
+            );
+          });
         },
       )
       .on(
@@ -3543,6 +3572,11 @@ export function MessengerShell({
           const row = payload.old as { id?: string };
           if (!row.id) return;
           setReplyTo((prev) => (prev?.id === row.id ? null : prev));
+          setPinnedExtra((prev) =>
+            prev.some((m) => m.id === row.id)
+              ? prev.filter((m) => m.id !== row.id)
+              : prev,
+          );
           setMessages((prev) =>
             prev
               .filter((message) => message.id !== row.id)
@@ -4517,16 +4551,20 @@ export function MessengerShell({
       const timeoutByUser = new Map(
         data.map((item) => [item.user_id, item.timed_out_until]),
       );
-      setMembers((prev) =>
-        prev.map((member) => ({
-          ...member,
-          timed_out_until: timeoutByUser.has(member.user_id)
+      setMembers((prev) => {
+        let changed = false;
+        const next = prev.map((member) => {
+          const nextUntil = timeoutByUser.has(member.user_id)
             ? (timeoutByUser.get(member.user_id) ?? null)
             : member.user_id === selfId
               ? (member.timed_out_until ?? null)
-              : null,
-        })),
-      );
+              : null;
+          if ((member.timed_out_until ?? null) === nextUntil) return member;
+          changed = true;
+          return { ...member, timed_out_until: nextUntil };
+        });
+        return changed ? next : prev;
+      });
     }
     void refreshTimeouts();
     const timer = window.setInterval(() => {
@@ -5831,17 +5869,20 @@ export function MessengerShell({
     return true;
   }
 
+  const pendingJumpRef = useRef<string | null>(null);
+  const deepLinkThreadHandledRef = useRef<string | null>(null);
+  const deepLinkHandledRef = useRef<string | null>(null);
+
   async function jumpToMessage(messageId: string) {
     // Leave thread view when the target is a main-channel / other-thread row.
+    // Use pendingJumpRef + effect below instead of setTimeout(staleClosure).
     if (activeThreadId) {
       const inThread = threadScopedMessages.some(
         (message) => message.id === messageId,
       );
       if (!inThread) {
+        pendingJumpRef.current = messageId;
         setActiveThreadId(null);
-        window.setTimeout(() => {
-          void jumpToMessage(messageId);
-        }, 50);
         return;
       }
     }
@@ -5849,12 +5890,7 @@ export function MessengerShell({
 
     // Page older history until the target is in the DOM (deep links / pins).
     for (let page = 0; page < 20; page += 1) {
-      const canPage = dmMode
-        ? dmHasMore
-        : activeThreadId
-          ? threadHasMore
-          : channelHasMore;
-      if (!canPage || loadingOlderMessages) break;
+      if (loadingOlderMessages) break;
       if (dmMode) await loadOlderDm();
       else await loadOlderChannel();
       await new Promise((resolve) => window.setTimeout(resolve, 60));
@@ -5863,7 +5899,13 @@ export function MessengerShell({
     setToast("That message isn't in the loaded history.");
   }
 
-  const deepLinkHandledRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (activeThreadId !== null || !pendingJumpRef.current) return;
+    const targetId = pendingJumpRef.current;
+    pendingJumpRef.current = null;
+    void jumpToMessage(targetId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once when thread closes
+  }, [activeThreadId]);
 
   // Deep-link ?msg= / ?thread= from copied message links.
   // Thread-only (?thread= without ?msg=) must still open the thread pane —
@@ -5892,9 +5934,16 @@ export function MessengerShell({
           unblockedMessages.some(
             (m) => m.id === threadId || m.thread_id === threadId,
           ));
+      const threadKey = `${activeChannelId ?? ""}:${threadId}`;
       if (threadOk && threadId !== activeThreadId) {
-        setActiveThreadId(threadId);
-        return;
+        // Only auto-open once per channel/thread URL so closing the thread isn't reverted.
+        if (deepLinkThreadHandledRef.current !== threadKey) {
+          deepLinkThreadHandledRef.current = threadKey;
+          setActiveThreadId(threadId);
+          return;
+        }
+      } else if (threadOk && threadId === activeThreadId) {
+        deepLinkThreadHandledRef.current = threadKey;
       }
       // Thread-only links are done once the pane is selected.
       if (!msgId) return;
@@ -5902,6 +5951,14 @@ export function MessengerShell({
       if (!threadOk) return;
       // ?thread=&msg= waits for that thread's messages before highlighting.
       if (threadMessagesLoadedFor !== threadId) return;
+    } else if (msgId && activeThreadId && pane === "server") {
+      // Main-channel ?msg= deep link while currently viewing a thread: leave thread once.
+      const mainKey = `main:${activeChannelId ?? ""}:${msgId}`;
+      if (deepLinkThreadHandledRef.current !== mainKey) {
+        deepLinkThreadHandledRef.current = mainKey;
+        setActiveThreadId(null);
+        return;
+      }
     }
 
     if (!msgId) return;
@@ -6343,14 +6400,17 @@ export function MessengerShell({
       return;
     }
     if (otherId) {
+      sendingRef.current = true;
       const { blockedByThem } = await loadIsBlockedBy(otherId);
       if (
         activeConversationId !== conversationId ||
         scopeRef.current !== sendScope
       ) {
+        sendingRef.current = false;
         return;
       }
       if (blockedByThem) {
+        sendingRef.current = false;
         setDmBlockedByThem(true);
         setError("This user has blocked you.");
         return;
@@ -6358,12 +6418,17 @@ export function MessengerShell({
     }
     const content = (contentOverride ?? draftSnapshot).trim();
     const filesSnapshot = pendingFiles;
-    if (!content && filesSnapshot.length === 0) return;
+    if (!content && filesSnapshot.length === 0) {
+      sendingRef.current = false;
+      return;
+    }
     if (content.length > MESSAGE_MAX) {
+      sendingRef.current = false;
       setError(MESSAGE_MAX_REACHED);
       return;
     }
     if (filesSnapshot.some((item) => item.file.size > MAX_ATTACHMENT_BYTES)) {
+      sendingRef.current = false;
       setError("One or more files are too large.");
       return;
     }
@@ -6371,6 +6436,7 @@ export function MessengerShell({
       activeConversationId !== conversationId ||
       scopeRef.current !== sendScope
     ) {
+      sendingRef.current = false;
       return;
     }
     const text = content
@@ -6819,10 +6885,6 @@ export function MessengerShell({
 
   async function toggleReaction(messageId: string, emoji: string) {
     if (!user || messageId.startsWith("temp-")) return;
-    if (!dmMode && !canAddReactions) {
-      setError("You don't have permission to add reactions.");
-      return;
-    }
     const userId = user.id;
     const existing = reactions.find(
       (reaction) =>
@@ -6830,6 +6892,11 @@ export function MessengerShell({
         reaction.user_id === userId &&
         reaction.emoji === emoji,
     );
+    // Allow removing your own reaction even if ADD_REACTIONS was later revoked.
+    if (!existing && !dmMode && !canAddReactions) {
+      setError("You don't have permission to add reactions.");
+      return;
+    }
     // In-flight optimistic reaction: ignore double-clicks until it resolves.
     if (existing?.id.startsWith("temp-")) return;
 
@@ -6971,10 +7038,11 @@ export function MessengerShell({
     // Discord: system notice when pinning (not itself pinnable).
     if (next && pane === "server" && activeChannelId && user) {
       const notice = `${profile?.username ?? "Someone"} pinned a message to this channel.`;
+      const pinChannelId = activeChannelId;
       const { data: systemRow } = await supabase
         .from("messages")
         .insert({
-          channel_id: activeChannelId,
+          channel_id: pinChannelId,
           user_id: user.id,
           content: notice,
           is_system: true,
@@ -6982,18 +7050,22 @@ export function MessengerShell({
         })
         .select("*")
         .single();
-      if (systemRow) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            ...systemRow,
-            profiles: {
-              username: profile?.username ?? "System",
-              avatar_url: profile?.avatar_url ?? null,
-            },
-            reply_to: null,
-          },
-        ]);
+      if (systemRow && activeChannelRef.current === pinChannelId) {
+        setMessages((prev) =>
+          prev.some((m) => m.id === systemRow.id)
+            ? prev
+            : [
+                ...prev,
+                {
+                  ...systemRow,
+                  profiles: {
+                    username: profile?.username ?? "System",
+                    avatar_url: profile?.avatar_url ?? null,
+                  },
+                  reply_to: null,
+                },
+              ],
+        );
       }
     }
   }
@@ -7113,7 +7185,9 @@ export function MessengerShell({
       attachment_type: first?.type ?? null,
     });
     if (insertError) {
+      setForwardMessage(null);
       setError(insertError.message);
+      setToast("Could not forward message to DM.");
       return;
     }
     setToast("Message forwarded");
@@ -7185,17 +7259,23 @@ export function MessengerShell({
       return;
     }
     lastChannelSendAt.current[channelId] = Date.now();
-    setMessages((prev) => [
-      ...prev,
-      {
-        ...data,
-        profiles: {
-          username: profile?.username ?? "You",
-          avatar_url: profile?.avatar_url ?? null,
-        },
-        reply_to: null,
-      },
-    ]);
+    if (activeChannelRef.current === channelId) {
+      setMessages((prev) =>
+        prev.some((m) => m.id === data.id)
+          ? prev
+          : [
+              ...prev,
+              {
+                ...data,
+                profiles: {
+                  username: profile?.username ?? "You",
+                  avatar_url: profile?.avatar_url ?? null,
+                },
+                reply_to: null,
+              },
+            ],
+      );
+    }
   }
 
   async function votePoll(messageId: string, optionIndex: number) {
@@ -8911,6 +8991,9 @@ export function MessengerShell({
           canManageRoles={canManageRoles || !!myPerms.ADMINISTRATOR}
           canKickMembers={canKickMembers || !!myPerms.ADMINISTRATOR}
           canBanMembers={canBanMembers || !!myPerms.ADMINISTRATOR}
+          canTimeoutMembers={!!myPerms.TIMEOUT_MEMBERS || !!myPerms.ADMINISTRATOR}
+          canManageNicknames={!!myPerms.MANAGE_NICKNAMES || !!myPerms.ADMINISTRATOR}
+          canChangeNickname={!!myPerms.CHANGE_NICKNAME || !!myPerms.MANAGE_NICKNAMES || !!myPerms.ADMINISTRATOR}
           canCreateInvites={canCreateInvites}
           canManageEmojis={canManageEmojis || !!myPerms.ADMINISTRATOR}
           actorRoleIds={myRoleIds}

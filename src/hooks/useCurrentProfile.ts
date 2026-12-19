@@ -84,12 +84,26 @@ async function fetchProfile(userId: string) {
 }
 
 function applyUser(nextUser: User | null) {
-  const sameUser = snapshot.user?.id === nextUser?.id;
-  setSnapshot({
-    user: nextUser,
-    profile: sameUser ? snapshot.profile : null,
-    loading: false,
-  });
+  const prev = snapshot.user;
+  const sameUser = prev?.id === nextUser?.id;
+  const keepUserRef =
+    sameUser &&
+    prev?.email === nextUser?.email &&
+    prev?.updated_at === nextUser?.updated_at &&
+    (prev?.identities?.length ?? 0) === (nextUser?.identities?.length ?? 0);
+  const resolvedUser = keepUserRef ? prev : nextUser;
+  const resolvedProfile = sameUser ? snapshot.profile : null;
+  if (
+    snapshot.user !== resolvedUser ||
+    snapshot.profile !== resolvedProfile ||
+    snapshot.loading
+  ) {
+    setSnapshot({
+      user: resolvedUser,
+      profile: resolvedProfile,
+      loading: false,
+    });
+  }
   if (nextUser && (!sameUser || !snapshot.profile)) {
     void fetchProfile(nextUser.id);
   }

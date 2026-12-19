@@ -170,11 +170,18 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const incomingRef = useRef<IncomingCall | null>(null);
   const pendingIncomingRef = useRef<string | null>(null);
   const inviteResendRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const deafenedRef = useRef(deafened);
+  const blockedIdsRef = useRef(blockedIds);
+  const ignoredIdsRef = useRef(ignoredIds);
+  const inboundBlockedRef = useRef<string[]>([]);
 
   connectionRef.current = connection;
   outgoingRef.current = outgoing;
   incomingRef.current = incoming;
   mutedRef.current = muted;
+  deafenedRef.current = deafened;
+  blockedIdsRef.current = blockedIds;
+  ignoredIdsRef.current = ignoredIds;
   userIdRef.current = user?.id ?? null;
   voiceBusyRef.current = !!voice?.connection;
 
@@ -274,7 +281,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         user_id: user.id,
         camera_on: opts.cameraOn,
         screen_on: opts.screenOn,
-      });
+        updated_at: new Date().toISOString(),
+      } as never);
     },
     [user],
   );
@@ -322,6 +330,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
     }
     if (conn && uid) {
+      // Remove seat BEFORE broadcasting so peer verification sees the seat gone.
+      await removeSelfPresence(conn.conversationId);
       // Group: announce self-left only. 1:1: end tears down the call for both.
       const leavePayload: CtrlPayload = conn.isGroup
         ? {
@@ -346,7 +356,6 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           void broadcastInbox(peerId, leavePayload);
         }
       }
-      await removeSelfPresence(conn.conversationId);
       if (leaveGen === sessionGenRef.current) {
         openCallsRequestRef.current += 1;
         setOpenCalls((prev) => {
@@ -560,10 +569,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         },
       });
       session.setMuted(mutedRef.current);
-      session.setDeafened(deafened);
+      session.setDeafened(deafenedRef.current);
       session.setOutputDeviceId(devices.outputDeviceId);
       session.setOutputVolume(devices.outputVolume);
       session.setMediaQualityPrefs(mediaQualityRef.current);
+      session.setBlockedPeerIds([
+        ...new Set([
+          ...blockedIdsRef.current,
+          ...ignoredIdsRef.current,
+          ...inboundBlockedRef.current,
+        ]),
+      ]);
       sessionRef.current = session;
 
       try {
@@ -632,7 +648,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
 
       session.setBlockedPeerIds([
-        ...new Set([...blockedIds, ...ignoredIds]),
+        ...new Set([
+          ...blockedIdsRef.current,
+          ...ignoredIdsRef.current,
+          ...inboundBlockedRef.current,
+        ]),
       ]);
       let seatedPeerIds = args.peerUserIds.filter((id) => id !== user.id);
       if (args.isGroup) {
@@ -727,6 +747,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
 
       const supabase = createClient();
+      // Sweep stale DM call seats/sessions so crashed calls don't block ringing.
+      await supabase.rpc("cleanup_stale_dm_calls" as never);
       const { data: existing } = await supabase
         .from("dm_call_sessions")
         .select("conversation_id, with_video")
@@ -911,7 +933,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const cancelOutgoing = useCallback(async () => {
     const ring = outgoingRef.current;
     clearRingTimer();
+    setOutgoing(null);
+    await leaveCall();
     if (ring && user) {
+      // Broadcast cancel AFTER seat/session teardown so callee verification passes.
       const cancelPayload: CtrlPayload = {
         kind: "cancel",
         from: user.id,
@@ -920,8 +945,6 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       void broadcastCtrl(ring.conversationId, cancelPayload);
       void broadcastInbox(ring.peerUserId, cancelPayload);
     }
-    setOutgoing(null);
-    await leaveCall();
   }, [clearRingTimer, leaveCall, user]);
 
   const acceptCall = useCallback(async () => {
@@ -1447,17 +1470,39 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             .select("conversation_id, started_by")
             .eq("conversation_id", msg.conversationId)
             .maybeSingle();
+          const activeConn = connectionRef.current;
           const stillActive =
-            connectionRef.current?.conversationId === msg.conversationId;
+            activeConn?.conversationId === msg.conversationId;
           if (session && stillActive && msg.kind === "end") {
-            // Session still live — treat as peer leave only if their seat is gone.
-            const { data: seat } = await supabase
+            // Confirm sender's seat is actually gone (retry once for tiny races).
+            let { data: seat } = await supabase
               .from("dm_call_participants")
               .select("user_id")
               .eq("conversation_id", msg.conversationId)
               .eq("user_id", msg.from)
               .maybeSingle();
+            if (seat) {
+              await new Promise((r) => window.setTimeout(r, 200));
+              ({ data: seat } = await supabase
+                .from("dm_call_participants")
+                .select("user_id")
+                .eq("conversation_id", msg.conversationId)
+                .eq("user_id", msg.from)
+                .maybeSingle());
+            }
             if (seat) return;
+            // In a 1:1 call, when the other person leaves, end the call for us too.
+            if (!activeConn.isGroup) {
+              openCallsRequestRef.current += 1;
+              setOpenCalls((prev) => {
+                if (!(msg.conversationId in prev)) return prev;
+                const next = { ...prev };
+                delete next[msg.conversationId];
+                return next;
+              });
+              void leaveCall();
+              return;
+            }
             openCallsRequestRef.current += 1;
             setConnection((prev) =>
               prev && prev.conversationId === msg.conversationId
@@ -1554,7 +1599,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     const muteIds = [
       ...new Set([...blockedIds, ...ignoredIds]),
     ];
-    sessionRef.current?.setBlockedPeerIds(muteIds);
+    sessionRef.current?.setBlockedPeerIds([
+      ...new Set([...muteIds, ...inboundBlockedRef.current]),
+    ]);
     if (!active) return;
     if (active.isGroup) {
       // Also re-check inbound blocks for seated peers.
@@ -1562,15 +1609,18 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         const inbound: string[] = [];
         for (const peerId of active.peerUserIds) {
           if (muteIds.includes(peerId)) continue;
-          const { blockedByThem } = await loadIsBlockedBy(peerId);
+          const { blockedByThem, error } = await loadIsBlockedBy(peerId);
+          if (error) {
+            // Keep previously known state on transient error; still mute peer.
+            if (inboundBlockedRef.current.includes(peerId)) inbound.push(peerId);
+            continue;
+          }
           if (blockedByThem) inbound.push(peerId);
         }
-        if (inbound.length > 0) {
-          sessionRef.current?.setBlockedPeerIds([
-            ...muteIds,
-            ...inbound,
-          ]);
-        }
+        inboundBlockedRef.current = inbound;
+        sessionRef.current?.setBlockedPeerIds([
+          ...new Set([...muteIds, ...inbound]),
+        ]);
       })();
       return;
     }
@@ -1581,12 +1631,49 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       return;
     }
     void (async () => {
-      const { blockedByThem } = await loadIsBlockedBy(peerId);
+      const { blockedByThem, error } = await loadIsBlockedBy(peerId);
+      if (error) {
+        // Transient RPC failure: fail closed on audio, do not hang up the call.
+        sessionRef.current?.setBlockedPeerIds([
+          ...new Set([...muteIds, ...inboundBlockedRef.current, peerId]),
+        ]);
+        return;
+      }
       if (blockedByThem && connectionRef.current?.conversationId === active.conversationId) {
         void leaveCall();
       }
     })();
   }, [blockedIds, ignoredIds, isBlocked, isIgnored, leaveCall, connection]);
+
+  // Keep dm_call_participants heartbeat fresh while in a call; sweep crashed seats.
+  useEffect(() => {
+    if (!connection || !user) return;
+    const convId = connection.conversationId;
+    const uid = user.id;
+    const supabase = createClient();
+    const beat = () => {
+      void supabase
+        .from("dm_call_participants")
+        .update({ updated_at: new Date().toISOString() } as never)
+        .eq("conversation_id", convId)
+        .eq("user_id", uid);
+    };
+    const timer = window.setInterval(beat, 25_000);
+    return () => window.clearInterval(timer);
+  }, [connection?.conversationId, user?.id, connection, user]);
+
+  // Callee-side safety timeout: stop ringing if caller's cancel was lost.
+  useEffect(() => {
+    if (!incoming) return;
+    const convId = incoming.conversationId;
+    const timer = window.setTimeout(() => {
+      if (incomingRef.current?.conversationId === convId) {
+        stopIncomingAlerts();
+        setIncoming(null);
+      }
+    }, 45_000);
+    return () => window.clearTimeout(timer);
+  }, [incoming, stopIncomingAlerts]);
 
   // Re-check inbound blocks while a call is live (group mute / 1:1 hangup).
   useEffect(() => {
@@ -1596,16 +1683,27 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     async function rescan() {
       const active = connectionRef.current;
       if (!active) return;
-      const muteIds = [...new Set([...blockedIds, ...ignoredIds])];
+      const muteIds = [
+        ...new Set([...blockedIdsRef.current, ...ignoredIdsRef.current]),
+      ];
       const inbound: string[] = [];
+      const tempMuted: string[] = [];
       for (const peerId of active.peerUserIds) {
         if (muteIds.includes(peerId)) continue;
-        const { blockedByThem } = await loadIsBlockedBy(peerId);
+        const { blockedByThem, error } = await loadIsBlockedBy(peerId);
         if (cancelled) return;
+        if (error) {
+          tempMuted.push(peerId);
+          if (inboundBlockedRef.current.includes(peerId)) inbound.push(peerId);
+          continue;
+        }
         if (blockedByThem) inbound.push(peerId);
       }
       if (cancelled) return;
-      sessionRef.current?.setBlockedPeerIds([...muteIds, ...inbound]);
+      inboundBlockedRef.current = inbound;
+      sessionRef.current?.setBlockedPeerIds([
+        ...new Set([...muteIds, ...inbound, ...tempMuted]),
+      ]);
       if (!active.isGroup) {
         const peerId = active.peerUserIds[0];
         if (

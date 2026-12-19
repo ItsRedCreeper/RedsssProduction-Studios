@@ -1,9 +1,33 @@
 import { lookup } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
-import { isIP } from "node:net";
+import { BlockList, isIP } from "node:net";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+
+const PRIVATE_IP_BLOCKLIST = new BlockList();
+PRIVATE_IP_BLOCKLIST.addSubnet("0.0.0.0", 8, "ipv4");
+PRIVATE_IP_BLOCKLIST.addSubnet("10.0.0.0", 8, "ipv4");
+PRIVATE_IP_BLOCKLIST.addSubnet("100.64.0.0", 10, "ipv4");
+PRIVATE_IP_BLOCKLIST.addSubnet("127.0.0.0", 8, "ipv4");
+PRIVATE_IP_BLOCKLIST.addSubnet("169.254.0.0", 16, "ipv4");
+PRIVATE_IP_BLOCKLIST.addSubnet("172.16.0.0", 12, "ipv4");
+PRIVATE_IP_BLOCKLIST.addSubnet("192.0.0.0", 24, "ipv4");
+PRIVATE_IP_BLOCKLIST.addSubnet("192.168.0.0", 16, "ipv4");
+PRIVATE_IP_BLOCKLIST.addSubnet("198.18.0.0", 15, "ipv4");
+PRIVATE_IP_BLOCKLIST.addSubnet("224.0.0.0", 4, "ipv4");
+PRIVATE_IP_BLOCKLIST.addSubnet("240.0.0.0", 4, "ipv4");
+PRIVATE_IP_BLOCKLIST.addAddress("::", "ipv6");
+PRIVATE_IP_BLOCKLIST.addAddress("::1", "ipv6");
+PRIVATE_IP_BLOCKLIST.addSubnet("::", 96, "ipv6");
+PRIVATE_IP_BLOCKLIST.addSubnet("::ffff:0:0", 96, "ipv6");
+PRIVATE_IP_BLOCKLIST.addSubnet("64:ff9b::", 96, "ipv6");
+PRIVATE_IP_BLOCKLIST.addSubnet("100::", 64, "ipv6");
+PRIVATE_IP_BLOCKLIST.addSubnet("2001:db8::", 32, "ipv6");
+PRIVATE_IP_BLOCKLIST.addSubnet("2002::", 16, "ipv6");
+PRIVATE_IP_BLOCKLIST.addSubnet("fc00::", 7, "ipv6");
+PRIVATE_IP_BLOCKLIST.addSubnet("fe80::", 10, "ipv6");
+PRIVATE_IP_BLOCKLIST.addSubnet("ff00::", 8, "ipv6");
 
 export type LinkPreviewPayload = {
   title?: string;
@@ -69,27 +93,12 @@ function isPrivateHost(hostname: string) {
 }
 
 function isPrivateIp(value: string) {
-  const host = value.toLowerCase().replace(/^\[|\]$/g, "");
-  if (host.startsWith("::ffff:")) return isPrivateIp(host.slice(7));
-  if (host.includes(":")) {
-    if (
-      host === "::1" ||
-      host === "::" ||
-      host.startsWith("fc") ||
-      host.startsWith("fd") ||
-      host.startsWith("fe80:")
-    ) {
-      return true;
-    }
-  }
-  const ipv4 = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-  if (!ipv4) return false;
-  const a = Number(ipv4[1]);
-  const b = Number(ipv4[2]);
-  if (a === 10 || a === 127 || a === 0) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
+  const host = value.toLowerCase().replace(/^\[|\]$/g, "").split("%")[0];
+  const family = isIP(host);
+  if (family === 4) return PRIVATE_IP_BLOCKLIST.check(host, "ipv4");
+  if (family === 6) return PRIVATE_IP_BLOCKLIST.check(host, "ipv6");
+  // Reject non-canonical IPv4-mapped/dotted or malformed IP-like forms.
+  if (host.includes(":")) return true;
   return false;
 }
 

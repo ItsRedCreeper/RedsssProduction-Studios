@@ -126,8 +126,9 @@ export function DiscoverPane({
         { event: "*", schema: "public", table: "server_members" },
         (payload) => {
           const row =
-            (payload.new as { user_id?: string; server_id?: string } | null) ??
-            (payload.old as { user_id?: string; server_id?: string } | null);
+            payload.eventType === "DELETE"
+              ? (payload.old as { user_id?: string; server_id?: string } | null)
+              : (payload.new as { user_id?: string; server_id?: string } | null);
           if (row?.user_id === user.id && row.server_id) {
             if (payload.eventType === "DELETE") {
               setMemberIds((current) =>

@@ -238,7 +238,19 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       ]);
       return;
     }
-    const { blocked } = await loadAreUsersBlocked(peerId);
+    const { blocked, error } = await loadAreUsersBlocked(peerId);
+    if (error) {
+      // Transient RPC failure: fail closed on audio (mute peer), do not kick self out of voice.
+      sessionRef.current?.setBlockedPeerIds([
+        ...new Set([
+          ...blockedIdsRef.current,
+          ...ignoredIdsRef.current,
+          ...inboundBlockedRef.current,
+          peerId,
+        ]),
+      ]);
+      return;
+    }
     if (!blocked) return;
     setInboundBlockedIds((prev) => {
       if (prev.includes(peerId)) return prev;
@@ -383,7 +395,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
               : prev,
           );
         },
-        onDisconnected: () => {
+        onDisconnected: (info) => {
+          const isDuplicate = Boolean(info?.duplicateIdentity);
           // Unexpected LiveKit drop — full leave so UI/roster don't ghost.
           if (
             gen !== sessionGenRef.current ||
@@ -401,7 +414,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             ) {
               return;
             }
-            setMicError("Disconnected from voice.");
+            setMicError(
+              isDuplicate
+                ? "Voice connected in another tab."
+                : "Disconnected from voice.",
+            );
             playSound("voice-leave");
             if (left) {
               for (const id of readSkipChannels()) {
@@ -427,7 +444,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             setSpeakingUserIds(new Set());
             setConnection(null);
             connectionRef.current = null;
-            if (left && uid) {
+            if (left && uid && !isDuplicate) {
               void publishVoiceRoster(left.serverId, {
                 type: "remove",
                 user_id: uid,
@@ -1106,6 +1123,17 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         channelName: channel.name,
         serverName: server.name,
       };
+      // Refresh seat row and arm heartbeat so restored voice stays visible.
+      const { data: refreshedSeat } = await supabase
+        .from("voice_states")
+        .update({ updated_at: new Date().toISOString() })
+        .eq("user_id", uid)
+        .eq("channel_id", data.channel_id)
+        .select("channel_id")
+        .maybeSingle();
+      if (cancelled || connectionRef.current || !refreshedSeat) return;
+
+      seatReadyRef.current = true;
       setConnection(next);
       connectionRef.current = next;
       attachBroadcast(data.channel_id);
@@ -1353,8 +1381,15 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       for (const peerId of peers) {
         if (!peerId || peerId === userIdRef.current) continue;
         if (blockedIdsRef.current.includes(peerId)) continue;
-        const { blocked } = await loadAreUsersBlocked(peerId);
+        const { blocked, error } = await loadAreUsersBlocked(peerId);
         if (cancelled) return;
+        if (error) {
+          // Transient error: keep existing inbound state instead of kicking on a blip.
+          if (inboundBlockedRef.current.includes(peerId)) {
+            nextInbound.push(peerId);
+          }
+          continue;
+        }
         if (blocked) nextInbound.push(peerId);
       }
       if (cancelled) return;
