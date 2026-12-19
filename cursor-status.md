@@ -1,13 +1,13 @@
 # Cursor Status
 
-**Last updated:** 2026-12-19 (Pass 29 follow-up: stale presence no longer revived by a fresh activity timestamp)
+**Last updated:** 2026-12-19 (Pass 29 follow-up: profile field checks, and profile/membership writes restored)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 (after redirect). Unauthenticated `/api/oembed`, `/api/media-search`, `POST /api/livekit/token`, and `POST /api/livekit/disconnect` return 401; invalid `/api/preview-attachment` returns 400. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
 
 ## Pass 29
 
-Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default model only. Migrations `20261219120000` through `20261219128000`.
+Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default model only. Migrations `20261219120000` through `20261219130000`.
 
 ### Issues found and fixed
 
@@ -43,6 +43,8 @@ Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default
 | **P29-28** | Med | Leaving a thread while a channel send was in flight left the optimistic bubble in the message list. A successful send could also miss the saved row if realtime lagged | A scope change now drops the temp row, and a completed insert replaces it with the saved message when the channel is still open |
 | **P29-29** | High | A `cancel` broadcast while the call session was still live hung up the other side, including when the payload claimed the original caller. Ring timeout also left the caller on Ringing if the callee had seated but LiveKit never reported the join. An invite resend during answer could paint the incoming modal again | Cancel is ignored until the session is gone. An already-answered timeout clears the ring when the callee seat is present. A resend during join or an in-flight call op is ignored |
 | **P29-30** | Med | A missing or stale `last_seen_at` was treated as offline, but a fresh activity timestamp could put the stored Online/Idle/DND status back on presence dots and captions | Presence dots and captions stay offline when the heartbeat is missing or older than two minutes. Activity text no longer overrides that |
+| **P29-31** | Med | Username length, bio length, and avatar/banner URLs were checked only in the profile editor, so a signed-in client could PATCH `profiles` with an invalid name, an oversized bio, or an arbitrary image URL | A database trigger rejects those updates. Signup inserts still sanitize Google names and pictures so account creation cannot fail |
+| **P29-32** | High | `profiles` and `server_members` used `REPLICA IDENTITY FULL` while realtime published only a safe column list. Every profile edit, presence heartbeat, nickname, timeout, leave, and kick then failed with a publication replica-identity error | Both tables use default replica identity. Presence and timeout columns stay unpublished. Primary-key filters still receive `id`, `server_id`, and `user_id` |
 
 ### Intentionally left alone
 
@@ -61,6 +63,9 @@ Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default
 - GoTrue password and email changes while a Google link is pending cannot be gated without an Auth hook.
 - The single-session seat is client session UI, not a data-plane authorization boundary.
 - A blocked `?dm=` can show empty chrome without leaking messages.
+- Google-link confirm stays a click after the nonce round-trip, not a password re-check.
+- `release_account_session` stays allowed while a Google link is pending so cancel and logout can free a seat.
+- Usernames may contain spaces. The database enforces length, not a tighter charset.
 
 ### Remaining limitations
 
@@ -68,7 +73,8 @@ Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default
 - Kick, ban, timeout, and block remove database seats. The official client leaves and now requests LiveKit removal, but a modified client can keep the old token until expiry.
 - Shared realtime topics cannot hide one blocked publisher from one subscriber without per-recipient channels.
 - Sidebar speaking rings now follow the seat row, so they update with postgres changes instead of the old speaking broadcast. Joined clients still use LiveKit.
-- Some profile rows still have `last_seen_at` stuck in early December while `user_activity` updated on Dec 19. `heartbeat_presence` still writes `last_seen_at`, and those stale rows now render offline. The signed-in heartbeat path was not re-run in the browser.
+- Profile `last_seen_at` values were stuck because heartbeat updates failed the replica-identity check. Writes succeed again, but the signed-in heartbeat path was not re-run in the browser, so existing rows stay stale until the next successful heartbeat.
+- GoTrue password and email changes while a Google link is pending, the hosted Auth dashboard password/reauth settings, and signed-in Account Settings were not exercised in the browser.
 
 ## Pass 28
 

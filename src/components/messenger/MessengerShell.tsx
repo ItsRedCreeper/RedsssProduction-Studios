@@ -2768,9 +2768,10 @@ export function MessengerShell({
         },
         (payload) => {
           const row = payload.old as { server_id?: string } | null;
-          // server_members uses REPLICA IDENTITY FULL; if server_id is still
-          // missing, resync membership instead of guessing activeServerId
-          // (that wrongly ejects from an unrelated server / voice channel).
+          // DELETE old includes the primary key (server_id, user_id). If
+          // server_id is still missing, resync membership instead of guessing
+          // activeServerId (that wrongly ejects from an unrelated server /
+          // voice channel).
           const serverId = row?.server_id;
           if (!serverId) {
             void loadServers();
