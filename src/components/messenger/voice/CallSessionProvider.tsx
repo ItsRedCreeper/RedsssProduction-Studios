@@ -182,6 +182,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   deafenedRef.current = deafened;
   blockedIdsRef.current = blockedIds;
   ignoredIdsRef.current = ignoredIds;
+  const prevUserIdRef = useRef<string | null>(user?.id ?? null);
+  if (prevUserIdRef.current !== (user?.id ?? null)) {
+    prevUserIdRef.current = user?.id ?? null;
+    inboundBlockedRef.current = [];
+  }
   userIdRef.current = user?.id ?? null;
   voiceBusyRef.current = !!voice?.connection;
 
@@ -377,6 +382,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
     }
     cleanupMedia();
+    inboundBlockedRef.current = [];
     if (leaveGen !== sessionGenRef.current) return;
     if (connectionRef.current?.conversationId === conn?.conversationId) {
       setConnection(null);
@@ -691,7 +697,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           conversationId: args.conversationId,
           withVideo: args.withVideo,
           participantCount: 1 + seatedPeerIds.length,
-          startedBy: user.id,
+          startedBy: prev[args.conversationId]?.startedBy ?? user.id,
         },
       }));
       void broadcastCtrl(args.conversationId, {
@@ -741,14 +747,22 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           return;
         }
         if (peerId) {
-          const { blockedByThem } = await loadIsBlockedBy(peerId);
+          const { blockedByThem, error: blockErr } = await loadIsBlockedBy(peerId);
+          if (blockErr) {
+            setMicError("Could not verify block status. Try again.");
+            return;
+          }
           if (blockedByThem) return;
         }
       }
 
       const supabase = createClient();
       // Sweep stale DM call seats/sessions so crashed calls don't block ringing.
-      await supabase.rpc("cleanup_stale_dm_calls" as never);
+      const { error: cleanupErr } = await supabase.rpc("cleanup_stale_dm_calls" as never);
+      if (cleanupErr) {
+        setMicError("Could not start call. Try again.");
+        return;
+      }
       const { data: existing } = await supabase
         .from("dm_call_sessions")
         .select("conversation_id, with_video")
@@ -799,12 +813,15 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         peerNames: args.peerNames,
         skipEnsure: true,
       });
-      // Failed/cancelled connect must not ring the peer.
+      // Failed/cancelled connect must not ring the peer or leave outgoing stuck busy.
       if (
         !joined ||
         outgoingRef.current?.conversationId !== args.conversationId ||
         connectionRef.current?.conversationId !== args.conversationId
       ) {
+        if (outgoingRef.current?.conversationId === args.conversationId) {
+          setOutgoing(null);
+        }
         return;
       }
       // Re-check block after connect latency (peer may have blocked mid-join).
@@ -816,8 +833,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         return;
       }
       {
-        const { blockedByThem } = await loadIsBlockedBy(peerUserId);
-        if (blockedByThem) {
+        const { blockedByThem, error: blockErr } = await loadIsBlockedBy(peerUserId);
+        if (!blockErr && blockedByThem) {
           await leaveCall();
           return;
         }
@@ -908,11 +925,16 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           return;
         }
         if (peerId) {
-          const { blockedByThem } = await loadIsBlockedBy(peerId);
+          const { blockedByThem, error: blockErr } = await loadIsBlockedBy(peerId);
+          if (blockErr) {
+            setMicError("Could not verify block status. Try again.");
+            return;
+          }
           if (blockedByThem) return;
         }
       }
       const supabase = createClient();
+      await supabase.rpc("cleanup_stale_dm_calls" as never);
       const { data: existing } = await supabase
         .from("dm_call_sessions")
         .select("with_video")
@@ -1159,6 +1181,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const openCallsRequestRef = useRef(0);
   const callJoinedPeersRef = useRef(new Set<string>());
   const refreshOpenCalls = useCallback(async (conversationIds: string[]) => {
+    if (conversationIds.length > 0 && userIdRef.current) {
+      void createClient().rpc("cleanup_stale_dm_calls" as never);
+    }
     const requestId = ++openCallsRequestRef.current;
     if (conversationIds.length === 0) {
       if (requestId === openCallsRequestRef.current) setOpenCalls({});
@@ -1272,7 +1297,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               .select("username")
               .eq("id", msg.from)
               .maybeSingle();
-            const { blockedByThem } = await loadIsBlockedBy(msg.from);
+            const { blockedByThem, error: blockErr } = await loadIsBlockedBy(msg.from);
             const busyElsewhere =
               (incomingRef.current &&
                 incomingRef.current.conversationId !== msg.conversationId) ||
@@ -1280,8 +1305,15 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
                 outgoingRef.current.conversationId !== msg.conversationId) ||
               (pendingIncomingRef.current &&
                 pendingIncomingRef.current !== msg.conversationId);
-            if (blockedByThem || busyElsewhere) {
+            if ((!blockErr && blockedByThem) || busyElsewhere) {
               declineBusyOrHidden();
+              if (pendingIncomingRef.current === msg.conversationId) {
+                pendingIncomingRef.current = null;
+              }
+              return;
+            }
+            if (blockErr) {
+              // Transient RPC error: do not auto-decline a real incoming call.
               if (pendingIncomingRef.current === msg.conversationId) {
                 pendingIncomingRef.current = null;
               }
@@ -1289,6 +1321,19 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             }
             if (connectionRef.current || voiceBusyRef.current) {
               declineBusyOrHidden();
+              if (pendingIncomingRef.current === msg.conversationId) {
+                pendingIncomingRef.current = null;
+              }
+              return;
+            }
+            // Re-check session right before showing modal so a cancel during awaits isn't resurrected.
+            const { data: stillLive } = await supabase
+              .from("dm_call_sessions")
+              .select("conversation_id")
+              .eq("conversation_id", msg.conversationId)
+              .eq("started_by", msg.from)
+              .maybeSingle();
+            if (!stillLive) {
               if (pendingIncomingRef.current === msg.conversationId) {
                 pendingIncomingRef.current = null;
               }
@@ -1651,14 +1696,20 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     const convId = connection.conversationId;
     const uid = user.id;
     const supabase = createClient();
-    const beat = () => {
-      void supabase
+    const beat = async () => {
+      const { data: row, error: beatErr } = await supabase
         .from("dm_call_participants")
         .update({ updated_at: new Date().toISOString() } as never)
         .eq("conversation_id", convId)
-        .eq("user_id", uid);
+        .eq("user_id", uid)
+        .select("user_id")
+        .maybeSingle();
+      if (!beatErr && !row && connectionRef.current?.conversationId === convId) {
+        // Seat was evicted while backgrounded — leave cleanly instead of staying in LiveKit ghosted.
+        void leaveCallRef.current();
+      }
     };
-    const timer = window.setInterval(beat, 25_000);
+    const timer = window.setInterval(() => void beat(), 25_000);
     return () => window.clearInterval(timer);
   }, [connection?.conversationId, user?.id, connection, user]);
 
@@ -1764,8 +1815,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         setIncoming(null);
         return;
       }
-      const { blockedByThem } = await loadIsBlockedBy(existing.fromUserId);
-      if (blockedByThem) {
+      const { blockedByThem, error: blockErr } = await loadIsBlockedBy(existing.fromUserId);
+      if (!blockErr && blockedByThem) {
         stopIncomingAlerts();
         setIncoming(null);
         return;
@@ -1856,7 +1907,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         continue;
       }
       {
-        const { blockedByThem } = await loadIsBlockedBy(session.started_by);
+        const { blockedByThem, error: blockErr } = await loadIsBlockedBy(session.started_by);
+        if (blockErr) continue;
         if (blockedByThem) {
           const uid = userIdRef.current;
           if (uid) {

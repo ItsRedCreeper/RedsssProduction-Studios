@@ -312,6 +312,39 @@ function mapChannelMessageRows(rows: ChannelMessageRpcRow[]): ChatMessage[] {
   });
 }
 
+export async function hydrateDmMessageRows(
+  rowsNewestFirst: Tables<"dm_messages">[],
+) {
+  const rows = [...dmRowsToMessages(rowsNewestFirst)].reverse();
+  const present = new Set(rows.map((row) => row.id));
+  const missingParentIds = [
+    ...new Set(
+      rows
+        .map((row) => row.reply_to_id)
+        .filter((id): id is string => !!id && !present.has(id)),
+    ),
+  ];
+
+  const supabase = createClient();
+  const parentsPromise =
+    missingParentIds.length > 0
+      ? supabase.from("dm_messages").select("*").in("id", missingParentIds)
+      : Promise.resolve({ data: [] as Tables<"dm_messages">[] });
+
+  const authorIds = rows.map((row) => row.user_id);
+  const [parentResult, authorProfiles] = await Promise.all([
+    parentsPromise,
+    loadProfiles(authorIds),
+  ]);
+  const parents = dmRowsToMessages(parentResult.data ?? []);
+  const missingAuthorIds = parents
+    .map((row) => row.user_id)
+    .filter((id) => !authorIds.includes(id));
+  const extraProfiles =
+    missingAuthorIds.length > 0 ? await loadProfiles(missingAuthorIds) : [];
+  return hydrateMessages(rows, [...authorProfiles, ...extraProfiles], parents);
+}
+
 async function hydrateMessageRows(
   rowsNewestFirst: Tables<"messages">[],
 ) {
@@ -394,6 +427,7 @@ export async function loadChannelMessages(
     return {
       messages,
       reactions: [] as Tables<"message_reactions">[],
+      reactionsLoaded: false,
       hasMore: rows.length >= limit,
       error: null as string | null,
     };
@@ -665,8 +699,7 @@ export async function loadOlderDmMessages(
     };
   }
 
-  const rows = dmRowsToMessages(data);
-  const messages = await hydrateMessageRows(rows);
+  const messages = await hydrateDmMessageRows(data);
   return {
     messages,
     hasMore: data.length >= CHANNEL_MESSAGE_PAGE_SIZE,

@@ -150,6 +150,7 @@ import {
   dmRowsToMessages,
   fetchLastMessageMap,
   groupReactions,
+  hydrateDmMessageRows,
   hydrateMessages,
   loadChannelMessages,
   loadThreadMessages,
@@ -256,11 +257,20 @@ function keepNewerEdit(
   incoming: ChatMessage,
 ): ChatMessage {
   if (!existing) return incoming;
+  // Never overwrite a hydrated reply preview with the fallback deleted stub.
+  const keepReply =
+    existing.reply_to &&
+    existing.reply_to.content !== "Original message was deleted." &&
+    incoming.reply_to?.id === existing.reply_to.id &&
+    incoming.reply_to.content === "Original message was deleted."
+      ? existing.reply_to
+      : incoming.reply_to;
   const existingEdit = existing.edited_at ? Date.parse(existing.edited_at) : 0;
   const incomingEdit = incoming.edited_at ? Date.parse(incoming.edited_at) : 0;
   if (existingEdit > incomingEdit) {
     return {
       ...incoming,
+      reply_to: keepReply,
       content: existing.content,
       edited_at: existing.edited_at,
       attachment_url: existing.attachment_url,
@@ -269,7 +279,7 @@ function keepNewerEdit(
       pinned: existing.pinned,
     };
   }
-  return incoming;
+  return keepReply === incoming.reply_to ? incoming : { ...incoming, reply_to: keepReply };
 }
 
 function mergeIncoming(prev: ChatMessage[], incoming: ChatMessage): ChatMessage[] {
@@ -902,12 +912,14 @@ export function MessengerShell({
     async function recover() {
       if (activeChannelId && !previewMode && canViewActiveChannelRef.current) {
         const channelId = activeChannelId;
+        const fetchStartedAt = Date.now();
         const result = await loadChannelMessages(channelId);
         if (cancelled || result.error) return;
         // Channel may have changed while the fetch was in flight.
         if (messagesChannelRef.current !== channelId) return;
         if (!canViewActiveChannelRef.current) return;
         const fetchedIds = new Set(result.messages.map((row) => row.id));
+        const coversAll = !result.hasMore;
         const oldestFetchedTs = result.messages.reduce(
           (min, row) => Math.min(min, Date.parse(row.created_at)),
           Infinity,
@@ -915,14 +927,16 @@ export function MessengerShell({
         setMessages((prev) => {
           const map = new Map<string, ChatMessage>();
           for (const row of prev) {
-            // Keep optimistic sends, thread replies, and older paged history.
-            // Prune non-optimistic main-channel rows inside the fetched window that were deleted offline.
+            // Keep optimistic sends, thread replies, rows that arrived after the RPC started,
+            // and older paged history. Prune deleted main-channel rows inside the fetched window.
             const isTemp = row.id.startsWith("temp-");
             const isThreadReply = Boolean(row.thread_id);
+            const rowTs = Date.parse(row.created_at);
+            const arrivedDuringFetch = !Number.isNaN(rowTs) && rowTs >= fetchStartedAt - 1000;
             const inWindow =
-              result.messages.length > 0 &&
-              Date.parse(row.created_at) >= oldestFetchedTs;
-            if (!isTemp && !isThreadReply && inWindow && !fetchedIds.has(row.id)) {
+              coversAll ||
+              (result.messages.length > 0 && rowTs >= oldestFetchedTs);
+            if (!isTemp && !isThreadReply && !arrivedDuringFetch && inWindow && !fetchedIds.has(row.id)) {
               continue;
             }
             map.set(row.id, row);
@@ -934,14 +948,16 @@ export function MessengerShell({
             (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
           );
         });
-        setReactions((prev) => {
-          // Replace reactions for fetched messages so offline removals disappear.
-          let next = prev.filter((row) => !fetchedIds.has(row.message_id));
-          for (const row of result.reactions ?? []) {
-            next = upsertReaction(next, row);
-          }
-          return next;
-        });
+        if (!("reactionsLoaded" in result) || result.reactionsLoaded !== false) {
+          setReactions((prev) => {
+            // Replace reactions for fetched messages so offline removals disappear.
+            let next = prev.filter((row) => !fetchedIds.has(row.message_id));
+            for (const row of result.reactions ?? []) {
+              next = upsertReaction(next, row);
+            }
+            return next;
+          });
+        }
         const pollIds = result.messages
           .filter((message) => message.message_kind === "poll")
           .map((message) => message.id);
@@ -978,6 +994,7 @@ export function MessengerShell({
       }
       if (activeConversationId) {
         const conversationId = activeConversationId;
+        const dmFetchStartedAt = Date.now();
         const supabase = createClient();
         const { data } = await supabase
           .from("dm_messages")
@@ -986,15 +1003,29 @@ export function MessengerShell({
           .order("created_at", { ascending: false })
           .limit(CHANNEL_MESSAGE_PAGE_SIZE);
         if (cancelled || !data) return;
-        const hydrated = hydrateMessages(
-          dmRowsToMessages(data.reverse()),
-          await loadProfiles(data.map((row) => row.user_id)),
-        );
+        const hydrated = await hydrateDmMessageRows(data);
         if (cancelled) return;
         // Conversation may have changed while profiles/messages were loading.
         if (conversationRef.current !== conversationId) return;
+        const fetchedDmIds = new Set(hydrated.map((row) => row.id));
+        const coversAllDm = data.length < CHANNEL_MESSAGE_PAGE_SIZE;
+        const oldestDmTs = hydrated.reduce(
+          (min, row) => Math.min(min, Date.parse(row.created_at)),
+          Infinity,
+        );
         setDmMessages((prev) => {
-          const map = new Map(prev.map((row) => [row.id, row]));
+          const map = new Map<string, ChatMessage>();
+          for (const row of prev) {
+            const isTemp = row.id.startsWith("temp-");
+            const rowTs = Date.parse(row.created_at);
+            const arrivedDuringFetch = !Number.isNaN(rowTs) && rowTs >= dmFetchStartedAt - 1000;
+            const inWindow =
+              coversAllDm || (hydrated.length > 0 && rowTs >= oldestDmTs);
+            if (!isTemp && !arrivedDuringFetch && inWindow && !fetchedDmIds.has(row.id)) {
+              continue;
+            }
+            map.set(row.id, row);
+          }
           for (const row of hydrated) {
             map.set(row.id, keepNewerEdit(map.get(row.id), row));
           }
@@ -3334,7 +3365,11 @@ export function MessengerShell({
       setChannelHasMore(hasMore);
       const newest = nextMessages[nextMessages.length - 1]?.created_at;
       if (newest) {
-        setLastMessageAt((prev) => ({ ...prev, [channelId]: newest }));
+        setLastMessageAt((prev) => {
+          const cur = prev[channelId];
+          if (cur && Date.parse(cur) >= Date.parse(newest)) return prev;
+          return { ...prev, [channelId]: newest };
+        });
       }
       setLoadingChannelMessages(false);
       setError((prev) =>
@@ -3867,10 +3902,7 @@ export function MessengerShell({
             .eq("id", row.id)
             .maybeSingle();
           if (!stillCurrent() || !data) return;
-          const [hydrated] = hydrateMessages(
-            dmRowsToMessages([data]),
-            await loadProfiles([data.user_id]),
-          );
+          const [hydrated] = await hydrateDmMessageRows([data]);
           if (!hydrated || !stillCurrent()) return;
           setDmMessages((prev) => mergeIncoming(prev, hydrated));
           // Message sent → drop that user's typing indicator immediately.
@@ -5603,28 +5635,40 @@ export function MessengerShell({
     }
     return map;
   }, [channelThreads]);
-  const threadScopedMessages = activeThreadId
-    ? unblockedMessages.filter(
-        (message) =>
-          message.thread_id === activeThreadId ||
-          (!!activeThreadMeta?.starter_message_id &&
-            message.id === activeThreadMeta.starter_message_id),
-      )
-    : unblockedMessages.filter((message) => !message.thread_id);
-  const visibleMessages = searchNeedle
-    ? threadScopedMessages.filter((message) =>
-        `${message.content} ${message.profiles?.username ?? ""}`
-          .toLowerCase()
-          .includes(searchNeedle),
-      )
-    : threadScopedMessages;
-  const visibleDmMessages = searchNeedle
-    ? unblockedDmMessages.filter((message) =>
-        `${message.content} ${message.profiles?.username ?? ""}`
-          .toLowerCase()
-          .includes(searchNeedle),
-      )
-    : unblockedDmMessages;
+  const threadScopedMessages = useMemo(
+    () =>
+      activeThreadId
+        ? unblockedMessages.filter(
+            (message) =>
+              message.thread_id === activeThreadId ||
+              (!!activeThreadMeta?.starter_message_id &&
+                message.id === activeThreadMeta.starter_message_id),
+          )
+        : unblockedMessages.filter((message) => !message.thread_id),
+    [unblockedMessages, activeThreadId, activeThreadMeta?.starter_message_id],
+  );
+  const visibleMessages = useMemo(
+    () =>
+      searchNeedle
+        ? threadScopedMessages.filter((message) =>
+            `${message.content} ${message.profiles?.username ?? ""}`
+              .toLowerCase()
+              .includes(searchNeedle),
+          )
+        : threadScopedMessages,
+    [threadScopedMessages, searchNeedle],
+  );
+  const visibleDmMessages = useMemo(
+    () =>
+      searchNeedle
+        ? unblockedDmMessages.filter((message) =>
+            `${message.content} ${message.profiles?.username ?? ""}`
+              .toLowerCase()
+              .includes(searchNeedle),
+          )
+        : unblockedDmMessages,
+    [unblockedDmMessages, searchNeedle],
+  );
 
   function selectHome() {
     setLeaveOpen(false);
@@ -5869,43 +5913,53 @@ export function MessengerShell({
     return true;
   }
 
-  const pendingJumpRef = useRef<string | null>(null);
+  const [jumpTarget, setJumpTarget] = useState<{ id: string; pages: number } | null>(null);
   const deepLinkThreadHandledRef = useRef<string | null>(null);
   const deepLinkHandledRef = useRef<string | null>(null);
+  const deepLinkPagesRef = useRef<{ key: string; count: number }>({ key: "", count: 0 });
 
-  async function jumpToMessage(messageId: string) {
+  function jumpToMessage(messageId: string) {
     // Leave thread view when the target is a main-channel / other-thread row.
-    // Use pendingJumpRef + effect below instead of setTimeout(staleClosure).
     if (activeThreadId) {
       const inThread = threadScopedMessages.some(
         (message) => message.id === messageId,
       );
       if (!inThread) {
-        pendingJumpRef.current = messageId;
+        setJumpTarget({ id: messageId, pages: 0 });
         setActiveThreadId(null);
         return;
       }
     }
-    if (highlightMessageNode(messageId)) return;
-
-    // Page older history until the target is in the DOM (deep links / pins).
-    for (let page = 0; page < 20; page += 1) {
-      if (loadingOlderMessages) break;
-      if (dmMode) await loadOlderDm();
-      else await loadOlderChannel();
-      await new Promise((resolve) => window.setTimeout(resolve, 60));
-      if (highlightMessageNode(messageId)) return;
+    if (highlightMessageNode(messageId)) {
+      setJumpTarget(null);
+      return;
     }
-    setToast("That message isn't in the loaded history.");
+    setJumpTarget({ id: messageId, pages: 0 });
   }
 
+  // State-driven paging for jumpToMessage so every page sees fresh hasMore/cursor state.
   useEffect(() => {
-    if (activeThreadId !== null || !pendingJumpRef.current) return;
-    const targetId = pendingJumpRef.current;
-    pendingJumpRef.current = null;
-    void jumpToMessage(targetId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once when thread closes
-  }, [activeThreadId]);
+    if (!jumpTarget) return;
+    if (highlightMessageNode(jumpTarget.id)) {
+      setJumpTarget(null);
+      return;
+    }
+    if (loadingOlderMessages) return;
+    const canPage = dmMode
+      ? dmHasMore
+      : activeThreadId
+        ? threadHasMore
+        : channelHasMore;
+    if (!canPage || jumpTarget.pages >= 20) {
+      setJumpTarget(null);
+      setToast("That message isn't in the loaded history.");
+      return;
+    }
+    setJumpTarget((prev) => (prev ? { ...prev, pages: prev.pages + 1 } : null));
+    if (dmMode) void loadOlderDm();
+    else void loadOlderChannel();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally drives one page per fresh render
+  }, [jumpTarget, loadingOlderMessages, dmMode, dmHasMore, activeThreadId, threadHasMore, channelHasMore, messages.length, dmMessages.length]);
 
   // Deep-link ?msg= / ?thread= from copied message links.
   // Thread-only (?thread= without ?msg=) must still open the thread pane —
@@ -5965,9 +6019,11 @@ export function MessengerShell({
 
     const handleKey = `${activeChannelId ?? activeConversationId ?? ""}:${msgId}:${threadId ?? ""}`;
     if (deepLinkHandledRef.current === handleKey) return;
+    if (deepLinkPagesRef.current.key !== handleKey) {
+      deepLinkPagesRef.current = { key: handleKey, count: 0 };
+    }
     let cancelled = false;
     let timer = 0;
-    let pages = 0;
     const attempt = async () => {
       if (cancelled) return;
       if (highlightMessageNode(msgId)) {
@@ -5983,8 +6039,8 @@ export function MessengerShell({
         // History page in flight — retry when the effect re-runs; do not burn the link.
         return;
       }
-      if (canPage && pages < 20) {
-        pages += 1;
+      if (canPage && deepLinkPagesRef.current.count < 20) {
+        deepLinkPagesRef.current.count += 1;
         if (dmMode) await loadOlderDm();
         else await loadOlderChannel();
         if (cancelled) return;
@@ -7138,61 +7194,70 @@ export function MessengerShell({
     setToast(`Thread “${name}” created`);
   }
 
+  const forwardingRef = useRef(false);
+
   async function forwardToTarget(target: {
     kind: "channel" | "dm";
     id: string;
     serverId?: string;
   }) {
-    if (!user || !forwardMessage) return;
-    const supabase = createClient();
-    const media = attachmentsFromMessage(forwardMessage);
-    const content =
-      forwardMessage.content ||
-      (media.length > 0 ? "(forwarded attachment)" : "");
-    const first = media[0] ?? null;
-    const forwardedFrom = {
-      from: forwardMessage.profiles?.username ?? "unknown",
-      messageId: forwardMessage.id,
-    };
-    if (target.kind === "channel") {
-      const { error: insertError } = await supabase.from("messages").insert({
-        channel_id: target.id,
+    if (!user || !forwardMessage || forwardingRef.current) return;
+    forwardingRef.current = true;
+    try {
+      const supabase = createClient();
+      const media = attachmentsFromMessage(forwardMessage);
+      const content =
+        forwardMessage.content ||
+        (media.length > 0 ? "(forwarded attachment)" : "");
+      const first = media[0] ?? null;
+      const forwardedFrom = {
+        from: forwardMessage.profiles?.username ?? "unknown",
+        messageId: forwardMessage.id,
+      };
+      if (target.kind === "channel") {
+        const { error: insertError } = await supabase.from("messages").insert({
+          channel_id: target.id,
+          user_id: user.id,
+          content,
+          message_kind: "default",
+          forwarded_from: forwardedFrom,
+          attachments: media,
+          attachment_url: first?.url ?? null,
+          attachment_type: first?.type ?? null,
+        });
+        if (insertError) {
+          setForwardMessage(null);
+          setError(insertError.message);
+          setToast("Could not forward message to channel.");
+          return;
+        }
+        setToast("Message forwarded");
+        setForwardMessage(null);
+        if (target.serverId) {
+          navigate(messengerChannelPath(target.serverId, target.id));
+        }
+        return;
+      }
+      const { error: insertError } = await supabase.from("dm_messages").insert({
+        conversation_id: target.id,
         user_id: user.id,
         content,
-        message_kind: "default",
-        forwarded_from: forwardedFrom,
         attachments: media,
         attachment_url: first?.url ?? null,
         attachment_type: first?.type ?? null,
       });
       if (insertError) {
+        setForwardMessage(null);
         setError(insertError.message);
+        setToast("Could not forward message to DM.");
         return;
       }
       setToast("Message forwarded");
       setForwardMessage(null);
-      if (target.serverId) {
-        navigate(messengerChannelPath(target.serverId, target.id));
-      }
-      return;
+      navigate(messengerDmPath(target.id));
+    } finally {
+      forwardingRef.current = false;
     }
-    const { error: insertError } = await supabase.from("dm_messages").insert({
-      conversation_id: target.id,
-      user_id: user.id,
-      content,
-      attachments: media,
-      attachment_url: first?.url ?? null,
-      attachment_type: first?.type ?? null,
-    });
-    if (insertError) {
-      setForwardMessage(null);
-      setError(insertError.message);
-      setToast("Could not forward message to DM.");
-      return;
-    }
-    setToast("Message forwarded");
-    setForwardMessage(null);
-    navigate(messengerDmPath(target.id));
   }
 
   async function postPoll(poll: {
@@ -8771,11 +8836,6 @@ export function MessengerShell({
                 }
                 onForward={(message) => setForwardMessage(message)}
                 onMarkUnread={(message) => void markMessageUnread(message)}
-                onCreateThread={
-                  activeThreadId
-                    ? undefined
-                    : (message) => void createThreadFromMessage(message)
-                }
                 threadIdByStarterMessageId={threadIdByStarterMessageId}
                 onCopyLink={(message) => copyMessageLink(message)}
                 pollVotesByMessage={visiblePollVotesByMessage}

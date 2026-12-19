@@ -88,22 +88,15 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
 
     let cancelled = false;
     void (async () => {
-      // Bare ?googleLink=1 without a pending cookie must not open Cancel→unlink.
-      if (!hasPendingGoogleLinkCookie()) {
-        const params = new URLSearchParams(searchParams.toString());
-        params.delete("googleLink");
-        const qs = params.toString();
-        router.replace(qs ? `/login?${qs}` : "/login");
-        return;
-      }
       const supabase = createClient();
       const { data: needsConfirm, error: pendingError } = await supabase.rpc(
         "pending_google_email_link",
       );
       if (cancelled) return;
-      // RPC failure must keep the confirm cookie — clearing it lets the proxy
-      // send a signed-in user into the app with an unverified auto-link.
+      // RPC is the single source of truth — if the 10-min cookie expired while
+      // the DB flag is still pending, keep the confirm UI instead of looping.
       if (pendingError) {
+        if (!hasPendingGoogleLinkCookie()) return;
         setError("Couldn't verify Google linking. Try again.");
         setGoogleLinkPrompt(true);
         return;
@@ -202,7 +195,8 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
       clearPendingGoogleLinkCookie();
       await releaseAccountSession();
       clearAccountSessionKey();
-      await supabase.auth.signOut();
+      // Local-only sign-out so canceling doesn't revoke active sessions on other devices.
+      await supabase.auth.signOut({ scope: "local" });
       setGoogleLinkPrompt(false);
       router.replace(loginPath(nextPath));
     } catch (err) {

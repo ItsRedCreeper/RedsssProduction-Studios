@@ -156,7 +156,9 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         return !hideActors.has(actor);
       },
     );
-    setNotifications(nextNotifs);
+    if (!notifs.error) {
+      setNotifications(nextNotifs);
+    }
     let raw = summary.data as UnreadSummary | string | null;
     if (typeof raw === "string") {
       try {
@@ -166,7 +168,9 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       }
     }
     if (summary.error) {
-      // Transient RPC blips are common during reconnect; avoid console spam.
+      // Keep previous unread counts on transient RPC errors instead of wiping badges.
+      setLoading(false);
+      return;
     }
     const nextChannels = Array.isArray(raw?.channels) ? raw!.channels : [];
     const nextDms = Array.isArray(raw?.dms) ? raw!.dms : [];
@@ -449,28 +453,22 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       const when = at ?? new Date().toISOString();
       pendingChannelReadsRef.current.set(channelId, when);
       setChannels((prev) => prev.filter((row) => row.channel_id !== channelId));
-      publishReadSync({ type: "channel", channelId, at: when });
-      await saveChannelRead(user.id, channelId, when);
-      // Remove related mention/reply notifs for this channel (no read inbox).
-      const toDelete: string[] = [];
+      // Remove from local state before publishReadSync (which fires synchronously)
+      // and delete directly from DB by metadata so mention/reply rows never refill.
       setNotifications((prev) =>
         prev.filter((item) => {
           const meta = item.meta ?? {};
-          if (meta.channel_id === channelId || item.link?.includes(channelId)) {
-            toDelete.push(item.id);
-            return false;
-          }
-          return true;
+          return meta.channel_id !== channelId && !item.link?.includes(channelId);
         }),
       );
-      if (toDelete.length > 0) {
-        const supabase = createClient();
-        await Promise.all(
-          toDelete.map((id) =>
-            supabase.from("notifications").delete().eq("id", id),
-          ),
-        );
-      }
+      publishReadSync({ type: "channel", channelId, at: when });
+      await saveChannelRead(user.id, channelId, when);
+      const supabase = createClient();
+      await supabase
+        .from("notifications")
+        .delete()
+        .eq("user_id", user.id)
+        .filter("meta->>channel_id", "eq", channelId);
     },
     [user],
   );
@@ -483,29 +481,21 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       setDms((prev) =>
         prev.filter((row) => row.conversation_id !== conversationId),
       );
+      setNotifications((prev) =>
+        prev.filter(
+          (item) =>
+            item.meta?.conversation_id !== conversationId &&
+            !item.link?.includes(conversationId),
+        ),
+      );
       publishReadSync({ type: "dm", conversationId, at: when });
       await saveDmRead(user.id, conversationId, when);
-      const toDelete: string[] = [];
-      setNotifications((prev) =>
-        prev.filter((item) => {
-          if (
-            item.meta?.conversation_id === conversationId ||
-            item.link?.includes(conversationId)
-          ) {
-            toDelete.push(item.id);
-            return false;
-          }
-          return true;
-        }),
-      );
-      if (toDelete.length > 0) {
-        const supabase = createClient();
-        await Promise.all(
-          toDelete.map((id) =>
-            supabase.from("notifications").delete().eq("id", id),
-          ),
-        );
-      }
+      const supabase = createClient();
+      await supabase
+        .from("notifications")
+        .delete()
+        .eq("user_id", user.id)
+        .filter("meta->>conversation_id", "eq", conversationId);
     },
     [user],
   );
@@ -521,33 +511,25 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         pendingChannelReadsRef.current.set(id, now);
       }
       setChannels((prev) => prev.filter((c) => c.server_id !== serverId));
+      setNotifications((prev) =>
+        prev.filter((item) => {
+          const meta = item.meta ?? {};
+          return (
+            meta.server_id !== serverId &&
+            !item.link?.includes(`/channels/${serverId}/`)
+          );
+        }),
+      );
       for (const id of ids) {
         publishReadSync({ type: "channel", channelId: id, at: now });
       }
       await Promise.all(ids.map((id) => saveChannelRead(user.id, id, now)));
-      // Delete mention/reply rows (no read inbox) — same as markChannelRead.
-      const toDelete: string[] = [];
-      setNotifications((prev) =>
-        prev.filter((item) => {
-          const meta = item.meta ?? {};
-          if (
-            meta.server_id === serverId ||
-            item.link?.includes(`/channels/${serverId}/`)
-          ) {
-            toDelete.push(item.id);
-            return false;
-          }
-          return true;
-        }),
-      );
-      if (toDelete.length > 0) {
-        const supabase = createClient();
-        await Promise.all(
-          toDelete.map((id) =>
-            supabase.from("notifications").delete().eq("id", id),
-          ),
-        );
-      }
+      const supabase = createClient();
+      await supabase
+        .from("notifications")
+        .delete()
+        .eq("user_id", user.id)
+        .filter("meta->>server_id", "eq", serverId);
     },
     [user, channels],
   );

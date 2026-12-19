@@ -79,16 +79,44 @@ async function resolveUpstream(id: string, variant: Variant) {
   return legacyTargets(id, variant);
 }
 
+function isAllowedGiphyMediaUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === "giphy.com" || host.endsWith(".giphy.com");
+  } catch {
+    return false;
+  }
+}
+
 async function fetchBytes(target: string, maxBytes: number) {
-  const upstream = await fetch(target, {
-    headers: {
-      Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-      "User-Agent": "RedsssMessenger/1.0",
-    },
-    cache: "force-cache",
-    next: { revalidate: 86_400 },
-  });
-  if (!upstream.ok) return null;
+  let current = target;
+  let upstream: Response | null = null;
+  for (let hop = 0; hop < 4; hop += 1) {
+    if (!isAllowedGiphyMediaUrl(current)) return null;
+    upstream = await fetch(current, {
+      headers: {
+        Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        "User-Agent": "RedsssMessenger/1.0",
+      },
+      redirect: "manual",
+      cache: "force-cache",
+      next: { revalidate: 86_400 },
+    });
+    if (upstream.status >= 300 && upstream.status < 400) {
+      const location = upstream.headers.get("location");
+      if (!location) return null;
+      try {
+        current = new URL(location, current).toString();
+      } catch {
+        return null;
+      }
+      continue;
+    }
+    break;
+  }
+  if (!upstream || !upstream.ok) return null;
   const bytes = await upstream.arrayBuffer();
   if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) return null;
   const upstreamType =
@@ -103,8 +131,8 @@ async function fetchBytes(target: string, maxBytes: number) {
     upstreamType === "image/jpeg" ||
     upstreamType === "image/avif" ||
     upstreamType === "image/apng";
-  const type = safeRaster ? upstreamType : "image/gif";
-  return { bytes, type };
+  if (!safeRaster) return null;
+  return { bytes, type: upstreamType };
 }
 
 export async function GET(

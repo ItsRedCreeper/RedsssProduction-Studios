@@ -405,7 +405,12 @@ export function ServerSettingsModal({
 
       // Ensure the single permanent invite exists for older servers.
       const permanent = loadedInvites.find((invite) => invite.is_permanent);
-      if (!permanent && !creatingInvite.current) {
+      if (
+        (isOwner || canCreateInvites) &&
+        !invitesResult.error &&
+        !permanent &&
+        !creatingInvite.current
+      ) {
         creatingInvite.current = true;
         try {
           const code = makeInviteCode();

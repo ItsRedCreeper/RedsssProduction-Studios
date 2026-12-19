@@ -568,6 +568,9 @@ export function canAccessServerSettings(
       base.MANAGE_ROLES ||
       base.MANAGE_EMOJIS ||
       base.KICK_MEMBERS ||
-      base.BAN_MEMBERS,
+      base.BAN_MEMBERS ||
+      base.TIMEOUT_MEMBERS ||
+      base.MANAGE_NICKNAMES ||
+      base.CHANGE_NICKNAME,
   );
 }

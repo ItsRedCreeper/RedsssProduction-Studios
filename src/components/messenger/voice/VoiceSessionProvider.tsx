@@ -251,7 +251,17 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       ]);
       return;
     }
-    if (!blocked) return;
+    if (!blocked) {
+      // Restore real mute list so a peer temp-muted by a transient error is unmuted.
+      sessionRef.current?.setBlockedPeerIds([
+        ...new Set([
+          ...blockedIdsRef.current,
+          ...ignoredIdsRef.current,
+          ...inboundBlockedRef.current,
+        ]),
+      ]);
+      return;
+    }
     setInboundBlockedIds((prev) => {
       if (prev.includes(peerId)) return prev;
       return [...prev, peerId];

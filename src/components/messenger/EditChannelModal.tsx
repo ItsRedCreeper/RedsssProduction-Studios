@@ -224,6 +224,12 @@ export function EditChannelModal({
       setError(updateError?.message ?? "Could not save channel.");
       return;
     }
+    // Resync local form state with normalized server row so modal isn't stuck dirty.
+    setName(data.name);
+    setTopic(data.topic ?? "");
+    setSlowmode(data.slowmode_seconds ?? 0);
+    setNsfw(Boolean(data.nsfw));
+    setCategoryId(data.category_id ?? "");
     onSaved(data);
   }
 
