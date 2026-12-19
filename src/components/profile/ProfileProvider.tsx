@@ -797,7 +797,10 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       : null;
 
   // Small card Escape — skip when big profile is on top (it registers its own).
-  useEscapeToClose(!!small && !big && !editOpen, () => setSmall(null));
+  useEscapeToClose(!!small && !big && !editOpen, () => {
+    openReqRef.current += 1;
+    setSmall(null);
+  });
 
   return (
     <ProfileContext.Provider value={value}>
@@ -807,9 +810,12 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         <>
           <button
             type="button"
-            className="fixed inset-0 z-[79]"
+            className="fixed inset-0 z-[94]"
             aria-label="Close profile card"
-            onClick={() => setSmall(null)}
+            onClick={() => {
+              openReqRef.current += 1;
+              setSmall(null);
+            }}
           />
           <SmallProfileCard
             key={small.profile.id}
@@ -819,9 +825,13 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
             ready={small.ready}
             isSelf={!!user && small.profile.id === user.id}
             isBlocked={isBlocked(small.profile.id)}
-            onClose={() => setSmall(null)}
+            onClose={() => {
+              openReqRef.current += 1;
+              setSmall(null);
+            }}
             onMessage={() => {
               const id = small.profile.id;
+              openReqRef.current += 1;
               setSmall(null);
               void messageUser(id);
             }}
@@ -866,11 +876,13 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           roles={bigRoles}
           focusSection={bigFocus}
           onClose={() => {
+            openReqRef.current += 1;
             setBig(null);
             setBigFocus(null);
           }}
           onMessage={() => {
             const id = big.profile.id;
+            openReqRef.current += 1;
             setBig(null);
             setBigFocus(null);
             void messageUser(id);

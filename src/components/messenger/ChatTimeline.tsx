@@ -312,6 +312,10 @@ export function ChatTimeline({
       stickToBottomRef.current = false;
       return;
     }
+    if (el && !stickToBottomRef.current) {
+      const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (dist <= 80) stickToBottomRef.current = true;
+    }
 
     if (!stickToBottomRef.current) return;
     jumpToLatest(false);

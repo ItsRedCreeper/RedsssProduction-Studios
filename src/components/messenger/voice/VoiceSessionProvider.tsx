@@ -367,6 +367,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           if (peersLive) playSound("voice-user-leave");
         },
         onLocalStreams: ({ camera, screen }) => {
+          if (gen !== sessionGenRef.current) return;
           const wasScreen = screenSharingRef.current;
           setLocalVideoStream(camera);
           setLocalScreenStream(screen);

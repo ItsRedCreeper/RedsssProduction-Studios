@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { HoverTip } from "@/components/ui/HoverTip";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { serverAssetSrc } from "@/lib/server-asset";
 import { useOptionalUnread } from "@/components/notifications/UnreadProvider";
 import {
   aggregateServerUnread,
@@ -314,7 +315,7 @@ export function NotificationsPanel({
               {entry.serverIcon ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={entry.serverIcon}
+                  src={serverAssetSrc(entry.serverIcon) ?? entry.serverIcon}
                   alt=""
                   className="h-full w-full object-cover"
                 />

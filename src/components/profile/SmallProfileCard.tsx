@@ -140,7 +140,7 @@ export function SmallProfileCard({
     <div
       ref={cardRef}
       data-profile-popover
-      className="fixed z-[80] max-h-[calc(100dvh-16px)] w-[300px] overflow-y-auto overflow-x-hidden rounded-2xl border border-white/[0.08] bg-[#111214] shadow-2xl shadow-black/60 ring-1 ring-accent/15"
+      className="fixed z-[95] max-h-[calc(100dvh-16px)] w-[300px] overflow-y-auto overflow-x-hidden rounded-2xl border border-white/[0.08] bg-[#111214] shadow-2xl shadow-black/60 ring-1 ring-accent/15"
       style={{
         top: pos.top,
         left: pos.left,

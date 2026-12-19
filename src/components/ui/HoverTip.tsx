@@ -444,7 +444,7 @@ export function HoverTip({
               // Hide until measured+placed so we never flash a clipped tip.
               opacity: ready ? 1 : 0,
             }}
-            className="pointer-events-none fixed z-[80] whitespace-pre-line rounded-md border border-[#3f4147] bg-[#111214] px-3 py-1.5 text-sm font-medium leading-snug text-white shadow-[0_8px_24px_rgba(0,0,0,0.55)] [overflow-wrap:anywhere] [text-wrap:pretty]"
+            className="pointer-events-none fixed z-[120] whitespace-pre-line rounded-md border border-[#3f4147] bg-[#111214] px-3 py-1.5 text-sm font-medium leading-snug text-white shadow-[0_8px_24px_rgba(0,0,0,0.55)] [overflow-wrap:anywhere] [text-wrap:pretty]"
           >
             <TipCaret side={tip.side} offset={tip.arrowOffset} />
             {clean}

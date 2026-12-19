@@ -129,7 +129,10 @@ function parsePaging(input: {
     24,
     Math.max(1, Number(input.limit ?? 12) || 12),
   );
-  const offset = Math.max(0, Number(input.offset ?? 0) || 0);
+  const offset = Math.min(
+    4999,
+    Math.max(0, Math.floor(Number(input.offset ?? 0)) || 0),
+  );
   return { q, limit, offset };
 }
 

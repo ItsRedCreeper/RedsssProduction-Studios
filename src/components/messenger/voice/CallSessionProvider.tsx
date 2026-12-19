@@ -563,6 +563,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           });
         },
         onLocalStreams: ({ camera, screen }) => {
+          if (gen !== sessionGenRef.current) return;
           const wasScreen = screenSharingRef.current;
           setLocalVideoStream(camera);
           setLocalScreenStream(screen);
@@ -634,7 +635,14 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           createSession: args.createSession,
         });
         if (gen !== sessionGenRef.current) {
-          await removeSelfPresence(args.conversationId);
+          // Only remove the seat if no newer join took over this conversation.
+          if (
+            connectionRef.current?.conversationId !== args.conversationId &&
+            outgoingRef.current?.conversationId !== args.conversationId &&
+            !sessionRef.current
+          ) {
+            await removeSelfPresence(args.conversationId);
+          }
           await session.dispose();
           if (sessionRef.current === session) sessionRef.current = null;
           return false;
@@ -643,14 +651,28 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           callRoomName(args.conversationId),
         );
         if (gen !== sessionGenRef.current) {
-          await removeSelfPresence(args.conversationId);
+          // Only remove the seat if no newer join took over this conversation.
+          if (
+            connectionRef.current?.conversationId !== args.conversationId &&
+            outgoingRef.current?.conversationId !== args.conversationId &&
+            !sessionRef.current
+          ) {
+            await removeSelfPresence(args.conversationId);
+          }
           await session.dispose();
           if (sessionRef.current === session) sessionRef.current = null;
           return false;
         }
         await session.connect({ url, token, identity: user.id });
         if (gen !== sessionGenRef.current) {
-          await removeSelfPresence(args.conversationId);
+          // Only remove the seat if no newer join took over this conversation.
+          if (
+            connectionRef.current?.conversationId !== args.conversationId &&
+            outgoingRef.current?.conversationId !== args.conversationId &&
+            !sessionRef.current
+          ) {
+            await removeSelfPresence(args.conversationId);
+          }
           await session.dispose();
           if (sessionRef.current === session) sessionRef.current = null;
           return false;
@@ -663,7 +685,14 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           await session.setCameraEnabled(true);
         }
         if (gen !== sessionGenRef.current) {
-          await removeSelfPresence(args.conversationId);
+          // Only remove the seat if no newer join took over this conversation.
+          if (
+            connectionRef.current?.conversationId !== args.conversationId &&
+            outgoingRef.current?.conversationId !== args.conversationId &&
+            !sessionRef.current
+          ) {
+            await removeSelfPresence(args.conversationId);
+          }
           await session.dispose();
           if (sessionRef.current === session) sessionRef.current = null;
           return false;
@@ -672,7 +701,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         setMicError(
           error instanceof Error ? error.message : "Could not join call.",
         );
-        await removeSelfPresence(args.conversationId);
+        if (gen === sessionGenRef.current) {
+          await removeSelfPresence(args.conversationId);
+        }
         await session.dispose();
         if (sessionRef.current === session) sessionRef.current = null;
         // Clear stuck 1:1 ring when token/connect fails after setOutgoing.
@@ -684,19 +715,19 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
 
       if (gen !== sessionGenRef.current) {
-        await removeSelfPresence(args.conversationId);
+        if (
+          connectionRef.current?.conversationId !== args.conversationId &&
+          outgoingRef.current?.conversationId !== args.conversationId &&
+          !sessionRef.current
+        ) {
+          await removeSelfPresence(args.conversationId);
+        }
         await session.dispose();
         if (sessionRef.current === session) sessionRef.current = null;
         return false;
       }
 
-      session.setBlockedPeerIds([
-        ...new Set([
-          ...blockedIdsRef.current,
-          ...ignoredIdsRef.current,
-          ...inboundBlockedRef.current,
-        ]),
-      ]);
+      applyEffectiveCallMutes();
       let seatedPeerIds = args.peerUserIds.filter((id) => id !== user.id);
       if (args.isGroup) {
         const supabase = createClient();
@@ -705,7 +736,14 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           .select("user_id")
           .eq("conversation_id", args.conversationId);
         if (gen !== sessionGenRef.current) {
-          await removeSelfPresence(args.conversationId);
+          // Only remove the seat if no newer join took over this conversation.
+          if (
+            connectionRef.current?.conversationId !== args.conversationId &&
+            outgoingRef.current?.conversationId !== args.conversationId &&
+            !sessionRef.current
+          ) {
+            await removeSelfPresence(args.conversationId);
+          }
           await session.dispose();
           if (sessionRef.current === session) sessionRef.current = null;
           return false;
@@ -814,6 +852,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           isGroup,
           peerUserIds: args.peerUserIds,
           peerNames: args.peerNames,
+          createSession: false,
         });
         return;
       }
@@ -1766,15 +1805,18 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       void leaveCall();
       return;
     }
+    const gen = sessionGenRef.current;
     void (async () => {
       const { blockedByThem, error } = await loadIsBlockedBy(peerId);
+      if (gen !== sessionGenRef.current) return;
       if (error) {
-        // Transient RPC failure: fail closed on audio, do not hang up the call.
-        sessionRef.current?.setBlockedPeerIds([
-          ...new Set([...muteIds, ...inboundBlockedRef.current, peerId]),
-        ]);
+        // Transient RPC failure: fail closed on audio via shared tempMutedPeerIdsRef.
+        tempMutedPeerIdsRef.current.add(peerId);
+        applyEffectiveCallMutes();
         return;
       }
+      tempMutedPeerIdsRef.current.delete(peerId);
+      applyEffectiveCallMutes();
       if (blockedByThem && connectionRef.current?.conversationId === active.conversationId) {
         void leaveCall();
       }

@@ -212,11 +212,12 @@ export class LiveKitMediaSession {
   async connect(args: { url: string; token: string; identity: string }) {
     if (this.closed) return;
     await this.disconnect({ silent: true });
-    this.closed = false;
+    if (this.closed) return;
     this.localIdentity = args.identity;
     installDisplayMediaSingleFlightGuard();
 
     const lk = await import("livekit-client");
+    if (this.closed) return;
     this.TrackSource = lk.Track.Source as unknown as {
       Camera: string;
       Microphone: string;
@@ -260,10 +261,24 @@ export class LiveKitMediaSession {
       throw error;
     }
 
+    if (this.closed || this.room !== room) {
+      await this.disconnect({ silent: true });
+      return;
+    }
+
     // Mic is best-effort — stay in the room listen-only if permission is denied.
     try {
       if (!this.muted) {
         await room.localParticipant.setMicrophoneEnabled(true);
+        if (this.closed || this.room !== room) {
+          try {
+            await room.localParticipant.setMicrophoneEnabled(false);
+          } catch {
+            /* ignore */
+          }
+          await this.disconnect({ silent: true });
+          return;
+        }
         // Re-check in case setMuted(true) ran while getUserMedia was pending.
         if (this.muted && this.TrackSource) {
           const pub = room.localParticipant.getTrackPublication(
@@ -470,6 +485,16 @@ export class LiveKitMediaSession {
             }
           : undefined,
       );
+      if (this.closed || this.room !== room) {
+        if (enabled) {
+          try {
+            await room.localParticipant.setCameraEnabled(false);
+          } catch {
+            /* ignore */
+          }
+        }
+        return null;
+      }
       const stream = this.localStreamForSource("camera");
       this.opts.onLocalStreams?.({
         camera: stream,

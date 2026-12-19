@@ -490,6 +490,9 @@ export function MessengerShell({
   const [threads, setThreads] = useState<DmThread[]>([]);
   const [voiceStates, setVoiceStates] = useState<VoiceState[]>([]);
   const [readAt, setReadAt] = useState<Record<string, string>>({});
+  const readAtRef = useRef<Record<string, string>>(readAt);
+  readAtRef.current = readAt;
+  const [viewAccessTick, setViewAccessTick] = useState(0);
   const [dmReadAt, setDmReadAt] = useState<Record<string, string>>({});
   /** Read cursor when the channel/DM was opened — used for the New messages divider. */
   const [dividerFloor, setDividerFloor] = useState<{
@@ -1132,11 +1135,11 @@ export function MessengerShell({
   }, [authLoading]);
 
   useEffect(() => {
-    if (scopeRef.current === scope) return;
-    draftsByScopeRef.current.set(scopeRef.current, draftRef.current);
+    const prevScope = scopeRef.current;
+    if (prevScope === scope) return;
+    draftsByScopeRef.current.set(prevScope, draftRef.current);
     scopeRef.current = scope;
     sendRequest.current += 1;
-    sendingRef.current = false;
     sendingRef.current = false;
     setSending(false);
     uploadAbortRef.current?.abort();
@@ -1154,7 +1157,16 @@ export function MessengerShell({
     setSearchOpen(false);
     setPinsOpen(false);
     setPinnedExtra([]);
-    setJumpTarget(null);
+    // Preserve pending jumpTarget when leaving a thread to jump to its parent channel.
+    const prevBase = prevScope.slice(0, prevScope.lastIndexOf(":"));
+    const nextBase = scope.slice(0, scope.lastIndexOf(":"));
+    const leavingThreadToSameMain =
+      prevBase === nextBase &&
+      !prevScope.endsWith(":main") &&
+      scope.endsWith(":main");
+    if (!leavingThreadToSameMain) {
+      setJumpTarget(null);
+    }
   }, [scope]);
 
   // Prevent browser default navigation when dropping a file outside the composer.
@@ -2166,6 +2178,29 @@ export function MessengerShell({
       } else if (channelsAreCurrent) {
         setServerRoles((rolesTable.data as Role[] | null) ?? []);
       }
+      // Apply member roleIds in the same batch as channels so role-gated private
+      // channels don't open blank or bounce while get_server_member_timeouts is in flight.
+      if (memberResult.error || roleResult.error) {
+        if (!sameServer) setMembers([]);
+      } else if (!sameServer) {
+        const earlyStubs = (memberResult.data ?? []).map((row) => ({
+          user_id: row.user_id,
+          nickname: row.nickname,
+          joined_at: row.joined_at,
+          timed_out_until: null as string | null,
+          username: "",
+          avatar_url: null as string | null,
+          status: "offline",
+          status_text: null as string | null,
+          last_seen_at: null as string | null,
+          bio: null as string | null,
+          banner_url: null as string | null,
+          banner_color: null as string | null,
+          profile_tags: [] as MemberView["profile_tags"],
+          roleIds: [...new Set(rolesByUser.get(row.user_id) ?? [])],
+        }));
+        setMembers(earlyStubs);
+      }
       setLoadedServerId(serverId);
       setLoadingChannels(false);
       if (!sameServer) {
@@ -2350,29 +2385,40 @@ export function MessengerShell({
             : m,
         );
       });
-      setThreads((prev) =>
-        prev.map((thread) =>
-          thread.otherUserId === row.id
-            ? {
-                ...thread,
-                status: row.status ?? thread.status,
-                last_seen_at:
-                  row.last_seen_at !== undefined
-                    ? row.last_seen_at
-                    : thread.last_seen_at,
-                status_text:
-                  row.status_text !== undefined
-                    ? row.status_text
-                    : thread.status_text,
-                avatar_url:
-                  row.avatar_url !== undefined
-                    ? row.avatar_url
-                    : thread.avatar_url,
-                username: row.username ?? thread.username,
-              }
-            : thread,
-        ),
-      );
+      setThreads((prev) => {
+        let changed = false;
+        const next = prev.map((thread) => {
+          // Group threads store the first member in otherUserId and the group label in username.
+          if (thread.isGroup || thread.otherUserId !== row.id) return thread;
+          const nextStatus = row.status ?? thread.status;
+          const nextLastSeen =
+            row.last_seen_at !== undefined ? row.last_seen_at : thread.last_seen_at;
+          const nextStatusText =
+            row.status_text !== undefined ? row.status_text : thread.status_text;
+          const nextAvatar =
+            row.avatar_url !== undefined ? row.avatar_url : thread.avatar_url;
+          const nextUsername = row.username ?? thread.username;
+          if (
+            nextStatus === thread.status &&
+            nextLastSeen === thread.last_seen_at &&
+            nextStatusText === thread.status_text &&
+            nextAvatar === thread.avatar_url &&
+            nextUsername === thread.username
+          ) {
+            return thread;
+          }
+          changed = true;
+          return {
+            ...thread,
+            status: nextStatus,
+            last_seen_at: nextLastSeen,
+            status_text: nextStatusText,
+            avatar_url: nextAvatar,
+            username: nextUsername,
+          };
+        });
+        return changed ? next : prev;
+      });
       // Keep already-loaded timeline authors in sync (member list alone is not enough).
       if (row.username !== undefined || row.avatar_url !== undefined) {
         const patchProfiles = (message: ChatMessage): ChatMessage => {
@@ -3499,7 +3545,7 @@ export function MessengerShell({
       cancelled = true;
       window.clearTimeout(loadTimeout);
     };
-  }, [activeChannelId, activeChannel?.type, previewMode, loadingServers, channelPending]);
+  }, [activeChannelId, activeChannel?.type, previewMode, loadingServers, channelPending, viewAccessTick]);
 
   // Realtime for the open channel — remounts on realtimeEpoch only.
   useEffect(() => {
@@ -3756,7 +3802,7 @@ export function MessengerShell({
       void supabase.removeChannel(channel);
       void supabase.removeChannel(pollChannel);
     };
-  }, [activeChannelId, activeChannel?.type, previewMode, realtimeEpoch, channelPending]);
+  }, [activeChannelId, activeChannel?.type, previewMode, realtimeEpoch, channelPending, viewAccessTick]);
 
   useEffect(() => {
     const supabase = createClient();
@@ -4128,14 +4174,27 @@ export function MessengerShell({
       if (suppressAutoMarkRef.current[channelId]) return;
       // Do not auto-mark read (and delete mention notifications) while tab is hidden or unfocused.
       if (document.visibilityState !== "visible" || !document.hasFocus()) return;
-      setReadAt((prev) => {
-        const current = prev[channelId];
-        if (current && Date.parse(current) >= Date.parse(at)) return prev;
-        return { ...prev, [channelId]: at };
-      });
-      void saveChannelRead(user.id, channelId, at);
-      void unreadFeedRef.current?.markChannelRead(channelId, at);
-      // markChannelRead publishes read-sync for other tabs / local badges
+      const currentRead = readAtRef.current[channelId];
+      const alreadyCurrent =
+        !!currentRead && Date.parse(currentRead) >= Date.parse(at);
+      if (!alreadyCurrent) {
+        setReadAt((prev) => {
+          const current = prev[channelId];
+          if (current && Date.parse(current) >= Date.parse(at)) return prev;
+          return { ...prev, [channelId]: at };
+        });
+      }
+      const feed = unreadFeedRef.current;
+      const hasUnread =
+        !!feed &&
+        (feed.channels.some((c) => c.channel_id === channelId) ||
+          feed.notifications.some(
+            (n) => n.meta?.channel_id === channelId || !!n.link?.includes(channelId),
+          ));
+      if (!alreadyCurrent || hasUnread) {
+        // markChannelRead calls saveChannelRead and publishes read-sync for other tabs.
+        void feed?.markChannelRead(channelId, at);
+      }
     }, 1600);
     return () => window.clearTimeout(timer);
   }, [
@@ -4825,6 +4884,14 @@ export function MessengerShell({
   ]);
 
   canViewActiveChannelRef.current = canViewActiveChannel;
+  const prevCanViewRef = useRef(canViewActiveChannel);
+  useEffect(() => {
+    const was = prevCanViewRef.current;
+    prevCanViewRef.current = canViewActiveChannel;
+    if (!was && canViewActiveChannel) {
+      setViewAccessTick((t) => t + 1);
+    }
+  }, [canViewActiveChannel]);
 
   // Private / no-view deep links: stop history fetch + force realtime teardown.
   useEffect(() => {
@@ -6311,6 +6378,10 @@ export function MessengerShell({
       );
       if (!sendStillCurrent() || uploadAbort.signal.aborted) {
         delete lastChannelSendAt.current[channelId];
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        if (content && scopeRef.current !== sendScope) {
+          draftsByScopeRef.current.set(sendScope, content);
+        }
         restoreComposer();
         sendingRef.current = false;
         setSending(false);
@@ -6350,6 +6421,10 @@ export function MessengerShell({
 
     if (!sendStillCurrent()) {
       delete lastChannelSendAt.current[channelId];
+      setMessages((prev) => prev.filter((m) => m.id !== tempId));
+      if (content && scopeRef.current !== sendScope) {
+        draftsByScopeRef.current.set(sendScope, content);
+      }
       restoreComposer();
       sendingRef.current = false;
       setSending(false);
@@ -6611,7 +6686,7 @@ export function MessengerShell({
       optimistic: true,
     };
     setDraft((cur) =>
-      !contentOverride && cur.startsWith(draftSnapshot)
+      cur.startsWith(draftSnapshot)
         ? cur.slice(draftSnapshot.length)
         : "",
     );
@@ -6638,6 +6713,11 @@ export function MessengerShell({
         { conversationId },
       );
       if (!sendStillCurrent() || uploadAbort.signal.aborted) {
+        setDmMessages((prev) => prev.filter((m) => m.id !== tempId));
+        if (content && scopeRef.current !== sendScope) {
+          draftsByScopeRef.current.set(sendScope, content);
+        }
+        restoreComposer();
         sendingRef.current = false;
         setSending(false);
         return;
@@ -6670,9 +6750,13 @@ export function MessengerShell({
     }
 
     if (!sendStillCurrent()) {
+      setDmMessages((prev) => prev.filter((m) => m.id !== tempId));
+      if (content && scopeRef.current !== sendScope) {
+        draftsByScopeRef.current.set(sendScope, content);
+      }
+      restoreComposer();
       sendingRef.current = false;
-    sendingRef.current = false;
-    setSending(false);
+      setSending(false);
       return;
     }
 
@@ -6693,9 +6777,26 @@ export function MessengerShell({
       .single();
 
     if (!sendStillCurrent()) {
+      if (!insertError && data) {
+        if (replyPing && replySnapshot) {
+          void supabase.rpc("notify_message_reply", {
+            p_message_id: (data as { id: string }).id,
+            p_author_id: user.id,
+            p_reply_to_id: replySnapshot.id,
+            p_content: text,
+            p_channel_id: null,
+            p_conversation_id: conversationId,
+          });
+        }
+      } else {
+        setDmMessages((prev) => prev.filter((m) => m.id !== tempId));
+        if (content && scopeRef.current !== sendScope) {
+          draftsByScopeRef.current.set(sendScope, content);
+        }
+        restoreComposer();
+      }
       sendingRef.current = false;
-    sendingRef.current = false;
-    setSending(false);
+      setSending(false);
       return;
     }
 
@@ -8401,7 +8502,7 @@ export function MessengerShell({
                   role="dialog"
                   aria-label="Pinned messages"
                   style={{ top: pinsAnchor.top, right: pinsAnchor.right }}
-                  className="fixed z-[70] max-h-96 w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-md border border-[var(--ms-border)] bg-[var(--ms-sidebar)] p-2 shadow-xl shadow-black/50"
+                  className="fixed z-[90] max-h-96 w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-md border border-[var(--ms-border)] bg-[var(--ms-sidebar)] p-2 shadow-xl shadow-black/50"
                 >
                   <p className="px-2 py-1 text-xs font-semibold uppercase tracking-wide text-[var(--ms-text-muted)]">
                     Pinned messages

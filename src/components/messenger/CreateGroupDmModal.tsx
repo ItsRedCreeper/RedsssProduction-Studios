@@ -54,37 +54,20 @@ export function CreateGroupDmModal({
     setSaving(true);
     setError(null);
     const supabase = createClient();
-    const { data: convo, error: convoError } = await supabase
-      .from("dm_conversations")
-      .insert({
-        is_group: true,
-        name: name.trim() || null,
-        owner_id: userId,
-      })
-      .select("*")
-      .single();
-    if (convoError || !convo) {
+    const { data: convoId, error: convoError } = await supabase.rpc(
+      "create_group_dm" as never,
+      {
+        p_name: name.trim() || null,
+        p_member_ids: selected,
+      } as never,
+    );
+    if (convoError || !convoId) {
       setSaving(false);
       setError(convoError?.message ?? "Could not create group DM.");
       return;
     }
-    const participants = [userId, ...selected].map((id) => ({
-      conversation_id: convo.id,
-      user_id: id,
-      hidden: false,
-    }));
-    const { error: partError } = await supabase
-      .from("dm_participants")
-      .insert(participants);
-    if (partError) {
-      // Match CreateServerModal: drop the conversation if members never landed.
-      await supabase.from("dm_conversations").delete().eq("id", convo.id);
-      setSaving(false);
-      setError(partError.message);
-      return;
-    }
     setSaving(false);
-    onCreated(convo.id);
+    onCreated(String(convoId));
     onClose();
   }
 

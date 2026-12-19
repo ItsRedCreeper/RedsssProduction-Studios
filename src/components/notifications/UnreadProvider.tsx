@@ -159,7 +159,22 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       },
     );
     if (!notifs.error) {
-      setNotifications(nextNotifs);
+      const filteredNotifs = nextNotifs.filter((item) => {
+        const meta = item.meta ?? {};
+        const chId = typeof meta.channel_id === "string" ? meta.channel_id : null;
+        if (chId) {
+          const wm = pendingChannelReadsRef.current.get(chId);
+          if (wm && item.created_at <= wm) return false;
+        }
+        const convId =
+          typeof meta.conversation_id === "string" ? meta.conversation_id : null;
+        if (convId) {
+          const wm = pendingDmReadsRef.current.get(convId);
+          if (wm && item.created_at <= wm) return false;
+        }
+        return true;
+      });
+      setNotifications(filteredNotifs);
     }
     let raw = summary.data as UnreadSummary | string | null;
     if (typeof raw === "string") {
@@ -433,8 +448,14 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   const markAllNotificationsRead = useCallback(async () => {
     if (!user) return;
     setNotifications([]);
-    // Also clear message unread by advancing reads to now for all unread channels/dms
-    const now = new Date().toISOString();
+    // Also clear message unread by advancing reads to max(now, latest_at) for all unread channels/dms
+    let now = new Date().toISOString();
+    for (const c of channels) {
+      if (c.latest_at && c.latest_at > now) now = c.latest_at;
+    }
+    for (const d of dms) {
+      if (d.latest_at && d.latest_at > now) now = d.latest_at;
+    }
     const channelIds = [...new Set(channels.map((c) => c.channel_id))];
     const dmIds = [...new Set(dms.map((d) => d.conversation_id))];
     setChannels([]);
@@ -455,13 +476,14 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       const nowIso = new Date().toISOString();
       const rowLatest = channels.find((r) => r.channel_id === channelId)?.latest_at;
       const when = at ?? (rowLatest && rowLatest > nowIso ? rowLatest : nowIso);
+      const sweepCutoff = when > nowIso ? when : nowIso;
       const matchingNotifIds = notificationsRef.current
         .filter((item) => {
           const meta = item.meta ?? {};
           return meta.channel_id === channelId || !!item.link?.includes(channelId);
         })
         .map((item) => item.id);
-      pendingChannelReadsRef.current.set(channelId, when);
+      pendingChannelReadsRef.current.set(channelId, sweepCutoff);
       setChannels((prev) => prev.filter((row) => row.channel_id !== channelId));
       // Remove from local state before publishReadSync (which fires synchronously).
       // Delete exact loaded IDs (triggers insert notifications 100-700ms after message
@@ -481,7 +503,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
           .delete()
           .eq("user_id", user.id)
           .filter("meta->>channel_id", "eq", channelId)
-          .lte("created_at", when),
+          .lte("created_at", sweepCutoff),
       ];
       if (matchingNotifIds.length > 0) {
         deletes.push(
@@ -503,6 +525,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       const nowIso = new Date().toISOString();
       const rowLatest = dms.find((r) => r.conversation_id === conversationId)?.latest_at;
       const when = at ?? (rowLatest && rowLatest > nowIso ? rowLatest : nowIso);
+      const sweepCutoff = when > nowIso ? when : nowIso;
       const matchingNotifIds = notificationsRef.current
         .filter(
           (item) =>
@@ -510,7 +533,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
             !!item.link?.includes(conversationId),
         )
         .map((item) => item.id);
-      pendingDmReadsRef.current.set(conversationId, when);
+      pendingDmReadsRef.current.set(conversationId, sweepCutoff);
       setDms((prev) =>
         prev.filter((row) => row.conversation_id !== conversationId),
       );
@@ -530,7 +553,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
           .delete()
           .eq("user_id", user.id)
           .filter("meta->>conversation_id", "eq", conversationId)
-          .lte("created_at", when),
+          .lte("created_at", sweepCutoff),
       ];
       if (matchingNotifIds.length > 0) {
         deletes.push(

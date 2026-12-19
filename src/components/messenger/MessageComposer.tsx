@@ -444,7 +444,7 @@ export function MessageComposer({
       setPickerStyle({
         position: "fixed",
         right: Math.max(8, window.innerWidth - rect.right),
-        zIndex: 80,
+        zIndex: 95,
         ...(openUp
           ? { bottom: Math.max(8, window.innerHeight - rect.top + 6) }
           : { top: Math.min(window.innerHeight - 8, rect.bottom + 6) }),
