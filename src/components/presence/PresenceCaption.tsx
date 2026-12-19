@@ -86,14 +86,12 @@ export function PresenceCaption({
         lastSeenAt: null,
         activityLabel: null,
         customStatus: null,
-        activityUpdatedAt: null,
       })
     : presenceCaption({
         status: mergedStatus,
         lastSeenAt: mergedLastSeen,
         activityLabel: mergedActivity,
         customStatus: mergedCustom,
-        activityUpdatedAt: live?.activity?.updated_at ?? null,
       });
 
   const tone =

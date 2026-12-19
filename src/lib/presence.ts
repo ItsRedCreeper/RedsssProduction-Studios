@@ -58,8 +58,6 @@ export function presenceCaption(opts: {
   lastSeenAt?: string | null;
   activityLabel?: string | null;
   customStatus?: string | null;
-  /** Fresh activity timestamp — keeps caption from flashing Offline mid-switch. */
-  activityUpdatedAt?: string | null;
 }): string {
   const stored = asPresenceStatus(opts.status);
   const custom = opts.customStatus?.trim() || null;
@@ -70,15 +68,7 @@ export function presenceCaption(opts: {
     return "Offline";
   }
 
-  let status = resolveDisplayStatus(opts.status, opts.lastSeenAt);
-  // Heartbeat can lag a beat during navigation; if activity just updated, stay present.
-  if (status === "offline" && opts.activityUpdatedAt) {
-    const act = Date.parse(opts.activityUpdatedAt);
-    if (!Number.isNaN(act) && Date.now() - act < PRESENCE_STALE_MS) {
-      status = stored;
-    }
-  }
-
+  const status = resolveDisplayStatus(opts.status, opts.lastSeenAt);
   if (status === "offline") {
     return "Offline";
   }

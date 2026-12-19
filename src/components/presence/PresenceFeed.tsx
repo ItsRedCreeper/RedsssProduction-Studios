@@ -26,11 +26,7 @@ import {
   loadProfilePresence,
   presenceOrOffline,
 } from "@/lib/profile-presence";
-import {
-  asPresenceStatus,
-  presenceCaption,
-  resolveDisplayStatus,
-} from "@/lib/presence";
+import { presenceCaption, resolveDisplayStatus } from "@/lib/presence";
 
 export type PresenceSnapshot = {
   userId: string;
@@ -79,19 +75,8 @@ function buildCaption(
     lastSeenAt: snap.lastSeenAt,
     activityLabel: snap.activityLabel,
     customStatus: snap.statusText,
-    activityUpdatedAt: snap.activity?.updated_at ?? null,
   });
-  let displayStatus = resolveDisplayStatus(snap.status, snap.lastSeenAt);
-  if (
-    displayStatus === "offline" &&
-    snap.activity?.updated_at &&
-    asPresenceStatus(snap.status) !== "offline"
-  ) {
-    const act = Date.parse(snap.activity.updated_at);
-    if (!Number.isNaN(act) && Date.now() - act < 120_000) {
-      displayStatus = asPresenceStatus(snap.status);
-    }
-  }
+  const displayStatus = resolveDisplayStatus(snap.status, snap.lastSeenAt);
   return { displayStatus, caption };
 }
 
