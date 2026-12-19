@@ -108,6 +108,13 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   const pendingChannelNotifCutoffRef = useRef(new Map<string, string>());
   const pendingDmNotifCutoffRef = useRef(new Map<string, string>());
 
+  useEffect(() => {
+    pendingChannelReadsRef.current.clear();
+    pendingDmReadsRef.current.clear();
+    pendingChannelNotifCutoffRef.current.clear();
+    pendingDmNotifCutoffRef.current.clear();
+  }, [user?.id]);
+
   const refresh = useCallback(async () => {
     if (!user) {
       setNotifications([]);
@@ -166,17 +173,17 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         const meta = item.meta ?? {};
         const chId = typeof meta.channel_id === "string" ? meta.channel_id : null;
         if (chId) {
-          const wm =
-            pendingChannelNotifCutoffRef.current.get(chId) ??
-            pendingChannelReadsRef.current.get(chId);
+          const c1 = pendingChannelNotifCutoffRef.current.get(chId);
+          const c2 = pendingChannelReadsRef.current.get(chId);
+          const wm = c1 && c2 ? (c1 > c2 ? c1 : c2) : (c1 ?? c2);
           if (wm && item.created_at <= wm) return false;
         }
         const convId =
           typeof meta.conversation_id === "string" ? meta.conversation_id : null;
         if (convId) {
-          const wm =
-            pendingDmNotifCutoffRef.current.get(convId) ??
-            pendingDmReadsRef.current.get(convId);
+          const d1 = pendingDmNotifCutoffRef.current.get(convId);
+          const d2 = pendingDmReadsRef.current.get(convId);
+          const wm = d1 && d2 ? (d1 > d2 ? d1 : d2) : (d1 ?? d2);
           if (wm && item.created_at <= wm) return false;
         }
         return true;
@@ -252,10 +259,12 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       // Manual mark-unread only refreshes summary later — never wipe bell rows.
       if (payload.type === "channel-unread") {
         pendingChannelReadsRef.current.delete(payload.channelId);
+        pendingChannelNotifCutoffRef.current.delete(payload.channelId);
         return;
       }
       if (payload.type === "channel") {
         pendingChannelReadsRef.current.set(payload.channelId, payload.at);
+        pendingChannelNotifCutoffRef.current.set(payload.channelId, payload.at);
         setChannels((prev) =>
           prev.filter((row) => row.channel_id !== payload.channelId),
         );
@@ -272,6 +281,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       }
       if (payload.type === "dm") {
         pendingDmReadsRef.current.set(payload.conversationId, payload.at);
+        pendingDmNotifCutoffRef.current.set(payload.conversationId, payload.at);
         setDms((prev) =>
           prev.filter((row) => row.conversation_id !== payload.conversationId),
         );
@@ -288,9 +298,11 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       if (payload.type === "mark-all") {
         for (const id of payload.channelIds) {
           pendingChannelReadsRef.current.set(id, payload.at);
+          pendingChannelNotifCutoffRef.current.set(id, payload.at);
         }
         for (const id of payload.dmIds) {
           pendingDmReadsRef.current.set(id, payload.at);
+          pendingDmNotifCutoffRef.current.set(id, payload.at);
         }
         setChannels([]);
         setDms([]);
@@ -467,6 +479,14 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     const dmIds = [...new Set(dms.map((d) => d.conversation_id))];
     setChannels([]);
     setDms([]);
+    for (const id of channelIds) {
+      pendingChannelReadsRef.current.set(id, now);
+      pendingChannelNotifCutoffRef.current.set(id, now);
+    }
+    for (const id of dmIds) {
+      pendingDmReadsRef.current.set(id, now);
+      pendingDmNotifCutoffRef.current.set(id, now);
+    }
     publishReadSync({ type: "mark-all", at: now, channelIds, dmIds });
     const supabase = createClient();
     await supabase.from("notifications").delete().eq("user_id", user.id);
@@ -599,6 +619,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         .map((item) => item.id);
       for (const id of ids) {
         pendingChannelReadsRef.current.set(id, now);
+        pendingChannelNotifCutoffRef.current.set(id, now);
       }
       setChannels((prev) => prev.filter((c) => c.server_id !== serverId));
       setNotifications((prev) =>

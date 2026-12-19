@@ -49,6 +49,8 @@ type EditChannelModalProps = {
   categories?: Category[];
   /** Caller's role ids — auto-allowed VIEW when making a channel private. */
   actorRoleIds?: string[];
+  actorUserId?: string;
+  actorIsAdmin?: boolean;
   /** Sibling channel names for duplicate rename checks. */
   existingNames?: string[];
   onClose: () => void;
@@ -105,6 +107,8 @@ export function EditChannelModal({
   roles,
   categories = [],
   actorRoleIds = [],
+  actorUserId,
+  actorIsAdmin = false,
   existingNames = [],
   onClose,
   onSaved,
@@ -500,12 +504,9 @@ export function EditChannelModal({
                         current,
                         event.target.checked,
                       );
-                      if (event.target.checked) {
-                        const defaultRoleId = roles.find((r) => r.is_default)?.id;
-                        for (const roleId of actorRoleIds) {
-                          if (roleId === defaultRoleId) continue;
-                          next = setRoleChannelView(next, roleId, true);
-                        }
+                      void actorRoleIds;
+                      if (event.target.checked && actorUserId && !actorIsAdmin) {
+                        next = setRoleChannelView(next, `user:${actorUserId}`, true);
                       }
                       return next;
                     })

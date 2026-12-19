@@ -7336,8 +7336,11 @@ export function MessengerShell({
     setToast("Message link copied");
   }
 
+  const creatingThreadRef = useRef(false);
+
   async function createThreadFromMessage(message: ChatMessage) {
     if (!user || !activeServer || !activeChannelId) return;
+    if (creatingThreadRef.current) return;
     const existing = channelThreads.find(
       (thread) => thread.starter_message_id === message.id,
     );
@@ -7345,33 +7348,51 @@ export function MessengerShell({
       setActiveThreadId(existing.id);
       return;
     }
-    const name =
-      displayUserFacingText(message.content, mentionMaps).trim().slice(0, 80) ||
-      `thread-${message.id.slice(0, 6)}`;
-    const supabase = createClient();
-    const { error: insertError } = await supabase.from("channel_threads").insert({
-      channel_id: activeChannelId,
-      server_id: activeServer.id,
-      starter_message_id: message.id,
-      name,
-      creator_id: user.id,
-    });
-    if (insertError) {
-      setError(insertError.message ?? "Could not create thread.");
-      return;
+    creatingThreadRef.current = true;
+    try {
+      const supabase = createClient();
+      const { data: existingAll } = await supabase.rpc("list_channel_threads", {
+        p_server_id: activeServer.id,
+      });
+      const archivedOrLive = (existingAll ?? []).find(
+        (thread) => thread.starter_message_id === message.id,
+      );
+      if (archivedOrLive) {
+        setChannelThreads((existingAll ?? []).filter((thread) => !thread.archived));
+        setActiveThreadId(archivedOrLive.id);
+        return;
+      }
+      const name =
+        displayUserFacingText(message.content, mentionMaps).trim().slice(0, 80) ||
+        `thread-${message.id.slice(0, 6)}`;
+      const { error: insertError } = await supabase.from("channel_threads").insert({
+        channel_id: activeChannelId,
+        server_id: activeServer.id,
+        starter_message_id: message.id,
+        name,
+        creator_id: user.id,
+      });
+      if (insertError && insertError.code !== "23505") {
+        setError(insertError.message ?? "Could not create thread.");
+        return;
+      }
+      const { data, error: listError } = await supabase.rpc("list_channel_threads", {
+        p_server_id: activeServer.id,
+      });
+      if (listError) {
+        setError(listError.message);
+        return;
+      }
+      const rows = (data ?? []).filter((thread) => !thread.archived);
+      setChannelThreads(rows);
+      const created = (data ?? []).find(
+        (thread) => thread.starter_message_id === message.id,
+      );
+      if (created) setActiveThreadId(created.id);
+      if (!insertError) setToast(`Thread “${name}” created`);
+    } finally {
+      creatingThreadRef.current = false;
     }
-    const { data, error: listError } = await supabase.rpc("list_channel_threads", {
-      p_server_id: activeServer.id,
-    });
-    if (listError) {
-      setError(listError.message);
-      return;
-    }
-    const rows = (data ?? []).filter((thread) => !thread.archived);
-    setChannelThreads(rows);
-    const created = rows.find((thread) => thread.starter_message_id === message.id);
-    if (created) setActiveThreadId(created.id);
-    setToast(`Thread “${name}” created`);
   }
 
   const forwardingRef = useRef(false);
@@ -9138,6 +9159,15 @@ export function MessengerShell({
           creatorRoleIds={myRoleIds.filter(
             (id) => !serverRoles.find((r) => r.id === id)?.is_default,
           )}
+          creatorUserId={user.id}
+          creatorIsAdmin={
+            activeServer.owner_id === user.id ||
+            serverRoles.some(
+              (r) =>
+                myRoleIds.includes(r.id) &&
+                Boolean((r.permissions as Record<string, unknown> | null)?.ADMINISTRATOR),
+            )
+          }
           initialType={createChannelType}
           initialCategoryId={createChannelCategoryId}
           onClose={() => setCreateChannelOpen(false)}
@@ -9165,6 +9195,15 @@ export function MessengerShell({
           roles={serverRoles}
           categories={categories}
           actorRoleIds={myRoleIds}
+          actorUserId={user.id}
+          actorIsAdmin={
+            activeServer.owner_id === user.id ||
+            serverRoles.some(
+              (r) =>
+                myRoleIds.includes(r.id) &&
+                Boolean((r.permissions as Record<string, unknown> | null)?.ADMINISTRATOR),
+            )
+          }
           existingNames={channels.map((channel) => channel.name)}
           onClose={() => setEditChannelId(null)}
           onSaved={(next) => {

@@ -587,8 +587,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             void persistMediaFlagsRef.current?.(!!camera, false);
           }
         },
-        onMicLevel: setMicLevel,
+        onMicLevel: (level) => {
+          if (gen !== sessionGenRef.current || sessionRef.current !== session) return;
+          setMicLevel(level);
+        },
         onAudioPlaybackBlocked: (blocked) => {
+          if (gen !== sessionGenRef.current || sessionRef.current !== session) return;
           if (blocked) {
             setMicError("Click anywhere to enable voice audio.");
           } else {
@@ -597,7 +601,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             );
           }
         },
-        onError: (message) => setMicError(message),
+        onError: (message) => {
+          if (gen !== sessionGenRef.current || sessionRef.current !== session) return;
+          setMicError(message);
+        },
         onReconnected: () => {
           if (gen !== sessionGenRef.current) return;
           setMicError((prev) =>
@@ -710,9 +717,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           return false;
         }
       } catch (error) {
-        setMicError(
-          error instanceof Error ? error.message : "Could not join call.",
-        );
+        if (gen === sessionGenRef.current) {
+          setMicError(
+            error instanceof Error ? error.message : "Could not join call.",
+          );
+        }
         if (gen === sessionGenRef.current && joiningConversationIdRef.current === args.conversationId) {
           joiningConversationIdRef.current = null;
         }
@@ -833,6 +842,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     }) => {
       if (!user || callOpBusyRef.current) return;
       callOpBusyRef.current = true;
+      const opGen = sessionGenRef.current;
       try {
       const withVideo = !!args.withVideo;
       const isGroup = !!args.isGroup;
@@ -848,6 +858,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         }
         if (peerId) {
           const { blockedByThem, error: blockErr } = await loadIsBlockedBy(peerId);
+          if (opGen !== sessionGenRef.current) return;
           if (blockErr) {
             setMicError("Could not verify block status. Try again.");
             return;
@@ -859,6 +870,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       const supabase = createClient();
       // Sweep stale DM call seats/sessions so crashed calls don't block ringing.
       const { error: cleanupErr } = await supabase.rpc("cleanup_stale_dm_calls" as never);
+      if (opGen !== sessionGenRef.current) return;
       if (cleanupErr) {
         setMicError("Could not start call. Try again.");
         return;
@@ -868,6 +880,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         .select("conversation_id, with_video")
         .eq("conversation_id", args.conversationId)
         .maybeSingle();
+      if (opGen !== sessionGenRef.current) return;
 
       if (existing) {
         await joinMesh({
@@ -1025,6 +1038,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     }) => {
       if (callOpBusyRef.current) return;
       callOpBusyRef.current = true;
+      const opGen = sessionGenRef.current;
       try {
       const isGroup = !!args.isGroup;
       // Match startCall — never join a 1:1 with a blocked/ignored peer.
@@ -1038,6 +1052,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         }
         if (peerId) {
           const { blockedByThem, error: blockErr } = await loadIsBlockedBy(peerId);
+          if (opGen !== sessionGenRef.current) return;
           if (blockErr) {
             setMicError("Could not verify block status. Try again.");
             return;
@@ -1047,6 +1062,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
       const supabase = createClient();
       const { error: cleanupErr } = await supabase.rpc("cleanup_stale_dm_calls" as never);
+      if (opGen !== sessionGenRef.current) return;
       if (cleanupErr) {
         setMicError("Could not join call. Try again.");
         return;
@@ -1056,6 +1072,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         .select("with_video")
         .eq("conversation_id", args.conversationId)
         .maybeSingle();
+      if (opGen !== sessionGenRef.current) return;
       if (!existing) {
         openCallsRequestRef.current += 1;
         setOpenCalls((prev) => {

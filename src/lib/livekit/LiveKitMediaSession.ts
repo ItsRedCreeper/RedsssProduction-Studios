@@ -316,6 +316,11 @@ export class LiveKitMediaSession {
       this.disposeProbe(probe);
     }
     this.remoteProbes.clear();
+    if (this.sharedProbeCtx) {
+      const ctx = this.sharedProbeCtx;
+      this.sharedProbeCtx = null;
+      void ctx.close().catch(() => undefined);
+    }
     const room = this.room;
     this.room = null;
     this.knownPeers.clear();
@@ -1321,16 +1326,20 @@ export class LiveKitMediaSession {
     this.remoteProbes.delete(peerId);
   }
 
+  private sharedProbeCtx: AudioContext | null = null;
+
   private createProbe(track: MediaStreamTrack): LevelProbe | null {
-    let ctx: AudioContext | null = null;
     try {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext })
           .webkitAudioContext;
       if (!AudioCtx) return null;
-      ctx = new AudioCtx();
-      void ctx.resume().catch(() => undefined);
+      if (!this.sharedProbeCtx || this.sharedProbeCtx.state === "closed") {
+        this.sharedProbeCtx = new AudioCtx();
+      }
+      const ctx = this.sharedProbeCtx;
+      if (ctx.state === "suspended") void ctx.resume().catch(() => undefined);
       const source = ctx.createMediaStreamSource(new MediaStream([track]));
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
@@ -1344,7 +1353,6 @@ export class LiveKitMediaSession {
         trackId: track.id,
       };
     } catch {
-      if (ctx) void ctx.close().catch(() => undefined);
       return null;
     }
   }
@@ -1354,7 +1362,9 @@ export class LiveKitMediaSession {
     try {
       probe.source.disconnect();
       probe.analyser.disconnect();
-      void probe.ctx.close();
+      if (probe.ctx !== this.sharedProbeCtx) {
+        void probe.ctx.close().catch(() => undefined);
+      }
     } catch {
       /* ignore */
     }

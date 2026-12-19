@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import {
   loadFriendNicknames,
   setFriendNickname as setNicknameRpc,
@@ -15,16 +16,36 @@ export function notifyNicknamesChanged() {
 }
 
 export function useFriendNicknames() {
+  const { user } = useCurrentProfile();
+  const viewerId = user?.id ?? null;
   const [map, setMap] = useState<NicknameMap>({});
   const [loading, setLoading] = useState(true);
+  const reqRef = useRef(0);
+  const viewerRef = useRef<string | null>(viewerId);
+  viewerRef.current = viewerId;
 
   const refresh = useCallback(async () => {
-    const { map: next } = await loadFriendNicknames();
-    setMap(next);
+    const uid = viewerRef.current;
+    const reqId = ++reqRef.current;
+    if (!uid) {
+      setMap({});
+      setLoading(false);
+      return;
+    }
+    const { map: next, error } = await loadFriendNicknames();
+    if (reqId !== reqRef.current || viewerRef.current !== uid) return;
+    if (!error) setMap(next);
     setLoading(false);
   }, []);
 
   useEffect(() => {
+    reqRef.current += 1;
+    setMap({});
+    if (!viewerId) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     // Defer past messenger server/message boot (avoids PostgREST 504 stampede).
     const boot = window.setTimeout(() => {
       void refresh();
@@ -34,10 +55,11 @@ export function useFriendNicknames() {
     }
     window.addEventListener(NICKNAMES_CHANGED_EVENT, onChanged);
     return () => {
+      reqRef.current += 1;
       window.clearTimeout(boot);
       window.removeEventListener(NICKNAMES_CHANGED_EVENT, onChanged);
     };
-  }, [refresh]);
+  }, [viewerId, refresh]);
 
   const nicknameFor = useCallback(
     (userId: string | null | undefined) =>

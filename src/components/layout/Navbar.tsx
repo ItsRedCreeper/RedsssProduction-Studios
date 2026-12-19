@@ -205,7 +205,7 @@ export function Navbar() {
 
   return (
     <>
-      <header className={`relative shrink-0 overflow-visible border-b border-[var(--ms-border,#1e1f22)] bg-[var(--ms-rail,#1a1b1e)]/95 backdrop-blur-md ${navOpen ? "z-[88]" : "z-30"}`}>
+      <header className={`relative shrink-0 overflow-visible border-b border-[var(--ms-border,#1e1f22)] bg-[var(--ms-rail,#1a1b1e)]/95 backdrop-blur-md ${navOpen || voiceMenuOpen ? "z-[88]" : "z-30"}`}>
         <div className="mx-auto flex h-14 w-full min-w-0 max-w-[1600px] items-center gap-2 px-2 sm:gap-3 sm:px-5">
           {navLinks.length > 0 ? (
             <button
@@ -489,7 +489,7 @@ export function Navbar() {
 
       {toast && (
         <div
-          className="fixed bottom-6 left-1/2 z-[60] -translate-x-1/2 rounded-lg border border-border bg-surface-raised px-4 py-2.5 text-sm text-foreground shadow-lg shadow-black/40"
+          className="fixed bottom-6 left-1/2 z-[95] -translate-x-1/2 rounded-lg border border-border bg-surface-raised px-4 py-2.5 text-sm text-foreground shadow-lg shadow-black/40"
           role="status"
         >
           {toast}

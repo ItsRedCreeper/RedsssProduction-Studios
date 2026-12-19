@@ -391,6 +391,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           }
         },
         onMicLevel: (level) => {
+          if (gen !== sessionGenRef.current) return;
           if (mutedRef.current) {
             setMicLevel(0);
             return;
@@ -398,6 +399,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           setMicLevel(level * devices.inputVolume);
         },
         onAudioPlaybackBlocked: (blocked) => {
+          if (gen !== sessionGenRef.current) return;
           if (blocked) {
             setMicError("Click anywhere to enable voice audio.");
           } else {
@@ -406,7 +408,10 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             );
           }
         },
-        onError: (message) => setMicError(message),
+        onError: (message) => {
+          if (gen !== sessionGenRef.current) return;
+          setMicError(message);
+        },
         onReconnected: () => {
           if (gen !== sessionGenRef.current) return;
           setMicError((prev) =>
@@ -516,9 +521,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         }
         return true;
       } catch (error) {
-        setMicError(
-          error instanceof Error ? error.message : "Could not join voice.",
-        );
+        if (gen === sessionGenRef.current) {
+          setMicError(
+            error instanceof Error ? error.message : "Could not join voice.",
+          );
+        }
         await session.dispose();
         if (sessionRef.current === session) sessionRef.current = null;
         // Avoid ghost seat: token/connect failure rolls back the join.
@@ -783,18 +790,19 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       const voiceError = await saveVoiceState(row);
       if (op !== voiceOpRef.current) {
         const live = connectionRef.current;
-        if (!live || live.channelId === args.channelId) {
-          // Only delete the stale channel row; never wipe a newer channel's seat.
+        if (!live) {
           await createClient()
             .from("voice_states")
             .delete()
             .eq("user_id", userId)
             .eq("channel_id", args.channelId);
-        } else {
-          // Stale upsert may have overwritten the newer channel's row; restore it.
+        } else if (live.channelId !== args.channelId) {
+          // Stale upsert may have overwritten the newer channel's row; restore it
+          // and re-check in case a 3rd join or leave happened during the restore.
+          const targetChannelId = live.channelId;
           await saveVoiceState({
             user_id: userId,
-            channel_id: live.channelId,
+            channel_id: targetChannelId,
             server_id: live.serverId,
             muted: mutedRef.current,
             deafened: deafenedRef.current,
@@ -802,6 +810,13 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             screen_on: screenSharingRef.current,
             updated_at: new Date().toISOString(),
           });
+          if (!connectionRef.current) {
+            await createClient()
+              .from("voice_states")
+              .delete()
+              .eq("user_id", userId)
+              .eq("channel_id", targetChannelId);
+          }
         }
         return;
       }

@@ -668,17 +668,36 @@ export function MessageItem({
                 })}
               </div>
             )}
-            {message.message_kind === "poll" &&
-            message.poll &&
-            typeof message.poll === "object" &&
-            !Array.isArray(message.poll) ? (
-              <PollCard
-                poll={message.poll as unknown as PollData}
-                votes={pollVotes}
-                currentUserId={currentUserId}
-                onVote={(index) => onPollVote?.(message.id, index)}
-              />
-            ) : null}
+            {(() => {
+              if (
+                message.message_kind !== "poll" ||
+                !message.poll ||
+                typeof message.poll !== "object" ||
+                Array.isArray(message.poll)
+              ) {
+                return null;
+              }
+              const raw = message.poll as Record<string, unknown>;
+              if (
+                typeof raw.question !== "string" ||
+                !Array.isArray(raw.options) ||
+                !raw.options.every((opt) => typeof opt === "string")
+              ) {
+                return null;
+              }
+              return (
+                <PollCard
+                  poll={{
+                    question: raw.question,
+                    options: raw.options as string[],
+                    allowMultiple: raw.allowMultiple === true,
+                  }}
+                  votes={pollVotes}
+                  currentUserId={currentUserId}
+                  onVote={(index) => onPollVote?.(message.id, index)}
+                />
+              );
+            })()}
             <MessageMedia message={message} />
             {message.content && message.message_kind !== "poll" && (
               <LinkEmbeds content={message.content} />

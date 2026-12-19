@@ -67,8 +67,8 @@ async function refreshBlocked(userId: string) {
   })().finally(() => {
     if (generation !== loadGeneration) return;
     loadPromise = null;
-    if (dirtyWhileLoading && snapshot.userId === userId) {
-      void refreshBlocked(userId);
+    if (dirtyWhileLoading && snapshot.userId) {
+      void refreshBlocked(snapshot.userId);
     }
   });
   return loadPromise;
@@ -97,6 +97,14 @@ function ensureBlockedStore(userId: string | null) {
   }
   if (startedForUser === userId) return;
   startedForUser = userId;
+  loadGeneration += 1;
+  dirtyWhileLoading = false;
+  loadPromise = null;
+  if (realtimeChannel) {
+    const supabase = createClient();
+    void supabase.removeChannel(realtimeChannel);
+    realtimeChannel = null;
+  }
   setSnapshot({
     ids: snapshot.userId === userId ? snapshot.ids : [],
     loading: true,

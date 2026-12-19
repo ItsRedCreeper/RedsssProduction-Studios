@@ -24,6 +24,10 @@ type CreateChannelModalProps = {
   existingNames?: string[];
   /** Creator role ids — auto-allowed VIEW when creating a private channel. */
   creatorRoleIds?: string[];
+  /** Creator user id — auto-allowed VIEW when a non-admin creates a private channel. */
+  creatorUserId?: string;
+  /** True when the creator is the server owner or has ADMINISTRATOR (already bypasses VIEW). */
+  creatorIsAdmin?: boolean;
   initialType?: "text" | "voice";
   initialCategoryId?: string | null;
   onClose: () => void;
@@ -37,6 +41,8 @@ export function CreateChannelModal({
   channelCount,
   existingNames = [],
   creatorRoleIds = [],
+  creatorUserId,
+  creatorIsAdmin = false,
   initialType = "text",
   initialCategoryId = null,
   onClose,
@@ -128,10 +134,9 @@ export function CreateChannelModal({
       : categoryForChannel
         ? asChannelOverrides(categoryForChannel.permission_overrides)
         : undefined;
-    if (isPrivate && overrides && creatorRoleIds.length > 0) {
-      for (const roleId of creatorRoleIds) {
-        overrides = setRoleChannelView(overrides, roleId, true);
-      }
+    void creatorRoleIds;
+    if (isPrivate && overrides && creatorUserId && !creatorIsAdmin) {
+      overrides = setRoleChannelView(overrides, `user:${creatorUserId}`, true);
     }
     const { data, error: insertError } = await supabase
       .from("channels")
@@ -142,9 +147,7 @@ export function CreateChannelModal({
         category_id: nextCategoryId,
         position: channelCount,
         ...(overrides ? { permission_overrides: overrides } : {}),
-        ...(categoryForChannel && !isPrivate
-          ? { permissions_synced: true }
-          : {}),
+        permissions_synced: Boolean(categoryForChannel && !isPrivate),
       })
       .select("*")
       .single();

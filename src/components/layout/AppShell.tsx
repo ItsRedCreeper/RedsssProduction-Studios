@@ -158,11 +158,11 @@ function AppShellInner({ children }: { children: ReactNode }) {
       </Suspense>
       {secondaryReady ? <SiteActivityTracker /> : null}
       {lockViewport ? (
-        <main className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-t-0">
+        <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-t-0">
           {children}
         </main>
       ) : (
-        <main className="relative z-10 min-h-0 min-w-0 flex-1 overflow-y-auto">
+        <main className="relative min-h-0 min-w-0 flex-1 overflow-y-auto">
           {/* min-h-full = at least the scrollport; grows with tall content.
               flex-1 on the page fills short pages so the footer pins to the
               bottom. Never use min-h-0 here — that crushes tall pages and

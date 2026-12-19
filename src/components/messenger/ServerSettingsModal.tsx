@@ -921,17 +921,18 @@ export function ServerSettingsModal({
     }
     setError(null);
     const supabase = createClient();
-    await supabase
-      .from("member_roles")
-      .delete()
-      .eq("server_id", server.id)
-      .eq("role_id", roleId);
-    const { error: deleteError } = await supabase
+    const { data: deletedRows, error: deleteError } = await supabase
       .from("roles")
       .delete()
-      .eq("id", roleId);
+      .eq("id", roleId)
+      .select("id");
     if (deleteError) {
       setError(deleteError.message);
+      setConfirmRoleId(null);
+      return;
+    }
+    if (!deletedRows || deletedRows.length === 0) {
+      setError("Could not delete role (permission denied or already removed).");
       setConfirmRoleId(null);
       return;
     }
@@ -1214,12 +1215,17 @@ export function ServerSettingsModal({
   async function deleteInvite(inviteId: string) {
     setError(null);
     const supabase = createClient();
-    const { error: deleteError } = await supabase
+    const { data: deletedRows, error: deleteError } = await supabase
       .from("invites")
       .delete()
-      .eq("id", inviteId);
+      .eq("id", inviteId)
+      .select("id");
     if (deleteError) {
       setError(deleteError.message);
+      return;
+    }
+    if (!deletedRows || deletedRows.length === 0) {
+      setError("Could not revoke invite (permission denied or already removed).");
       return;
     }
     setInvites((prev) => prev.filter((invite) => invite.id !== inviteId));
@@ -1411,11 +1417,20 @@ export function ServerSettingsModal({
       : categoryForChannel
         ? asChannelOverrides(categoryForChannel.permission_overrides)
         : undefined;
-    if (newChannelPrivate && overrides && actorRoleIds.length > 0) {
-      const defaultRoleId = roles.find((r) => r.is_default)?.id;
-      for (const roleId of actorRoleIds) {
-        if (roleId === defaultRoleId) continue;
-        overrides = setRoleChannelView(overrides, roleId, true);
+    if (newChannelPrivate && overrides) {
+      const actorIsAdmin =
+        isOwner ||
+        roles.some(
+          (r) =>
+            actorRoleIds.includes(r.id) &&
+            Boolean(
+              (r.permissions as Record<string, unknown> | null)?.[
+                PERMISSIONS.ADMINISTRATOR
+              ],
+            ),
+        );
+      if (!actorIsAdmin && userId) {
+        overrides = setRoleChannelView(overrides, `user:${userId}`, true);
       }
     }
     const { data, error: insertError } = await supabase
@@ -1427,9 +1442,7 @@ export function ServerSettingsModal({
         category_id: channelCategoryId || null,
         position: channels.length,
         ...(overrides ? { permission_overrides: overrides } : {}),
-        ...(categoryForChannel && !newChannelPrivate
-          ? { permissions_synced: true }
-          : {}),
+        permissions_synced: Boolean(categoryForChannel && !newChannelPrivate),
       })
       .select("*")
       .single();
@@ -1670,13 +1683,19 @@ export function ServerSettingsModal({
     setEmojiBusy(true);
     setError(null);
     const supabase = createClient();
-    const { error: deleteError } = await supabase
+    const { data: deletedRows, error: deleteError } = await supabase
       .from("server_emojis")
       .delete()
-      .eq("id", emoji.id);
+      .eq("id", emoji.id)
+      .select("id");
     if (deleteError) {
       setEmojiBusy(false);
       setError(deleteError.message);
+      return;
+    }
+    if (!deletedRows || deletedRows.length === 0) {
+      setEmojiBusy(false);
+      setError("Could not delete emoji (permission denied or already removed).");
       return;
     }
     const pathMatch = emoji.url.match(/server-emojis\/(.+)$/);
@@ -1770,13 +1789,19 @@ export function ServerSettingsModal({
     setStickerBusy(true);
     setError(null);
     const supabase = createClient();
-    const { error: deleteError } = await supabase
+    const { data: deletedRows, error: deleteError } = await supabase
       .from("server_stickers")
       .delete()
-      .eq("id", sticker.id);
+      .eq("id", sticker.id)
+      .select("id");
     if (deleteError) {
       setStickerBusy(false);
       setError(deleteError.message);
+      return;
+    }
+    if (!deletedRows || deletedRows.length === 0) {
+      setStickerBusy(false);
+      setError("Could not delete sticker (permission denied or already removed).");
       return;
     }
     const stickersMatch = sticker.url.match(/server-stickers\/(.+)$/);
@@ -1863,13 +1888,18 @@ export function ServerSettingsModal({
     setAutomodBusy(true);
     setError(null);
     const supabase = createClient();
-    const { error: deleteError } = await supabase
+    const { data: deletedRows, error: deleteError } = await supabase
       .from("server_automod_rules")
       .delete()
-      .eq("id", ruleId);
+      .eq("id", ruleId)
+      .select("id");
     setAutomodBusy(false);
     if (deleteError) {
       setError(deleteError.message);
+      return;
+    }
+    if (!deletedRows || deletedRows.length === 0) {
+      setError("Could not delete AutoMod rule (permission denied or already removed).");
       return;
     }
     setAutomodRules((prev) => prev.filter((rule) => rule.id !== ruleId));
@@ -3314,15 +3344,29 @@ export function ServerSettingsModal({
                                 type="checkbox"
                                 checked={privateChannel}
                                 disabled={saving}
-                                onChange={(event) =>
-                                  void saveChannelOverrides(
-                                    channel,
-                                    setChannelPrivate(
-                                      channel.permission_overrides,
-                                      event.target.checked,
-                                    ),
-                                  )
-                                }
+                                onChange={(event) => {
+                                  let next = setChannelPrivate(
+                                    channel.permission_overrides,
+                                    event.target.checked,
+                                  );
+                                  if (event.target.checked && userId) {
+                                    const actorIsAdmin =
+                                      isOwner ||
+                                      roles.some(
+                                        (r) =>
+                                          actorRoleIds.includes(r.id) &&
+                                          Boolean(
+                                            (r.permissions as Record<string, unknown> | null)?.[
+                                              PERMISSIONS.ADMINISTRATOR
+                                            ],
+                                          ),
+                                      );
+                                    if (!actorIsAdmin) {
+                                      next = setRoleChannelView(next, `user:${userId}`, true);
+                                    }
+                                  }
+                                  void saveChannelOverrides(channel, next);
+                                }}
                                 className="mt-0.5 h-4 w-4 rounded border-[#3f4147] accent-accent"
                               />
                               <span>

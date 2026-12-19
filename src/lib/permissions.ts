@@ -449,6 +449,16 @@ export function resolveChannelPermission(
 ): boolean {
   if (opts.isOwner || base.ADMINISTRATOR) return true;
 
+  // Match Postgres private.has_channel_permission_for: without VIEW_CHANNEL,
+  // all other channel-scoped permissions resolve false.
+  if (opts.permission !== PERMISSIONS.VIEW_CHANNEL) {
+    const canView = resolveChannelPermission(base, overrides, {
+      ...opts,
+      permission: PERMISSIONS.VIEW_CHANNEL,
+    });
+    if (!canView) return false;
+  }
+
   let result = Boolean(base[opts.permission]);
   const map = asChannelOverrides(overrides);
   const permission = opts.permission;
