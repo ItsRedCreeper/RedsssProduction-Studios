@@ -624,6 +624,7 @@ export function MessengerShell({
   const voiceConnectionRef = useRef(voice.connection);
   const leaveVoiceRef = useRef(voice.leaveVoice);
   const canViewActiveChannelRef = useRef(true);
+  const historyLimitedRef = useRef(false);
   blockedIdsRef.current = blockedIds;
   ignoredIdsRef.current = ignoredIds;
   inboundBlockedIdsRef.current = inboundBlockedIds;
@@ -2518,6 +2519,9 @@ export function MessengerShell({
         { event: "INSERT", schema: "public", table: "messages" },
         (payload) => {
           const row = payload.new as Tables<"messages">;
+          // Thread replies stay off the channel timeline and must not light
+          // a channel unread badge the main view cannot show.
+          if (row.thread_id) return;
           const serverId = channelServerMapRef.current[row.channel_id];
           if (!serverId) return;
           // Don't light unread dots for authors you've blocked/ignored.
@@ -2971,7 +2975,7 @@ export function MessengerShell({
   }, [activeServerId, previewMode]);
 
   useEffect(() => {
-    if (!forwardMessage || !user) {
+    if (!forwardMessage || !user || viewAsRoleId) {
       setForwardChannelsByServer(null);
       return;
     }
@@ -2994,7 +2998,7 @@ export function MessengerShell({
     return () => {
       cancelled = true;
     };
-  }, [forwardMessage, user]);
+  }, [forwardMessage, user, viewAsRoleId]);
 
   // Live channel threads (new / archived) for the open server.
   useEffect(() => {
@@ -3545,7 +3549,7 @@ export function MessengerShell({
       cancelled = true;
       window.clearTimeout(loadTimeout);
     };
-  }, [activeChannelId, activeChannel?.type, previewMode, loadingServers, channelPending, viewAccessTick]);
+  }, [activeChannelId, activeChannel?.type, previewMode, loadingServers, channelPending, viewAccessTick, viewAsRoleId]);
 
   // Realtime for the open channel — remounts on realtimeEpoch only.
   useEffect(() => {
@@ -3584,10 +3588,12 @@ export function MessengerShell({
           if (!stillCurrent() || !full) return;
           const nextMessage = full;
           setMessages((prev) => mergeIncoming(prev, nextMessage));
-          setLastMessageAt((prev) => ({
-            ...prev,
-            [channelId]: nextMessage.created_at,
-          }));
+          if (!nextMessage.thread_id) {
+            setLastMessageAt((prev) => ({
+              ...prev,
+              [channelId]: nextMessage.created_at,
+            }));
+          }
           // Message sent → drop that user's typing indicator immediately.
           if (nextMessage.user_id && nextMessage.user_id !== userIdRef.current) {
             const hidden =
@@ -4610,12 +4616,25 @@ export function MessengerShell({
     roleIds: myRoleIds,
     userId: user?.id,
   });
-  const canReadMessageHistory = can(myPerms, PERMISSIONS.READ_MESSAGE_HISTORY, {
-    isOwner: isServerOwner,
-    overrides: activeOverrides,
-    roleIds: myRoleIds,
-    userId: user?.id,
-  });
+  const viewAsRole = viewAsRoleId
+    ? serverRoles.find((role) => role.id === viewAsRoleId) ?? null
+    : null;
+  // Missing preview role must not inherit the viewer's real history window.
+  const viewAsPerms = viewAsRoleId
+    ? viewAsRole
+      ? mergeRolePermissions([viewAsRole.permissions])
+      : {}
+    : null;
+  const canReadMessageHistory = can(
+    viewAsPerms ?? myPerms,
+    PERMISSIONS.READ_MESSAGE_HISTORY,
+    {
+      isOwner: viewAsRoleId ? false : isServerOwner,
+      overrides: activeOverrides,
+      roleIds: viewAsRoleId ? [viewAsRoleId] : myRoleIds,
+      userId: viewAsRoleId ? null : user?.id,
+    },
+  );
   // Do not enforce the live window until role chrome for this server is loaded.
   const enforceLiveHistoryWindow =
     pane === "server" &&
@@ -4623,6 +4642,7 @@ export function MessengerShell({
     !channelPending &&
     loadedServerId === activeServerId &&
     !canReadMessageHistory;
+  historyLimitedRef.current = enforceLiveHistoryWindow;
 
   const canSpeakInConnectedChannel = useMemo(() => {
     if (!connection) return true;
@@ -5274,6 +5294,11 @@ export function MessengerShell({
     ) {
       return;
     }
+    if (historyLimitedRef.current) {
+      setChannelHasMore(false);
+      setThreadHasMore(false);
+      return;
+    }
     const channelId = activeChannelId;
     const threadId = activeThreadId;
     const oldestInView = threadId
@@ -5738,10 +5763,23 @@ export function MessengerShell({
     for (const message of source) {
       if (message.pinned) map.set(message.id, message);
     }
-    return [...map.values()].sort(
-      (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
-    );
-  }, [dmMode, unblockedDmMessages, unblockedMessages, pinnedExtra, isMessageHidden]);
+    const cutoff = enforceLiveHistoryWindow ? Date.now() - 60_000 : null;
+    return [...map.values()]
+      .filter(
+        (message) =>
+          cutoff === null || Date.parse(message.created_at) >= cutoff,
+      )
+      .sort(
+        (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
+      );
+  }, [
+    dmMode,
+    unblockedDmMessages,
+    unblockedMessages,
+    pinnedExtra,
+    isMessageHidden,
+    enforceLiveHistoryWindow,
+  ]);
 
   const searchNeedle =
     searchOpen ? searchQuery.trim().toLowerCase() : "";
@@ -5865,6 +5903,10 @@ export function MessengerShell({
     }
     const target = channels.find((channel) => channel.id === channelId);
     if (target?.type === "voice" && activeServer) {
+      if (viewAsRoleId) {
+        navigate(messengerChannelPath(activeServerId, channelId));
+        return;
+      }
       const allowed = can(myPerms, PERMISSIONS.CONNECT, {
         isOwner: isServerOwner,
         overrides: overridesFor(target),
@@ -6570,7 +6612,9 @@ export function MessengerShell({
       if (withoutTemp.some((message) => message.id === saved.id)) return withoutTemp;
       return [...withoutTemp, saved];
     });
-    setLastMessageAt((prev) => ({ ...prev, [channelId]: saved.created_at }));
+    if (!saved.thread_id) {
+      setLastMessageAt((prev) => ({ ...prev, [channelId]: saved.created_at }));
+    }
     lastChannelSendAt.current[channelId] = Date.now();
     playSound("message-send");
     // Notify from the stored body (`text` / notifyContent), not the raw draft —
@@ -6934,6 +6978,7 @@ export function MessengerShell({
   }
 
   async function editChannel(messageId: string, content: string) {
+    if (viewAsRoleId || previewMode) return false;
     const previous = messages.find((message) => message.id === messageId);
     const withEmojis = resolveEmojiShortcodes(
       content,
@@ -7077,6 +7122,7 @@ export function MessengerShell({
   }
 
   async function deleteChannel(messageId: string) {
+    if (viewAsRoleId || previewMode) return;
     // Optimistic / failed ghosts never hit the DB — drop locally only.
     if (messageId.startsWith("temp-")) {
       setReplyTo((prev) => (prev?.id === messageId ? null : prev));
@@ -7152,6 +7198,7 @@ export function MessengerShell({
   }
 
   async function toggleReaction(messageId: string, emoji: string) {
+    if (viewAsRoleId || previewMode) return;
     if (!user || messageId.startsWith("temp-")) return;
     const userId = user.id;
     const existing = reactions.find(
@@ -7232,6 +7279,7 @@ export function MessengerShell({
   }
 
   async function togglePin(message: ChatMessage) {
+    if (viewAsRoleId || previewMode) return;
     if (message.id.startsWith("temp-")) return;
     if (message.is_system) return;
     const next = !message.pinned;
@@ -7339,6 +7387,7 @@ export function MessengerShell({
   }
 
   async function markMessageUnread(message: ChatMessage) {
+    if (viewAsRoleId || previewMode) return;
     if (!user || pane !== "server" || !activeChannelId) return;
     const at = new Date(Date.parse(message.created_at) - 1).toISOString();
     suppressAutoMarkRef.current[activeChannelId] = true;
@@ -7371,6 +7420,7 @@ export function MessengerShell({
   const creatingThreadRef = useRef(false);
 
   async function createThreadFromMessage(message: ChatMessage) {
+    if (viewAsRoleId || previewMode) return;
     if (!user || !activeServer || !activeChannelId) return;
     if (creatingThreadRef.current) return;
     const existing = channelThreads.find(
@@ -7434,6 +7484,7 @@ export function MessengerShell({
     id: string;
     serverId?: string;
   }) {
+    if (viewAsRoleId || previewMode) return;
     if (!user || !forwardMessage || forwardingRef.current) return;
     forwardingRef.current = true;
     try {
@@ -7577,6 +7628,7 @@ export function MessengerShell({
   }
 
   async function votePoll(messageId: string, optionIndex: number) {
+    if (viewAsRoleId || previewMode) return;
     if (!user) return;
     const pollMessage = messages.find((message) => message.id === messageId);
     const allowMultiple = Boolean(
@@ -8711,7 +8763,7 @@ export function MessengerShell({
                 roleNames={roleNames}
                 channelNames={channelNames}
                 mentionMaps={mentionMaps}
-                canDeleteOthers={!previewMode && canManageMessages}
+                canDeleteOthers={!previewMode && !viewAsRoleId && canManageMessages}
                 reactionMap={reactionMap}
                 customEmojis={customEmojis}
                 emojiCatalog={emojiCatalog}
@@ -8726,7 +8778,7 @@ export function MessengerShell({
                 }
                 loadingOlder={loadingOlderMessages}
                 onLoadOlder={() => void loadOlderChannel()}
-                readOnly={previewMode}
+                readOnly={previewMode || !!viewAsRoleId}
                 showChannelStart={!searchNeedle && !activeThreadId}
                 firstUnreadMessageId={
                   searchNeedle || previewMode ? null : firstUnreadMessageId
@@ -8739,44 +8791,44 @@ export function MessengerShell({
                 onDelete={deleteChannel}
                 onJumpToReply={jumpToMessage}
                 onReact={
-                  previewMode || !canAddReactions
+                  previewMode || viewAsRoleId || !canAddReactions
                     ? undefined
                     : (messageId, emoji) => void toggleReaction(messageId, emoji)
                 }
                 onTogglePin={
-                  previewMode || !canManageMessages
+                  previewMode || viewAsRoleId || !canManageMessages
                     ? undefined
                     : (message) => void togglePin(message)
                 }
                 onForward={
-                  previewMode
+                  previewMode || viewAsRoleId
                     ? undefined
                     : (message) => setForwardMessage(message)
                 }
                 onMarkUnread={
-                  previewMode
+                  previewMode || viewAsRoleId
                     ? undefined
                     : (message) => void markMessageUnread(message)
                 }
                 onCreateThread={
-                  previewMode || activeThreadId
+                  previewMode || viewAsRoleId || activeThreadId
                     ? undefined
                     : (message) => void createThreadFromMessage(message)
                 }
                 threadIdByStarterMessageId={threadIdByStarterMessageId}
                 onCopyLink={
-                  previewMode
+                  previewMode || viewAsRoleId
                     ? undefined
                     : (message) => copyMessageLink(message)
                 }
                 onPollVote={
-                  previewMode
+                  previewMode || viewAsRoleId
                     ? undefined
                     : (messageId, optionIndex) =>
                         void votePoll(messageId, optionIndex)
                 }
                 requestEditMessageId={
-                  previewMode ? null : requestEditMessageId
+                  previewMode || viewAsRoleId ? null : requestEditMessageId
                 }
                 onRequestEditConsumed={() => setRequestEditMessageId(null)}
               />
@@ -8827,6 +8879,10 @@ export function MessengerShell({
                 onLeave={() => void voice.leaveVoice()}
                 onRejoin={() => {
                   if (!activeServer) return;
+                  if (viewAsRoleId) {
+                    setError("Exit role preview to join voice.");
+                    return;
+                  }
                   if (!canConnectVoice) {
                     setError("You don't have permission to connect to voice.");
                     return;
@@ -9058,7 +9114,7 @@ export function MessengerShell({
                 roleNames={roleNames}
                 channelNames={channelNames}
                 mentionMaps={mentionMaps}
-                canDeleteOthers={canManageMessages}
+                canDeleteOthers={!viewAsRoleId && canManageMessages}
                 reactionMap={reactionMap}
                 customEmojis={customEmojis}
                 emojiCatalog={emojiCatalog}
@@ -9070,29 +9126,45 @@ export function MessengerShell({
                 hasMore={activeThreadId ? threadHasMore : channelHasMore}
                 loadingOlder={loadingOlderMessages}
                 onLoadOlder={() => void loadOlderChannel()}
+                readOnly={!!viewAsRoleId}
                 onReply={setReplyTo}
                 onEdit={editChannel}
                 onDelete={deleteChannel}
                 onJumpToReply={jumpToMessage}
                 onReact={
-                  canAddReactions
+                  !viewAsRoleId && canAddReactions
                     ? (messageId, emoji) => void toggleReaction(messageId, emoji)
                     : undefined
                 }
                 onTogglePin={
-                  canManageMessages
+                  !viewAsRoleId && canManageMessages
                     ? (message) => void togglePin(message)
                     : undefined
                 }
-                onForward={(message) => setForwardMessage(message)}
-                onMarkUnread={(message) => void markMessageUnread(message)}
-                threadIdByStarterMessageId={threadIdByStarterMessageId}
-                onCopyLink={(message) => copyMessageLink(message)}
-                pollVotesByMessage={visiblePollVotesByMessage}
-                onPollVote={(messageId, optionIndex) =>
-                  void votePoll(messageId, optionIndex)
+                onForward={
+                  viewAsRoleId
+                    ? undefined
+                    : (message) => setForwardMessage(message)
                 }
-                requestEditMessageId={requestEditMessageId}
+                onMarkUnread={
+                  viewAsRoleId
+                    ? undefined
+                    : (message) => void markMessageUnread(message)
+                }
+                threadIdByStarterMessageId={threadIdByStarterMessageId}
+                onCopyLink={
+                  viewAsRoleId
+                    ? undefined
+                    : (message) => copyMessageLink(message)
+                }
+                pollVotesByMessage={visiblePollVotesByMessage}
+                onPollVote={
+                  viewAsRoleId
+                    ? undefined
+                    : (messageId, optionIndex) =>
+                        void votePoll(messageId, optionIndex)
+                }
+                requestEditMessageId={viewAsRoleId ? null : requestEditMessageId}
                 onRequestEditConsumed={() => setRequestEditMessageId(null)}
               />
               <MessageComposer

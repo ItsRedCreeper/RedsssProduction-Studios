@@ -1,9 +1,45 @@
 # Cursor Status
 
-**Last updated:** 2026-12-18 (Pass 27: Google link confirmation moved off client metadata, pending-link API lock, banned/member preview gates, 1:1 call hide across block/ignore, message DELETE VIEW_CHANNEL, presence limited to friends/shared servers/DMs, stale mention inbox cleanup, preview presence, thread/pin/deep-link and view-as topic fixes, voice/call teardown races)
+**Last updated:** 2026-12-19 (Pass 28: pending Google PostgREST lock, block-insert teardown, missed-call answer race, reload call seats, view-as history/actions, preview attachments, thread replies no longer badge channels)
 
 ## Localhost health
-**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 (after redirect). Unauthenticated `/api/oembed`, `/api/media-search`, `/api/m/*`, and `POST /api/livekit/token` return 401; invalid `/api/server-asset` returns 400. Typecheck clean (`npx tsc --noEmit`). Signed-in messenger, voice, and call flows were not exercised in this session (no browser account session).
+**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 (after redirect). Unauthenticated `/api/oembed`, `/api/media-search`, `/api/m/*`, `/api/preview-attachment`, and `POST /api/livekit/token` return 401; invalid `/api/server-asset` and invalid `/api/preview-attachment` return 400. Typecheck clean (`npx tsc --noEmit`). Signed-in messenger, voice, and call flows were not exercised in this session (no browser account session).
+
+## Pass 28
+
+Fresh deep hunt after Pass 27 (`dbdd97c`). Audited in parallel with default Grok models (DB/RLS, UI/Discover/notifications/deep links, and Voice/Calls/LiveKit/Auth). Migrations `20261219020000_pass28_pending_google_blocks_calls` and `20261219021000_pass28_unread_ignore_thread_replies`.
+
+### Issues found and fixed
+
+| ID | Severity | Issue | Fix |
+|---|---|---|---|
+| **P28-1** | High | A pending Google↔email link was enforced in the Next proxy and LiveKit route, but the browser JWT could still read and write app tables, storage, realtime, and SECURITY DEFINER RPCs. `confirm_google_email_link` also succeeded with no pending prompt | `confirm_google_email_link` requires `pending_google_email_link`. Restrictive RLS locks app tables and storage while the link is pending (own profile row stays writable for the OAuth callback). Realtime broadcast policies require a confirmed link. PostgREST `db_pre_request` rejects other RPCs until confirm/cancel/session bookkeeping |
+| **P28-2** | High | Inserting `blocked_users` directly skipped `block_user` teardown, so friendship, shared voice seats, and 1:1 call rows could survive a block | `AFTER INSERT` trigger `trg_enforce_block_side_effects` runs the same cleanup as `block_user` |
+| **P28-3** | High | A 1:1 ring timeout could call `insert_missed_call_dm` after the callee had seated, deleting the live call and writing a missed-call row. The client then hung up even when the RPC failed | RPC raises `call already answered` when another participant is seated. The ring timeout returns without `leaveCall` when the RPC errors |
+| **P28-4** | High | Reloading during a call dropped the LiveKit session but left `dm_call_participants`, so the peer stayed in a ghost call and a stale invite could re-ring | On boot, with no local call, the client deletes its own leftover call seats before recovering missed invites |
+| **P28-5** | High | View-as-role still used the real account for message history, pins, Forward channel names, reactions, pins, polls, edits, and voice join | History window and pin list follow the previewed role. Forward and other write actions stay off during role preview. Voice join is blocked until preview ends |
+| **P28-6** | Med | Public preview messages omitted `attachments`, and preview guests cannot sign the private `message-attachments` bucket, so preview media never rendered | `get_public_channel_messages` returns `attachments`. `/api/preview-attachment` checks `can_preview_message_attachment` and mints a short-lived URL. `MessageMedia` waits for a resolved URL before rendering |
+| **P28-7** | Med | Channel unread counts and badges included thread replies that the main timeline hides, then cleared when the channel opened without showing the reply | `get_unread_summary`, last-message maps, and live unread updates ignore `thread_id` rows |
+
+### Intentionally left alone
+
+- Pause invites still only stops invite-link joins. The settings copy says invite links; Discover public join while paused stays available.
+- Discover preview still shows the public member list, with presence forced offline.
+- Ignore still does not hide voice occupancy or presence.
+- Group calls stay joinable across a block and are muted on the client.
+- Members who can view a channel can still read `permission_overrides` (deferred in earlier passes).
+- LiveKit SPEAK changes mid-call still wait for token expiry; Room Service eviction is unchanged.
+- A signed attachment URL copied by a member remains usable until its TTL even if they later lose View Channel.
+- Honest Invisible clients heartbeat `status=offline`, so discover/invite online counts are not a live presence leak for current clients.
+- Stored attachment URLs have signed tokens stripped on insert; the bucket stays private.
+- Closing a DM keeps history. A new message reveals the conversation unless the peer is blocked or ignored.
+- `google_link_confirmations`, `oauth_google_link_intents`, and `password_reset_requests` have no `authenticated` grants, so they were left off the pending-link table lock.
+
+### Remaining limitations
+
+- Signed-in messenger, voice, call, Google-link, and preview-attachment flows were not exercised in the browser (no account session).
+- Discover still shows public server cards to banned users; opening preview returns unavailable.
+- Thread replies still do not have their own unread badge. Mentions and replies continue to use inbox notifications.
 
 ## Pass 27
 

@@ -896,8 +896,21 @@ export async function resolveAttachmentUrl(url: string) {
   const { data } = await supabase.storage
     .from("message-attachments")
     .createSignedUrl(path, 60 * 60);
-  // Do not fall back to a stored signed URL — that token can be copied across channels.
-  return data?.signedUrl ?? "";
+  if (data?.signedUrl) return data.signedUrl;
+
+  // Preview guests fail storage SELECT. The API rechecks preview visibility
+  // and returns a short-lived URL. Never fall back to the stored object URL.
+  try {
+    const res = await fetch(
+      `/api/preview-attachment?path=${encodeURIComponent(path)}`,
+      { credentials: "same-origin" },
+    );
+    if (!res.ok) return "";
+    const body = (await res.json()) as { url?: string };
+    return typeof body.url === "string" ? body.url : "";
+  } catch {
+    return "";
+  }
 }
 
 export async function saveChannelRead(
@@ -962,8 +975,9 @@ export async function fetchLastMessageMap(
     channelIds.map(async (channelId) => {
       const { data } = await supabase
         .from("messages")
-        .select("created_at, user_id")
+        .select("created_at, user_id, thread_id")
         .eq("channel_id", channelId)
+        .is("thread_id", null)
         .order("created_at", { ascending: false })
         .limit(exclude.size > 0 ? 25 : 1);
       const hit = (data ?? []).find(

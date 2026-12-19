@@ -1004,15 +1004,20 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           const callerName = profile?.username ?? "Someone";
           const peerName =
             args.peerNames?.[peerUserId] ?? args.label ?? "Someone";
-          await supabase.rpc("insert_missed_call_dm", {
-            p_conversation_id: args.conversationId,
-            p_content: encodeMissedCallMessage({
-              withVideo,
-              callerName,
-              peerName,
-              durationSec: Math.round(RING_TIMEOUT_MS / 1000),
-            }),
-          });
+          const { error: missedError } = await supabase.rpc(
+            "insert_missed_call_dm",
+            {
+              p_conversation_id: args.conversationId,
+              p_content: encodeMissedCallMessage({
+                withVideo,
+                callerName,
+                peerName,
+                durationSec: Math.round(RING_TIMEOUT_MS / 1000),
+              }),
+            },
+          );
+          // Callee seated between the timer and the RPC. Keep the live call.
+          if (missedError) return;
           if (
             outgoingRef.current?.conversationId !== args.conversationId ||
             callJoinedPeersRef.current.has(peerUserId)
@@ -2173,7 +2178,33 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     // Catch invites that started before this client finished subscribing.
     // Deferred so channel bootstrap isn't fighting dm_call_* queries.
     const boot = window.setTimeout(() => {
-      void recoverMissedInvites();
+      void (async () => {
+        const uid = userIdRef.current;
+        // A reload drops the LiveKit session but can leave the call seat.
+        // Clear our own leftover seats before re-ringing a stale invite.
+        if (
+          uid &&
+          !connectionRef.current &&
+          !outgoingRef.current &&
+          !callOpBusyRef.current
+        ) {
+          const supabase = createClient();
+          const { data: seats } = await supabase
+            .from("dm_call_participants")
+            .select("conversation_id")
+            .eq("user_id", uid);
+          if (
+            !connectionRef.current &&
+            !outgoingRef.current &&
+            !callOpBusyRef.current
+          ) {
+            for (const seat of seats ?? []) {
+              await removeSelfPresence(seat.conversation_id);
+            }
+          }
+        }
+        await recoverMissedInvites();
+      })();
     }, 2_000);
 
     return () => {
@@ -2181,7 +2212,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       document.removeEventListener("visibilitychange", onReturnToTab);
       window.removeEventListener("focus", onReturnToTab);
     };
-  }, [recoverMissedInvites, user]);
+  }, [recoverMissedInvites, removeSelfPresence, user]);
 
   useEffect(() => {
     if (!user || !watchId) return;

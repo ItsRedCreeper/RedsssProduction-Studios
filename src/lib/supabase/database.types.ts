@@ -1103,6 +1103,10 @@ export type Database = {
         }
         Returns: Json
       }
+      can_preview_message_attachment: {
+        Args: { p_path: string }
+        Returns: boolean
+      }
       get_invite_preview: {
         Args: { p_code: string }
         Returns: Json

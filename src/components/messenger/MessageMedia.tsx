@@ -37,14 +37,16 @@ function safeDownloadName(name: string | undefined | null) {
 
 export function MessageMedia({ message }: MessageMediaProps) {
   const rawItems = useMemo(() => attachmentsFromMessage(message), [message]);
-  const [items, setItems] = useState(rawItems);
+  // Do not paint stored private URLs. They 404 without a fresh signature, and
+  // a copied token must not be requested from the browser before re-sign.
+  const [items, setItems] = useState<MessageAttachment[]>([]);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [downloadingUrl, setDownloadingUrl] = useState<string | null>(null);
   const inlineVideoRefs = useRef<Map<number, HTMLVideoElement>>(new Map());
 
   useEffect(() => {
     let cancelled = false;
-    setItems(rawItems);
+    setItems([]);
     void (async () => {
       const next = await Promise.all(
         rawItems.map(async (item) => ({
@@ -52,7 +54,7 @@ export function MessageMedia({ message }: MessageMediaProps) {
           url: await resolveAttachmentUrl(item.url),
         })),
       );
-      if (!cancelled) setItems(next);
+      if (!cancelled) setItems(next.filter((item) => !!item.url));
     })();
     return () => {
       cancelled = true;
