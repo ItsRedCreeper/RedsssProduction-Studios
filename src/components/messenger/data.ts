@@ -784,7 +784,7 @@ export function dmRowsToMessages(rows: Tables<"dm_messages">[]): Tables<"message
     thread_id: null,
     message_kind: "default",
     poll: null,
-    forwarded_from: null,
+    forwarded_from: row.forwarded_from ?? null,
     edited_at: row.edited_at,
     attachment_url: row.attachment_url ?? null,
     attachment_type: row.attachment_type ?? null,

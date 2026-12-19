@@ -233,6 +233,7 @@ export type Database = {
           attachment_url: string | null
           attachment_type: string | null
           attachments: Json
+          forwarded_from: Json | null
         }
         Insert: {
           id?: string
@@ -247,6 +248,7 @@ export type Database = {
           attachment_url?: string | null
           attachment_type?: string | null
           attachments?: Json
+          forwarded_from?: Json | null
         }
         Update: Partial<Database["public"]["Tables"]["dm_messages"]["Insert"]>
         Relationships: []

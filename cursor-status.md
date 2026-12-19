@@ -1,13 +1,13 @@
 # Cursor Status
 
-**Last updated:** 2026-12-19 (Pass 29 follow-up: mini messenger overlays, deep links, and host-page login return)
+**Last updated:** 2026-12-19 (Pass 29 follow-up: DM forwards must name a readable source message)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 (after redirect). Unauthenticated `/api/oembed`, `/api/media-search`, `POST /api/livekit/token`, and `POST /api/livekit/disconnect` return 401; invalid `/api/preview-attachment` returns 400. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
 
 ## Pass 29
 
-Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default model only. Migrations `20261219120000` through `20261219130000`.
+Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default model only. Migrations `20261219120000` through `20261219132000`.
 
 ### Issues found and fixed
 
@@ -47,6 +47,7 @@ Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default
 | **P29-32** | High | `profiles` and `server_members` used `REPLICA IDENTITY FULL` while realtime published only a safe column list. Every profile edit, presence heartbeat, nickname, timeout, leave, and kick then failed with a publication replica-identity error | Both tables use default replica identity. Presence and timeout columns stay unpublished. Primary-key filters still receive `id`, `server_id`, and `user_id` |
 | **P29-33** | High | In the mini messenger, the phone channel sheet was viewport-fixed and covered the host page, voice chat used the desktop side panel inside the narrow overlay, and voice page-share sat under the floating panel | The mini sheet stays inside the panel. Mini voice chat stays an overlay with Close. Voice page-share uses the same stacking level as call page-share |
 | **P29-34** | Med | Leaving `/messenger` dropped `?msg=`, `?thread=`, and `?dm=` from the mini path. A session expiry in mini always returned login to `/messenger`. Mutual-server jump always left the host page | Mini keeps the messenger query string. Mini sign-out returns to the host page. Mutual-server jump opens mini when the panel is allowed |
+| **P29-35** | High | Every DM insert was treated as a forward, so a sender could attach a channel, other-DM, or legacy file they could read and the recipient could then open it | DM rows now store `forwarded_from`. Cross-scope and legacy re-shares require a source message the sender can view. Storage reads of those forwarded files require the same marker |
 
 ### Intentionally left alone
 

@@ -7979,6 +7979,7 @@ export function MessengerShell({
         conversation_id: target.id,
         user_id: user.id,
         content,
+        forwarded_from: forwardedFrom,
         attachments: media,
         attachment_url: first?.url ?? null,
         attachment_type: first?.type ?? null,
