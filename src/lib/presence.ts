@@ -38,13 +38,12 @@ export function resolveDisplayStatus(
   now = Date.now(),
 ): PresenceStatus {
   const stored = asPresenceStatus(status);
-  // Only force-offline from heartbeat staleness when we have a last_seen value.
-  // Missing last_seen (legacy / not yet heartbeating) trusts the stored status.
-  if (lastSeenAt) {
-    const seen = Date.parse(lastSeenAt);
-    if (!Number.isNaN(seen) && now - seen > PRESENCE_STALE_MS) {
-      return "offline";
-    }
+  // Missing or stale heartbeats are offline. A stored online flag without a
+  // fresh last_seen must not keep someone present forever.
+  if (!lastSeenAt) return "offline";
+  const seen = Date.parse(lastSeenAt);
+  if (Number.isNaN(seen) || now - seen > PRESENCE_STALE_MS) {
+    return "offline";
   }
   return stored;
 }

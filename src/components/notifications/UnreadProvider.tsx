@@ -149,6 +149,8 @@ async function saveDmRead(userId: string, conversationId: string, at: string) {
 export function UnreadProvider({ children }: { children: ReactNode }) {
   const { user } = useCurrentProfile();
   const [loading, setLoading] = useState(true);
+  const [feedEpoch, setFeedEpoch] = useState(0);
+  const lastFeedResubscribeAt = useRef(0);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const notificationsRef = useRef<AppNotification[]>(notifications);
   notificationsRef.current = notifications;
@@ -305,9 +307,22 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     function onOnline() {
       void refresh();
+      setFeedEpoch((n) => n + 1);
+    }
+    function onVisible() {
+      if (document.visibilityState !== "visible" || !navigator.onLine) return;
+      void refresh();
+      const now = Date.now();
+      if (now - lastFeedResubscribeAt.current < 5_000) return;
+      lastFeedResubscribeAt.current = now;
+      setFeedEpoch((n) => n + 1);
     }
     window.addEventListener("online", onOnline);
-    return () => window.removeEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [refresh]);
 
   // Other tabs / MessengerShell publish read-sync — apply locally so bell
@@ -476,12 +491,69 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         { event: "INSERT", schema: "public", table: "dm_messages" },
         () => scheduleRefresh(600),
       )
-      .subscribe();
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "messages" },
+        () => scheduleRefresh(600),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "dm_messages" },
+        () => scheduleRefresh(600),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "server_members" },
+        () => scheduleRefresh(400),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "blocked_users" },
+        () => scheduleRefresh(200),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "ignored_users" },
+        () => scheduleRefresh(200),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "member_roles" },
+        () => scheduleRefresh(400),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "roles" },
+        () => scheduleRefresh(400),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "channels" },
+        () => scheduleRefresh(400),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "channel_categories" },
+        () => scheduleRefresh(400),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "dm_participants" },
+        () => scheduleRefresh(400),
+      )
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          const now = Date.now();
+          if (now - lastFeedResubscribeAt.current < 5_000) return;
+          lastFeedResubscribeAt.current = now;
+          setFeedEpoch((n) => n + 1);
+        }
+      });
     return () => {
       void supabase.removeChannel(channel);
       if (refreshTimer.current) clearTimeout(refreshTimer.current);
     };
-  }, [user, scheduleRefresh]);
+  }, [user, scheduleRefresh, feedEpoch]);
 
   const channelCountById = useMemo(() => {
     const map: Record<string, number> = {};

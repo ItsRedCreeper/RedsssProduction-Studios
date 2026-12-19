@@ -7,17 +7,23 @@ function isAllowedForwardedHost(candidate: string, requestHost: string): boolean
   const hostname = lower.split(":")[0];
   if (hostname === "localhost" || hostname === "127.0.0.1") return true;
   if (
-    hostname.endsWith(".b-cdn.net") ||
-    hostname.endsWith(".vercel.app") ||
     hostname === "redsssproduction.com" ||
     hostname.endsWith(".redsssproduction.com")
   ) {
     return true;
   }
-  const configured = process.env.NEXT_PUBLIC_SITE_URL?.trim();
-  if (configured) {
+  for (const raw of [
+    process.env.NEXT_PUBLIC_SITE_URL,
+    process.env.VERCEL_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+  ]) {
+    const configured = raw?.trim();
+    if (!configured) continue;
     try {
-      if (new URL(configured).host.toLowerCase() === lower) return true;
+      const host = configured.includes("://")
+        ? new URL(configured).host
+        : configured;
+      if (host.toLowerCase() === lower) return true;
     } catch {
       /* ignore malformed env */
     }

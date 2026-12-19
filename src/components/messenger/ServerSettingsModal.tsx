@@ -32,6 +32,7 @@ import {
   makeInviteCode,
   statusLabel,
 } from "@/components/messenger/data";
+import { resolveDisplayStatus } from "@/lib/presence";
 import {
   CATEGORY_NAME_MAX,
   CATEGORY_NAME_MIN,
@@ -172,6 +173,12 @@ export function ServerSettingsModal({
   onAutomodChanged,
 }: ServerSettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [presenceTick, setPresenceTick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setPresenceTick(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  void presenceTick;
   const [name, setName] = useState(server.name);
   const [description, setDescription] = useState(server.description ?? "");
   const [isPublic, setIsPublic] = useState(server.is_public);
@@ -2516,7 +2523,12 @@ export function ServerSettingsModal({
                             )}
                           </p>
                           <p className="truncate text-xs text-muted">
-                            {statusLabel(member.status)}
+                            {statusLabel(
+                              resolveDisplayStatus(
+                                member.status,
+                                member.last_seen_at,
+                              ),
+                            )}
                           </p>
                         </div>
                         {!memberIsOwner &&

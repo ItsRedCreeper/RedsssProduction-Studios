@@ -20,7 +20,8 @@ PRIVATE_IP_BLOCKLIST.addSubnet("240.0.0.0", 4, "ipv4");
 PRIVATE_IP_BLOCKLIST.addAddress("::", "ipv6");
 PRIVATE_IP_BLOCKLIST.addAddress("::1", "ipv6");
 PRIVATE_IP_BLOCKLIST.addSubnet("::", 96, "ipv6");
-PRIVATE_IP_BLOCKLIST.addSubnet("::ffff:0:0", 96, "ipv6");
+// Do not add ::ffff:0:0/96. On current Node, that rule also matches every IPv4
+// address, which blocks ordinary public unfurls. Mapped addresses are decoded below.
 PRIVATE_IP_BLOCKLIST.addSubnet("64:ff9b::", 96, "ipv6");
 PRIVATE_IP_BLOCKLIST.addSubnet("100::", 64, "ipv6");
 PRIVATE_IP_BLOCKLIST.addSubnet("2001:db8::", 32, "ipv6");
@@ -92,8 +93,20 @@ function isPrivateHost(hostname: string) {
   return isPrivateIp(host);
 }
 
+function mappedIpv4(host: string): string | null {
+  const dotted = host.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i);
+  if (dotted) return dotted[1];
+  const hex = host.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+  if (!hex) return null;
+  const hi = Number.parseInt(hex[1], 16);
+  const lo = Number.parseInt(hex[2], 16);
+  return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+}
+
 function isPrivateIp(value: string) {
   const host = value.toLowerCase().replace(/^\[|\]$/g, "").split("%")[0];
+  const mapped = mappedIpv4(host);
+  if (mapped) return PRIVATE_IP_BLOCKLIST.check(mapped, "ipv4");
   const family = isIP(host);
   if (family === 4) return PRIVATE_IP_BLOCKLIST.check(host, "ipv4");
   if (family === 6) return PRIVATE_IP_BLOCKLIST.check(host, "ipv6");

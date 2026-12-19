@@ -169,14 +169,16 @@ export function AccountSettingsModal({
     setSuccess(null);
     setGoogleBusy(true);
     const supabase = createClient();
-    const { error: intentError } = await supabase.rpc("begin_google_link_intent");
-    if (intentError) {
-      setError(intentError.message);
+    const { data: linkNonce, error: intentError } = await supabase.rpc(
+      "begin_google_link_intent",
+    );
+    if (intentError || !linkNonce) {
+      setError(intentError?.message ?? "Could not start Google linking.");
       setGoogleBusy(false);
       return;
     }
     const returnTo = `${window.location.pathname}${window.location.search || ""}`;
-    const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(returnTo || "/")}`;
+    const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(returnTo || "/")}&google_link_nonce=${encodeURIComponent(linkNonce)}`;
     const { error: linkError } = await supabase.auth.linkIdentity({
       provider: "google",
       options: {
@@ -188,6 +190,7 @@ export function AccountSettingsModal({
       },
     });
     if (linkError) {
+      void supabase.rpc("clear_google_link_intent");
       clearOAuthIntentCookie();
       const lower = linkError.message.toLowerCase();
       if (lower.includes("manual linking")) {

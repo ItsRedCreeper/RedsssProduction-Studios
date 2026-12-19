@@ -467,11 +467,19 @@ export async function removeFriendship(edgeId: string) {
         .in("conversation_id", [...mineIds]);
       const sharedIds = (theirs ?? []).map((part) => part.conversation_id);
       if (sharedIds.length > 0) {
-        await supabase
-          .from("dm_participants")
-          .update({ hidden: false })
-          .in("conversation_id", sharedIds)
-          .eq("user_id", user.id);
+        const { data: direct } = await supabase
+          .from("dm_conversations")
+          .select("id")
+          .in("id", sharedIds)
+          .eq("is_group", false);
+        const directIds = (direct ?? []).map((row) => row.id);
+        if (directIds.length > 0) {
+          await supabase
+            .from("dm_participants")
+            .update({ hidden: false })
+            .in("conversation_id", directIds)
+            .eq("user_id", user.id);
+        }
       }
     }
     notifyDmInboxChanged();

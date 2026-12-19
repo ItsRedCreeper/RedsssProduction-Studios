@@ -375,7 +375,7 @@ export function CallOverlay() {
 
   if (!call.connection) return null;
 
-  const ringing = !!call.outgoing && connectedPeers.length === 0;
+  const ringing = !!call.outgoing;
   const statusLabel = ringing ? "Ringing…" : "Voice Connected";
   const inCallCount =
     1 + (ringing ? 0 : call.outgoing ? connectedPeers.length : peers.length);
@@ -400,7 +400,7 @@ export function CallOverlay() {
   // collides with the sidebar VoiceConnectionBar footer.
   if (!call.stageExpanded) {
     return (
-      <div className="absolute left-14 right-2 top-2 z-40 w-auto max-w-[18rem] overflow-hidden rounded-2xl border border-white/[0.08] bg-[var(--ms-rail)]/95 shadow-xl shadow-black/50 ring-1 ring-accent/15 backdrop-blur-sm sm:left-auto sm:right-3 sm:w-[min(100%-1.5rem,18rem)] sm:max-w-none">
+      <div className="absolute left-14 right-2 top-40 z-40 w-auto max-w-[18rem] overflow-hidden rounded-2xl border border-white/[0.08] bg-[var(--ms-rail)]/95 shadow-xl shadow-black/50 ring-1 ring-accent/15 backdrop-blur-sm sm:left-auto sm:right-3 sm:top-14 sm:w-[min(100%-1.5rem,18rem)] sm:max-w-none">
         <div className="flex items-center gap-2 px-3 py-2">
           <div className="min-w-0 flex-1">
             <p className="text-[11px] font-semibold text-[var(--ms-connected)]">
@@ -497,7 +497,7 @@ export function CallOverlay() {
   }
 
   const stageBody =
-    ringing && stageItems.length <= 1 ? (
+    ringing ? (
       <div className="flex min-h-0 flex-1 items-center justify-center px-6 text-center">
         <div>
           <p className="text-lg font-semibold text-white">
@@ -582,7 +582,7 @@ export function CallOverlay() {
   );
 
   const pageOverlay = pageShareItem ? (
-    <div className="fixed inset-0 z-[80] flex flex-col bg-black">
+    <div className="fixed inset-0 z-[95] flex flex-col bg-black">
       <div className="relative min-h-0 flex-1 overflow-hidden">
         <MediaVideo stream={pageShareItem.stream} fit="contain" />
         <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 bg-gradient-to-b from-black/70 to-transparent px-4 py-3">
@@ -605,7 +605,7 @@ export function CallOverlay() {
   ) : null;
 
   const stage = (
-    <div className="fixed inset-x-0 bottom-0 top-14 z-[45] flex flex-col bg-[#111214] isolate">
+    <div className="fixed inset-x-0 bottom-0 top-14 z-[90] flex flex-col bg-[#111214] isolate">
       <div className="messenger-header flex h-12 shrink-0 items-center justify-between gap-3 bg-[var(--ms-rail)] px-4">
         <div className="min-w-0">
           <p className="text-xs font-semibold uppercase tracking-wide text-[var(--ms-connected)]">

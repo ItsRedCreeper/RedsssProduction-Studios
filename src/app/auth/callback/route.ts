@@ -72,6 +72,19 @@ export async function GET(request: NextRequest) {
 
   if (oauthError === AUTH_ERROR.cancelled) {
     // Stay on auth page with no error banner — still clear stale link intent.
+    const cancelClient = createServerClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      getSupabaseKey(),
+      {
+        cookies: {
+          getAll() {
+            return request.cookies.getAll();
+          },
+          setAll() {},
+        },
+      },
+    );
+    await cancelClient.rpc("clear_google_link_intent");
     return applyCookies(
       NextResponse.redirect(backToLogin),
       [clearIntentCookie],
@@ -80,6 +93,19 @@ export async function GET(request: NextRequest) {
   }
 
   if (oauthError) {
+    const errorClient = createServerClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      getSupabaseKey(),
+      {
+        cookies: {
+          getAll() {
+            return request.cookies.getAll();
+          },
+          setAll() {},
+        },
+      },
+    );
+    await errorClient.rpc("clear_google_link_intent");
     backToLogin.searchParams.set("error", oauthError);
     return applyCookies(
       NextResponse.redirect(backToLogin),
@@ -156,8 +182,66 @@ export async function GET(request: NextRequest) {
     ignoreDuplicates: true,
   });
 
-  // Single active session — always claim before leaving the callback so
-  // AccountSessionGuard does not treat a fresh Google login as "lost".
+  // Account Settings "Connect Google" — confirm only when this callback carries
+  // the nonce minted for that linkIdentity round-trip. A leftover intent from a
+  // cancelled attempt must not confirm a later Continue with Google login.
+  const linkNonce = searchParams.get("google_link_nonce") ?? "";
+  const { data: intentionalLink } = linkNonce
+    ? await supabase.rpc("consume_google_link_intent", { p_nonce: linkNonce })
+    : { data: false };
+  if (!linkNonce) {
+    await supabase.rpc("clear_google_link_intent");
+  }
+  if (intentionalLink === true) {
+    const { error: confirmError } = await supabase.rpc(
+      "confirm_google_email_link",
+    );
+    if (confirmError) {
+      const confirmUrl = loginUrl(origin, safeNext);
+      confirmUrl.searchParams.set("googleLink", "1");
+      pendingCookies.push({
+        name: PENDING_GOOGLE_LINK_COOKIE,
+        value: "1",
+        options: {
+          path: "/",
+          sameSite: "lax",
+          maxAge: 600,
+        },
+      });
+      return applyCookies(
+        NextResponse.redirect(confirmUrl),
+        pendingCookies,
+        origin,
+      );
+    }
+  } else {
+    // Login via Google just linked onto an existing email account → ask first.
+    // DB RPC: Google-only signups and already-confirmed links never prompt.
+    const { data: needsConfirm, error: pendingError } = await supabase.rpc(
+      "pending_google_email_link",
+    );
+    if (pendingError || needsConfirm === true) {
+      const confirmUrl = loginUrl(origin, safeNext);
+      confirmUrl.searchParams.set("googleLink", "1");
+      pendingCookies.push({
+        name: PENDING_GOOGLE_LINK_COOKIE,
+        value: "1",
+        options: {
+          path: "/",
+          sameSite: "lax",
+          maxAge: 600,
+        },
+      });
+      return applyCookies(
+        NextResponse.redirect(confirmUrl),
+        pendingCookies,
+        origin,
+      );
+    }
+  }
+
+  // Single active session — claim only after the Google link is confirmed so an
+  // unconfirmed login cannot take the seat from the email owner.
   let sessionKey = request.cookies.get(ACCOUNT_SESSION_COOKIE)?.value ?? "";
   if (!sessionKey || sessionKey.length < 8) {
     sessionKey = crypto.randomUUID();
@@ -196,40 +280,6 @@ export async function GET(request: NextRequest) {
       pendingCookies,
       origin,
     );
-  }
-
-  // Account Settings "Connect Google" — only a server-side intent row proves
-  // this browser started linkIdentity while already signed in. A client cookie
-  // must not skip the confirm prompt after Google auto-links onto an email account.
-  const { data: intentionalLink } = await supabase.rpc(
-    "consume_google_link_intent",
-  );
-  if (intentionalLink === true) {
-    await supabase.rpc("confirm_google_email_link");
-  } else {
-    // Login via Google just linked onto an existing email account → ask first.
-    // DB RPC: Google-only signups and already-confirmed links never prompt.
-    const { data: needsConfirm } = await supabase.rpc(
-      "pending_google_email_link",
-    );
-    if (needsConfirm === true) {
-      const confirmUrl = loginUrl(origin, safeNext);
-      confirmUrl.searchParams.set("googleLink", "1");
-      pendingCookies.push({
-        name: PENDING_GOOGLE_LINK_COOKIE,
-        value: "1",
-        options: {
-          path: "/",
-          sameSite: "lax",
-          maxAge: 600,
-        },
-      });
-      return applyCookies(
-        NextResponse.redirect(confirmUrl),
-        pendingCookies,
-        origin,
-      );
-    }
   }
 
   return applyCookies(

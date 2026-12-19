@@ -1,9 +1,61 @@
 # Cursor Status
 
-**Last updated:** 2026-12-19 (Pass 28: pending Google PostgREST lock, block-insert teardown, missed-call answer race, reload call seats, view-as history/actions, preview attachments, thread replies no longer badge channels)
+**Last updated:** 2026-12-19 (Pass 29: pending Google login lock, forwarded/legacy attachment reads, preview polls, synced category moves, DM composer scope, LiveKit leave disconnect)
 
 ## Localhost health
-**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 (after redirect). Unauthenticated `/api/oembed`, `/api/media-search`, `/api/m/*`, `/api/preview-attachment`, and `POST /api/livekit/token` return 401; invalid `/api/server-asset` and invalid `/api/preview-attachment` return 400. Typecheck clean (`npx tsc --noEmit`). Signed-in messenger, voice, and call flows were not exercised in this session (no browser account session).
+**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 (after redirect). Unauthenticated `/api/oembed`, `/api/media-search`, `POST /api/livekit/token`, and `POST /api/livekit/disconnect` return 401; invalid `/api/preview-attachment` returns 400. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
+
+## Pass 29
+
+Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default model only. Migrations `20261219120000` through `20261219127000`.
+
+### Issues found and fixed
+
+| ID | Severity | Issue | Fix |
+|---|---|---|---|
+| **P29-1** | High | Password sign-in or signup while a Google link was pending called `claim_account_session`, which rejected the seat and signed the email owner out instead of showing confirm/cancel | Login, signup, and autoconfirm sign-in check `pending_google_email_link` first and keep the confirm prompt |
+| **P29-2** | High | Google-link cancel could succeed without unlinking, leftover intents could auto-confirm, and the pending window stayed open for two minutes. Pending sessions could still claim or heartbeat a seat, and profile UPDATE stayed open | Nonce-bound intents, fail-closed pending checks, 5-second confirm window, and claim/heartbeat reject a pending link |
+| **P29-3** | High | PostgREST `db_pre_request` ran `private.enforce_confirmed_google_link` without EXECUTE for `anon`/`authenticated`, so requests failed with permission denied | Grant EXECUTE and `authenticator` USAGE on `private` |
+| **P29-4** | High | Notifications stayed readable after the viewer lost the underlying access, and friend-request rows survived accept/decline | SELECT requires `notification_still_visible`; a trigger drops stale friend-request rows |
+| **P29-5** | High | DM forwards of channel or other-DM files could be inserted, but the recipient could not read the object unless they already had source access | Storage SELECT allows a DM participant to read a `c/` or `d/` object mentioned by a readable DM message |
+| **P29-6** | High | Legacy `{uploader}/{file}` attachments could be pasted into any channel or DM the sender could post in, and destination readers could then sign the file | Non-uploaders may attach a legacy path only as a verified forward of a message they can already read |
+| **P29-7** | High | Moving a synced channel into another category copied the old category overrides and unsynced, so a public channel stayed public inside a private category | Category moves copy the destination overrides and stay synced. Leaving a category materializes the old overrides |
+| **P29-8** | High | Switching DMs could send the previous conversation's draft, reply, or pending files into the newly opened DM. The pins panel could also keep showing the previous pins | Send refuses until the composer scope matches. The composer shows the destination draft, and pins/forwards clear before paint |
+| **P29-9** | High | Channel and DM timelines, pins, and forwards could stay on screen after a channel switch, permission loss, or reconnect | Render-time clears, request guards, and permission-error teardown drop the stale timeline and overlays |
+| **P29-10** | High | 1:1 calls could skip ringing because `connectionRef` was stale, and call/voice lookup errors could hang up or leave ghost seats | `joinMesh` sets the ref synchronously; lookup errors no longer hang up; leave asks LiveKit to remove the participant |
+| **P29-11** | High | `CDN-Host` accepted any `*.vercel.app` or `*.b-cdn.net` host for auth redirects | Allowlist is the request host, localhost, the site domains, and the configured Vercel URLs |
+| **P29-12** | Med | Public unfurls failed for every IPv4 host because the `::ffff:0:0/96` BlockList rule also matched IPv4 on this Node version | Mapped addresses are decoded and checked as IPv4; public IPv4 unfurls work and mapped private addresses stay blocked |
+| **P29-13** | Med | Preview guests could not open forwarded or legacy attachments already shown on a previewable channel, and preview omitted poll questions and tallies | Preview signing accepts those paths when a previewable main-timeline message mentions them. Public messages return poll fields and `get_public_poll_tallies` |
+| **P29-14** | Med | Thread polls never loaded existing votes, so tallies stayed empty until a new vote arrived | Opening a thread and paging older thread messages load `poll_votes` |
+| **P29-15** | Med | Public preview skipped the 60-second history window after messages aged on screen, and `?thread=` preview links never resolved | Preview channels report `history_hidden`, and preview deep links fall through to the main timeline |
+| **P29-16** | Med | View-as-role ignored `@everyone`, so the preview hid channels and history the real role can use | View-as merges the default role and includes its id in override checks |
+| **P29-17** | Med | Timed-out managers could still overwrite server icons, emoji, and sticker files. Any signed-in user could read sticker files in a public server's emoji bucket | Storage writes honor timeout. Sticker objects require membership |
+| **P29-18** | Med | A direct `ignored_users` insert skipped pending-friend and block teardown. Slowmode bypass used server manage perms even when the channel denied them. Reaction and poll-vote deletes ignored lost channel view | Ignore insert trigger, channel-level slowmode bypass, and delete policies require `VIEW_CHANNEL` |
+| **P29-19** | Med | Call spoofing, invite resend, ring timeout, heartbeat, and group leave races could decline, hang up, or mis-count seats. Voice roster and speaking topics were not bound tightly enough | Call/voice client races fixed. Roster topic is the channel id and requires `VIEW_CHANNEL`. Speaking writes require a seat |
+| **P29-20** | Med | Unfriend reopened group DMs, stale presence stayed Online, unread badges missed access/block/delete changes, and system messages inflated last-message and unread | Unfriend unhides only 1:1 DMs. Presence treats missing/stale `last_seen_at` as offline. Unread remounts on those changes. System rows are skipped |
+| **P29-21** | Low | Bare server URLs bounced Home, search blocked jumps, mobile voice chat and the minimized call bar covered chrome, and nickname inserts could bypass permission | Bare landings reissue the channel URL. Jumps close search. Overlays and the minimized bar clear the header. Nickname insert is permission-checked |
+
+### Intentionally left alone
+
+- Pause invites still only stops invite-link joins. Discover public join while paused stays available.
+- Discover preview still shows the public member list, with presence forced offline.
+- Ignore still does not hide voice occupancy or presence.
+- Group calls stay joinable across a block and are muted on the client.
+- Members who can view a channel can still read `permission_overrides`.
+- LiveKit SPEAK changes mid-call still wait for a new token. Leaving now asks the server to remove the participant, but an already-issued JWT can reconnect until it expires.
+- Channel typing, voice roster, and speaking broadcasts are shared topics. A blocked member who can view the channel can still receive the raw broadcast; the table policy already hides blocked voice seats, and the UI hides the events.
+- A signed attachment URL copied by a member remains usable until its TTL.
+- Honest Invisible clients heartbeat `status=offline`.
+- Closing a DM keeps history.
+- GoTrue password and email changes while a Google link is pending cannot be gated without an Auth hook.
+- The single-session seat is client session UI, not a data-plane authorization boundary.
+- A blocked `?dm=` can show empty chrome without leaking messages.
+
+### Remaining limitations
+
+- Signed-in messenger, voice, call, Google-link, attachment, and preview flows were not exercised in the browser (no account session).
+- Kick, ban, timeout, and block remove database seats. The official client leaves and now requests LiveKit removal, but a modified client can keep the old token until expiry.
+- Shared realtime topics cannot hide one blocked publisher from one subscriber without per-recipient channels.
 
 ## Pass 28
 

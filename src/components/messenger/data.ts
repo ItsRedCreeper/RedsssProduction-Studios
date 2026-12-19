@@ -643,6 +643,45 @@ export async function loadPublicChannelMessages(
   };
 }
 
+/** Preview guests cannot read poll_votes. Tallies omit voter ids. */
+export async function loadPublicPollVotes(messageIds: string[]) {
+  const empty: Record<string, { user_id: string; option_index: number }[]> = {};
+  if (messageIds.length === 0) return empty;
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc("get_public_poll_tallies", {
+    p_message_ids: messageIds,
+  });
+  if (error) return empty;
+  const parsed = parseRpcJson(data);
+  const rows = Array.isArray(parsed) ? parsed : [];
+  const votes: Record<string, { user_id: string; option_index: number }[]> = {};
+  for (const id of messageIds) votes[id] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const item = row as {
+      message_id?: unknown;
+      option_index?: unknown;
+      votes?: unknown;
+    };
+    if (
+      typeof item.message_id !== "string" ||
+      typeof item.option_index !== "number" ||
+      typeof item.votes !== "number"
+    ) {
+      continue;
+    }
+    const list = votes[item.message_id] ?? [];
+    for (let i = 0; i < item.votes; i += 1) {
+      list.push({
+        user_id: `preview-tally-${i}`,
+        option_index: item.option_index,
+      });
+    }
+    votes[item.message_id] = list;
+  }
+  return votes;
+}
+
 export async function loadThreadMessages(channelId: string, threadId: string) {
   const supabase = createClient();
   const { data, error } = await supabase
@@ -975,13 +1014,14 @@ export async function fetchLastMessageMap(
     channelIds.map(async (channelId) => {
       const { data } = await supabase
         .from("messages")
-        .select("created_at, user_id, thread_id")
+        .select("created_at, user_id, thread_id, is_system")
         .eq("channel_id", channelId)
         .is("thread_id", null)
         .order("created_at", { ascending: false })
-        .limit(exclude.size > 0 ? 25 : 1);
+        .limit(exclude.size > 0 ? 25 : 8);
       const hit = (data ?? []).find(
-        (row) => !row.user_id || !exclude.has(row.user_id),
+        (row) =>
+          !row.is_system && (!row.user_id || !exclude.has(row.user_id)),
       );
       if (hit?.created_at) map[channelId] = hit.created_at;
     }),

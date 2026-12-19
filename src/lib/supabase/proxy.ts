@@ -81,10 +81,10 @@ export async function updateSession(request: NextRequest) {
   // A pending Google↔email link must not use app APIs (LiveKit, media, etc.).
   if (isApiRoute || isPublicStatic) {
     if (isApiRoute && user) {
-      const { data: pendingLink } = await supabase.rpc(
+      const { data: pendingLink, error: pendingError } = await supabase.rpc(
         "pending_google_email_link",
       );
-      if (pendingLink === true) {
+      if (pendingError || pendingLink === true) {
         return NextResponse.json(
           { error: "Confirm Google account link first" },
           { status: 403 },
@@ -135,10 +135,11 @@ export async function updateSession(request: NextRequest) {
   // DB is the source of truth — JS cookie alone must not be skippable.
   let pendingGoogleLinkDb = false;
   if (user && !path.startsWith("/auth/callback")) {
-    const { data: pendingLink } = await supabase.rpc(
+    const { data: pendingLink, error: pendingError } = await supabase.rpc(
       "pending_google_email_link",
     );
-    pendingGoogleLinkDb = pendingLink === true;
+    // Fail closed: an unverified link check must not open the app.
+    pendingGoogleLinkDb = pendingError ? true : pendingLink === true;
   }
   const pendingGoogleLink = pendingGoogleLinkDb || pendingGoogleLinkCookie;
   // Only a real pending link keeps a signed-in user on auth screens. A bare

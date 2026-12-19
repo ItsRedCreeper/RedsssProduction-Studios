@@ -878,11 +878,15 @@ export type Database = {
       }
       begin_google_link_intent: {
         Args: Record<string, never>
-        Returns: undefined
+        Returns: string
       }
       consume_google_link_intent: {
-        Args: Record<string, never>
+        Args: { p_nonce: string }
         Returns: boolean
+      }
+      clear_google_link_intent: {
+        Args: Record<string, never>
+        Returns: undefined
       }
       submit_password_reset_request: {
         Args: { p_identifier: string }
@@ -1106,6 +1110,10 @@ export type Database = {
       can_preview_message_attachment: {
         Args: { p_path: string }
         Returns: boolean
+      }
+      get_public_poll_tallies: {
+        Args: { p_message_ids: string[] }
+        Returns: Json
       }
       get_invite_preview: {
         Args: { p_code: string }

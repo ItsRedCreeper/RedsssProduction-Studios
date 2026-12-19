@@ -12,8 +12,8 @@ export type VoiceRosterPayload =
       channel_id?: string | null;
     };
 
-export function voiceRosterTopic(serverId: string) {
-  return `voice-roster:${serverId}`;
+export function voiceRosterTopic(channelId: string) {
+  return `voice-roster:${channelId}`;
 }
 
 function matchRosterChannel(
@@ -36,7 +36,10 @@ export async function publishVoiceRoster(
   payload: VoiceRosterPayload,
 ) {
   if (!serverId) return;
-  const topic = voiceRosterTopic(serverId);
+  const channelId =
+    payload.type === "upsert" ? payload.state.channel_id : payload.channel_id;
+  if (!channelId) return;
+  const topic = voiceRosterTopic(channelId);
   const supabase = createClient();
   let channel = supabase
     .getChannels()

@@ -96,16 +96,13 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
       // RPC is the single source of truth — if the 10-min cookie expired while
       // the DB flag is still pending, keep the confirm UI instead of looping.
       if (pendingError) {
-        if (!hasPendingGoogleLinkCookie()) {
-          // Signed-out or no pending cookie — strip stale ?googleLink=1 cleanly.
-          const { data: sess } = await supabase.auth.getSession();
-          if (!sess.session && !cancelled) {
-            clearPendingGoogleLinkCookie();
-            const params = new URLSearchParams(searchParams.toString());
-            params.delete("googleLink");
-            const qs = params.toString();
-            router.replace(qs ? `/login?${qs}` : loginPath(nextPath));
-          }
+        const { data: sess } = await supabase.auth.getSession();
+        if (!sess.session && !cancelled) {
+          clearPendingGoogleLinkCookie();
+          const params = new URLSearchParams(searchParams.toString());
+          params.delete("googleLink");
+          const qs = params.toString();
+          router.replace(qs ? `/login?${qs}` : loginPath(nextPath));
           return;
         }
         setError("Couldn't verify Google linking. Try again.");
@@ -192,17 +189,44 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
     }
   }
 
+  async function holdForPendingGoogleLink() {
+    const supabase = createClient();
+    const { data: needsConfirm, error: pendingError } = await supabase.rpc(
+      "pending_google_email_link",
+    );
+    if (pendingError || needsConfirm === true) {
+      setGoogleLinkPrompt(true);
+      if (pendingError) {
+        setError("Couldn't verify Google linking. Try again.");
+      }
+      return true;
+    }
+    return false;
+  }
+
   async function cancelGoogleLink() {
     setGoogleLinkBusy(true);
     setError(null);
     try {
       const supabase = createClient();
-      const { data: identityData } = await supabase.auth.getUserIdentities();
+      const { data: identityData, error: identityError } =
+        await supabase.auth.getUserIdentities();
+      if (identityError) {
+        setError("Could not cancel Google linking.");
+        return;
+      }
       const googleIdentity = (identityData?.identities ?? []).find(
         (identity: UserIdentity) => identity.provider === "google",
       );
-      if (googleIdentity) {
+      if (!googleIdentity) {
+        setError("Could not cancel Google linking.");
+        return;
+      }
+      const { error: unlinkError } =
         await supabase.auth.unlinkIdentity(googleIdentity);
+      if (unlinkError) {
+        setError("Could not cancel Google linking.");
+        return;
       }
       clearPendingGoogleLinkCookie();
       await releaseAccountSession();
@@ -291,6 +315,7 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
         }
 
         if (data.session) {
+          if (await holdForPendingGoogleLink()) return;
           const blocked = await claimOrRejectAccountSession();
           if (blocked) {
             setError(blocked);
@@ -307,6 +332,7 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
         });
 
         if (!signInError) {
+          if (await holdForPendingGoogleLink()) return;
           const blocked = await claimOrRejectAccountSession();
           if (blocked) {
             setError(blocked);
@@ -336,6 +362,8 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
         setError("Sign-in failed. Try again.");
         return;
       }
+
+      if (await holdForPendingGoogleLink()) return;
 
       const blocked = await claimOrRejectAccountSession();
       if (blocked) {

@@ -120,6 +120,13 @@ export function FriendsPanel({
   const { width, beginResize } = useFriendsPanelWidth();
   useEscapeToClose(open, onClose);
   const [tab, setTab] = useState<FriendsTab>(initialTab);
+  const [presenceTick, setPresenceTick] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setInterval(() => setPresenceTick(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [open]);
+  void presenceTick;
   const [favoriteBusyId, setFavoriteBusyId] = useState<string | null>(null);
   const [edges, setEdges] = useState<FriendEdge[]>([]);
   const [loading, setLoading] = useState(false);
@@ -1018,7 +1025,12 @@ export function FriendsPanel({
                                 ? "Ignored"
                                 : blockedByThem
                                   ? "Blocked you"
-                                  : statusLabel(person.status)}
+                                  : statusLabel(
+                                      resolveDisplayStatus(
+                                        person.status,
+                                        person.last_seen_at,
+                                      ),
+                                    )}
                           </span>
                         </span>
                       </button>

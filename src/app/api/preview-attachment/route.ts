@@ -2,12 +2,19 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
 
-const PATH_RE =
-  /^c\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[^/]+$/i;
+const SCOPED_PATH_RE =
+  /^(?:c|d)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[^/]+$/i;
+const LEGACY_PATH_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[^/]+$/i;
 
 function parsePath(raw: string) {
   const path = raw.trim();
-  if (!path || path.includes("..") || path.startsWith("/") || !PATH_RE.test(path)) {
+  if (
+    !path ||
+    path.includes("..") ||
+    path.startsWith("/") ||
+    (!SCOPED_PATH_RE.test(path) && !LEGACY_PATH_RE.test(path))
+  ) {
     return null;
   }
   return path;
@@ -32,8 +39,10 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   }
 
-  const { data: pendingLink } = await supabase.rpc("pending_google_email_link");
-  if (pendingLink === true) {
+  const { data: pendingLink, error: pendingError } = await supabase.rpc(
+    "pending_google_email_link",
+  );
+  if (pendingError || pendingLink === true) {
     return NextResponse.json(
       { error: "Confirm Google account link first" },
       { status: 403 },

@@ -30,6 +30,7 @@ import {
   LiveKitMediaSession,
 } from "@/lib/livekit/LiveKitMediaSession";
 import { callRoomName } from "@/lib/livekit/rooms";
+import { disconnectLiveKitRoom } from "@/lib/livekit/LiveKitMediaSession";
 import type {
   CameraQualityId,
   ScreenQualityId,
@@ -361,6 +362,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
     }
     if (conn && uid) {
+      disconnectLiveKitRoom(callRoomName(conn.conversationId));
       // Remove seat BEFORE broadcasting so peer verification sees the seat gone.
       await removeSelfPresence(conn.conversationId);
       // Group: announce self-left only. 1:1: end tears down the call for both.
@@ -795,7 +797,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       if (joiningConversationIdRef.current === args.conversationId) {
         joiningConversationIdRef.current = null;
       }
-      setConnection({
+      const nextConnection = {
         conversationId: args.conversationId,
         label: args.label,
         withVideo: args.withVideo,
@@ -803,7 +805,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         peerUserIds: seatedPeerIds,
         participantIds: [user.id, ...seatedPeerIds],
         peerNames: args.peerNames ?? {},
-      });
+      };
+      // startCall / accept read this ref before React re-renders.
+      connectionRef.current = nextConnection;
+      setConnection(nextConnection);
       setStageExpanded(true);
       openCallsRequestRef.current += 1;
       setOpenCalls((prev) => ({
@@ -883,24 +888,53 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         setMicError("Could not start call. Try again.");
         return;
       }
-      const { data: existing } = await supabase
+      const { data: existing, error: existingError } = await supabase
         .from("dm_call_sessions")
-        .select("conversation_id, with_video")
+        .select("conversation_id, with_video, started_by")
         .eq("conversation_id", args.conversationId)
         .maybeSingle();
       if (opGen !== sessionGenRef.current) return;
+      if (existingError) {
+        setMicError("Could not start call. Try again.");
+        return;
+      }
 
       if (existing) {
-        await joinMesh({
-          conversationId: args.conversationId,
-          label: args.label,
-          withVideo: existing.with_video || withVideo,
-          isGroup,
-          peerUserIds: args.peerUserIds,
-          peerNames: args.peerNames,
-          createSession: false,
-        });
-        return;
+        const { data: seated, error: seatedError } = await supabase
+          .from("dm_call_participants")
+          .select("user_id")
+          .eq("conversation_id", args.conversationId);
+        if (opGen !== sessionGenRef.current) return;
+        if (seatedError) {
+          setMicError("Could not start call. Try again.");
+          return;
+        }
+        const otherSeated = (seated ?? []).some(
+          (row) => row.user_id !== user.id,
+        );
+        if (
+          !isGroup &&
+          !otherSeated &&
+          existing.started_by &&
+          existing.started_by !== user.id
+        ) {
+          void recoverMissedInvites();
+          return;
+        }
+        // A leftover 1:1 session with nobody else seated is not an answered call.
+        // Joining it silently skips the ring.
+        if (isGroup || otherSeated) {
+          await joinMesh({
+            conversationId: args.conversationId,
+            label: args.label,
+            withVideo: existing.with_video || withVideo,
+            isGroup,
+            peerUserIds: args.peerUserIds,
+            peerNames: args.peerNames,
+            createSession: false,
+          });
+          return;
+        }
       }
 
       if (isGroup) {
@@ -944,6 +978,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         if (outgoingRef.current?.conversationId === args.conversationId) {
           setOutgoing(null);
         }
+        if (joined) await leaveCall();
         return;
       }
       // Re-check block after connect latency (peer may have blocked mid-join).
@@ -1017,7 +1052,13 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             },
           );
           // Callee seated between the timer and the RPC. Keep the live call.
-          if (missedError) return;
+          if (missedError) {
+            if (/already answered/i.test(missedError.message)) return;
+            clearRingTimer();
+            setOutgoing(null);
+            await leaveCall();
+            return;
+          }
           if (
             outgoingRef.current?.conversationId !== args.conversationId ||
             callJoinedPeersRef.current.has(peerUserId)
@@ -1176,12 +1217,16 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       return;
     }
     // Re-read session immediately before joinMesh so a cancelled call isn't recreated.
-    const { data: stillLive } = await createClient()
+    const { data: stillLive, error: stillLiveError } = await createClient()
       .from("dm_call_sessions")
       .select("conversation_id")
       .eq("conversation_id", invite.conversationId)
       .eq("started_by", invite.fromUserId)
       .maybeSingle();
+    if (stillLiveError) {
+      setMicError("Could not answer. Try again.");
+      return;
+    }
     if (
       !stillLive ||
       incomingRef.current?.conversationId !== invite.conversationId ||
@@ -1198,7 +1243,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     stopIncomingAlerts();
     setIncoming(null);
     clearRingTimer();
-    await joinMesh({
+    const joined = await joinMesh({
       conversationId: invite.conversationId,
       label: invite.fromUsername,
       withVideo: invite.withVideo,
@@ -1207,6 +1252,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       peerNames: { [invite.fromUserId]: invite.fromUsername },
       createSession: false,
     });
+    if (!joined) {
+      void recoverMissedInvites();
+    }
     } finally {
       callOpBusyRef.current = false;
     }
@@ -1430,6 +1478,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           void broadcastInbox(msg.from, declinePayload);
         };
         // Already in a DM call or server voice — decline so caller stops ringing.
+        // A resend for the call we just answered must not hang us up.
+        if (connectionRef.current?.conversationId === msg.conversationId) {
+          return;
+        }
+        // Answer is in flight: connectionRef is not painted yet.
+        if (
+          joiningConversationIdRef.current === msg.conversationId ||
+          callOpBusyRef.current
+        ) {
+          return;
+        }
         if (connectionRef.current || voiceBusyRef.current) {
           declineBusyOrHidden();
           return;
@@ -1528,6 +1587,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               }
               return;
             }
+            if (connectionRef.current?.conversationId === msg.conversationId) {
+              if (pendingIncomingRef.current === msg.conversationId) {
+                pendingIncomingRef.current = null;
+              }
+              return;
+            }
             if (connectionRef.current || voiceBusyRef.current) {
               declineBusyOrHidden();
               if (pendingIncomingRef.current === msg.conversationId) {
@@ -1584,14 +1649,31 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
 
       if (msg.kind === "decline") {
-        // Only the intended callee can end the outgoing ring.
+        // Only the intended callee can end the outgoing ring, and only before
+        // they have a live seat. A late decline must not drop an answered call.
         if (
           outgoingRef.current?.conversationId === msg.conversationId &&
           msg.from === outgoingRef.current.peerUserId
         ) {
-          clearRingTimer();
-          setOutgoing(null);
-          void leaveCall();
+          void (async () => {
+            const supabase = createClient();
+            const { data: seat, error: seatError } = await supabase
+              .from("dm_call_participants")
+              .select("user_id")
+              .eq("conversation_id", msg.conversationId)
+              .eq("user_id", msg.from)
+              .maybeSingle();
+            if (seatError || seat) return;
+            if (
+              outgoingRef.current?.conversationId !== msg.conversationId ||
+              callJoinedPeersRef.current.has(msg.from)
+            ) {
+              return;
+            }
+            clearRingTimer();
+            setOutgoing(null);
+            void leaveCall();
+          })();
         }
         return;
       }
@@ -1600,13 +1682,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         // Broadcast is a hint — confirm the peer seat is actually gone.
         void (async () => {
           const supabase = createClient();
-          const { data: seat } = await supabase
+          const { data: seat, error: seatError } = await supabase
             .from("dm_call_participants")
             .select("user_id")
             .eq("conversation_id", msg.conversationId)
             .eq("user_id", msg.from)
             .maybeSingle();
-          if (seat) return;
+          if (seatError || seat) return;
+          const { count } = await supabase
+            .from("dm_call_participants")
+            .select("user_id", { count: "exact", head: true })
+            .eq("conversation_id", msg.conversationId);
           openCallsRequestRef.current += 1;
           setConnection((prev) =>
             prev && prev.conversationId === msg.conversationId
@@ -1622,7 +1708,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           setOpenCalls((prev) => {
             const cur = prev[msg.conversationId];
             if (!cur) return prev;
-            const nextCount = Math.max(0, (cur.participantCount ?? 1) - 1);
+            const nextCount = count ?? 0;
             if (nextCount <= 0) {
               const next = { ...prev };
               delete next[msg.conversationId];
@@ -1647,11 +1733,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         ) {
           void (async () => {
             const supabase = createClient();
-            const { data: session } = await supabase
+            const { data: session, error: sessionError } = await supabase
               .from("dm_call_sessions")
               .select("conversation_id")
               .eq("conversation_id", msg.conversationId)
               .maybeSingle();
+            if (sessionError) return;
             if (!session) {
               setIncoming((prev) =>
                 prev?.conversationId === msg.conversationId ? null : prev,
@@ -1668,13 +1755,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         ) {
           void (async () => {
             const supabase = createClient();
-            const { data: seat } = await supabase
+            const { data: seat, error: seatError } = await supabase
               .from("dm_call_participants")
               .select("user_id")
               .eq("conversation_id", msg.conversationId)
               .eq("user_id", msg.from)
               .maybeSingle();
-            if (seat) return;
+            if (seatError || seat) return;
+            const { count } = await supabase
+              .from("dm_call_participants")
+              .select("user_id", { count: "exact", head: true })
+              .eq("conversation_id", msg.conversationId);
             openCallsRequestRef.current += 1;
             setConnection((prev) =>
               prev && prev.conversationId === msg.conversationId
@@ -1692,7 +1783,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             setOpenCalls((prev) => {
               const cur = prev[msg.conversationId];
               if (!cur) return prev;
-              const nextCount = Math.max(0, (cur.participantCount ?? 1) - 1);
+              const nextCount = count ?? 0;
               if (nextCount <= 0) {
                 const next = { ...prev };
                 delete next[msg.conversationId];
@@ -1719,32 +1810,38 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             // Spoofed cancel from a third party — ignore.
             return;
           }
-          const { data: session } = await supabase
+          const { data: session, error: sessionError } = await supabase
             .from("dm_call_sessions")
             .select("conversation_id, started_by")
             .eq("conversation_id", msg.conversationId)
             .maybeSingle();
+          if (sessionError) return;
           const activeConn = connectionRef.current;
           const stillActive =
             activeConn?.conversationId === msg.conversationId;
           if (session && stillActive && msg.kind === "end") {
             // Confirm sender's seat is actually gone (retry once for tiny races).
-            let { data: seat } = await supabase
+            const expectedPeer =
+              activeConn.peerUserIds.find((id) => id !== userIdRef.current) ??
+              null;
+            if (!activeConn.isGroup && msg.from !== expectedPeer) return;
+            let { data: seat, error: seatError } = await supabase
               .from("dm_call_participants")
               .select("user_id")
               .eq("conversation_id", msg.conversationId)
               .eq("user_id", msg.from)
               .maybeSingle();
+            if (seatError) return;
             if (seat) {
               await new Promise((r) => window.setTimeout(r, 200));
-              ({ data: seat } = await supabase
+              ({ data: seat, error: seatError } = await supabase
                 .from("dm_call_participants")
                 .select("user_id")
                 .eq("conversation_id", msg.conversationId)
                 .eq("user_id", msg.from)
                 .maybeSingle());
             }
-            if (seat) return;
+            if (seatError || seat) return;
             // In a 1:1 call, when the other person leaves, end the call for us too.
             if (!activeConn.isGroup) {
               openCallsRequestRef.current += 1;
@@ -1928,7 +2025,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         .eq("user_id", uid)
         .maybeSingle();
       if (connectionRef.current?.conversationId !== convId) return;
-      if (seatError || !seat) {
+      if (seatError) return;
+      if (!seat) {
         void leaveCallRef.current();
       }
     };
@@ -2024,7 +2122,13 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
    */
   const recoverMissedInvites = useCallback(async () => {
     if (!user) return;
-    if (connectionRef.current || outgoingRef.current || voiceBusyRef.current) {
+    if (
+      connectionRef.current ||
+      outgoingRef.current ||
+      voiceBusyRef.current ||
+      callOpBusyRef.current ||
+      joiningConversationIdRef.current
+    ) {
       return;
     }
     const supabase = createClient();
@@ -2199,6 +2303,13 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             !callOpBusyRef.current
           ) {
             for (const seat of seats ?? []) {
+              if (
+                connectionRef.current ||
+                outgoingRef.current ||
+                callOpBusyRef.current
+              ) {
+                break;
+              }
               await removeSelfPresence(seat.conversation_id);
             }
           }

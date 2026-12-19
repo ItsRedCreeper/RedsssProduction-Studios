@@ -158,6 +158,7 @@ import {
   loadOlderDmMessages,
   loadProfiles,
   loadPublicChannelMessages,
+  loadPublicPollVotes,
   loadPublicServerPreview,
   loadSingleMessage,
   saveChannelRead,
@@ -575,6 +576,10 @@ export function MessengerShell({
   const [joiningPreview, setJoiningPreview] = useState(false);
   const [loadingChannelMessages, setLoadingChannelMessages] = useState(false);
   const [loadingDmMessages, setLoadingDmMessages] = useState(false);
+  const [paintedChannelId, setPaintedChannelId] = useState<string | null>(null);
+  const [paintedConversationId, setPaintedConversationId] = useState<
+    string | null
+  >(null);
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [channelHasMore, setChannelHasMore] = useState(false);
   /** Separate from channelHasMore so thread paging cannot poison main history. */
@@ -644,6 +649,33 @@ export function MessengerShell({
       ? dmMessages.map((message) => message.id)
       : messages.map((message) => message.id),
   );
+
+  // Drop the previous conversation before paint. The history effect runs after
+  // paint, and same-server switches do not set channelPending.
+  if (paintedChannelId !== activeChannelId) {
+    setPaintedChannelId(activeChannelId);
+    setMessages([]);
+    setReactions([]);
+    setChannelHasMore(false);
+    setThreadHasMore(false);
+    setActiveThreadId(null);
+    setPollVotesByMessage({});
+    setLoadingChannelMessages(!!activeChannelId);
+    messagesRequest.current += 1;
+    setPinsOpen(false);
+    setPinnedExtra([]);
+    setForwardMessage(null);
+  }
+  if (paintedConversationId !== activeConversationId) {
+    setPaintedConversationId(activeConversationId);
+    setDmMessages([]);
+    setReactions([]);
+    setDmHasMore(false);
+    setLoadingDmMessages(!!activeConversationId);
+    setPinsOpen(false);
+    setPinnedExtra([]);
+    setForwardMessage(null);
+  }
 
   const isMemberOfActiveServer =
     !!activeServerId && servers.some((server) => server.id === activeServerId);
@@ -845,6 +877,12 @@ export function MessengerShell({
   const scopeRef = useRef(scope);
   const draftRef = useRef(draft);
   const draftsByScopeRef = useRef(new Map<string, string>());
+  const scopeSettled = scopeRef.current === scope;
+  const composerDraft = scopeSettled
+    ? draft
+    : (draftsByScopeRef.current.get(scope) ?? "");
+  const composerFiles = scopeSettled ? pendingFiles : [];
+  const composerReply = scopeSettled ? replyTo : null;
   draftRef.current = draft;
   /** Bumped on browser online / realtime drop so channel/DM effects refetch. */
   const [reconnectTick, setReconnectTick] = useState(0);
@@ -886,7 +924,7 @@ export function MessengerShell({
     function onVisible() {
       // Soft gap-fill when returning to the tab (no full resubscribe thrash).
       if (document.visibilityState === "visible" && navigator.onLine) {
-        bumpReconnectRef.current({ resubscribe: false });
+        bumpReconnectRef.current({ resubscribe: true });
       }
     }
     window.addEventListener("online", onOnline);
@@ -924,7 +962,24 @@ export function MessengerShell({
         const channelId = activeChannelId;
         const fetchStartedAt = Date.now();
         const result = await loadChannelMessages(channelId);
-        if (cancelled || result.error) return;
+        if (cancelled) return;
+        if (result.error) {
+          // Permission loss must drop the cached timeline, even if chrome is
+          // still stale from a backgrounded tab.
+          if (
+            messagesChannelRef.current === channelId &&
+            /view channel|not a server member|not authenticated/i.test(
+              result.error,
+            )
+          ) {
+            setMessages([]);
+            setReactions([]);
+            setPinsOpen(false);
+            setPinnedExtra([]);
+            setForwardMessage(null);
+          }
+          return;
+        }
         // Channel may have changed while the fetch was in flight.
         if (messagesChannelRef.current !== channelId) return;
         if (!canViewActiveChannelRef.current) return;
@@ -1165,7 +1220,11 @@ export function MessengerShell({
       prevBase === nextBase &&
       !prevScope.endsWith(":main") &&
       scope.endsWith(":main");
-    if (!leavingThreadToSameMain) {
+    const enteringThreadFromSameMain =
+      prevBase === nextBase &&
+      prevScope.endsWith(":main") &&
+      !scope.endsWith(":main");
+    if (!leavingThreadToSameMain && !enteringThreadFromSameMain) {
       setJumpTarget(null);
     }
   }, [scope]);
@@ -1199,9 +1258,20 @@ export function MessengerShell({
     const { loadMyServerIds, loadServersByIds } = await import(
       "@/lib/messenger/membership"
     );
-    const { serverIds, error: memberError } = await loadMyServerIds(user.id);
+    let { serverIds, error: memberError } = await loadMyServerIds(user.id);
 
     if (serversRequest.current !== request) return;
+    // A membership GET that started before invite join can miss the new row.
+    if (
+      !memberError &&
+      routeServerRef.current &&
+      !serverIds.includes(routeServerRef.current)
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      if (serversRequest.current !== request) return;
+      ({ serverIds, error: memberError } = await loadMyServerIds(user.id));
+      if (serversRequest.current !== request) return;
+    }
     if (memberError) {
       setError(memberError);
       setServers([]);
@@ -1259,6 +1329,12 @@ export function MessengerShell({
   useEffect(() => {
     void loadServers();
   }, [loadServers]);
+
+  // Missed kick/leave while the tab was hidden must drop the server rail.
+  useEffect(() => {
+    if (reconnectTick === 0) return;
+    void loadServers();
+  }, [reconnectTick, loadServers]);
 
   useEffect(() => {
     if (!user) {
@@ -1651,7 +1727,7 @@ export function MessengerShell({
       unsubLocal();
       void supabase.removeChannel(channel);
     };
-  }, [user, refreshThreads, unreadFeed]);
+  }, [user, refreshThreads, unreadFeed, reconnectTick, realtimeEpoch]);
 
   const openDm = useCallback(
     async (otherUserId: string) => {
@@ -2107,6 +2183,7 @@ export function MessengerShell({
         return next;
       });
       setLoadedServerId(serverId);
+      setThreadsReadyFor(serverId);
       setLoadingChannels(false);
     }
 
@@ -2114,29 +2191,37 @@ export function MessengerShell({
       const sameServer = loadedServerId === serverId;
       const channelApplyId = ++channelApplySeqRef.current;
       const { onceInflight } = await import("@/lib/supabase/inflight");
-      const chrome = await onceInflight(`server-chrome:${serverId}`, async () => {
-        const [channelResult, categoryResult, memberResult, roleResult, rolesTable] =
-          await Promise.all([
-            supabase.from("channels").select("*").eq("server_id", serverId),
-            supabase
-              .from("channel_categories")
-              .select("*")
-              .eq("server_id", serverId),
-            supabase
-              .from("server_members")
-              .select("user_id, server_id, nickname, joined_at, role_id")
-              .eq("server_id", serverId),
-            supabase.from("member_roles").select("*").eq("server_id", serverId),
-            supabase.from("roles").select("*").eq("server_id", serverId),
-          ]);
-        return {
-          channelResult,
-          categoryResult,
-          memberResult,
-          roleResult,
-          rolesTable,
-        };
-      });
+        const chrome = await onceInflight(
+          `server-chrome:${serverId}:${reconnectTick}`,
+          async () => {
+            const [
+              channelResult,
+              categoryResult,
+              memberResult,
+              roleResult,
+              rolesTable,
+            ] = await Promise.all([
+              supabase.from("channels").select("*").eq("server_id", serverId),
+              supabase
+                .from("channel_categories")
+                .select("*")
+                .eq("server_id", serverId),
+              supabase
+                .from("server_members")
+                .select("user_id, server_id, nickname, joined_at, role_id")
+                .eq("server_id", serverId),
+              supabase.from("member_roles").select("*").eq("server_id", serverId),
+              supabase.from("roles").select("*").eq("server_id", serverId),
+            ]);
+            return {
+              channelResult,
+              categoryResult,
+              memberResult,
+              roleResult,
+              rolesTable,
+            };
+          },
+        );
       if (cancelled || routeServerRef.current !== serverId) return;
       const {
         channelResult,
@@ -2349,6 +2434,7 @@ export function MessengerShell({
     isMemberOfActiveServer,
     user?.id,
     router,
+    reconnectTick,
   ]);
 
   // Live presence for members + DM partners (profiles must be in supabase_realtime).
@@ -2496,7 +2582,7 @@ export function MessengerShell({
     return () => {
       cancelled = true;
     };
-  }, [servers]);
+  }, [servers, reconnectTick, blockedIds, ignoredIds, inboundBlockedIds]);
 
   // Live last-message + unread badges for every known text channel (all servers).
   // Keep a single subscription; read maps/ids from refs to avoid resubscribe churn.
@@ -2521,7 +2607,7 @@ export function MessengerShell({
           const row = payload.new as Tables<"messages">;
           // Thread replies stay off the channel timeline and must not light
           // a channel unread badge the main view cannot show.
-          if (row.thread_id) return;
+          if (row.thread_id || row.is_system) return;
           const serverId = channelServerMapRef.current[row.channel_id];
           if (!serverId) return;
           // Don't light unread dots for authors you've blocked/ignored.
@@ -2589,7 +2675,7 @@ export function MessengerShell({
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [user]);
+  }, [user, realtimeEpoch]);
 
   // Kick / leave / ban: eject self immediately; refresh peer member lists.
   useEffect(() => {
@@ -2776,7 +2862,7 @@ export function MessengerShell({
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [user, activeServerId, loadServers, navigate]);
+  }, [user, activeServerId, loadServers, navigate, realtimeEpoch]);
 
   // Live server icon / name / description updates for joined servers.
   useEffect(() => {
@@ -2837,7 +2923,13 @@ export function MessengerShell({
           channelResult.data &&
           !channelResult.error
         ) {
-          setChannels(channelResult.data as Channel[]);
+          const nextChannels = channelResult.data as Channel[];
+          setChannels(nextChannels);
+          setChannelServerMap((prev) => {
+            const next = { ...prev };
+            for (const row of nextChannels) next[row.id] = serverId;
+            return next;
+          });
         }
         if (
           channelApplyId === channelApplySeqRef.current &&
@@ -2855,7 +2947,13 @@ export function MessengerShell({
         channelResult.data &&
         !channelResult.error
       ) {
-        setChannels(channelResult.data as Channel[]);
+        const nextChannels = channelResult.data as Channel[];
+        setChannels(nextChannels);
+        setChannelServerMap((prev) => {
+          const next = { ...prev };
+          for (const row of nextChannels) next[row.id] = serverId;
+          return next;
+        });
       }
       if (
         channelApplyId === channelApplySeqRef.current &&
@@ -2877,6 +2975,8 @@ export function MessengerShell({
         }),
       );
     }
+
+    void reloadRoles();
 
     const channel = supabase
       .channel(`server-roles:${serverId}`)
@@ -2909,7 +3009,7 @@ export function MessengerShell({
       cancelled = true;
       void supabase.removeChannel(channel);
     };
-  }, [activeServerId, previewMode]);
+  }, [activeServerId, previewMode, realtimeEpoch, reconnectTick]);
 
   // Live channel / category rows (permission overrides → VIEW_CHANNEL visibility).
   useEffect(() => {
@@ -2935,12 +3035,20 @@ export function MessengerShell({
         return;
       }
       if (channelResult.data && !channelResult.error) {
-        setChannels(channelResult.data as Channel[]);
+        const nextChannels = channelResult.data as Channel[];
+        setChannels(nextChannels);
+        setChannelServerMap((prev) => {
+          const next = { ...prev };
+          for (const row of nextChannels) next[row.id] = serverId;
+          return next;
+        });
       }
       if (categoryResult.data && !categoryResult.error) {
         setCategories(categoryResult.data as Category[]);
       }
     }
+    void reloadChannelsAndCategories();
+
     const channel = supabase
       .channel(`channels-visibility:${serverId}`)
       .on(
@@ -2972,7 +3080,7 @@ export function MessengerShell({
       cancelled = true;
       void supabase.removeChannel(channel);
     };
-  }, [activeServerId, previewMode]);
+  }, [activeServerId, previewMode, realtimeEpoch, reconnectTick]);
 
   useEffect(() => {
     if (!forwardMessage || !user || viewAsRoleId) {
@@ -3005,6 +3113,12 @@ export function MessengerShell({
     if (!activeServerId || previewMode) return;
     const serverId = activeServerId;
     const supabase = createClient();
+    void supabase
+      .rpc("list_channel_threads", { p_server_id: serverId })
+      .then(({ data }) => {
+        if (routeServerRef.current !== serverId) return;
+        setChannelThreads((data ?? []).filter((thread) => !thread.archived));
+      });
     const channel = supabase
       .channel(`channel-threads:${serverId}`)
       .on(
@@ -3029,7 +3143,7 @@ export function MessengerShell({
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [activeServerId, previewMode]);
+  }, [activeServerId, previewMode, realtimeEpoch, reconnectTick]);
 
   // Keep profile cards aware of the active server's roles.
   const setServerMemberRoles = profileUi?.setServerMemberRoles;
@@ -3204,56 +3318,6 @@ export function MessengerShell({
         }
       });
 
-    // Fast path: join/leave/mute broadcast from VoiceSessionProvider.
-    const roster = supabase
-      .channel(voiceRosterTopic(serverId), {
-        config: { private: true, broadcast: { self: true } },
-      })
-      .on("broadcast", { event: VOICE_ROSTER_EVENT }, ({ payload }) => {
-        const msg = payload as VoiceRosterPayload;
-        if (!msg || typeof msg !== "object") return;
-        if (msg.type === "upsert") {
-          const userId = msg.state?.user_id;
-          if (!userId) return;
-          void supabase
-            .from("voice_states")
-            .select("*")
-            .eq("user_id", userId)
-            .eq("server_id", serverId)
-            .maybeSingle()
-            .then(({ data }) => {
-              if (cancelled || !data) return;
-              upsertLocal(data as VoiceState);
-            });
-          scheduleReconcile(1_200);
-          return;
-        }
-        if (msg.type === "remove") {
-          if (msg.server_id && msg.server_id !== serverId) return;
-          if (!msg.user_id) return;
-          void supabase
-            .from("voice_states")
-            .select("*")
-            .eq("user_id", msg.user_id)
-            .maybeSingle()
-            .then(({ data }) => {
-              if (cancelled) return;
-              if (data && data.server_id === serverId) {
-                upsertLocal(data as VoiceState);
-                return;
-              }
-              removeLocal(msg.user_id, new Date().toISOString());
-            });
-          scheduleReconcile(800);
-        }
-      })
-      .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          scheduleReconcile(0);
-          bumpReconnect({ resubscribe: true });
-        }
-      });
-
     function onVisibleOrOnline() {
       if (document.visibilityState === "hidden") return;
       void load(true);
@@ -3269,7 +3333,6 @@ export function MessengerShell({
       document.removeEventListener("visibilitychange", onVisibleOrOnline);
       window.removeEventListener("online", onVisibleOrOnline);
       void supabase.removeChannel(channel);
-      void supabase.removeChannel(roster);
     };
   }, [activeServerId, previewMode, blockedIds, inboundBlockedIds, realtimeEpoch]);
 
@@ -3288,6 +3351,8 @@ export function MessengerShell({
   // Live joined channel id for speaking-watch cleanup (avoid stale closure).
   const joinedVoiceChannelRef = useRef<string | null>(null);
   joinedVoiceChannelRef.current = connection?.channelId ?? null;
+  const displayVoiceStatesRef = useRef(displayVoiceStates);
+  displayVoiceStatesRef.current = displayVoiceStates;
 
   useEffect(() => {
     if (previewMode || !occupiedVoiceChannelKey) {
@@ -3332,6 +3397,11 @@ export function MessengerShell({
           .on("broadcast", { event: "speaking" }, ({ payload }) => {
             const userId = (payload as { userId?: string })?.userId;
             if (!userId) return;
+            const seated = displayVoiceStatesRef.current.some(
+              (state) =>
+                state.user_id === userId && state.channel_id === channelId,
+            );
+            if (!seated) return;
             const on = Boolean((payload as { speaking?: boolean })?.speaking);
             if (on) speaking.set(userId, true);
             else speaking.delete(userId);
@@ -3413,7 +3483,11 @@ export function MessengerShell({
     );
 
     function stillCurrent() {
-      return !cancelled && requestId === messagesRequest.current;
+      return (
+        !cancelled &&
+        requestId === messagesRequest.current &&
+        activeChannelRef.current === channelId
+      );
     }
 
     async function applyMessages(
@@ -3438,7 +3512,9 @@ export function MessengerShell({
         return [...map.values()];
       });
       setChannelHasMore(hasMore);
-      const newest = nextMessages[nextMessages.length - 1]?.created_at;
+      const newest = [...nextMessages]
+        .reverse()
+        .find((message) => !message.is_system && !message.thread_id)?.created_at;
       if (newest) {
         setLastMessageAt((prev) => {
           const cur = prev[channelId];
@@ -3457,15 +3533,31 @@ export function MessengerShell({
       if (!stillCurrent()) return;
       if (result.error) {
         setError(result.error);
-        if (channelChanged) {
+        if (
+          channelChanged ||
+          /view channel|not a server member|not authenticated|preview/i.test(
+            result.error,
+          )
+        ) {
           setMessages([]);
           setReactions([]);
           setChannelHasMore(false);
+          setPinsOpen(false);
+          setPinnedExtra([]);
+          setForwardMessage(null);
         }
         setLoadingChannelMessages(false);
         return;
       }
       await applyMessages(result.messages, [], result.hasMore);
+      const pollIds = result.messages
+        .filter((message) => message.message_kind === "poll")
+        .map((message) => message.id);
+      if (pollIds.length > 0) {
+        const votes = await loadPublicPollVotes(pollIds);
+        if (!stillCurrent()) return;
+        setPollVotesByMessage((prev) => ({ ...prev, ...votes }));
+      }
     }
 
     async function load() {
@@ -3473,10 +3565,18 @@ export function MessengerShell({
       if (!stillCurrent()) return;
       if (result.error) {
         setError(result.error);
-        if (channelChanged) {
+        if (
+          channelChanged ||
+          /view channel|not a server member|not authenticated/i.test(
+            result.error,
+          )
+        ) {
           setMessages([]);
           setReactions([]);
           setChannelHasMore(false);
+          setPinsOpen(false);
+          setPinnedExtra([]);
+          setForwardMessage(null);
         }
         setLoadingChannelMessages(false);
         return;
@@ -3568,7 +3668,11 @@ export function MessengerShell({
     let cancelled = false;
 
     function stillCurrent() {
-      return !cancelled && messagesChannelRef.current === channelId;
+      return (
+        !cancelled &&
+        messagesChannelRef.current === channelId &&
+        activeChannelRef.current === channelId
+      );
     }
 
     const channel = supabase
@@ -3586,9 +3690,10 @@ export function MessengerShell({
           const row = payload.new as Tables<"messages">;
           const full = await loadSingleMessage(row.id);
           if (!stillCurrent() || !full) return;
+          if (full.channel_id && full.channel_id !== channelId) return;
           const nextMessage = full;
           setMessages((prev) => mergeIncoming(prev, nextMessage));
-          if (!nextMessage.thread_id) {
+          if (!nextMessage.thread_id && !nextMessage.is_system) {
             setLastMessageAt((prev) => ({
               ...prev,
               [channelId]: nextMessage.created_at,
@@ -4616,25 +4721,38 @@ export function MessengerShell({
     roleIds: myRoleIds,
     userId: user?.id,
   });
+  const everyoneRole =
+    serverRoles.find((role) => role.is_default) ?? null;
   const viewAsRole = viewAsRoleId
     ? serverRoles.find((role) => role.id === viewAsRoleId) ?? null
     : null;
-  // Missing preview role must not inherit the viewer's real history window.
+  // Members always keep @everyone. A missing preview role must not inherit
+  // the viewer's real history window.
+  const viewAsRoleIds = viewAsRoleId
+    ? [...new Set([everyoneRole?.id, viewAsRoleId].filter((id): id is string => !!id))]
+    : null;
   const viewAsPerms = viewAsRoleId
     ? viewAsRole
-      ? mergeRolePermissions([viewAsRole.permissions])
+      ? mergeRolePermissions(
+          [everyoneRole?.permissions, viewAsRole.permissions].filter(Boolean),
+        )
       : {}
     : null;
-  const canReadMessageHistory = can(
-    viewAsPerms ?? myPerms,
-    PERMISSIONS.READ_MESSAGE_HISTORY,
-    {
-      isOwner: viewAsRoleId ? false : isServerOwner,
-      overrides: activeOverrides,
-      roleIds: viewAsRoleId ? [viewAsRoleId] : myRoleIds,
-      userId: viewAsRoleId ? null : user?.id,
-    },
-  );
+  const previewHistoryHidden =
+    previewMode &&
+    !!(activeChannel as { history_hidden?: boolean } | null)?.history_hidden;
+  const canReadMessageHistory = previewMode
+    ? !previewHistoryHidden
+    : can(
+        viewAsPerms ?? myPerms,
+        PERMISSIONS.READ_MESSAGE_HISTORY,
+        {
+          isOwner: viewAsRoleId ? false : isServerOwner,
+          overrides: activeOverrides,
+          roleIds: viewAsRoleIds ?? myRoleIds,
+          userId: viewAsRoleId ? null : user?.id,
+        },
+      );
   // Do not enforce the live window until role chrome for this server is loaded.
   const enforceLiveHistoryWindow =
     pane === "server" &&
@@ -4728,7 +4846,7 @@ export function MessengerShell({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [user, activeServerId, previewMode, pane]);
+  }, [user, activeServerId, previewMode, pane, reconnectTick]);
 
   const canRemainInConnectedVoice = useMemo(() => {
     if (!connection) return true;
@@ -4787,13 +4905,16 @@ export function MessengerShell({
     if (viewAsRoleId) {
       const viewRole = serverRoles.find((role) => role.id === viewAsRoleId);
       if (!viewRole) return false;
+      const everyone = serverRoles.find((role) => role.is_default);
       return can(
-        mergeRolePermissions([viewRole.permissions]),
+        mergeRolePermissions(
+          [everyone?.permissions, viewRole.permissions].filter(Boolean),
+        ),
         PERMISSIONS.MENTION_EVERYONE,
         {
           isOwner: false,
           overrides: activeOverrides,
-          roleIds: [viewAsRoleId],
+          roleIds: [...new Set([everyone?.id, viewAsRoleId].filter((id): id is string => !!id))],
           userId: null,
         },
       );
@@ -4837,10 +4958,18 @@ export function MessengerShell({
     const viewRole = viewAsRoleId
       ? serverRoles.find((role) => role.id === viewAsRoleId)
       : null;
-    const base = viewRole
-      ? mergeRolePermissions([viewRole.permissions])
+    // Missing preview role must not inherit the viewer's real channel list.
+    const everyone = serverRoles.find((role) => role.is_default);
+    const base = viewAsRoleId
+      ? viewRole
+        ? mergeRolePermissions(
+            [everyone?.permissions, viewRole.permissions].filter(Boolean),
+          )
+        : {}
       : myPerms;
-    const roleIds = viewAsRoleId ? [viewAsRoleId] : myRoleIds;
+    const roleIds = viewAsRoleId
+      ? [...new Set([everyone?.id, viewAsRoleId].filter((id): id is string => !!id))]
+      : myRoleIds;
     return filterViewableChannels(channels, {
       categories,
       base,
@@ -4904,6 +5033,72 @@ export function MessengerShell({
   ]);
 
   canViewActiveChannelRef.current = canViewActiveChannel;
+  const visibleVoiceChannelKey = visibleChannels
+    .filter((channel) => channel.type === "voice")
+    .map((channel) => channel.id)
+    .sort()
+    .join("|");
+
+  // Roster topics are per voice channel so members without View Channel never
+  // receive private occupancy broadcasts.
+  useEffect(() => {
+    if (!activeServerId || previewMode || !visibleVoiceChannelKey) return;
+    const serverId = activeServerId;
+    const supabase = createClient();
+    const channelIds = visibleVoiceChannelKey.split("|").filter(Boolean);
+    const rosterChannels = channelIds.map((channelId) =>
+      supabase
+        .channel(voiceRosterTopic(channelId), {
+          config: { private: true, broadcast: { self: true } },
+        })
+        .on("broadcast", { event: VOICE_ROSTER_EVENT }, ({ payload }) => {
+          const msg = payload as VoiceRosterPayload;
+          if (!msg || typeof msg !== "object") return;
+          if (msg.type === "upsert") {
+            const userId = msg.state?.user_id;
+            if (!userId) return;
+            void supabase
+              .from("voice_states")
+              .select("*")
+              .eq("user_id", userId)
+              .eq("server_id", serverId)
+              .maybeSingle()
+              .then(({ data }) => {
+                if (!data) return;
+                setVoiceStates((prev) => {
+                  const idx = prev.findIndex((row) => row.user_id === userId);
+                  if (idx === -1) return [...prev, data as VoiceState];
+                  const next = prev.slice();
+                  next[idx] = data as VoiceState;
+                  return next;
+                });
+              });
+            return;
+          }
+          if (msg.type === "remove") {
+            if (msg.server_id && msg.server_id !== serverId) return;
+            if (!msg.user_id) return;
+            void supabase
+              .from("voice_states")
+              .select("*")
+              .eq("user_id", msg.user_id)
+              .maybeSingle()
+              .then(({ data, error }) => {
+                if (error) return;
+                if (data && data.server_id === serverId) return;
+                setVoiceStates((prev) =>
+                  prev.filter((row) => row.user_id !== msg.user_id),
+                );
+              });
+          }
+        })
+        .subscribe(),
+    );
+    return () => {
+      for (const roster of rosterChannels) void supabase.removeChannel(roster);
+    };
+  }, [activeServerId, previewMode, visibleVoiceChannelKey, realtimeEpoch]);
+
   const prevCanViewRef = useRef(canViewActiveChannel);
   useEffect(() => {
     const was = prevCanViewRef.current;
@@ -4924,6 +5119,8 @@ export function MessengerShell({
     setSearchOpen(false);
     setSearchQuery("");
     setPinsOpen(false);
+    setPinnedExtra([]);
+    setForwardMessage(null);
     setMembersOpen(false);
     setVoiceChatOpen(false);
     // Seated in a channel you can no longer view — drop the voice seat.
@@ -4990,27 +5187,31 @@ export function MessengerShell({
     if (!target || target.id === routeChannelId) return;
 
     const bareKey = `${routeServerId}:bare`;
-    if (!routeChannelId && bareServerRedirectRef.current === bareKey) {
-      bareServerRedirectRef.current = null;
-      navigate(messengerHomePath(), "replace");
-      return;
-    }
+    // A second run while replace is in flight must re-issue the channel URL.
+    // Bouncing Home here drops Discover joins, invites, and server switches.
     if (!routeChannelId) bareServerRedirectRef.current = bareKey;
 
     const nextPath = withPreviewQuery(
       messengerChannelPath(routeServerId, target.id),
       previewMode,
     );
-    const keep = new URLSearchParams();
-    const msg = searchParams.get("msg");
-    const thread = searchParams.get("thread");
-    if (msg) keep.set("msg", msg);
-    if (thread) keep.set("thread", thread);
-    const qs = keep.toString();
-    navigate(
-      qs ? `${nextPath}${nextPath.includes("?") ? "&" : "?"}${qs}` : nextPath,
-      "replace",
-    );
+    // Keep deep-link params on a bare server landing. Drop them when the
+    // requested channel itself is not viewable, so a private ?msg= does not
+    // follow the user onto a different channel.
+    if (!routeChannelId) {
+      const keep = new URLSearchParams();
+      const msg = searchParams.get("msg");
+      const thread = searchParams.get("thread");
+      if (msg) keep.set("msg", msg);
+      if (thread) keep.set("thread", thread);
+      const qs = keep.toString();
+      navigate(
+        qs ? `${nextPath}${nextPath.includes("?") ? "&" : "?"}${qs}` : nextPath,
+        "replace",
+      );
+      return;
+    }
+    navigate(nextPath, "replace");
   }, [
     pane,
     routeServerId,
@@ -5175,6 +5376,7 @@ export function MessengerShell({
 
   const typingPeople = useMemo<TypingPerson[]>(() => {
     const now = Date.now();
+    if (!scopeSettled) return [];
     return Object.entries(typingUsers)
       .filter(
         ([userId, info]) => info.until > now && !isMessageHidden(userId),
@@ -5198,7 +5400,7 @@ export function MessengerShell({
       })
       // Stable order so avatar stacks don't jump while people keep typing.
       .sort((a, b) => a.username.localeCompare(b.username));
-  }, [typingUsers, membersById, isMessageHidden, activeThread]);
+  }, [typingUsers, membersById, isMessageHidden, activeThread, scopeSettled]);
 
   const typingUserIds = useMemo(() => {
     const now = Date.now();
@@ -5337,6 +5539,15 @@ export function MessengerShell({
         return [...older, ...prev];
       });
       setChannelHasMore(result.hasMore);
+      const pollIds = result.messages
+        .filter((message) => message.message_kind === "poll")
+        .map((message) => message.id);
+      if (pollIds.length > 0) {
+        const votes = await loadPublicPollVotes(pollIds);
+        if (stillHere()) {
+          setPollVotesByMessage((prev) => ({ ...prev, ...votes }));
+        }
+      }
       setLoadingOlderMessages(false);
       return;
     }
@@ -5372,6 +5583,40 @@ export function MessengerShell({
         });
       }
       setThreadHasMore(olderRows.length >= CHANNEL_MESSAGE_PAGE_SIZE);
+      const pollIds = olderRows
+        .filter((row) => row.message_kind === "poll")
+        .map((row) => row.id);
+      if (pollIds.length > 0) {
+        const { data: votes } = await supabase
+          .from("poll_votes")
+          .select("message_id, user_id, option_index")
+          .in("message_id", pollIds);
+        if (stillHere() && votes) {
+          setPollVotesByMessage((prev) => {
+            const next = { ...prev };
+            for (const vote of votes) {
+              const list = next[vote.message_id] ?? [];
+              if (
+                list.some(
+                  (row) =>
+                    row.user_id === vote.user_id &&
+                    row.option_index === vote.option_index,
+                )
+              ) {
+                continue;
+              }
+              next[vote.message_id] = [
+                ...list,
+                {
+                  user_id: vote.user_id,
+                  option_index: vote.option_index,
+                },
+              ];
+            }
+            return next;
+          });
+        }
+      }
       setLoadingOlderMessages(false);
       return;
     }
@@ -5479,6 +5724,32 @@ export function MessengerShell({
       });
       setThreadHasMore(result.hasMore);
       setThreadMessagesLoadedFor(threadId);
+      const pollIds = result.messages
+        .filter((message) => message.message_kind === "poll")
+        .map((message) => message.id);
+      if (pollIds.length > 0) {
+        const supabase = createClient();
+        const { data: votes } = await supabase
+          .from("poll_votes")
+          .select("message_id, user_id, option_index")
+          .in("message_id", pollIds);
+        if (!cancelled && votes && activeChannelRef.current === channelId) {
+          setPollVotesByMessage((prev) => {
+            const next = { ...prev };
+            for (const id of pollIds) next[id] = [];
+            for (const vote of votes) {
+              next[vote.message_id] = [
+                ...(next[vote.message_id] ?? []),
+                {
+                  user_id: vote.user_id,
+                  option_index: vote.option_index,
+                },
+              ];
+            }
+            return next;
+          });
+        }
+      }
       const starterId = channelThreads.find((thread) => thread.id === threadId)
         ?.starter_message_id;
       if (starterId && !result.messages.some((row) => row.id === starterId)) {
@@ -5633,7 +5904,7 @@ export function MessengerShell({
   // Match RLS live window when READ_MESSAGE_HISTORY is denied — realtime
   // would otherwise accumulate a full session of messages past 60s.
   useEffect(() => {
-    if (!activeChannelId || previewMode || !enforceLiveHistoryWindow) {
+    if (!activeChannelId || !enforceLiveHistoryWindow) {
       return;
     }
     const prune = () => {
@@ -5648,16 +5919,35 @@ export function MessengerShell({
     prune();
     const timer = window.setInterval(prune, 15_000);
     return () => window.clearInterval(timer);
-  }, [activeChannelId, previewMode, enforceLiveHistoryWindow]);
+  }, [activeChannelId, enforceLiveHistoryWindow]);
 
   const unblockedMessages = useMemo(() => {
     const cutoff = enforceLiveHistoryWindow ? Date.now() - 60_000 : null;
-    return messages.filter((message) => {
-      if (isMessageHidden(message.user_id)) return false;
+    return messages.flatMap((message) => {
+      if (isMessageHidden(message.user_id)) return [];
       if (cutoff !== null && Date.parse(message.created_at) < cutoff) {
-        return false;
+        return [];
       }
-      return true;
+      const parent = message.reply_to
+        ? messages.find((row) => row.id === message.reply_to?.id)
+        : null;
+      const parentAt = parent ? Date.parse(parent.created_at) : NaN;
+      if (
+        cutoff !== null &&
+        message.reply_to &&
+        (Number.isNaN(parentAt) || parentAt < cutoff)
+      ) {
+        return [
+          {
+            ...message,
+            reply_to: {
+              ...message.reply_to,
+              content: "Original message was deleted.",
+            },
+          },
+        ];
+      }
+      return [message];
     });
   }, [messages, isMessageHidden, enforceLiveHistoryWindow]);
   const unblockedDmMessages = useMemo(
@@ -5798,12 +6088,22 @@ export function MessengerShell({
       activeThreadId
         ? unblockedMessages.filter(
             (message) =>
-              message.thread_id === activeThreadId ||
-              (!!activeThreadMeta?.starter_message_id &&
-                message.id === activeThreadMeta.starter_message_id),
+              (!activeChannelId || message.channel_id === activeChannelId) &&
+              (message.thread_id === activeThreadId ||
+                (!!activeThreadMeta?.starter_message_id &&
+                  message.id === activeThreadMeta.starter_message_id)),
           )
-        : unblockedMessages.filter((message) => !message.thread_id),
-    [unblockedMessages, activeThreadId, activeThreadMeta?.starter_message_id],
+        : unblockedMessages.filter(
+            (message) =>
+              !message.thread_id &&
+              (!activeChannelId || message.channel_id === activeChannelId),
+          ),
+    [
+      unblockedMessages,
+      activeThreadId,
+      activeThreadMeta?.starter_message_id,
+      activeChannelId,
+    ],
   );
   const visibleMessages = useMemo(
     () =>
@@ -5816,17 +6116,23 @@ export function MessengerShell({
         : threadScopedMessages,
     [threadScopedMessages, searchNeedle],
   );
-  const visibleDmMessages = useMemo(
-    () =>
-      searchNeedle
-        ? unblockedDmMessages.filter((message) =>
-            `${message.content} ${message.profiles?.username ?? ""}`
-              .toLowerCase()
-              .includes(searchNeedle),
-          )
-        : unblockedDmMessages,
-    [unblockedDmMessages, searchNeedle],
-  );
+  const visibleDmMessages = useMemo(() => {
+    const scoped = activeConversationId
+      ? unblockedDmMessages.filter(
+          (message) =>
+            !("conversation_id" in message) ||
+            (message as { conversation_id?: string }).conversation_id ===
+              activeConversationId,
+        )
+      : unblockedDmMessages;
+    return searchNeedle
+      ? scoped.filter((message) =>
+          `${message.content} ${message.profiles?.username ?? ""}`
+            .toLowerCase()
+            .includes(searchNeedle),
+        )
+      : scoped;
+  }, [unblockedDmMessages, searchNeedle, activeConversationId]);
 
   function selectHome() {
     setLeaveOpen(false);
@@ -6081,6 +6387,10 @@ export function MessengerShell({
   const deepLinkPagesRef = useRef<{ key: string; count: number }>({ key: "", count: 0 });
 
   function jumpToMessage(messageId: string) {
+    if (searchOpen) {
+      setSearchOpen(false);
+      setSearchQuery("");
+    }
     const pinned = pinnedExtra.find((message) => message.id === messageId);
     const loaded = messages.find((message) => message.id === messageId);
     const threadId = pinned?.thread_id ?? loaded?.thread_id ?? null;
@@ -6147,7 +6457,9 @@ export function MessengerShell({
     // Channel threads only apply on server panes — ignore on home/DM routes.
     if (threadId && pane !== "server") return;
 
-    if (threadId) {
+    if (threadId && previewMode) {
+      // Preview does not load threads. Fall through to the main-channel message.
+    } else if (threadId) {
       // Wait until this server's thread list has loaded — otherwise ?thread=&msg=
       // can burn deepLinkHandledRef against the main timeline too early.
       if (threadsReadyFor !== activeServerId) return;
@@ -6276,6 +6588,7 @@ export function MessengerShell({
   ]);
 
   async function sendChannel(contentOverride?: string) {
+    if (scopeRef.current !== scope) return;
     if (
       !user ||
       !activeChannelId ||
@@ -6308,8 +6621,8 @@ export function MessengerShell({
       slowmode > 0 &&
       !isServerOwner &&
       !myPerms.ADMINISTRATOR &&
-      !myPerms.MANAGE_CHANNELS &&
-      !myPerms.MANAGE_MESSAGES
+      !canManageChannels &&
+      !canManageMessages
     ) {
       const last = lastChannelSendAt.current[activeChannelId] ?? 0;
       const waitMs = slowmode * 1000 - (Date.now() - last);
@@ -6354,8 +6667,8 @@ export function MessengerShell({
       slowmode > 0 &&
       !isServerOwner &&
       !myPerms.ADMINISTRATOR &&
-      !myPerms.MANAGE_CHANNELS &&
-      !myPerms.MANAGE_MESSAGES
+      !canManageChannels &&
+      !canManageMessages
     ) {
       lastChannelSendAt.current[channelId] = Date.now();
     }
@@ -6660,6 +6973,7 @@ export function MessengerShell({
   }
 
   async function sendDm(contentOverride?: string) {
+    if (scopeRef.current !== scope) return;
     if (!user || !activeConversationId || sending || sendingRef.current) return;
     // Capture conversation/scope before any await so a thread switch cannot
     // paint the optimistic bubble into the wrong DM.
@@ -7140,7 +7454,7 @@ export function MessengerShell({
     if (deleteError) {
       setError(deleteError.message);
       // Restore only if the row is still missing (avoid resurrecting after realtime DELETE).
-      if (snapshotRow) {
+      if (snapshotRow && messagesChannelRef.current === snapshotRow.channel_id) {
         setMessages((prev) => {
           if (prev.some((message) => message.id === messageId)) return prev;
           return [...prev, snapshotRow].sort(
@@ -7167,7 +7481,7 @@ export function MessengerShell({
       .eq("id", messageId);
     if (deleteError) {
       setError(deleteError.message);
-      if (snapshotRow) {
+      if (snapshotRow && conversationRef.current === activeConversationId) {
         setDmMessages((prev) => {
           if (prev.some((message) => message.id === messageId)) return prev;
           return [...prev, snapshotRow].sort(
@@ -7567,8 +7881,8 @@ export function MessengerShell({
       slowmode > 0 &&
       !isServerOwner &&
       !myPerms.ADMINISTRATOR &&
-      !myPerms.MANAGE_CHANNELS &&
-      !myPerms.MANAGE_MESSAGES
+      !canManageChannels &&
+      !canManageMessages
     ) {
       const last = lastChannelSendAt.current[activeChannelId] ?? 0;
       const waitMs = slowmode * 1000 - (Date.now() - last);
@@ -7585,8 +7899,8 @@ export function MessengerShell({
       slowmode > 0 &&
       !isServerOwner &&
       !myPerms.ADMINISTRATOR &&
-      !myPerms.MANAGE_CHANNELS &&
-      !myPerms.MANAGE_MESSAGES
+      !canManageChannels &&
+      !canManageMessages
     ) {
       lastChannelSendAt.current[channelId] = Date.now();
     }
@@ -8604,7 +8918,7 @@ export function MessengerShell({
             </div>
           )}
 
-          {pinsOpen && (textMode || dmMode) && pinsAnchor && typeof document !== "undefined"
+          {scopeSettled && pinsOpen && (textMode || dmMode) && pinsAnchor && typeof document !== "undefined"
             ? createPortal(
                 <div
                   ref={pinsPanelRef}
@@ -8724,11 +9038,13 @@ export function MessengerShell({
                 <div className="messenger-header flex shrink-0 items-center gap-2 bg-[var(--ms-sidebar)] px-4 py-2">
                   <MessagesSquare className="h-4 w-4 text-[var(--ms-text-muted)]" strokeWidth={1.75} />
                   <span className="min-w-0 flex-1 truncate text-sm font-semibold text-white">
-                    {channelThreads.find(
-                      (thread) =>
-                        thread.id === activeThreadId &&
-                        thread.channel_id === activeChannelId,
-                    )?.name ?? "Thread"}
+                    {enforceLiveHistoryWindow
+                      ? "Thread"
+                      : (channelThreads.find(
+                          (thread) =>
+                            thread.id === activeThreadId &&
+                            thread.channel_id === activeChannelId,
+                        )?.name ?? "Thread")}
                   </span>
                   <button
                     type="button"
@@ -8982,24 +9298,24 @@ export function MessengerShell({
                           ? `Message @${activeThread?.username ?? "user"}`
                           : `Message #${visibleActiveChannel?.name ?? "channel"}`
                 }
-                draft={draft}
+                draft={composerDraft}
                 replyAuthor={
-                  replyTo
-                    ? isMessageHidden(replyTo.user_id)
+                  composerReply
+                    ? isMessageHidden(composerReply.user_id)
                       ? "Blocked message"
-                      : (replyTo.profiles?.username ?? "user")
+                      : (composerReply.profiles?.username ?? "user")
                     : null
                 }
                 replyContent={
-                  replyTo
-                    ? isMessageHidden(replyTo.user_id)
+                  composerReply
+                    ? isMessageHidden(composerReply.user_id)
                       ? "Blocked message"
-                      : displayUserFacingText(replyTo.content, mentionMaps)
+                      : displayUserFacingText(composerReply.content, mentionMaps)
                     : null
                 }
                 replyPing={replyPing}
                 onReplyPingChange={setReplyPing}
-                pendingFiles={pendingFiles}
+                pendingFiles={composerFiles}
                 sending={sending}
                 allowAttach={
                   dmMode ||
@@ -9048,7 +9364,7 @@ export function MessengerShell({
             ))}
         </section>
 
-        {textMode && !channelPending && membersOpen && (
+        {textMode && !channelPending && membersOpen && !isMini && (
           <button
             type="button"
             className="absolute inset-0 z-10 bg-black/40 lg:hidden"
@@ -9098,8 +9414,15 @@ export function MessengerShell({
             >
               <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-transparent transition-colors group-hover:bg-accent group-active:bg-accent" />
             </div>
-            <div className="messenger-header flex h-11 shrink-0 items-center bg-[var(--ms-sidebar)] px-3 text-sm font-semibold text-white sm:px-4">
-              Voice Chat
+            <div className="messenger-header flex h-11 shrink-0 items-center gap-2 bg-[var(--ms-sidebar)] px-3 text-sm font-semibold text-white sm:px-4">
+              <span className="min-w-0 flex-1 truncate">Voice Chat</span>
+              <button
+                type="button"
+                onClick={() => setVoiceChatOpen(false)}
+                className="rounded-md px-2 py-1 text-xs font-medium text-[var(--ms-text)] hover:bg-white/10 lg:hidden"
+              >
+                Close
+              </button>
             </div>
             <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               <ChatTimeline
@@ -9178,24 +9501,24 @@ export function MessengerShell({
                         ? `Reply to @${replyTo.profiles?.username ?? "user"}`
                         : `Message ${visibleActiveChannel?.name ?? "voice"}`
                 }
-                draft={draft}
+                draft={composerDraft}
                 replyAuthor={
-                  replyTo
-                    ? isMessageHidden(replyTo.user_id)
+                  composerReply
+                    ? isMessageHidden(composerReply.user_id)
                       ? "Blocked message"
-                      : (replyTo.profiles?.username ?? "user")
+                      : (composerReply.profiles?.username ?? "user")
                     : null
                 }
                 replyContent={
-                  replyTo
-                    ? isMessageHidden(replyTo.user_id)
+                  composerReply
+                    ? isMessageHidden(composerReply.user_id)
                       ? "Blocked message"
-                      : displayUserFacingText(replyTo.content, mentionMaps)
+                      : displayUserFacingText(composerReply.content, mentionMaps)
                     : null
                 }
                 replyPing={replyPing}
                 onReplyPingChange={setReplyPing}
-                pendingFiles={pendingFiles}
+                pendingFiles={composerFiles}
                 sending={sending}
                 allowAttach={
                   canSendMessages && canAttachFiles && !viewAsRoleId

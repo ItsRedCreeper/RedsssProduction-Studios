@@ -25,6 +25,7 @@ import {
   LiveKitMediaSession,
 } from "@/lib/livekit/LiveKitMediaSession";
 import { voiceRoomName } from "@/lib/livekit/rooms";
+import { disconnectLiveKitRoom } from "@/lib/livekit/LiveKitMediaSession";
 import type {
   CameraQualityId,
   ScreenQualityId,
@@ -315,7 +316,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           if (!speakingUserId || speakingUserId === userIdRef.current) return;
           // Ignore spoofed speaking rings for users not seated in the LiveKit room.
           const peers = sessionRef.current?.peerIds() ?? [];
-          if (speaking && !peers.includes(speakingUserId)) return;
+          if (!peers.includes(speakingUserId)) return;
           setSpeakingUserIds((prev) => {
             const has = prev.has(speakingUserId);
             if (speaking === has) return prev;
@@ -700,6 +701,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       } catch {
         /* best-effort */
       }
+    }
+    if (left) {
+      disconnectLiveKitRoom(voiceRoomName(left.channelId));
     }
     if (left && userId) {
       void publishVoiceRoster(left.serverId, {
@@ -1141,10 +1145,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const { data: timeouts } = await supabase.rpc(
+      const { data: timeouts, error: timeoutError } = await supabase.rpc(
         "get_server_member_timeouts",
         { p_server_id: data.server_id },
       );
+      if (timeoutError) return;
       const ownTimeout = (timeouts ?? []).find(
         (row) => row.user_id === uid,
       )?.timed_out_until;
@@ -1277,7 +1282,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       ) {
         return;
       }
-      if (seatError || !seat) {
+      if (seatError) return;
+      if (!seat) {
         void leaveVoice();
       }
     }
