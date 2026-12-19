@@ -78,7 +78,19 @@ export async function updateSession(request: NextRequest) {
 
   // API routes must never HTML-redirect to login. Fetch follows those as 200
   // and the GIF picker treats the login page as an empty result set.
+  // A pending Google↔email link must not use app APIs (LiveKit, media, etc.).
   if (isApiRoute || isPublicStatic) {
+    if (isApiRoute && user) {
+      const { data: pendingLink } = await supabase.rpc(
+        "pending_google_email_link",
+      );
+      if (pendingLink === true) {
+        return NextResponse.json(
+          { error: "Confirm Google account link first" },
+          { status: 403 },
+        );
+      }
+    }
     return supabaseResponse;
   }
 

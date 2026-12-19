@@ -98,8 +98,7 @@ export async function GET(request: NextRequest) {
   }
 
   const pendingCookies: CookieToSet[] = [];
-  const oauthIntent = request.cookies.get(OAUTH_INTENT_COOKIE)?.value ?? "";
-  // Always clear the intent cookie after this attempt.
+  // Always clear the legacy intent cookie after this attempt.
   pendingCookies.push(clearIntentCookie);
 
   const supabase = createServerClient(
@@ -199,11 +198,14 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  // Account Settings "Connect Google" — intentional link, no login prompt.
-  if (oauthIntent === "link") {
-    await supabase.auth.updateUser({
-      data: { google_link_confirmed_at: new Date().toISOString() },
-    });
+  // Account Settings "Connect Google" — only a server-side intent row proves
+  // this browser started linkIdentity while already signed in. A client cookie
+  // must not skip the confirm prompt after Google auto-links onto an email account.
+  const { data: intentionalLink } = await supabase.rpc(
+    "consume_google_link_intent",
+  );
+  if (intentionalLink === true) {
+    await supabase.rpc("confirm_google_email_link");
   } else {
     // Login via Google just linked onto an existing email account → ask first.
     // DB RPC: Google-only signups and already-confirmed links never prompt.

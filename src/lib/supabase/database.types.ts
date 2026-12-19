@@ -872,6 +872,18 @@ export type Database = {
         Args: Record<string, never>
         Returns: boolean
       }
+      confirm_google_email_link: {
+        Args: Record<string, never>
+        Returns: boolean
+      }
+      begin_google_link_intent: {
+        Args: Record<string, never>
+        Returns: undefined
+      }
+      consume_google_link_intent: {
+        Args: Record<string, never>
+        Returns: boolean
+      }
       submit_password_reset_request: {
         Args: { p_identifier: string }
         Returns: undefined

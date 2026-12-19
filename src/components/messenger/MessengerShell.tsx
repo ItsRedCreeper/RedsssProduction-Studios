@@ -4977,11 +4977,18 @@ export function MessengerShell({
     }
     if (!routeChannelId) bareServerRedirectRef.current = bareKey;
 
+    const nextPath = withPreviewQuery(
+      messengerChannelPath(routeServerId, target.id),
+      previewMode,
+    );
+    const keep = new URLSearchParams();
+    const msg = searchParams.get("msg");
+    const thread = searchParams.get("thread");
+    if (msg) keep.set("msg", msg);
+    if (thread) keep.set("thread", thread);
+    const qs = keep.toString();
     navigate(
-      withPreviewQuery(
-        messengerChannelPath(routeServerId, target.id),
-        previewMode,
-      ),
+      qs ? `${nextPath}${nextPath.includes("?") ? "&" : "?"}${qs}` : nextPath,
       "replace",
     );
   }, [
@@ -4994,6 +5001,7 @@ export function MessengerShell({
     previewMode,
     pathname,
     navigate,
+    searchParams,
     isServerOwner,
     isMemberOfActiveServer,
     members,
@@ -5451,6 +5459,7 @@ export function MessengerShell({
       if (starterId && !result.messages.some((row) => row.id === starterId)) {
         const starter = await loadSingleMessage(starterId);
         if (cancelled || !starter || activeChannelRef.current !== channelId) return;
+        if (starter.channel_id !== channelId) return;
         setMessages((prev) => {
           if (prev.some((row) => row.id === starter.id)) return prev;
           return [...prev, starter].sort(
@@ -6030,6 +6039,15 @@ export function MessengerShell({
   const deepLinkPagesRef = useRef<{ key: string; count: number }>({ key: "", count: 0 });
 
   function jumpToMessage(messageId: string) {
+    const pinned = pinnedExtra.find((message) => message.id === messageId);
+    const loaded = messages.find((message) => message.id === messageId);
+    const threadId = pinned?.thread_id ?? loaded?.thread_id ?? null;
+    if (threadId && threadId !== activeThreadId) {
+      setJumpTarget({ id: messageId, pages: 0 });
+      setActiveThreadId(threadId);
+      setPinsOpen(false);
+      return;
+    }
     // Leave thread view when the target is a main-channel / other-thread row.
     if (activeThreadId) {
       const inThread = threadScopedMessages.some(
@@ -6092,13 +6110,26 @@ export function MessengerShell({
       // can burn deepLinkHandledRef against the main timeline too early.
       if (threadsReadyFor !== activeServerId) return;
       // Only open threads that belong to the visible active channel.
+      const threadMeta = channelThreads.find((thread) => thread.id === threadId);
+      if (
+        threadMeta &&
+        activeServerId &&
+        threadMeta.channel_id !== activeChannelId &&
+        visibleChannelIdsRef.current.has(threadMeta.channel_id)
+      ) {
+        const keep = new URLSearchParams();
+        keep.set("thread", threadId);
+        if (msgId) keep.set("msg", msgId);
+        navigate(
+          `${messengerChannelPath(activeServerId, threadMeta.channel_id)}?${keep.toString()}`,
+          "replace",
+        );
+        return;
+      }
       const threadOk =
         !!activeChannelId &&
         visibleChannelIdsRef.current.has(activeChannelId) &&
-        (channelThreads.some((t) => t.id === threadId) ||
-          unblockedMessages.some(
-            (m) => m.id === threadId || m.thread_id === threadId,
-          ));
+        threadMeta?.channel_id === activeChannelId;
       const threadKey = `${activeChannelId ?? ""}:${threadId}`;
       if (threadOk && threadId !== activeThreadId) {
         // Only auto-open once per channel/thread URL so closing the thread isn't reverted.
@@ -6199,6 +6230,7 @@ export function MessengerShell({
     loadOlderChannel,
     channelThreads,
     unblockedMessages,
+    navigate,
   ]);
 
   async function sendChannel(contentOverride?: string) {
@@ -8292,7 +8324,11 @@ export function MessengerShell({
           <ChannelHeader
             icon={headerIcon}
             title={headerTitle}
-            topic={textMode && !channelPending ? activeChannel?.topic : null}
+            topic={
+              textMode && !channelPending && canViewActiveChannel
+                ? (visibleActiveChannel?.topic ?? null)
+                : null
+            }
             searchOpen={searchOpen}
             pinsOpen={pinsOpen}
             membersOpen={membersOpen}
@@ -8636,8 +8672,11 @@ export function MessengerShell({
                 <div className="messenger-header flex shrink-0 items-center gap-2 bg-[var(--ms-sidebar)] px-4 py-2">
                   <MessagesSquare className="h-4 w-4 text-[var(--ms-text-muted)]" strokeWidth={1.75} />
                   <span className="min-w-0 flex-1 truncate text-sm font-semibold text-white">
-                    {channelThreads.find((thread) => thread.id === activeThreadId)?.name ??
-                      "Thread"}
+                    {channelThreads.find(
+                      (thread) =>
+                        thread.id === activeThreadId &&
+                        thread.channel_id === activeChannelId,
+                    )?.name ?? "Thread"}
                   </span>
                   <button
                     type="button"
@@ -8978,6 +9017,7 @@ export function MessengerShell({
             typingUserIds={typingUserIds}
             typingUserIdsKey={typingUserIdsKey}
             onMessage={startDm}
+            hideLivePresence={previewMode}
             className="absolute inset-y-0 right-0 z-20 flex shadow-2xl shadow-black/40 lg:static lg:shadow-none"
           />
         ) : null}

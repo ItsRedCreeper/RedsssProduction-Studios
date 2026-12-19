@@ -37,6 +37,7 @@ import {
   type VoiceSessionContextValue,
 } from "@/components/messenger/voice/voiceSessionContext";
 import { VOICE_STALE_AFTER_MS } from "@/components/messenger/voice/voiceConstants";
+import { leaveDmCallForVoice } from "@/lib/dm-call-leave";
 
 export type { VoiceConnection, VoiceRemoteMedia };
 export { VOICE_STALE_AFTER_MS } from "@/components/messenger/voice/voiceConstants";
@@ -720,7 +721,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       cancelPendingLeave();
       const userId = userIdRef.current;
       if (!userId) return;
-      window.dispatchEvent(new Event("redsss-leave-dm-call"));
+      await leaveDmCallForVoice();
       skipAutoJoinRef.current.delete(args.channelId);
       writeSkipChannels(skipAutoJoinRef.current);
 
@@ -821,10 +822,23 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (voiceError) {
+        // Seat write failed after we already pointed the UI at the new channel.
+        // Tear down any previous LiveKit session so audio cannot keep running
+        // with no heartbeat.
         setMicError("Could not join voice channel.");
+        try {
+          await stopSession();
+        } catch {
+          /* ignore teardown errors */
+        }
         setConnection(null);
         connectionRef.current = null;
         detachBroadcast();
+        try {
+          await createClient().from("voice_states").delete().eq("user_id", userId);
+        } catch {
+          /* best-effort */
+        }
         return;
       }
       seatReadyRef.current = true;

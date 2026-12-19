@@ -14,10 +14,7 @@ import {
   setUiSoundsEnabled,
 } from "@/lib/ui-sounds";
 import { isSiteOwnerUserId } from "@/lib/site-owner";
-import {
-  clearOAuthIntentCookie,
-  setOAuthIntentCookie,
-} from "@/lib/auth-oauth";
+import { clearOAuthIntentCookie } from "@/lib/auth-oauth";
 
 type AccountSettingsModalProps = {
   open: boolean;
@@ -171,8 +168,13 @@ export function AccountSettingsModal({
     setError(null);
     setSuccess(null);
     setGoogleBusy(true);
-    setOAuthIntentCookie("link");
     const supabase = createClient();
+    const { error: intentError } = await supabase.rpc("begin_google_link_intent");
+    if (intentError) {
+      setError(intentError.message);
+      setGoogleBusy(false);
+      return;
+    }
     const returnTo = `${window.location.pathname}${window.location.search || ""}`;
     const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(returnTo || "/")}`;
     const { error: linkError } = await supabase.auth.linkIdentity({

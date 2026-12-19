@@ -23,6 +23,8 @@ type PresenceCaptionProps = {
   className?: string;
   showDot?: boolean;
   dotClassName?: string;
+  /** Public preview: do not subscribe to or display live presence. */
+  hideLive?: boolean;
   /**
    * Truncation for the caption text. Use `group-hover:truncate` when a parent
    * `group` shows action buttons only on hover.
@@ -40,16 +42,17 @@ export function PresenceCaption({
   showDot = false,
   dotClassName = "h-2 w-2",
   truncateClassName = "truncate",
+  hideLive = false,
 }: PresenceCaptionProps) {
   const feed = useOptionalPresenceFeed();
   const live = useUserPresence(userId);
   const { hidesPresence } = useInboundBlockedUsers();
-  const hidden = hidesPresence(userId);
+  const hidden = hideLive || hidesPresence(userId);
 
   useEffect(() => {
-    if (!feed || !userId) return;
+    if (hideLive || !feed || !userId) return;
     feed.watch(userId);
-  }, [feed, userId]);
+  }, [feed, userId, hideLive]);
 
   // Prefer feed heartbeat; allow newer props (StatusPicker) to win briefly.
   const propSeen = lastSeenAt ? Date.parse(lastSeenAt) : Number.NaN;

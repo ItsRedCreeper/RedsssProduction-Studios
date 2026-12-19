@@ -18,6 +18,7 @@ import { useBlockedUsers } from "@/hooks/useBlockedUsers";
 import { useIgnoredUsers } from "@/hooks/useIgnoredUsers";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
 import { loadIsBlockedBy } from "@/lib/blocking";
+import { registerLeaveDmCall } from "@/lib/dm-call-leave";
 import { encodeMissedCallMessage } from "@/lib/missed-call";
 import {
   playSound,
@@ -538,6 +539,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           if (gen !== sessionGenRef.current || sessionRef.current !== session) return;
           if (peersLive) playSound("voice-user-leave");
           if (!peerId) return;
+          const hadJoined = callJoinedPeersRef.current.has(peerId);
           callJoinedPeersRef.current.delete(peerId);
           setConnection((prev) =>
             prev
@@ -550,6 +552,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
                 }
               : prev,
           );
+          // 1:1 crash/tab-kill sends no end broadcast. Once the peer had joined,
+          // their LiveKit departure ends the call for the survivor.
+          const active = connectionRef.current;
+          if (hadJoined && active && !active.isGroup) {
+            void leaveCallRef.current();
+          }
         },
         onRemoteMedia: (peerId, media) => {
           if (gen !== sessionGenRef.current || sessionRef.current !== session) return;
@@ -1476,6 +1484,18 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               }
               return;
             }
+            const { data: convo } = await supabase
+              .from("dm_conversations")
+              .select("is_group")
+              .eq("id", msg.conversationId)
+              .maybeSingle();
+            if (!convo || convo.is_group) {
+              // Group calls are joined from the banner, never a 1:1 ring modal.
+              if (pendingIncomingRef.current === msg.conversationId) {
+                pendingIncomingRef.current = null;
+              }
+              return;
+            }
             const { data: profile } = await supabase
               .from("profiles")
               .select("username")
@@ -1893,8 +1913,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         .eq("user_id", uid)
         .select("user_id")
         .maybeSingle();
-      if (!beatErr && !row && connectionRef.current?.conversationId === convId) {
-        // Seat was evicted while backgrounded — leave cleanly instead of staying in LiveKit ghosted.
+      if (connectionRef.current?.conversationId !== convId) return;
+      if (!beatErr && row) return;
+      // Update error (hidden DM / RLS) or zero rows — confirm the seat, then leave.
+      const { data: seat, error: seatError } = await supabase
+        .from("dm_call_participants")
+        .select("user_id")
+        .eq("conversation_id", convId)
+        .eq("user_id", uid)
+        .maybeSingle();
+      if (connectionRef.current?.conversationId !== convId) return;
+      if (seatError || !seat) {
         void leaveCallRef.current();
       }
     };
@@ -2198,8 +2227,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     function onLeaveForVoice() {
       void leaveCallRef.current();
     }
+    registerLeaveDmCall(() => leaveCallRef.current());
     window.addEventListener("redsss-leave-dm-call", onLeaveForVoice);
     return () => {
+      registerLeaveDmCall(null);
       window.removeEventListener("redsss-leave-dm-call", onLeaveForVoice);
     };
   }, []);

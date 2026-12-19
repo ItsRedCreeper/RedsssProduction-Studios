@@ -1,9 +1,46 @@
 # Cursor Status
 
-**Last updated:** 2026-12-18 (Pass 26: private channel `permissions_synced` & `user:<uid>`-only access fix, ban `UPDATE` hierarchy & `banned_by` preservation, inverted DM/message attachment pin checks, `create_server_role` hardening & role-delete cascade fix, DM reply scope check, poll payload validation + `MessageItem` guard + `(app)/error.tsx`, `<main>` stacking-context & navbar/mini-panel/Friends/Notifications z-index fixes, touch-visible notification actions, invite read seeding & expired/paused/banned preview privacy, unique `channel_threads.starter_message_id` + in-flight guard, `.select("id")` on RLS-filtered deletes, `UnreadProvider` cutoff precedence & user-switch clear, voice/call session generation guards, shared LiveKit speaking probe `AudioContext`, `useBlockedUsers`/`useIgnoredUsers`/`useFriendNicknames` user-switch invalidation, `resolveChannelPermission` `VIEW_CHANNEL` gate)
+**Last updated:** 2026-12-18 (Pass 27: Google link confirmation moved off client metadata, pending-link API lock, banned/member preview gates, 1:1 call hide across block/ignore, message DELETE VIEW_CHANNEL, presence limited to friends/shared servers/DMs, stale mention inbox cleanup, preview presence, thread/pin/deep-link and view-as topic fixes, voice/call teardown races)
 
 ## Localhost health
-**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 (after redirect). Unauthenticated `/api/oembed`, `/api/media-search`, `/api/m/*` return 401; invalid `/api/server-asset` returns 400. Typecheck clean (`npx tsc --noEmit`). Signed-in messenger, voice, and call flows were not exercised in this session (no browser account session).
+**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 (after redirect). Unauthenticated `/api/oembed`, `/api/media-search`, `/api/m/*`, and `POST /api/livekit/token` return 401; invalid `/api/server-asset` returns 400. Typecheck clean (`npx tsc --noEmit`). Signed-in messenger, voice, and call flows were not exercised in this session (no browser account session).
+
+## Pass 27
+
+Fresh deep hunt after Pass 26 (`fd98b27`). Audited in parallel with Grok 4.7 (DB/RLS, UI/Discover/notifications/deep links, and Voice/Calls/LiveKit/Auth). Claude Opus 5.5, Claude Opus Thinking, and Claude Fable 5.2 were unavailable (weekly usage). Migrations `20261219010000_pass27_google_link_confirm`, `20261219011000_pass27_preview_calls_and_message_delete`, and `20261219012000_pass27_presence_relationship`.
+
+### Issues found and fixed
+
+| ID | Severity | Issue | Fix |
+|---|---|---|---|
+| **P27-1** | High | Google↔email link confirmation lived in user-writable `user_metadata`, and the OAuth callback trusted a client `redsss-oauth-intent=link` cookie to skip the confirm prompt | Stored confirmation and link intent in server tables with no client grants; callback consumes `consume_google_link_intent`; confirm uses `confirm_google_email_link` |
+| **P27-2** | High | A pending Google link could still call app APIs, including LiveKit tokens | Proxy returns 403 for API routes while `pending_google_email_link` is true; LiveKit token route does the same |
+| **P27-3** | High | Banned users could still read public preview RPCs, and members could preview channels they cannot `VIEW_CHANNEL` | `get_public_server_preview` and `get_public_channel_messages` reject active bans; members need `VIEW_CHANNEL` |
+| **P27-4** | High | 1:1 call session/participant rows stayed readable across a block or ignore, and leftover seats survived `block_user` | SELECT policies require `NOT dm_conversation_peer_blocked_or_ignored` for 1:1; `block_user` deletes leftover 1:1 call rows |
+| **P27-5** | High | `get_profile_presence` returned live status, custom status, and last-seen for any user id to any signed-in caller, including Discover preview profile opens | Presence is limited to self, accepted friends, shared servers, and shared DM conversations |
+| **P27-6** | Med | Message `DELETE` did not require `VIEW_CHANNEL` | Added the view gate on message deletes |
+| **P27-7** | Med | Mention/reply notifications kept showing message bodies after the viewer lost access to the message | `UnreadProvider` rechecks message visibility and deletes stale mention/reply rows |
+| **P27-8** | Med | Discover preview member list and profile presence overlays showed live online status | Preview member list forces offline and skips the live presence feed; presence RPC no longer serves strangers |
+| **P27-9** | Med | `?thread=` deep links opened a server-wide thread even when it belonged to another channel; starter hydration could merge a foreign message; the thread header could show another channel's name | Deep links require `channel_id` match and navigate to the owning visible channel; starter merge checks `channel_id`; header name is channel-scoped |
+| **P27-10** | Med | Joining voice while a DM call was live did not wait for call teardown; a failed voice seat write left the previous LiveKit session running | `joinVoice` awaits call leave; seat failure stops the session and clears voice state |
+| **P27-11** | Med | A 1:1 peer crash left the survivor in LiveKit; group call invites could open the 1:1 ring modal; call heartbeat ignored update errors | 1:1 `onPeerLeft` leaves after the peer had joined; invite handler ignores groups; heartbeat rechecks the seat on error or zero rows |
+| **P27-12** | Low | Bare server redirects dropped `?msg=` / `?thread=`; view-as-role header used the unfiltered channel topic; pin jumps did not open the reply's thread | Redirect preserves deep-link query params; topic uses the visible channel; pin jump opens the owning thread |
+
+### Intentionally left alone
+
+- Ignore still does not hide voice occupancy or presence. Ignore hides messages and activity only.
+- Group calls stay joinable across a block and are muted on the client.
+- DMs can exist without friendship.
+- Discover preview still shows `@everyone`-visible public channels and the public member list, with presence forced offline.
+- Server members can still see the member and role lists.
+- Timed-out members can still read channels they can view.
+- Closing a DM keeps history readable to the participant.
+- Discover can still list a public server a banned user cannot preview or join. Preview and join fail closed.
+
+### Remaining limitations
+
+- Signed-in messenger, voice, call, and Google-link flows were not exercised in the browser (no account session).
+- Discover still shows public server cards to banned users; opening preview returns unavailable.
 
 ## Pass 26
 

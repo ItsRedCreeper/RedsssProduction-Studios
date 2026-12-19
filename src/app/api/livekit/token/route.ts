@@ -21,6 +21,13 @@ export async function POST(request: Request) {
   if (authError || !user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const { data: pendingLink } = await supabase.rpc("pending_google_email_link");
+  if (pendingLink === true) {
+    return NextResponse.json(
+      { error: "Confirm Google account link first" },
+      { status: 403 },
+    );
+  }
 
   let body: Body;
   try {

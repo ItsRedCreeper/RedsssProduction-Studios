@@ -69,6 +69,61 @@ type UnreadContextValue = {
 
 const UnreadContext = createContext<UnreadContextValue | null>(null);
 
+/** Drop mention/reply rows whose message is no longer readable (VIEW, history, block). */
+async function recheckMentionVisibility(
+  supabase: ReturnType<typeof createClient>,
+  items: AppNotification[],
+): Promise<AppNotification[]> {
+  const channelMessageIds = new Set<string>();
+  const dmMessageIds = new Set<string>();
+  for (const item of items) {
+    if (item.type !== "mention" && item.type !== "reply") continue;
+    const meta = item.meta ?? {};
+    const messageId =
+      typeof meta.message_id === "string" ? meta.message_id : null;
+    if (!messageId) continue;
+    if (typeof meta.conversation_id === "string") dmMessageIds.add(messageId);
+    else channelMessageIds.add(messageId);
+  }
+  if (channelMessageIds.size === 0 && dmMessageIds.size === 0) return items;
+
+  const [channelRows, dmRows] = await Promise.all([
+    channelMessageIds.size
+      ? supabase
+          .from("messages")
+          .select("id")
+          .in("id", [...channelMessageIds])
+      : Promise.resolve({ data: [] as { id: string }[], error: null }),
+    dmMessageIds.size
+      ? supabase
+          .from("dm_messages")
+          .select("id")
+          .in("id", [...dmMessageIds])
+      : Promise.resolve({ data: [] as { id: string }[], error: null }),
+  ]);
+  // Keep the inbox if the visibility check itself failed.
+  if (channelRows.error || dmRows.error) return items;
+
+  const visible = new Set<string>([
+    ...((channelRows.data ?? []).map((row) => row.id)),
+    ...((dmRows.data ?? []).map((row) => row.id)),
+  ]);
+  const staleIds: string[] = [];
+  const kept = items.filter((item) => {
+    if (item.type !== "mention" && item.type !== "reply") return true;
+    const meta = item.meta ?? {};
+    const messageId =
+      typeof meta.message_id === "string" ? meta.message_id : null;
+    if (!messageId || visible.has(messageId)) return true;
+    staleIds.push(item.id);
+    return false;
+  });
+  if (staleIds.length > 0) {
+    void supabase.from("notifications").delete().in("id", staleIds);
+  }
+  return kept;
+}
+
 async function saveDmRead(userId: string, conversationId: string, at: string) {
   const supabase = createClient();
   const row = {
@@ -188,7 +243,12 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         }
         return true;
       });
-      setNotifications(filteredNotifs);
+      const visibleNotifs = await recheckMentionVisibility(
+        supabase,
+        filteredNotifs,
+      );
+      if (requestId !== refreshRequestRef.current) return;
+      setNotifications(visibleNotifs);
     }
     let raw = summary.data as UnreadSummary | string | null;
     if (typeof raw === "string") {

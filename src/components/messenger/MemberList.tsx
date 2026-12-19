@@ -28,6 +28,8 @@ type MemberListProps = {
   /** Forces re-render when typing membership changes. */
   typingUserIdsKey?: string;
   onMessage: (userId: string) => void;
+  /** Discover preview: keep the RPC's offline presence, do not overlay live status. */
+  hideLivePresence?: boolean;
   className?: string;
 };
 
@@ -104,9 +106,10 @@ function MemberButton({
         </span>
         <PresenceCaption
           userId={member.user_id}
-          status={member.status}
-          lastSeenAt={member.last_seen_at}
-          customStatus={member.status_text}
+          status={hidePresence ? "offline" : member.status}
+          lastSeenAt={hidePresence ? null : member.last_seen_at}
+          customStatus={hidePresence ? null : member.status_text}
+          hideLive={hidePresence}
         />
       </span>
     </button>
@@ -121,6 +124,7 @@ export function MemberList({
   typingUserIds,
   typingUserIdsKey = "",
   onMessage: _onMessage,
+  hideLivePresence = false,
   className = "",
 }: MemberListProps) {
   void typingUserIdsKey;
@@ -137,8 +141,9 @@ export function MemberList({
   }, []);
 
   useEffect(() => {
+    if (hideLivePresence) return;
     feed?.watchMany(members.map((member) => member.user_id));
-  }, [feed, members]);
+  }, [feed, members, hideLivePresence]);
 
   // Discord: friend nicknames do NOT appear in server member lists — only
   // server nicknames (or username / display name).
@@ -148,7 +153,7 @@ export function MemberList({
   const groups = useMemo(() => {
     const now = Date.now();
     const statusOf = (member: MemberView) => {
-      if (hidesPresence(member.user_id)) return "offline";
+      if (hideLivePresence || hidesPresence(member.user_id)) return "offline";
       const live = feed?.get(member.user_id);
       return resolveDisplayStatus(
         live?.status ?? member.status,
@@ -217,7 +222,7 @@ export function MemberList({
     return result;
     // feedVersion/nowTick intentionally included for live + stale flips.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [members, roles, nowTick, feedVersion, feed, hidesPresence, inboundBlockedIds]);
+  }, [members, roles, nowTick, feedVersion, feed, hidesPresence, inboundBlockedIds, hideLivePresence]);
 
   function openPopover(member: MemberView, element: HTMLButtonElement) {
     void profileUi?.openSmallProfile(member.user_id, element);
@@ -232,8 +237,8 @@ export function MemberList({
         <ul>
           {group.members.map((member) => {
             const now = Date.now();
-            const live = feed?.get(member.user_id);
-            const hidden = hidesPresence(member.user_id);
+            const live = hideLivePresence ? undefined : feed?.get(member.user_id);
+            const hidden = hideLivePresence || hidesPresence(member.user_id);
             const online =
               !hidden &&
               isPresenceOnline(
