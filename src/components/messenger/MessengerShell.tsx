@@ -1612,7 +1612,7 @@ export function MessengerShell({
       return;
     }
     void refreshThreads();
-  }, [user, refreshThreads]);
+  }, [user, refreshThreads, blockedIds, ignoredIds, inboundBlockedIds]);
 
   // Keep the DM list live without remounting people on every message.
   useEffect(() => {
@@ -1717,6 +1717,20 @@ export function MessengerShell({
           schema: "public",
           table: "dm_participants",
         },
+        () => {
+          void refreshThreads({ silent: true });
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "dm_messages" },
+        () => {
+          void refreshThreads({ silent: true });
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "DELETE", schema: "public", table: "dm_messages" },
         () => {
           void refreshThreads({ silent: true });
         },
@@ -2579,7 +2593,16 @@ export function MessengerShell({
         ...ignoredIdsRef.current,
         ...inboundBlockedIdsRef.current,
       ]);
-      if (!cancelled) setLastMessageAt((prev) => ({ ...prev, ...lastMap }));
+      if (!cancelled) {
+        setLastMessageAt((prev) => {
+          const next = { ...prev };
+          for (const id of textIds) {
+            if (lastMap[id]) next[id] = lastMap[id];
+            else delete next[id];
+          }
+          return next;
+        });
+      }
     })();
     return () => {
       cancelled = true;
@@ -2600,6 +2623,27 @@ export function MessengerShell({
   useEffect(() => {
     if (!user) return;
     const supabase = createClient();
+    async function recomputeLastMessage(channelId: string) {
+      const lastMap = await fetchLastMessageMap(
+        [channelId],
+        [
+          ...blockedIdsRef.current,
+          ...ignoredIdsRef.current,
+          ...inboundBlockedIdsRef.current,
+        ],
+      );
+      setLastMessageAt((prev) => {
+        const nextAt = lastMap[channelId];
+        if (!nextAt) {
+          if (!(channelId in prev)) return prev;
+          const next = { ...prev };
+          delete next[channelId];
+          return next;
+        }
+        if (prev[channelId] === nextAt) return prev;
+        return { ...prev, [channelId]: nextAt };
+      });
+    }
     const channel = supabase
       .channel(`all-server-activity:${user.id}`)
       .on(
@@ -2671,6 +2715,30 @@ export function MessengerShell({
                 : undefined,
             );
           }
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "messages" },
+        (payload) => {
+          const row = payload.new as {
+            channel_id?: string;
+            thread_id?: string | null;
+          };
+          if (!row.channel_id || row.thread_id) return;
+          void recomputeLastMessage(row.channel_id);
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "DELETE", schema: "public", table: "messages" },
+        (payload) => {
+          const row = payload.old as {
+            channel_id?: string;
+            thread_id?: string | null;
+          };
+          if (!row.channel_id || row.thread_id) return;
+          void recomputeLastMessage(row.channel_id);
         },
       )
       .subscribe();
@@ -3339,7 +3407,6 @@ export function MessengerShell({
     };
   }, [activeServerId, previewMode, blockedIds, inboundBlockedIds, realtimeEpoch]);
 
-
   // Initial/paged channel history — independent of realtimeEpoch so a flaky
   // websocket cannot cancel in-flight loads or restart the 20s timeout loop.
   useEffect(() => {
@@ -3708,6 +3775,27 @@ export function MessengerShell({
                   : message,
               ),
           );
+          void fetchLastMessageMap(
+            [channelId],
+            [
+              ...blockedIdsRef.current,
+              ...ignoredIdsRef.current,
+              ...inboundBlockedIdsRef.current,
+            ],
+          ).then((lastMap) => {
+            if (!stillCurrent()) return;
+            setLastMessageAt((prev) => {
+              const nextAt = lastMap[channelId];
+              if (!nextAt) {
+                if (!(channelId in prev)) return prev;
+                const next = { ...prev };
+                delete next[channelId];
+                return next;
+              }
+              if (prev[channelId] === nextAt) return prev;
+              return { ...prev, [channelId]: nextAt };
+            });
+          });
         },
       )
       .subscribe((status) => {
@@ -4201,7 +4289,13 @@ export function MessengerShell({
           ));
       if (!alreadyCurrent || hasUnread) {
         // markChannelRead calls saveChannelRead and publishes read-sync for other tabs.
-        void feed?.markChannelRead(channelId, at);
+        void (async () => {
+          if (suppressAutoMarkRef.current[channelId]) return;
+          await feed?.markChannelRead(channelId, at);
+          if (!suppressAutoMarkRef.current[channelId] || !user) return;
+          const unreadAt = readAtRef.current[channelId];
+          if (unreadAt) await saveChannelRead(user.id, channelId, unreadAt);
+        })();
       }
     }, 1600);
     return () => window.clearTimeout(timer);
@@ -4935,6 +5029,31 @@ export function MessengerShell({
     .map((channel) => channel.id)
     .sort()
     .join("|");
+
+  // VIEW_CHANNEL regain does not replay missed voice_states events.
+  useEffect(() => {
+    if (!activeServerId || previewMode) return;
+    let cancelled = false;
+    const supabase = createClient();
+    void supabase
+      .from("voice_states")
+      .select("*")
+      .eq("server_id", activeServerId)
+      .then(({ data, error }) => {
+        if (cancelled || error) return;
+        setVoiceStates(data ?? []);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeServerId,
+    previewMode,
+    visibleVoiceChannelKey,
+    viewAccessTick,
+    blockedIds,
+    inboundBlockedIds,
+  ]);
 
   // Roster topics are per voice channel so members without View Channel never
   // receive private occupancy broadcasts.
@@ -7602,6 +7721,7 @@ export function MessengerShell({
     if (!user || pane !== "server" || !activeChannelId) return;
     const at = new Date(Date.parse(message.created_at) - 1).toISOString();
     suppressAutoMarkRef.current[activeChannelId] = true;
+    unreadFeedRef.current?.cancelChannelRead(activeChannelId);
     setReadAt((prev) => ({ ...prev, [activeChannelId]: at }));
     setDividerFloor({ key: `channel:${activeChannelId}`, at });
     setShowUnreadDivider(true);

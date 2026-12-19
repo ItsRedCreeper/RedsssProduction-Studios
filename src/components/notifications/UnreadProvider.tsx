@@ -54,6 +54,8 @@ type UnreadContextValue = {
   markServerRead: (serverId: string) => Promise<void>;
   deleteNotification: (id: string) => Promise<void>;
   deleteAllReadNotifications: () => Promise<void>;
+  /** Abort an in-flight mark-read so mark-unread can keep the older cursor. */
+  cancelChannelRead: (channelId: string) => void;
   /** Bump local last-activity so UI updates before RPC refresh */
   noteChannelActivity: (
     channelId: string,
@@ -158,6 +160,8 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   const [dms, setDms] = useState<UnreadDmRow[]>([]);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshRequestRef = useRef(0);
+  const activitySeqRef = useRef(0);
+  const channelReadGenRef = useRef(new Map<string, number>());
   /** Optimistic read watermarks — refresh must not revive older badges. */
   const pendingChannelReadsRef = useRef(new Map<string, string>());
   const pendingDmReadsRef = useRef(new Map<string, string>());
@@ -181,6 +185,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       return;
     }
     const requestId = ++refreshRequestRef.current;
+    const activityAtStart = activitySeqRef.current;
     const supabase = createClient();
     // No read inbox — drop any leftover read rows, then load unread only.
     void supabase
@@ -199,6 +204,10 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       supabase.rpc("get_unread_summary"),
     ]);
     if (requestId !== refreshRequestRef.current) return;
+    if (activitySeqRef.current !== activityAtStart) {
+      void refresh();
+      return;
+    }
     const [blocked, ignored, inbound] = await Promise.all([
       loadBlockedIds(),
       loadIgnoredIds(),
@@ -263,6 +272,10 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     if (summary.error) {
       // Keep previous unread counts on transient RPC errors instead of wiping badges.
       setLoading(false);
+      return;
+    }
+    if (activitySeqRef.current !== activityAtStart) {
+      void refresh();
       return;
     }
     const nextChannels = Array.isArray(raw?.channels) ? raw!.channels : [];
@@ -629,9 +642,19 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     void refresh();
   }, [user, channels, dms, refresh]);
 
+  const cancelChannelRead = useCallback((channelId: string) => {
+    channelReadGenRef.current.set(
+      channelId,
+      (channelReadGenRef.current.get(channelId) ?? 0) + 1,
+    );
+    pendingChannelReadsRef.current.delete(channelId);
+    pendingChannelNotifCutoffRef.current.delete(channelId);
+  }, []);
+
   const markChannelRead = useCallback(
     async (channelId: string, at?: string) => {
       if (!user) return;
+      const gen = channelReadGenRef.current.get(channelId) ?? 0;
       const nowIso = new Date().toISOString();
       const rowLatest = channels.find((r) => r.channel_id === channelId)?.latest_at;
       const when = at ?? (rowLatest && rowLatest > nowIso ? rowLatest : nowIso);
@@ -656,6 +679,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       );
       publishReadSync({ type: "channel", channelId, at: when });
       await saveChannelRead(user.id, channelId, when);
+      if ((channelReadGenRef.current.get(channelId) ?? 0) !== gen) return;
       const supabase = createClient();
       const deletes: PromiseLike<unknown>[] = [
         supabase
@@ -798,6 +822,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     ) => {
       const pending = pendingChannelReadsRef.current.get(channelId);
       if (pending && Date.parse(pending) >= Date.parse(at)) return;
+      activitySeqRef.current += 1;
       setChannels((prev) => {
         const idx = prev.findIndex((row) => row.channel_id === channelId);
         if (idx >= 0) {
@@ -839,6 +864,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     ) => {
       const pending = pendingDmReadsRef.current.get(conversationId);
       if (pending && Date.parse(pending) >= Date.parse(at)) return;
+      activitySeqRef.current += 1;
       setDms((prev) => {
         const idx = prev.findIndex(
           (row) => row.conversation_id === conversationId,
@@ -906,6 +932,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       markNotificationRead,
       markAllNotificationsRead,
       markChannelRead,
+      cancelChannelRead,
       markDmRead,
       markServerRead,
       deleteNotification,
@@ -927,6 +954,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       markNotificationRead,
       markAllNotificationsRead,
       markChannelRead,
+      cancelChannelRead,
       markDmRead,
       markServerRead,
       deleteNotification,
