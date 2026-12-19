@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-19 (Pass 29 follow-up: in-flight channel sends no longer leave optimistic ghosts after a thread switch)
+**Last updated:** 2026-12-19 (Pass 29 follow-up: live call cancel spoof, answered ring timeout, and invite resend during answer)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 (after redirect). Unauthenticated `/api/oembed`, `/api/media-search`, `POST /api/livekit/token`, and `POST /api/livekit/disconnect` return 401; invalid `/api/preview-attachment` returns 400. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -41,6 +41,7 @@ Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default
 | **P29-26** | Med | Voice occupancy stayed frozen after View Channel returned, because missed `voice_states` events were not replayed | Regaining a visible voice channel reloads the server roster |
 | **P29-27** | High | Without Read Message History, a newer reply could keep showing parent text after the 60-second window, including during view-as. Reloads and parent edits could restore that quote | The live window now rechecks quotes on a short tick, stubs parents that aged out, and refuses to revive a deleted quote while history is limited. View-as thread titles already collapse to Thread |
 | **P29-28** | Med | Leaving a thread while a channel send was in flight left the optimistic bubble in the message list. A successful send could also miss the saved row if realtime lagged | A scope change now drops the temp row, and a completed insert replaces it with the saved message when the channel is still open |
+| **P29-29** | High | A `cancel` broadcast while the call session was still live hung up the other side, including when the payload claimed the original caller. Ring timeout also left the caller on Ringing if the callee had seated but LiveKit never reported the join. An invite resend during answer could paint the incoming modal again | Cancel is ignored until the session is gone. An already-answered timeout clears the ring when the callee seat is present. A resend during join or an in-flight call op is ignored |
 
 ### Intentionally left alone
 

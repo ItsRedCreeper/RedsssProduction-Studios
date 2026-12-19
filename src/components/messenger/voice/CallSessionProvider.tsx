@@ -1053,7 +1053,26 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           );
           // Callee seated between the timer and the RPC. Keep the live call.
           if (missedError) {
-            if (/already answered/i.test(missedError.message)) return;
+            if (/already answered/i.test(missedError.message)) {
+              // Callee is seated. A missed LiveKit join must not leave the caller
+              // stuck on Ringing… after the timer has already fired.
+              const { data: peerSeat, error: peerSeatError } = await supabase
+                .from("dm_call_participants")
+                .select("user_id")
+                .eq("conversation_id", args.conversationId)
+                .eq("user_id", peerUserId)
+                .maybeSingle();
+              if (
+                !peerSeatError &&
+                peerSeat &&
+                outgoingRef.current?.conversationId === args.conversationId
+              ) {
+                callJoinedPeersRef.current.add(peerUserId);
+                clearRingTimer();
+                setOutgoing(null);
+              }
+              return;
+            }
             clearRingTimer();
             setOutgoing(null);
             await leaveCall();
@@ -1587,7 +1606,13 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               }
               return;
             }
-            if (connectionRef.current?.conversationId === msg.conversationId) {
+            if (
+              connectionRef.current?.conversationId === msg.conversationId ||
+              joiningConversationIdRef.current === msg.conversationId ||
+              callOpBusyRef.current
+            ) {
+              // Answer already in flight for this ring. A resend must not
+              // decline the call or paint the incoming modal again.
               if (pendingIncomingRef.current === msg.conversationId) {
                 pendingIncomingRef.current = null;
               }
@@ -1601,12 +1626,18 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               return;
             }
             // Re-check session right before showing modal so a cancel during awaits isn't resurrected.
-            const { data: stillLive } = await supabase
+            const { data: stillLive, error: stillLiveError } = await supabase
               .from("dm_call_sessions")
               .select("conversation_id")
               .eq("conversation_id", msg.conversationId)
               .eq("started_by", msg.from)
               .maybeSingle();
+            if (stillLiveError) {
+              if (pendingIncomingRef.current === msg.conversationId) {
+                pendingIncomingRef.current = null;
+              }
+              return;
+            }
             if (!stillLive) {
               if (pendingIncomingRef.current === msg.conversationId) {
                 pendingIncomingRef.current = null;
@@ -1871,8 +1902,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             return;
           }
           if (session && msg.kind === "cancel") {
-            // Caller cancel should delete session; if still present, ignore spoof.
-            if (session.started_by !== msg.from) return;
+            // Real cancel deletes the session before broadcasting. A cancel
+            // while the session is still live is a spoof or a stale race —
+            // do not hang up an answered call, including when the payload
+            // claims the original caller.
+            return;
           }
           openCallsRequestRef.current += 1;
           setOpenCalls((prev) => {
