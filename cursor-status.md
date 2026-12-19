@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-19 (Pass 29 follow-up: stale unread dots, DM previews, mark-unread races, and voice roster regain)
+**Last updated:** 2026-12-19 (Pass 29 follow-up: history-window reply quotes stay hidden after 60 seconds)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 (after redirect). Unauthenticated `/api/oembed`, `/api/media-search`, `POST /api/livekit/token`, and `POST /api/livekit/disconnect` return 401; invalid `/api/preview-attachment` returns 400. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -39,6 +39,7 @@ Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default
 | **P29-24** | Med | Blocking or ignoring someone refreshed channel last-message times, but the DM inbox kept the old preview until another message arrived | Thread refresh now reruns when block, ignore, or inbound-block lists change |
 | **P29-25** | Med | An in-flight auto mark-read could overwrite mark-unread, and an older unread summary could clobber a newer optimistic badge | Mark-unread cancels the in-flight read and restores the older cursor. A summary refresh retries if activity arrived while it was in flight |
 | **P29-26** | Med | Voice occupancy stayed frozen after View Channel returned, because missed `voice_states` events were not replayed | Regaining a visible voice channel reloads the server roster |
+| **P29-27** | High | Without Read Message History, a newer reply could keep showing parent text after the 60-second window, including during view-as. Reloads and parent edits could restore that quote | The live window now rechecks quotes on a short tick, stubs parents that aged out, and refuses to revive a deleted quote while history is limited. View-as thread titles already collapse to Thread |
 
 ### Intentionally left alone
 

@@ -252,14 +252,18 @@ import type {
 } from "@/components/messenger/types";
 
 const EMPTY_BLOCKED_IDS: string[] = [];
+/** Set during MessengerShell render so history-window reloads cannot revive quotes. */
+let historyWindowActive = false;
 
 function keepNewerEdit(
   existing: ChatMessage | undefined,
   incoming: ChatMessage,
 ): ChatMessage {
   if (!existing) return incoming;
-  // Never overwrite a hydrated reply preview with the fallback deleted stub.
+  // Never overwrite a hydrated reply preview with the fallback deleted stub,
+  // unless the live history window has already hidden that parent.
   const keepReply =
+    !historyWindowActive &&
     existing.reply_to &&
     existing.reply_to.content !== "Original message was deleted." &&
     incoming.reply_to?.id === existing.reply_to.id &&
@@ -630,6 +634,7 @@ export function MessengerShell({
   const leaveVoiceRef = useRef(voice.leaveVoice);
   const canViewActiveChannelRef = useRef(true);
   const historyLimitedRef = useRef(false);
+  const [historyWindowTick, setHistoryWindowTick] = useState(0);
   blockedIdsRef.current = blockedIds;
   ignoredIdsRef.current = ignoredIds;
   inboundBlockedIdsRef.current = inboundBlockedIds;
@@ -3709,11 +3714,16 @@ export function MessengerShell({
                 };
               }
               if (message.reply_to_id === row.id && message.reply_to) {
+                const hideQuote =
+                  historyLimitedRef.current &&
+                  Date.parse(row.created_at) < Date.now() - 60_000;
                 return {
                   ...message,
                   reply_to: {
                     ...message.reply_to,
-                    content: row.content,
+                    content: hideQuote
+                      ? "Original message was deleted."
+                      : row.content,
                   },
                 };
               }
@@ -4752,6 +4762,7 @@ export function MessengerShell({
     loadedServerId === activeServerId &&
     !canReadMessageHistory;
   historyLimitedRef.current = enforceLiveHistoryWindow;
+  historyWindowActive = enforceLiveHistoryWindow;
 
   const canSpeakInConnectedChannel = useMemo(() => {
     if (!connection) return true;
@@ -5925,20 +5936,45 @@ export function MessengerShell({
     }
     const prune = () => {
       const cutoff = Date.now() - 60_000;
+      setHistoryWindowTick((tick) => tick + 1);
       setMessages((prev) => {
-        const next = prev.filter(
+        const kept = prev.filter(
           (message) => Date.parse(message.created_at) >= cutoff,
         );
-        return next.length === prev.length ? prev : next;
+        const visibleIds = new Set(kept.map((message) => message.id));
+        let changed = kept.length !== prev.length;
+        const next = kept.map((message) => {
+          if (!message.reply_to) return message;
+          const parent = kept.find((row) => row.id === message.reply_to?.id);
+          const parentAt = parent ? Date.parse(parent.created_at) : NaN;
+          if (
+            message.reply_to.content !== "Original message was deleted." &&
+            (!visibleIds.has(message.reply_to.id) ||
+              Number.isNaN(parentAt) ||
+              parentAt < cutoff)
+          ) {
+            changed = true;
+            return {
+              ...message,
+              reply_to: {
+                ...message.reply_to,
+                content: "Original message was deleted.",
+              },
+            };
+          }
+          return message;
+        });
+        return changed ? next : prev;
       });
     };
     prune();
-    const timer = window.setInterval(prune, 15_000);
+    const timer = window.setInterval(prune, 5_000);
     return () => window.clearInterval(timer);
   }, [activeChannelId, enforceLiveHistoryWindow]);
 
   const unblockedMessages = useMemo(() => {
     const cutoff = enforceLiveHistoryWindow ? Date.now() - 60_000 : null;
+    void historyWindowTick;
     return messages.flatMap((message) => {
       if (isMessageHidden(message.user_id)) return [];
       if (cutoff !== null && Date.parse(message.created_at) < cutoff) {
@@ -5965,7 +6001,7 @@ export function MessengerShell({
       }
       return [message];
     });
-  }, [messages, isMessageHidden, enforceLiveHistoryWindow]);
+  }, [messages, isMessageHidden, enforceLiveHistoryWindow, historyWindowTick]);
   const unblockedDmMessages = useMemo(
     () => dmMessages.filter((message) => !isMessageHidden(message.user_id)),
     [dmMessages, isMessageHidden],
@@ -6070,11 +6106,27 @@ export function MessengerShell({
       if (message.pinned) map.set(message.id, message);
     }
     const cutoff = enforceLiveHistoryWindow ? Date.now() - 60_000 : null;
+    void historyWindowTick;
     return [...map.values()]
       .filter(
         (message) =>
           cutoff === null || Date.parse(message.created_at) >= cutoff,
       )
+      .map((message) => {
+        if (cutoff === null || !message.reply_to) return message;
+        const parent = messages.find((row) => row.id === message.reply_to?.id);
+        const parentAt = parent ? Date.parse(parent.created_at) : NaN;
+        if (Number.isNaN(parentAt) || parentAt < cutoff) {
+          return {
+            ...message,
+            reply_to: {
+              ...message.reply_to,
+              content: "Original message was deleted.",
+            },
+          };
+        }
+        return message;
+      })
       .sort(
         (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
       );
@@ -6085,6 +6137,8 @@ export function MessengerShell({
     pinnedExtra,
     isMessageHidden,
     enforceLiveHistoryWindow,
+    historyWindowTick,
+    messages,
   ]);
 
   const searchNeedle =
