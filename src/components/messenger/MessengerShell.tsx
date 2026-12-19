@@ -953,12 +953,16 @@ export function MessengerShell({
       setToast("Session expired — sign in again");
       void voice.leaveVoice();
       void call.leaveCall();
-      router.replace(loginPath("/messenger"));
+      const next =
+        isMini && typeof window !== "undefined"
+          ? `${window.location.pathname}${window.location.search}`
+          : "/messenger";
+      router.replace(loginPath(next));
     });
     return () => {
       subscription.unsubscribe();
     };
-  }, [voice, call, router]);
+  }, [voice, call, router, isMini]);
 
   // After offline gaps, merge the latest page instead of wiping paged history.
   useEffect(() => {
@@ -8571,6 +8575,7 @@ export function MessengerShell({
         label="Resize channel sidebar"
         mobileOpen={mobileListOpen}
         onMobileClose={() => setMobileListOpen(false)}
+        contained={isMini}
       >
         {pane === "home" ? (
           <HomeSidebar
@@ -9509,7 +9514,7 @@ export function MessengerShell({
         {voiceMode && !channelPending && voiceChatOpen && (
           <button
             type="button"
-            className="absolute inset-0 z-10 bg-black/40 lg:hidden"
+            className={`absolute inset-0 z-10 bg-black/40 ${isMini ? "" : "lg:hidden"}`}
             aria-label="Close voice chat"
             onClick={() => setVoiceChatOpen(false)}
           />
@@ -9529,7 +9534,11 @@ export function MessengerShell({
         ) : null}
         {voiceMode && !channelPending && voiceChatOpen && (
           <aside
-            className="absolute inset-y-0 right-0 z-20 flex w-full max-w-full flex-col overflow-hidden border-l border-black/30 bg-[var(--ms-sidebar)] shadow-2xl shadow-black/40 lg:relative lg:z-auto lg:w-[var(--voice-chat-w)] lg:min-w-[340px] lg:max-w-[520px] lg:shrink-0 lg:shadow-none"
+            className={
+              isMini
+                ? "absolute inset-y-0 right-0 z-20 flex w-full max-w-full flex-col overflow-hidden border-l border-black/30 bg-[var(--ms-sidebar)] shadow-2xl shadow-black/40"
+                : "absolute inset-y-0 right-0 z-20 flex w-full max-w-full flex-col overflow-hidden border-l border-black/30 bg-[var(--ms-sidebar)] shadow-2xl shadow-black/40 lg:relative lg:z-auto lg:w-[var(--voice-chat-w)] lg:min-w-[340px] lg:max-w-[520px] lg:shrink-0 lg:shadow-none"
+            }
             style={
               {
                 ["--voice-chat-w"]: `${Math.max(VOICE_CHAT_MIN, Math.min(VOICE_CHAT_MAX, voiceChatWidth))}px`,
@@ -9553,7 +9562,7 @@ export function MessengerShell({
               <button
                 type="button"
                 onClick={() => setVoiceChatOpen(false)}
-                className="rounded-md px-2 py-1 text-xs font-medium text-[var(--ms-text)] hover:bg-white/10 lg:hidden"
+                className={`rounded-md px-2 py-1 text-xs font-medium text-[var(--ms-text)] hover:bg-white/10 ${isMini ? "" : "lg:hidden"}`}
               >
                 Close
               </button>

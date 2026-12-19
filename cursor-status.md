@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-19 (Pass 29 follow-up: profile field checks, and profile/membership writes restored)
+**Last updated:** 2026-12-19 (Pass 29 follow-up: mini messenger overlays, deep links, and host-page login return)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 (after redirect). Unauthenticated `/api/oembed`, `/api/media-search`, `POST /api/livekit/token`, and `POST /api/livekit/disconnect` return 401; invalid `/api/preview-attachment` returns 400. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -45,6 +45,8 @@ Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default
 | **P29-30** | Med | A missing or stale `last_seen_at` was treated as offline, but a fresh activity timestamp could put the stored Online/Idle/DND status back on presence dots and captions | Presence dots and captions stay offline when the heartbeat is missing or older than two minutes. Activity text no longer overrides that |
 | **P29-31** | Med | Username length, bio length, and avatar/banner URLs were checked only in the profile editor, so a signed-in client could PATCH `profiles` with an invalid name, an oversized bio, or an arbitrary image URL | A database trigger rejects those updates. Signup inserts still sanitize Google names and pictures so account creation cannot fail |
 | **P29-32** | High | `profiles` and `server_members` used `REPLICA IDENTITY FULL` while realtime published only a safe column list. Every profile edit, presence heartbeat, nickname, timeout, leave, and kick then failed with a publication replica-identity error | Both tables use default replica identity. Presence and timeout columns stay unpublished. Primary-key filters still receive `id`, `server_id`, and `user_id` |
+| **P29-33** | High | In the mini messenger, the phone channel sheet was viewport-fixed and covered the host page, voice chat used the desktop side panel inside the narrow overlay, and voice page-share sat under the floating panel | The mini sheet stays inside the panel. Mini voice chat stays an overlay with Close. Voice page-share uses the same stacking level as call page-share |
+| **P29-34** | Med | Leaving `/messenger` dropped `?msg=`, `?thread=`, and `?dm=` from the mini path. A session expiry in mini always returned login to `/messenger`. Mutual-server jump always left the host page | Mini keeps the messenger query string. Mini sign-out returns to the host page. Mutual-server jump opens mini when the panel is allowed |
 
 ### Intentionally left alone
 
@@ -69,7 +71,7 @@ Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default
 
 ### Remaining limitations
 
-- Signed-in messenger, voice, call, Google-link, attachment, and preview flows were not exercised in the browser (no account session).
+- Signed-in messenger, voice, call, Google-link, attachment, preview, and mini-messenger flows were not exercised in the browser (no account session).
 - Kick, ban, timeout, and block remove database seats. The official client leaves and now requests LiveKit removal, but a modified client can keep the old token until expiry.
 - Shared realtime topics cannot hide one blocked publisher from one subscriber without per-recipient channels.
 - Sidebar speaking rings now follow the seat row, so they update with postgres changes instead of the old speaking broadcast. Joined clients still use LiveKit.

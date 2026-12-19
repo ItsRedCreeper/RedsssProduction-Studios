@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
   clampMiniBounds,
   defaultMiniBounds,
@@ -44,6 +44,7 @@ function isMessengerRoute(pathname: string | null) {
 
 export function MiniMessengerProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const allowed = !isMessengerRoute(pathname);
 
   const [hydrated, setHydrated] = useState(false);
@@ -71,18 +72,17 @@ export function MiniMessengerProvider({ children }: { children: ReactNode }) {
   // Leaving /messenger: keep last page path for the floating panel.
   useEffect(() => {
     if (isMessengerRoute(pathname) && pathname) {
-      const isPreview =
-        typeof window !== "undefined" &&
-        new URLSearchParams(window.location.search).get("preview") === "1";
+      const isPreview = searchParams.get("preview") === "1";
       if (!isPreview) {
+        const query = searchParams.toString();
         rememberMessengerPath(pathname);
-        setPathState(pathname);
+        setPathState(query ? `${pathname}?${query}` : pathname);
       }
       // Full messenger owns the experience — hide floating shell to avoid
       // double realtime subscriptions.
       setOpen(false);
     }
-  }, [pathname]);
+  }, [pathname, searchParams]);
 
   useEffect(() => {
     function onResize() {

@@ -56,6 +56,7 @@ import {
 } from "@/lib/field-limits";
 import type { Role } from "@/components/messenger/types";
 import { RolePills } from "@/components/messenger/RolePills";
+import { useOptionalMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
 
 const VISIBLE_LIMIT = 6;
 
@@ -115,6 +116,7 @@ export function BigProfileModal({
   onSaveNickname,
 }: BigProfileModalProps) {
   const router = useRouter();
+  const mini = useOptionalMiniMessenger();
   useEscapeToClose(true, onClose);
   const restricted = ready.restricted;
   const shownName = displayName || profile.username;
@@ -307,8 +309,16 @@ export function BigProfileModal({
       return data === true;
     }
     const recalled = recallServerChannel(serverId);
+    const openServer = (href: string) => {
+      if (mini?.allowed) {
+        mini.setPath(href);
+        mini.openPanel();
+        return;
+      }
+      router.push(href);
+    };
     if (recalled && (await canViewChannel(recalled))) {
-      router.push(messengerChannelPath(serverId, recalled));
+      openServer(messengerChannelPath(serverId, recalled));
       setJumpBusyId(null);
       return;
     }
@@ -329,13 +339,13 @@ export function BigProfileModal({
     ];
     for (const channel of preferred) {
       if (await canViewChannel(channel.id)) {
-        router.push(messengerChannelPath(serverId, channel.id));
+        openServer(messengerChannelPath(serverId, channel.id));
         setJumpBusyId(null);
         return;
       }
     }
     // Let MessengerShell land on the first VIEW_CHANNEL-visible channel.
-    router.push(messengerServerPath(serverId));
+    openServer(messengerServerPath(serverId));
     setJumpBusyId(null);
   }
 

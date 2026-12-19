@@ -753,7 +753,7 @@ export function VoicePane({
   const pageOverlay =
     pageShareItem && typeof document !== "undefined"
       ? createPortal(
-          <div className="fixed inset-0 z-[80] flex flex-col bg-black">
+          <div className="fixed inset-0 z-[95] flex flex-col bg-black">
             <div className="relative min-h-0 flex-1 overflow-hidden">
               <MediaVideo stream={pageShareItem.stream} fit="contain" />
               <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 bg-gradient-to-b from-black/70 to-transparent px-4 py-3">

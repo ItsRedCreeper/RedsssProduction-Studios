@@ -20,6 +20,8 @@ type ResizableSidebarProps = {
   /** Phone sheet. Desktop sidebar stays hidden below `sm`. */
   mobileOpen?: boolean;
   onMobileClose?: () => void;
+  /** Keep the phone sheet inside the parent instead of the viewport. */
+  contained?: boolean;
 };
 
 export function ResizableSidebar({
@@ -33,6 +35,7 @@ export function ResizableSidebar({
   label = "Resize sidebar",
   mobileOpen = false,
   onMobileClose,
+  contained = false,
 }: ResizableSidebarProps) {
   const handleSide = side === "left" ? "right" : "left";
   const sheetRef = useRef<HTMLDivElement | null>(null);
@@ -112,7 +115,9 @@ export function ResizableSidebar({
         </div>
       </div>
       {mobileOpen ? (
-        <div className="fixed inset-0 z-40 sm:hidden">
+        <div
+          className={`${contained ? "absolute" : "fixed"} inset-0 z-40 sm:hidden`}
+        >
           <button
             type="button"
             className="absolute inset-0 bg-black/65 backdrop-blur-[2px]"
