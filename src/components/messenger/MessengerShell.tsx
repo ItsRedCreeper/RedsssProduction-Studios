@@ -6190,9 +6190,7 @@ export function MessengerShell({
     const scoped = activeConversationId
       ? unblockedDmMessages.filter(
           (message) =>
-            !("conversation_id" in message) ||
-            (message as { conversation_id?: string }).conversation_id ===
-              activeConversationId,
+            message.channel_id === activeConversationId,
         )
       : unblockedDmMessages;
     return searchNeedle
@@ -6912,7 +6910,32 @@ export function MessengerShell({
     if (!sendStillCurrent()) {
       delete lastChannelSendAt.current[channelId];
       if (!insertError && data) {
-        const savedId = (data as { id: string }).id;
+        const saved: ChatMessage = {
+          ...data,
+          profiles: {
+            username: profile?.username ?? "You",
+            avatar_url: profile?.avatar_url ?? null,
+          },
+          reply_to: replySnapshot
+            ? {
+                id: replySnapshot.id,
+                content: replySnapshot.content,
+                user_id: replySnapshot.user_id,
+                profiles: replySnapshot.profiles,
+              }
+            : null,
+        };
+        setMessages((prev) => {
+          if (activeChannelRef.current !== channelId) {
+            return prev.filter((message) => message.id !== tempId);
+          }
+          const withoutTemp = prev.filter((message) => message.id !== tempId);
+          if (withoutTemp.some((message) => message.id === saved.id)) {
+            return withoutTemp;
+          }
+          return [...withoutTemp, saved];
+        });
+        const savedId = saved.id;
         const mentionBody = pingReply ? notifyContent : text;
         if (
           mentionBody.includes("<@") ||
@@ -6937,6 +6960,7 @@ export function MessengerShell({
           });
         }
       } else {
+        setMessages((prev) => prev.filter((message) => message.id !== tempId));
         if (content) draftsByScopeRef.current.set(sendScope, content);
         restoreComposer();
       }
@@ -7238,6 +7262,42 @@ export function MessengerShell({
 
     if (!sendStillCurrent()) {
       if (!insertError && data) {
+        const [saved] = hydrateMessages(
+          dmRowsToMessages([data]),
+          [
+            {
+              id: user.id,
+              username: profile?.username ?? "You",
+              avatar_url: profile?.avatar_url ?? null,
+              status: profile?.status ?? "online",
+              status_text: profile?.status_text ?? null,
+            },
+          ],
+        );
+        const withReply: ChatMessage = {
+          ...(saved ?? optimistic),
+          id: data.id,
+          optimistic: false,
+          failed: false,
+          reply_to: replySnapshot
+            ? {
+                id: replySnapshot.id,
+                content: replySnapshot.content,
+                user_id: replySnapshot.user_id,
+                profiles: replySnapshot.profiles,
+              }
+            : null,
+        };
+        setDmMessages((prev) => {
+          if (conversationRef.current !== conversationId) {
+            return prev.filter((message) => message.id !== tempId);
+          }
+          const withoutTemp = prev.filter((message) => message.id !== tempId);
+          if (withoutTemp.some((message) => message.id === withReply.id)) {
+            return withoutTemp;
+          }
+          return [...withoutTemp, withReply];
+        });
         if (replyPing && replySnapshot) {
           void supabase.rpc("notify_message_reply", {
             p_message_id: (data as { id: string }).id,
@@ -7551,7 +7611,10 @@ export function MessengerShell({
       .eq("id", messageId);
     if (deleteError) {
       setError(deleteError.message);
-      if (snapshotRow && conversationRef.current === activeConversationId) {
+      if (
+        snapshotRow &&
+        conversationRef.current === (snapshotRow.channel_id || activeConversationId)
+      ) {
         setDmMessages((prev) => {
           if (prev.some((message) => message.id === messageId)) return prev;
           return [...prev, snapshotRow].sort(
