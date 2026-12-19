@@ -159,27 +159,18 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const quality = useVoiceConnectionQuality(!!connection);
 
   const publishSpeaking = useCallback((speaking: boolean) => {
-    const channel = broadcastRef.current;
     const userId = userIdRef.current;
-    if (!channel || !userId) return;
-    const state = (channel as { state?: string }).state;
-    if (state && state !== "joined") {
-      // Not subscribed yet — retry shortly so peer outlines still land.
-      window.setTimeout(() => {
-        if (broadcastRef.current !== channel) return;
-        void channel.send({
-          type: "broadcast",
-          event: "speaking",
-          payload: { userId, speaking },
-        });
-      }, 400);
-      return;
-    }
-    void channel.send({
-      type: "broadcast",
-      event: "speaking",
-      payload: { userId, speaking },
-    });
+    const channelId = connectionRef.current?.channelId;
+    if (!userId || !channelId) return;
+    // Own-row write. Broadcast payloads are not bound to the sender.
+    void createClient()
+      .from("voice_states")
+      .update({
+        speaking,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("user_id", userId)
+      .eq("channel_id", channelId);
   }, []);
 
   const setLocalSpeaking = useCallback(
@@ -294,44 +285,10 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const attachBroadcast = useCallback(
-    (channelId: string) => {
+    (_channelId: string) => {
       detachBroadcast();
       setSpeakingUserIds(new Set());
-      const supabase = createClient();
-      const topic = `voice-speaking:${channelId}`;
-      for (const existing of [...supabase.getChannels()]) {
-        const t = existing.topic ?? "";
-        const sub = (existing as { subTopic?: string }).subTopic ?? "";
-        if (sub === topic || t === topic || t === `realtime:${topic}`) {
-          void supabase.removeChannel(existing);
-        }
-      }
-      const channel = supabase
-        .channel(topic, {
-          config: { private: true, broadcast: { ack: false, self: false } },
-        })
-        .on("broadcast", { event: "speaking" }, ({ payload }) => {
-          const speakingUserId = (payload as { userId?: string })?.userId;
-          const speaking = Boolean((payload as { speaking?: boolean })?.speaking);
-          if (!speakingUserId || speakingUserId === userIdRef.current) return;
-          // Ignore spoofed speaking rings for users not seated in the LiveKit room.
-          const peers = sessionRef.current?.peerIds() ?? [];
-          if (!peers.includes(speakingUserId)) return;
-          setSpeakingUserIds((prev) => {
-            const has = prev.has(speakingUserId);
-            if (speaking === has) return prev;
-            const next = new Set(prev);
-            if (speaking) next.add(speakingUserId);
-            else next.delete(speakingUserId);
-            return next;
-          });
-        })
-        .subscribe((status) => {
-          if (status === "SUBSCRIBED") {
-            broadcastRef.current = channel;
-          }
-        });
-      broadcastRef.current = channel;
+      // Remote speaking comes from LiveKit, which binds the flag to the participant.
     },
     [detachBroadcast],
   );
@@ -595,6 +552,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           .update({
             muted: mutedRef.current,
             deafened: deafenedRef.current,
+            speaking: mutedRef.current ? false : speakingLocalRef.current,
             updated_at: updatedAt,
           })
           .eq("user_id", userId);
@@ -612,6 +570,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             deafened: deafenedRef.current,
             camera_on: cameraOnRef.current,
             screen_on: screenSharingRef.current,
+            speaking: mutedRef.current ? false : speakingLocalRef.current,
             updated_at: updatedAt,
           },
         });
@@ -661,6 +620,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           deafened: deafenedRef.current,
           camera_on: camera,
           screen_on: screen,
+          speaking: speakingLocalRef.current,
           updated_at: updatedAt,
         },
       });
@@ -790,6 +750,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         deafened: deafenedRef.current,
         camera_on: false,
         screen_on: false,
+        speaking: false,
         updated_at: new Date().toISOString(),
       };
       const voiceError = await saveVoiceState(row);
@@ -813,6 +774,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             deafened: deafenedRef.current,
             camera_on: cameraOnRef.current,
             screen_on: screenSharingRef.current,
+            speaking: speakingLocalRef.current,
             updated_at: new Date().toISOString(),
           });
           if (!connectionRef.current) {
@@ -897,6 +859,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
               deafened: deafenedRef.current,
               camera_on: cameraOnRef.current,
               screen_on: screenSharingRef.current,
+              speaking: speakingLocalRef.current,
               updated_at: new Date().toISOString(),
             });
             const after = connectionRef.current;
@@ -1180,6 +1143,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       setDeafened(data.deafened);
       mutedRef.current = data.muted;
       deafenedRef.current = data.deafened;
+      speakingLocalRef.current = false;
+      setSelfSpeaking(false);
       const next: VoiceConnection = {
         channelId: data.channel_id,
         serverId: data.server_id,
@@ -1187,9 +1152,10 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         serverName: server.name,
       };
       // Refresh seat row and arm heartbeat so restored voice stays visible.
+      // Clear a leftover speaking flag from the previous session.
       const { data: refreshedSeat } = await supabase
         .from("voice_states")
-        .update({ updated_at: new Date().toISOString() })
+        .update({ speaking: false, updated_at: new Date().toISOString() })
         .eq("user_id", uid)
         .eq("channel_id", data.channel_id)
         .select("channel_id")

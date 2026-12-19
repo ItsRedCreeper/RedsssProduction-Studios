@@ -992,6 +992,7 @@ export async function saveVoiceState(row: Tables<"voice_states">) {
       deafened: row.deafened,
       camera_on: row.camera_on,
       screen_on: row.screen_on,
+      speaking: row.speaking,
       updated_at: row.updated_at,
     })
     .eq("user_id", row.user_id)

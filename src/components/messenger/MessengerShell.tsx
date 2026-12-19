@@ -846,6 +846,7 @@ export function MessengerShell({
       deafened,
       camera_on: voice.cameraOn,
       screen_on: voice.screenSharing,
+      speaking: voice.selfSpeaking,
       updated_at: new Date().toISOString(),
     };
     // Update mute/deafen in place — don't shove self to the end (that caused list jumping).
@@ -868,6 +869,7 @@ export function MessengerShell({
     deafened,
     voice.cameraOn,
     voice.screenSharing,
+    voice.selfSpeaking,
     isBlocked,
     inboundBlockedIds,
   ]);
@@ -3204,6 +3206,7 @@ export function MessengerShell({
             cur.deafened === row.deafened &&
             cur.camera_on === row.camera_on &&
             cur.screen_on === row.screen_on &&
+            cur.speaking === row.speaking &&
             cur.updated_at === row.updated_at
           ) {
             return prev;
@@ -3336,112 +3339,6 @@ export function MessengerShell({
     };
   }, [activeServerId, previewMode, blockedIds, inboundBlockedIds, realtimeEpoch]);
 
-  // Listen for speaking rings on occupied voice channels you are NOT joined to.
-  // (Joined channel is already handled by VoiceSessionProvider's speaking subscription.)
-  const occupiedVoiceChannelKey = useMemo(() => {
-    const ids = new Set<string>();
-    for (const state of displayVoiceStates) ids.add(state.channel_id);
-    return [...ids].sort().join("|");
-  }, [displayVoiceStates]);
-
-  const [watchedSpeakingIds, setWatchedSpeakingIds] = useState<Set<string>>(
-    () => new Set(),
-  );
-
-  // Live joined channel id for speaking-watch cleanup (avoid stale closure).
-  const joinedVoiceChannelRef = useRef<string | null>(null);
-  joinedVoiceChannelRef.current = connection?.channelId ?? null;
-  const displayVoiceStatesRef = useRef(displayVoiceStates);
-  displayVoiceStatesRef.current = displayVoiceStates;
-
-  useEffect(() => {
-    if (previewMode || !occupiedVoiceChannelKey) {
-      setWatchedSpeakingIds(new Set());
-      return;
-    }
-    const joinedId = connection?.channelId ?? null;
-    const channelIds = occupiedVoiceChannelKey
-      .split("|")
-      .filter((id) => id && id !== joinedId);
-    if (channelIds.length === 0) {
-      setWatchedSpeakingIds(new Set());
-      return;
-    }
-    const supabase = createClient();
-    const speaking = new Map<string, boolean>();
-    const flush = () => {
-      setWatchedSpeakingIds(
-        new Set(
-          [...speaking.entries()]
-            .filter(([, on]) => on)
-            .map(([userId]) => userId),
-        ),
-      );
-    };
-    // Must match VoiceSessionProvider publish topic (`voice-speaking:${id}`).
-    // Skip topics VoiceSessionProvider already owns (join race).
-    const channels = channelIds.flatMap((channelId) => {
-      const topic = `voice-speaking:${channelId}`;
-      const owned = supabase.getChannels().some((ch) => {
-        const t = ch.topic ?? "";
-        const sub = (ch as { subTopic?: string }).subTopic ?? "";
-        return sub === topic || t === topic || t === `realtime:${topic}`;
-      });
-      // Never create a second subscriber — VoiceSessionProvider already owns it.
-      if (owned) return [];
-      return [
-        supabase
-          .channel(topic, {
-            config: { private: true, broadcast: { ack: false, self: false } },
-          })
-          .on("broadcast", { event: "speaking" }, ({ payload }) => {
-            const userId = (payload as { userId?: string })?.userId;
-            if (!userId) return;
-            const seated = displayVoiceStatesRef.current.some(
-              (state) =>
-                state.user_id === userId && state.channel_id === channelId,
-            );
-            if (!seated) return;
-            const on = Boolean((payload as { speaking?: boolean })?.speaking);
-            if (on) speaking.set(userId, true);
-            else speaking.delete(userId);
-            flush();
-          })
-          .subscribe(),
-      ];
-    });
-    return () => {
-      const liveJoined = joinedVoiceChannelRef.current;
-      for (const channel of channels) {
-        const t = channel.topic ?? "";
-        const sub = (channel as { subTopic?: string }).subTopic ?? "";
-        // Never tear down the joined speaking bus owned by VoiceSessionProvider.
-        if (
-          liveJoined &&
-          (sub === `voice-speaking:${liveJoined}` ||
-            t === `voice-speaking:${liveJoined}` ||
-            t === `realtime:voice-speaking:${liveJoined}`)
-        ) {
-          continue;
-        }
-        void supabase.removeChannel(channel);
-      }
-    };
-  }, [occupiedVoiceChannelKey, previewMode, connection?.channelId]);
-
-  // Drop speaking rings when a voice occupant leaves (DELETE often skips speaking:false).
-  useEffect(() => {
-    const occupants = new Set(displayVoiceStates.map((state) => state.user_id));
-    setWatchedSpeakingIds((prev) => {
-      let changed = false;
-      const next = new Set<string>();
-      for (const id of prev) {
-        if (occupants.has(id)) next.add(id);
-        else changed = true;
-      }
-      return changed ? next : prev;
-    });
-  }, [displayVoiceStates]);
 
   // Initial/paged channel history — independent of realtimeEpoch so a flaky
   // websocket cannot cancel in-flight loads or restart the 20s timeout loop.
@@ -8268,8 +8165,8 @@ export function MessengerShell({
   const speakingUserIds = useMemo(() => {
     const occupants = new Set(visibleVoiceStates.map((state) => state.user_id));
     const next = new Set<string>();
-    for (const id of watchedSpeakingIds) {
-      if (occupants.has(id)) next.add(id);
+    for (const state of visibleVoiceStates) {
+      if (state.speaking && occupants.has(state.user_id)) next.add(state.user_id);
     }
     for (const id of voice.speakingUserIds) {
       if (occupants.has(id)) next.add(id);
@@ -8277,7 +8174,6 @@ export function MessengerShell({
     if (user && voice.selfSpeaking && occupants.has(user.id)) next.add(user.id);
     return next;
   }, [
-    watchedSpeakingIds,
     visibleVoiceStates,
     user,
     voice.selfSpeaking,

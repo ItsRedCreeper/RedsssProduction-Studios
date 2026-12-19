@@ -80,6 +80,7 @@ export async function publishVoiceRoster(
               deafened: false,
               camera_on: false,
               screen_on: false,
+              speaking: false,
               updated_at: payload.state.updated_at,
             },
           }

@@ -1,13 +1,13 @@
 # Cursor Status
 
-**Last updated:** 2026-12-19 (Pass 29: pending Google login lock, forwarded/legacy attachment reads, preview polls, synced category moves, DM composer scope, LiveKit leave disconnect)
+**Last updated:** 2026-12-19 (Pass 29 follow-up: speaking rings come from the speaker's own voice seat)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 (after redirect). Unauthenticated `/api/oembed`, `/api/media-search`, `POST /api/livekit/token`, and `POST /api/livekit/disconnect` return 401; invalid `/api/preview-attachment` returns 400. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
 
 ## Pass 29
 
-Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default model only. Migrations `20261219120000` through `20261219127000`.
+Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default model only. Migrations `20261219120000` through `20261219128000`.
 
 ### Issues found and fixed
 
@@ -34,6 +34,7 @@ Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default
 | **P29-19** | Med | Call spoofing, invite resend, ring timeout, heartbeat, and group leave races could decline, hang up, or mis-count seats. Voice roster and speaking topics were not bound tightly enough | Call/voice client races fixed. Roster topic is the channel id and requires `VIEW_CHANNEL`. Speaking writes require a seat |
 | **P29-20** | Med | Unfriend reopened group DMs, stale presence stayed Online, unread badges missed access/block/delete changes, and system messages inflated last-message and unread | Unfriend unhides only 1:1 DMs. Presence treats missing/stale `last_seen_at` as offline. Unread remounts on those changes. System rows are skipped |
 | **P29-21** | Low | Bare server URLs bounced Home, search blocked jumps, mobile voice chat and the minimized call bar covered chrome, and nickname inserts could bypass permission | Bare landings reissue the channel URL. Jumps close search. Overlays and the minimized bar clear the header. Nickname insert is permission-checked |
+| **P29-22** | High | A seated voice member could broadcast another seated occupant's speaking ring. Realtime does not bind broadcast payloads to the sender, so clients that trusted `payload.userId` could be spoofed. View-channel write access for unseated users was already closed in this pass | Joined clients take speaking from LiveKit participant identity. Sidebar rings read `voice_states.speaking`, which only the seated user can update on their own row. The official client no longer publishes or trusts `voice-speaking` broadcasts |
 
 ### Intentionally left alone
 
@@ -43,7 +44,8 @@ Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default
 - Group calls stay joinable across a block and are muted on the client.
 - Members who can view a channel can still read `permission_overrides`.
 - LiveKit SPEAK changes mid-call still wait for a new token. Leaving now asks the server to remove the participant, but an already-issued JWT can reconnect until it expires.
-- Channel typing, voice roster, and speaking broadcasts are shared topics. A blocked member who can view the channel can still receive the raw broadcast; the table policy already hides blocked voice seats, and the UI hides the events.
+- Channel typing and voice roster broadcasts are shared topics. A blocked member who can view the channel can still receive the raw broadcast; the table policy already hides blocked voice seats, and the UI hides the events.
+- A seated member can still mark their own `voice_states.speaking` flag. That only lights their own ring.
 - A signed attachment URL copied by a member remains usable until its TTL.
 - Honest Invisible clients heartbeat `status=offline`.
 - Closing a DM keeps history.
@@ -56,6 +58,7 @@ Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default
 - Signed-in messenger, voice, call, Google-link, attachment, and preview flows were not exercised in the browser (no account session).
 - Kick, ban, timeout, and block remove database seats. The official client leaves and now requests LiveKit removal, but a modified client can keep the old token until expiry.
 - Shared realtime topics cannot hide one blocked publisher from one subscriber without per-recipient channels.
+- Sidebar speaking rings now follow the seat row, so they update with postgres changes instead of the old speaking broadcast. Joined clients still use LiveKit.
 
 ## Pass 28
 

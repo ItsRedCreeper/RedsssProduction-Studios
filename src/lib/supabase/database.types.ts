@@ -619,6 +619,7 @@ export type Database = {
           deafened: boolean
           camera_on: boolean
           screen_on: boolean
+          speaking: boolean
           updated_at: string
         }
         Insert: {
@@ -629,6 +630,7 @@ export type Database = {
           deafened?: boolean
           camera_on?: boolean
           screen_on?: boolean
+          speaking?: boolean
           updated_at?: string
         }
         Update: Partial<Database["public"]["Tables"]["voice_states"]["Insert"]>
