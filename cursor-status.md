@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 31 in progress: synced channel permissions and unique names)
+**Last updated:** 2026-12-20 (Pass 31 in progress: call rings, leftover sessions, and signaling)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -24,6 +24,9 @@ Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default
 | **P31-9** | High | Edit Channel and Server Settings could save a stale stored overwrite map and unsync a now-private synced channel | Those editors read the live category map for synced channels, and Edit Channel reloads unless the user is mid-edit |
 | **P31-10** | High | Category permission sync was a second client write, so a failed or 0-row channel update left stale stored maps | A category trigger copies the new map onto synced channels, and the client fails unless every synced id is returned |
 | **P31-11** | Med | Same-type channel names were not unique under concurrent inserts, and a type change skipped the name check | A unique index covers server, type, and lowercase name, and the name trigger also runs on type changes |
+| **P31-12** | High | Blocking or ignoring during a ring only hid the modal, and teardown inbox writes were refused after the block | Local dismiss still sends decline, teardown inbox writes stay allowed after block or ignore, and the callee drops the ring when the session is gone |
+| **P31-13** | High | A leftover 1:1 session started by the peer made Start Call a no-op, and ghost seats could revive rings or empty joins | Start Call rings through a stale leftover session. Recover, Join, and open-call banners require a fresh seat heartbeat, and 1:1 joins leave if the peer never appears |
+| **P31-14** | High | A failed HTTP call signal could unsubscribe the live `call-ctrl` channel, and rings ignored block/ignore until those lists loaded | HTTP send retries without tearing down a watched channel. Invites, recover, and Accept wait until the block and ignore lists have loaded |
 
 ## Pass 30
 

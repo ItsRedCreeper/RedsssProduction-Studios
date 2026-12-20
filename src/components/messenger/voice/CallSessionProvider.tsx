@@ -81,25 +81,31 @@ async function broadcastOnTopic(topic: string, payload: CtrlPayload) {
   const supabase = createClient();
   // Inbox SELECT is owner-only, so the caller cannot join the peer topic.
   // HTTP send writes without subscribing and does not expose the inbox.
-  const channel = supabase.channel(topic, {
-    config: { private: true, broadcast: { self: false } },
-  });
+  const topicMatch = (ch: { topic: string }) =>
+    ch.topic === topic ||
+    ch.topic === `realtime:${topic}` ||
+    ch.topic.endsWith(`:${topic}`);
+  const existing = supabase.getChannels().find(topicMatch);
+  const channel =
+    existing ??
+    supabase.channel(topic, {
+      config: { private: true, broadcast: { self: false } },
+    });
+  const created = !existing;
   try {
     const sent = await channel.httpSend("ctrl", payload);
     if (sent.success) return;
   } catch {
-    /* Fall through to the subscribed send for older realtime servers. */
+    /* Retry HTTP once before touching a live subscription. */
   }
-  const existing = supabase
-    .getChannels()
-    .find(
-      (ch) =>
-        ch.topic === topic ||
-        ch.topic === `realtime:${topic}` ||
-        ch.topic.endsWith(`:${topic}`),
-    );
-  if (existing && existing !== channel) {
-    await existing.send({ type: "broadcast", event: "ctrl", payload });
+  try {
+    const retried = await channel.httpSend("ctrl", payload);
+    if (retried.success) return;
+  } catch {
+    /* Fall through to a subscribed send only for a channel we created. */
+  }
+  if (!created) {
+    await channel.send({ type: "broadcast", event: "ctrl", payload });
     return;
   }
   await new Promise<void>((resolve, reject) => {
@@ -192,8 +198,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const { user, profile } = useCurrentProfile();
   const voice = useOptionalVoiceSession();
   const mini = useOptionalMiniMessenger();
-  const { isBlocked, blockedIds } = useBlockedUsers();
-  const { isIgnored, ignoredIds } = useIgnoredUsers();
+  const { isBlocked, blockedIds, loading: blockedLoading } = useBlockedUsers();
+  const { isIgnored, ignoredIds, loading: ignoredLoading } = useIgnoredUsers();
+  const listsReady = !blockedLoading && !ignoredLoading;
+  const listsReadyRef = useRef(listsReady);
+  listsReadyRef.current = listsReady;
   const devices = useAudioDevices();
   const mediaQuality = useMediaQualityPrefs();
   const mediaQualityRef = useRef(mediaQuality.prefs);
@@ -946,6 +955,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       withVideo?: boolean;
     }) => {
       if (!user || callOpBusyRef.current) return;
+      if (!listsReadyRef.current) return;
       callOpBusyRef.current = true;
       const opGen = sessionGenRef.current;
       try {
@@ -1009,15 +1019,6 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           const stamped = Date.parse(row.updated_at || row.joined_at || "");
           return !Number.isNaN(stamped) && stamped >= freshAfter;
         });
-        if (
-          !isGroup &&
-          !otherSeated &&
-          existing.started_by &&
-          existing.started_by !== user.id
-        ) {
-          void recoverMissedInvites();
-          return;
-        }
         // A leftover 1:1 session with nobody else seated is not an answered call.
         // Joining it silently skips the ring.
         if (isGroup || otherSeated) {
@@ -1234,6 +1235,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       isGroup?: boolean;
     }) => {
       if (callOpBusyRef.current) return;
+      if (!listsReadyRef.current) return;
       callOpBusyRef.current = true;
       const opGen = sessionGenRef.current;
       try {
@@ -1281,7 +1283,24 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         setMicError("This call has already ended.");
         return;
       }
-      await joinMesh({
+      if (!isGroup) {
+        const { data: seated } = await supabase
+          .from("dm_call_participants")
+          .select("user_id, updated_at, joined_at")
+          .eq("conversation_id", args.conversationId);
+        if (opGen !== sessionGenRef.current) return;
+        const freshAfter = Date.now() - 50_000;
+        const peerFresh = (seated ?? []).some((row) => {
+          if (row.user_id === userIdRef.current) return false;
+          const stamped = Date.parse(row.updated_at || row.joined_at || "");
+          return !Number.isNaN(stamped) && stamped >= freshAfter;
+        });
+        if (!peerFresh) {
+          setMicError("This call has already ended.");
+          return;
+        }
+      }
+      const joined = await joinMesh({
         conversationId: args.conversationId,
         label: args.label,
         withVideo: !!existing?.with_video,
@@ -1290,6 +1309,20 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         peerNames: args.peerNames,
         createSession: false,
       });
+      if (joined && !isGroup) {
+        const peerUserId = args.peerUserIds[0];
+        const joinGen = sessionGenRef.current;
+        window.setTimeout(() => {
+          if (joinGen !== sessionGenRef.current) return;
+          if (
+            peerUserId &&
+            connectionRef.current?.conversationId === args.conversationId &&
+            !callJoinedPeersRef.current.has(peerUserId)
+          ) {
+            void leaveCall();
+          }
+        }, 8_000);
+      }
       } finally {
         callOpBusyRef.current = false;
       }
@@ -1317,6 +1350,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const acceptCall = useCallback(async () => {
     const invite = incomingRef.current ?? incoming;
     if (!invite || !user || callOpBusyRef.current) return;
+    if (!listsReadyRef.current) return;
     callOpBusyRef.current = true;
     try {
     const declineHidden = () => {
@@ -1593,19 +1627,24 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     if (requestId !== openCallsRequestRef.current) return;
     const { data: parts } = await supabase
       .from("dm_call_participants")
-      .select("conversation_id")
+      .select("conversation_id, updated_at, joined_at")
       .in("conversation_id", conversationIds);
     if (requestId !== openCallsRequestRef.current) return;
+    const freshAfter = Date.now() - 50_000;
     const counts = new Map<string, number>();
     for (const row of parts ?? []) {
+      const stamped = Date.parse(row.updated_at || row.joined_at || "");
+      if (Number.isNaN(stamped) || stamped < freshAfter) continue;
       counts.set(row.conversation_id, (counts.get(row.conversation_id) ?? 0) + 1);
     }
     const next: Record<string, OpenCallInfo> = {};
     for (const session of sessions ?? []) {
+      const participantCount = counts.get(session.conversation_id) ?? 0;
+      if (participantCount === 0) continue;
       next[session.conversation_id] = {
         conversationId: session.conversation_id,
         withVideo: session.with_video,
-        participantCount: counts.get(session.conversation_id) ?? 1,
+        participantCount,
         startedBy: session.started_by,
       };
     }
@@ -1651,6 +1690,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             outgoingRef.current.conversationId !== msg.conversationId)
         ) {
           declineBusyOrHidden();
+          return;
+        }
+        if (!listsReadyRef.current) {
           return;
         }
         if (
@@ -2174,9 +2216,18 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     if (!peerId) return;
     if (isBlocked(peerId) || isIgnored(peerId)) {
       stopIncomingAlerts();
+      if (user) {
+        const declinePayload: CtrlPayload = {
+          kind: "decline",
+          from: user.id,
+          conversationId: invite.conversationId,
+        };
+        void broadcastCtrl(invite.conversationId, declinePayload);
+        void broadcastInbox(peerId, declinePayload);
+      }
       setIncoming(null);
     }
-  }, [incoming, isBlocked, isIgnored, blockedIds, ignoredIds, stopIncomingAlerts]);
+  }, [incoming, isBlocked, isIgnored, blockedIds, ignoredIds, stopIncomingAlerts, user]);
 
   // Keep dm_call_participants heartbeat fresh while in a call; sweep crashed seats.
   useEffect(() => {
@@ -2248,10 +2299,26 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           "are_users_ignored",
           { a: uid, b: peerId },
         );
-        if (error || !ignoredEither) return;
         if (incomingRef.current?.conversationId !== convId) return;
-        stopIncomingAlerts();
-        setIncoming(null);
+        const { data: session } = await createClient()
+          .from("dm_call_sessions")
+          .select("conversation_id")
+          .eq("conversation_id", convId)
+          .maybeSingle();
+        if (incomingRef.current?.conversationId !== convId) return;
+        if (!session || (!error && ignoredEither)) {
+          stopIncomingAlerts();
+          if (userIdRef.current) {
+            const declinePayload: CtrlPayload = {
+              kind: "decline",
+              from: userIdRef.current,
+              conversationId: convId,
+            };
+            void broadcastCtrl(convId, declinePayload);
+            void broadcastInbox(peerId, declinePayload);
+          }
+          setIncoming(null);
+        }
       })();
     }, 5_000);
     return () => {
@@ -2342,6 +2409,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
    */
   const recoverMissedInvites = useCallback(async () => {
     if (!user) return;
+    if (!listsReadyRef.current) return;
     if (
       connectionRef.current ||
       outgoingRef.current ||
@@ -2360,12 +2428,32 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         isIgnoredRef.current?.(existing.fromUserId)
       ) {
         stopIncomingAlerts();
+        const uid = userIdRef.current;
+        if (uid) {
+          const declinePayload: CtrlPayload = {
+            kind: "decline",
+            from: uid,
+            conversationId: existing.conversationId,
+          };
+          void broadcastCtrl(existing.conversationId, declinePayload);
+          void broadcastInbox(existing.fromUserId, declinePayload);
+        }
         setIncoming(null);
         return;
       }
       const { blockedByThem, error: blockErr } = await loadIsBlockedBy(existing.fromUserId);
       if (!blockErr && blockedByThem) {
         stopIncomingAlerts();
+        const uid = userIdRef.current;
+        if (uid) {
+          const declinePayload: CtrlPayload = {
+            kind: "decline",
+            from: uid,
+            conversationId: existing.conversationId,
+          };
+          void broadcastCtrl(existing.conversationId, declinePayload);
+          void broadcastInbox(existing.fromUserId, declinePayload);
+        }
         setIncoming(null);
         return;
       }
@@ -2430,13 +2518,20 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
 
       const { data: parts } = await supabase
         .from("dm_call_participants")
-        .select("user_id")
+        .select("user_id, updated_at, joined_at")
         .eq("conversation_id", session.conversation_id);
       const participants = parts ?? [];
       if (participants.some((row) => row.user_id === user.id)) continue;
       // 1:1 ring: only the caller is in the call so far.
       if (participants.length !== 1) continue;
       if (participants[0]?.user_id !== session.started_by) continue;
+      const callerSeat = participants[0];
+      const callerStamped = Date.parse(
+        callerSeat?.updated_at || callerSeat?.joined_at || "",
+      );
+      if (Number.isNaN(callerStamped) || callerStamped < Date.now() - 50_000) {
+        continue;
+      }
       if (
         isBlockedRef.current?.(session.started_by) ||
         isIgnoredRef.current?.(session.started_by)
