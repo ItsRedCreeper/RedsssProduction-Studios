@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 31 in progress: history-gated reply authors and DM scope)
+**Last updated:** 2026-12-20 (Pass 31 in progress: attachment timeout, group DM reads, and legacy hide)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -39,6 +39,9 @@ Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default
 | **P31-24** | High | A pending Google-link API 403 dropped refreshed session cookies | The 403 copies the refreshed session cookies onto the response |
 | **P31-25** | High | History-gated replies still returned hidden parent author ids, `hidden_reply_authors` ignored the history window, and `list_channel_threads` returned unreadable starter ids | History is applied before the hidden-author stub, hidden authors stay hidden outside the window, and unreadable starters return a null id |
 | **P31-26** | High | `dm_conversation_peer_blocked_or_ignored` answered for conversations the caller is not in | The helper fails closed unless the caller is a visible participant |
+| **P31-27** | High | Timed-out members could still delete channel attachments because the delete policy bound `name` to the channel title | The delete policy reads the object path, so timeout is enforced on scoped channel files |
+| **P31-28** | High | Group DM attachment reads treated every group as a 1:1 chat because `name` bound to the conversation title | Group detection uses the object path, so blocking one member no longer breaks signing for the rest of the group |
+| **P31-29** | High | Legacy attachment reads skipped the uploader hide check that scoped forwards already enforce | Legacy reads hide blocked or ignored uploaders, and 1:1 DM reads also apply the peer block gate |
 
 ## Pass 30
 
