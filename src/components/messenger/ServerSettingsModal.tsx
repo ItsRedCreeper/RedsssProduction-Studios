@@ -1050,14 +1050,15 @@ export function ServerSettingsModal({
     }
     setError(null);
     const supabase = createClient();
-    const { error: deleteError } = await supabase
+    const { data: deletedRoles, error: deleteError } = await supabase
       .from("member_roles")
       .delete()
       .eq("server_id", server.id)
       .eq("user_id", memberId)
-      .eq("role_id", roleId);
-    if (deleteError) {
-      setError(deleteError.message);
+      .eq("role_id", roleId)
+      .select("role_id");
+    if (deleteError || !deletedRoles?.length) {
+      setError(deleteError?.message ?? "Could not remove that role.");
       return;
     }
     const nextRoleIds =
@@ -1094,13 +1095,14 @@ export function ServerSettingsModal({
     const supabase = createClient();
     // Delete membership only — cascading role cleanup must run after the
     // member row is gone so the @everyone protect trigger allows it.
-    const { error: deleteError } = await supabase
+    const { data: deletedMembers, error: deleteError } = await supabase
       .from("server_members")
       .delete()
       .eq("server_id", server.id)
-      .eq("user_id", memberId);
-    if (deleteError) {
-      setError(deleteError.message);
+      .eq("user_id", memberId)
+      .select("user_id");
+    if (deleteError || !deletedMembers?.length) {
+      setError(deleteError?.message ?? "Could not kick that member.");
       return;
     }
     await supabase
@@ -1192,13 +1194,14 @@ export function ServerSettingsModal({
     if (!canBanMembers && !isOwner) return;
     setError(null);
     const supabase = createClient();
-    const { error: deleteError } = await supabase
+    const { data: deletedBans, error: deleteError } = await supabase
       .from("server_bans")
       .delete()
       .eq("server_id", server.id)
-      .eq("user_id", memberId);
-    if (deleteError) {
-      setError(deleteError.message);
+      .eq("user_id", memberId)
+      .select("user_id");
+    if (deleteError || !deletedBans?.length) {
+      setError(deleteError?.message ?? "Could not remove that ban.");
       return;
     }
     setBans((prev) => prev.filter((ban) => ban.user_id !== memberId));

@@ -1,13 +1,13 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: mobile sheets and modals)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: settings kicks, invites, and re-bans)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
 
 ## Pass 30
 
-Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, `20261220053000_pass30_preview_reactions`, `20261220054000_pass30_channel_message_followup`, `20261220055000_pass30_uncategorized_synced_move`, `20261220056000_pass30_signup_session_profile_urls`, `20261220057000_pass30_reserved_username_length`, `20261220058000_pass30_presence_voice_privacy`, `20261220059000_pass30_channel_scope_permissions`, `20261220059100_pass30_channel_scope_followup`, `20261220060000_pass30_channel_create_sync`, `20261220061000_pass30_google_link_intent`, and `20261220062000_pass30_invite_rejoin_reads`.
+Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, `20261220053000_pass30_preview_reactions`, `20261220054000_pass30_channel_message_followup`, `20261220055000_pass30_uncategorized_synced_move`, `20261220056000_pass30_signup_session_profile_urls`, `20261220057000_pass30_reserved_username_length`, `20261220058000_pass30_presence_voice_privacy`, `20261220059000_pass30_channel_scope_permissions`, `20261220059100_pass30_channel_scope_followup`, `20261220060000_pass30_channel_create_sync`, `20261220061000_pass30_google_link_intent`, `20261220062000_pass30_invite_rejoin_reads`, and `20261220063000_pass30_settings_leave_reban`.
 
 ### Issues found and fixed
 
@@ -135,6 +135,9 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-120** | Med | Invite People could offer Invite for current members before the member list loaded | Invite waits for membership and treats anyone on the live member list as already joined |
 | **P30-121** | Med | The phone member sheet stayed open after switching server or channel and covered the next chat | Mobile member and voice-chat sheets close when the route changes |
 | **P30-122** | Med | Invite, Create Channel, Create Category, Poll, Edit Channel, and Server Settings stayed open after Back and could submit against the new target | Those overlays close when the server, channel, or conversation changes |
+| **P30-123** | Med | Kick, unban, and role removal treated a 0-row delete as success and updated the settings UI | Those actions require a returned row before the UI changes |
+| **P30-124** | High | Leaving a server left the member's invite codes readable and usable | Leave deletes that member's invites. Invite reads require current invite permission, and join rejects a creator who is no longer a member |
+| **P30-125** | High | Re-banning after an expired ban updated the leftover row and skipped the message-history purge | Ban effects purge the selected message window on insert and on update |
 
 ### Intentionally left alone
 
@@ -182,6 +185,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - Whole-page screen share still portals over the viewport until page view is closed.
 - Invite People already hides ignored, blocked, and inbound-blocked friends. That picker gap was closed by P30-47.
 - Expanded calls, navbar panels, the minimized call bar, and mini Close during a call were already fixed by P30-32. The call stage stays at `z-[90]`, and notifications, friends, account settings, and the open mobile nav sit above it. Mini calls stay inside the panel.
+- Pause invites still only stops invite-link joins. Server settings role, invite, emoji, sticker, and AutoMod deletes already checked returned rows.
 
 ### Remaining limitations
 
