@@ -6559,6 +6559,13 @@ export function MessengerShell({
     const msgId = searchParams.get("msg");
     const threadId = searchParams.get("thread");
     if (!threadId && !msgId) return;
+    // Search filters the timeline, so a same-channel ?msg= cannot highlight
+    // until the unfiltered list is back on screen.
+    if (msgId && searchOpen) {
+      setSearchOpen(false);
+      setSearchQuery("");
+      return;
+    }
     if (loadingChannels || loadingChannelMessages) return;
     // DM ?msg= must wait for the first page — otherwise the link burns empty.
     if (dmMode && loadingDmMessages) return;
@@ -6693,6 +6700,7 @@ export function MessengerShell({
     channelThreads,
     unblockedMessages,
     navigate,
+    searchOpen,
   ]);
 
   async function sendChannel(contentOverride?: string) {
@@ -9093,7 +9101,7 @@ export function MessengerShell({
             </div>
           )}
 
-          {scopeSettled && pinsOpen && (textMode || dmMode) && pinsAnchor && typeof document !== "undefined"
+          {scopeSettled && pinsOpen && (dmMode || (textMode && canViewActiveChannel)) && pinsAnchor && typeof document !== "undefined"
             ? createPortal(
                 <div
                   ref={pinsPanelRef}
@@ -9847,7 +9855,7 @@ export function MessengerShell({
       )}
 
       <ForwardMessageModal
-        open={!!forwardMessage}
+        open={!!forwardMessage && (dmMode || canViewActiveChannel)}
         preview={
           forwardMessage?.content
             ? displayUserFacingText(forwardMessage.content, mentionMaps)

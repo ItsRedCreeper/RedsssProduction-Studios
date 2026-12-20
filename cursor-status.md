@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-19 (Pass 29 follow-up: reconnect and channel catalog refill unread maps)
+**Last updated:** 2026-12-19 (Pass 29 follow-up: search jumps and pin/forward teardown)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 (after redirect). Unauthenticated `/api/oembed`, `/api/media-search`, `POST /api/livekit/token`, and `POST /api/livekit/disconnect` return 401; invalid `/api/preview-attachment` returns 400. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -49,6 +49,7 @@ Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default
 | **P29-34** | Med | Leaving `/messenger` dropped `?msg=`, `?thread=`, and `?dm=` from the mini path. A session expiry in mini always returned login to `/messenger`. Mutual-server jump always left the host page | Mini keeps the messenger query string. Mini sign-out returns to the host page. Mutual-server jump opens mini when the panel is allowed |
 | **P29-35** | High | Every DM insert was treated as a forward, so a sender could attach a channel, other-DM, or legacy file they could read and the recipient could then open it | DM rows now store `forwarded_from`. Cross-scope and legacy re-shares require a source message the sender can view. Storage reads of those forwarded files require the same marker |
 | **P29-36** | Med | After a realtime gap the DM inbox kept stale previews and unread, because remounting `dm-inbox` does not replay missed inserts. A channel created on another server, or a View Channel grant, also left last-message and unread maps without that channel until reconnect | Reconnect and resubscribe refetch the DM inbox. Channel catalog changes rebuild the last-message map. Friend search now follows live presence instead of the one-shot search snapshot |
+| **P29-37** | Med | A same-channel `?msg=` jump could fail while search was filtering the timeline. After View Channel loss, the pins portal and Forward preview could still paint until the teardown effect ran | Message deep links close search before highlighting. Pins and Forward stay hidden as soon as the channel is no longer viewable |
 
 ### Intentionally left alone
 
