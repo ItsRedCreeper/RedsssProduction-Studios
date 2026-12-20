@@ -217,10 +217,12 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     top: number;
     left: number;
     ready: SmallProfileReadyData;
+    ignoredByThem?: boolean;
   } | null>(null);
   const [big, setBig] = useState<{
     profile: FriendProfile;
     ready: BigProfileReadyData;
+    ignoredByThem?: boolean;
   } | null>(null);
   const [bigFocus, setBigFocus] = useState<MutualFocus | null>(null);
   const [editOpen, setEditOpen] = useState(false);
@@ -663,8 +665,22 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         setMessageNotice(error);
         return { error };
       }
-      if (isIgnored(userId)) {
-        const error = "Unignore them to message them.";
+      if (ignoredLoading || isIgnored(userId)) {
+        const error = isIgnored(userId)
+          ? "Unignore them to message them."
+          : "Ignore list is still loading.";
+        setMessageNotice(error);
+        return { error };
+      }
+      const supabase = createClient();
+      const { data: ignoredEither, error: ignoreError } = await supabase.rpc(
+        "are_users_ignored",
+        { a: user.id, b: userId },
+      );
+      if (ignoreError || ignoredEither) {
+        const error = ignoreError
+          ? "Could not check ignore status."
+          : "This user isn't accepting messages from you.";
         setMessageNotice(error);
         return { error };
       }
@@ -703,7 +719,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       }
       return { error: null };
     },
-    [user, router, mini, isBlocked, isIgnored],
+    [user, router, mini, isBlocked, isIgnored, ignoredLoading],
   );
 
   const openSmallProfile = useCallback(
@@ -714,15 +730,23 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       const isSelf = !!user && user.id === userId;
 
       // Load everything before opening so the card appears as one finished piece.
-      const [profile, blockedByResult] = await Promise.all([
+      const [profile, blockedByResult, ignoreResult] = await Promise.all([
         fetchProfile(userId),
         isSelf
           ? Promise.resolve({ blockedByThem: false, error: null as string | null })
           : loadProfileBlockedBy(userId),
+        isSelf
+          ? Promise.resolve({ ignored: false, error: null as string | null })
+          : createClient()
+              .rpc("are_users_ignored", { a: user!.id, b: userId })
+              .then(({ data, error }) => ({
+                ignored: data === true,
+                error: error?.message ?? null,
+              })),
       ]);
       if (!profile) return;
       // A transport error is not a block. Leave the previous card closed.
-      if (!isSelf && blockedByResult.error) return;
+      if (!isSelf && (blockedByResult.error || ignoreResult.error)) return;
 
       const restricted = blockedByResult.blockedByThem;
       const emptyFriends = { friends: [] as MutualFriend[] };
@@ -752,6 +776,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           friendEdgeId: friendship.edgeId,
           restricted,
         },
+        ignoredByThem: ignoreResult.ignored,
       });
     },
     [user],
@@ -763,15 +788,23 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   ) => {
     const reqId = ++openReqRef.current;
     const isSelf = !!user && user.id === userId;
-    const [profile, blockedByResult] = await Promise.all([
+    const [profile, blockedByResult, ignoreResult] = await Promise.all([
       fetchProfile(userId),
       isSelf
         ? Promise.resolve({ blockedByThem: false, error: null as string | null })
         : loadProfileBlockedBy(userId),
+      isSelf
+        ? Promise.resolve({ ignored: false, error: null as string | null })
+        : createClient()
+            .rpc("are_users_ignored", { a: user!.id, b: userId })
+            .then(({ data, error }) => ({
+              ignored: data === true,
+              error: error?.message ?? null,
+            })),
     ]);
     if (!profile || reqId !== openReqRef.current) return;
     // A transport error is not a block. Do not paint the blocked-you profile.
-    if (!isSelf && blockedByResult.error) return;
+    if (!isSelf && (blockedByResult.error || ignoreResult.error)) return;
 
     const restricted = blockedByResult.blockedByThem;
     const emptyFriends = { friends: [] as MutualFriend[] };
@@ -806,6 +839,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         friendEdgeId: friendship.edgeId,
         restricted,
       },
+      ignoredByThem: ignoreResult.ignored,
     });
   }, [user]);
 
@@ -997,6 +1031,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
             ready={small.ready}
             isSelf={!!user && small.profile.id === user.id}
             isBlocked={isBlocked(small.profile.id)}
+            listsPending={blockedLoading || ignoredLoading}
             onClose={() => {
               openReqRef.current += 1;
               setSmall(null);
@@ -1021,7 +1056,11 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
               requestBlock(small.profile.id, small.profile.username)
             }
             onUnblock={() => void unblockUserFn(small.profile.id)}
-            isIgnored={isIgnored(small.profile.id)}
+            isIgnored={
+              ignoredLoading ||
+              isIgnored(small.profile.id) ||
+              !!small.ignoredByThem
+            }
             displayName={profileDisplayName(
               small.profile.id,
               small.profile.username,
@@ -1043,7 +1082,12 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           ready={big.ready}
           isSelf={!!user && big.profile.id === user.id}
           isBlocked={isBlocked(big.profile.id)}
-          isIgnored={isIgnored(big.profile.id)}
+          listsPending={blockedLoading || ignoredLoading}
+          isIgnored={
+            ignoredLoading ||
+            isIgnored(big.profile.id) ||
+            !!big.ignoredByThem
+          }
           displayName={profileDisplayName(big.profile.id, big.profile.username)}
           nickname={nicknameFor(big.profile.id)}
           nicknameFor={nicknameFor}

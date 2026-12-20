@@ -26,7 +26,7 @@ export function AccountSessionGuard() {
   const messengerShellMounted =
     pathname === "/messenger" ||
     pathname.startsWith("/messenger/") ||
-    (!!mini?.allowed && !!mini.open && !mini.minimized);
+    !!mini?.shellMounted;
 
   useEffect(() => {
     let cancelled = false;
@@ -61,7 +61,14 @@ export function AccountSessionGuard() {
     const timer = window.setInterval(() => void tick(), HEARTBEAT_MS);
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((event) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if ((event === "SIGNED_IN" || event === "INITIAL_SESSION") && session) {
+        try {
+          sessionStorage.removeItem("redsss-signout");
+        } catch {
+          /* ignore */
+        }
+      }
       if (event !== "SIGNED_OUT" || messengerShellMounted) return;
       try {
         if (sessionStorage.getItem("redsss-signout")) {

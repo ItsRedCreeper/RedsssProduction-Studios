@@ -600,13 +600,15 @@ export class LiveKitMediaSession {
 
     if (!enabled) {
       console.info("[screenshare] stopping share");
-      this.screenShareGen += 1;
+      const stopGen = ++this.screenShareGen;
       this.screenShareStarting = false;
       try {
         await room.localParticipant.setScreenShareEnabled(false);
       } catch (error) {
         console.warn("[screenshare] stop via LiveKit failed", error);
       }
+      // A replacement share may have started while this stop was in flight.
+      if (this.screenShareGen !== stopGen) return null;
       this.clearScreenDisplayStream();
       this.emitLocalStreams();
       return null;

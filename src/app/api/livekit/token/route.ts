@@ -90,21 +90,29 @@ export async function POST(request: Request) {
     ) {
       return NextResponse.json({ error: "Timed out" }, { status: 403 });
     }
-    const [{ data: canView }, { data: canConnect }, { data: canSpeak }] =
-      await Promise.all([
-        supabase.rpc("user_has_channel_permission", {
-          p_channel_id: channel.id,
-          p_permission: "VIEW_CHANNEL",
-        }),
-        supabase.rpc("user_has_channel_permission", {
-          p_channel_id: channel.id,
-          p_permission: "CONNECT",
-        }),
-        supabase.rpc("user_has_channel_permission", {
-          p_channel_id: channel.id,
-          p_permission: "SPEAK",
-        }),
-      ]);
+    const [viewRes, connectRes, speakRes] = await Promise.all([
+      supabase.rpc("user_has_channel_permission", {
+        p_channel_id: channel.id,
+        p_permission: "VIEW_CHANNEL",
+      }),
+      supabase.rpc("user_has_channel_permission", {
+        p_channel_id: channel.id,
+        p_permission: "CONNECT",
+      }),
+      supabase.rpc("user_has_channel_permission", {
+        p_channel_id: channel.id,
+        p_permission: "SPEAK",
+      }),
+    ]);
+    if (viewRes.error || connectRes.error || speakRes.error) {
+      return NextResponse.json(
+        { error: "Could not verify voice permissions" },
+        { status: 503 },
+      );
+    }
+    const canView = viewRes.data;
+    const canConnect = connectRes.data;
+    const canSpeak = speakRes.data;
     if (canView !== true || canConnect !== true) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }

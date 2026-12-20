@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
+import { createClient } from "@/lib/supabase/client";
 import {
   loadFriendNicknames,
   setFriendNickname as setNicknameRpc,
@@ -54,10 +55,27 @@ export function useFriendNicknames() {
       void refresh();
     }
     window.addEventListener(NICKNAMES_CHANGED_EVENT, onChanged);
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`friend-nicknames:${viewerId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "friend_nicknames",
+          filter: `user_id=eq.${viewerId}`,
+        },
+        () => {
+          void refresh();
+        },
+      )
+      .subscribe();
     return () => {
       reqRef.current += 1;
       window.clearTimeout(boot);
       window.removeEventListener(NICKNAMES_CHANGED_EVENT, onChanged);
+      void supabase.removeChannel(channel);
     };
   }, [viewerId, refresh]);
 

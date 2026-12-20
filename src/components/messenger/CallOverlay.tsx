@@ -221,10 +221,13 @@ function CallTile({
 export function CallOverlay({
   contained = false,
   searchOpen = false,
+  serverChrome = false,
 }: {
   /** Keep the stage inside mini messenger instead of covering the page. */
   contained?: boolean;
   searchOpen?: boolean;
+  /** Phone server view stacks a server header and channel chips above chat. */
+  serverChrome?: boolean;
 }) {
   const call = useCallSession();
   const [peerNames, setPeerNames] = useState<Record<string, string>>({});
@@ -367,18 +370,26 @@ export function CallOverlay({
     }
   }, [focusedKey, pageShareKey, stageItems]);
 
-  useEscapeToClose(!!pageShareKey || !!focusedKey, () => {
-    if (pageShareKey) {
-      setPageShareKey(null);
-      return;
-    }
-    focusedHadMediaRef.current = false;
-    setFocusedKey(null);
-  });
+  useEscapeToClose(
+    call.stageExpanded && (!!pageShareKey || !!focusedKey),
+    () => {
+      if (pageShareKey) {
+        setPageShareKey(null);
+        return;
+      }
+      focusedHadMediaRef.current = false;
+      setFocusedKey(null);
+    },
+  );
 
   useEffect(() => {
-    if (!call.stageExpanded && pageShareKey) setPageShareKey(null);
-  }, [call.stageExpanded, pageShareKey]);
+    if (call.stageExpanded) return;
+    if (pageShareKey) setPageShareKey(null);
+    if (focusedKey) {
+      focusedHadMediaRef.current = false;
+      setFocusedKey(null);
+    }
+  }, [call.stageExpanded, pageShareKey, focusedKey]);
 
   if (!call.connection) return null;
 
@@ -413,7 +424,9 @@ export function CallOverlay({
             ? "left-2 right-2 top-12"
             : searchOpen
               ? "left-14 right-2 top-52 sm:top-[6.5rem]"
-              : "left-14 right-2 top-28 sm:top-12"
+              : serverChrome
+                ? "left-14 right-2 top-36 sm:top-12"
+                : "left-14 right-2 top-28 sm:top-12"
         }`}
       >
         <div className="flex items-center gap-2 px-3 py-2">

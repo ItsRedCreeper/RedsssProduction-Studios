@@ -1,4 +1,5 @@
 import { toColonEmojiText } from "@/lib/emoji";
+import { redactSpoilers } from "@/lib/mentions";
 
 /**
  * Structured DM system payload for unanswered calls.
@@ -63,7 +64,7 @@ export function previewMissedCallContent(
   const missed = formatMissedCallLabel(content, opts);
   if (missed?.text) return missed.text;
   if (isMissedCallPayload(content)) return "Missed call";
-  return toColonEmojiText(content);
+  return redactSpoilers(toColonEmojiText(content));
 }
 
 /**

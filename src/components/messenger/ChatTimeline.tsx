@@ -43,6 +43,7 @@ type ChatTimelineProps = {
   /** Highest-role username colors for channel message authors. */
   roleColorByUserId?: Record<string, string>;
   readOnly?: boolean;
+  revealHiddenAuthors?: boolean;
   /** When false, hide the Discord-style channel/DM start header (e.g. search). */
   showChannelStart?: boolean;
   /** Search hits are not consecutive, so each match keeps its own header. */
@@ -151,6 +152,7 @@ export function ChatTimeline({
   serverNickByUserId,
   roleColorByUserId,
   readOnly = false,
+  revealHiddenAuthors = false,
   showChannelStart = true,
   disableGrouping = false,
   firstUnreadMessageId = null,
@@ -296,6 +298,11 @@ export function ChatTimeline({
 
     if (loading) return;
 
+    if (jumpPending) {
+      stickToBottomRef.current = false;
+      return;
+    }
+
     // Unread divider: pin the divider to the top of the viewport instead of
     // jumping to the newest message.
     if (firstUnreadMessageId && el) {
@@ -314,10 +321,6 @@ export function ChatTimeline({
       return;
     }
 
-    if (jumpPending) {
-      stickToBottomRef.current = false;
-      return;
-    }
     if (el && !stickToBottomRef.current) {
       const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
       if (dist <= 80) stickToBottomRef.current = true;
@@ -542,6 +545,7 @@ export function ChatTimeline({
                     serverNickByUserId={serverNickByUserId}
                     roleColorByUserId={roleColorByUserId}
                     readOnly={readOnly}
+                    revealHiddenAuthors={revealHiddenAuthors}
                     reactions={reactionMap[message.id] ?? []}
                     customEmojis={customEmojis}
                     emojiCatalog={emojiCatalog}

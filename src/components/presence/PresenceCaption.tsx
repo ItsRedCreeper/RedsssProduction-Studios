@@ -56,24 +56,11 @@ export function PresenceCaption({
     feed.watch(userId);
   }, [feed, userId, hideLive]);
 
-  // Prefer feed heartbeat; allow newer props (StatusPicker) to win briefly.
-  const propSeen = lastSeenAt ? Date.parse(lastSeenAt) : Number.NaN;
-  const liveSeen = live?.lastSeenAt ? Date.parse(live.lastSeenAt) : Number.NaN;
-  const propsNewer =
-    status != null &&
-    !Number.isNaN(propSeen) &&
-    (Number.isNaN(liveSeen) || propSeen >= liveSeen);
-
-  const mergedStatus = propsNewer
-    ? status
-    : (live?.status ?? status ?? null);
-  const mergedLastSeen = propsNewer
-    ? (lastSeenAt ?? live?.lastSeenAt ?? null)
-    : (live?.lastSeenAt ?? lastSeenAt ?? null);
-  const mergedCustom =
-    live?.statusText !== undefined && live?.statusText !== null
-      ? live.statusText
-      : (customStatus ?? null);
+  // A feed snapshot is already redacted. Null last-seen or status text is
+  // authoritative (Invisible, Offline, cleared status), not a missing value.
+  const mergedStatus = live ? (live.status ?? null) : (status ?? null);
+  const mergedLastSeen = live ? (live.lastSeenAt ?? null) : (lastSeenAt ?? null);
+  const mergedCustom = live ? (live.statusText ?? null) : (customStatus ?? null);
   // Live feed owns activity text (self sees true private server / DM labels).
   const mergedActivity =
     live?.activityLabel ??

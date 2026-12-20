@@ -58,6 +58,7 @@ export type VoiceSessionContextValue = {
   screenQuality: ScreenQualityId;
   setCameraQuality: (quality: CameraQualityId) => Promise<void>;
   setScreenQuality: (quality: ScreenQualityId) => Promise<void>;
+  lockSpeakPublish: () => Promise<void>;
   setInputDeviceId: (deviceId: string) => void;
   setOutputDeviceId: (deviceId: string) => void;
   setInputVolume: (value: number) => void;

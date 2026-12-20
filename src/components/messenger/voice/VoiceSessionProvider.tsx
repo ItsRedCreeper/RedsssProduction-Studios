@@ -49,7 +49,7 @@ export {
 
 const VOICE_SKIP_KEY = "redsss-voice-skip-channels";
 const VOICE_HEARTBEAT_MS = 15_000;
-const VOICE_STALE_INTERVAL = "60 seconds";
+const VOICE_STALE_INTERVAL = "180 seconds";
 const VOICE_CLEANUP_POLL_MS = 20_000;
 
 let pendingLeaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -413,6 +413,14 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             ) {
               return;
             }
+            let finishLeave: () => void = () => {};
+            const gate = new Promise<void>((resolve) => {
+              finishLeave = resolve;
+            });
+            const priorLeave = leaveInflightRef.current;
+            leaveInflightRef.current = gate;
+            if (priorLeave) await priorLeave;
+            try {
             setMicError(
               isDuplicate
                 ? "Voice connected in another tab."
@@ -431,6 +439,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             muteLinkedRef.current = false;
             setLocalSpeaking(false);
             setMicLevel(0);
+            if (left) disconnectLiveKitRoom(voiceRoomName(left.channelId));
             await stopSession();
             // stopSession bumps sessionGenRef — do not treat that as a newer join.
             if (
@@ -456,6 +465,10 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
                 .delete()
                 .eq("user_id", uid)
                 .eq("channel_id", left.channelId);
+            }
+            } finally {
+              finishLeave();
+              if (leaveInflightRef.current === gate) leaveInflightRef.current = null;
             }
           })();
         },
@@ -508,6 +521,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         ) {
           const left = connectionRef.current;
           const uid = userIdRef.current;
+          if (left) disconnectLiveKitRoom(voiceRoomName(left.channelId));
           setConnection(null);
           connectionRef.current = null;
           detachBroadcast();
@@ -520,7 +534,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
               channel_id: left.channelId,
             });
             const supabase = createClient();
-            void supabase.from("voice_states").delete().eq("user_id", uid);
+            void supabase
+              .from("voice_states")
+              .delete()
+              .eq("user_id", uid)
+              .eq("channel_id", left.channelId);
           }
         }
         return false;
@@ -598,8 +616,10 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     [setLocalSpeaking],
   );
 
+  const mediaFlagWriteRef = useRef(Promise.resolve());
   const persistMediaFlags = useCallback(
     async (camera: boolean, screen: boolean) => {
+      const write = mediaFlagWriteRef.current.then(async () => {
       const userId = userIdRef.current;
       const conn = connectionRef.current;
       if (!userId || !conn) return;
@@ -638,6 +658,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           updated_at: updatedAt,
         },
       });
+      });
+      mediaFlagWriteRef.current = write.then(
+        () => undefined,
+        () => undefined,
+      );
+      await write;
     },
     [],
   );
@@ -715,16 +741,16 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (pendingLeave) await pendingLeave;
       const userId = userIdRef.current;
       if (!userId) return;
+      const already =
+        connectionRef.current?.channelId === args.channelId &&
+        connectionRef.current?.serverId === args.serverId;
+      // A second click on the same channel must not bump the in-flight join.
+      if (already) return;
       const op = ++voiceOpRef.current;
       await leaveDmCallForVoice();
       if (op !== voiceOpRef.current) return;
       skipAutoJoinRef.current.delete(args.channelId);
       writeSkipChannels(skipAutoJoinRef.current);
-
-      const already =
-        connectionRef.current?.channelId === args.channelId &&
-        connectionRef.current?.serverId === args.serverId;
-      if (already) return;
       const previous = connectionRef.current;
 
       const supabase = createClient();
@@ -938,7 +964,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           connectionRef.current?.serverId === args.serverId;
         if (!stillOurs) return;
         const client = createClient();
-        await client.from("voice_states").delete().eq("user_id", userId);
+        await client
+          .from("voice_states")
+          .delete()
+          .eq("user_id", userId)
+          .eq("channel_id", args.channelId);
         void publishVoiceRoster(args.serverId, {
           type: "remove",
           user_id: userId,
@@ -1039,6 +1069,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       const session = sessionRef.current;
       if (!session) return;
       session.setMediaQualityPrefs({ cameraQuality: quality });
+      if (speakLockedRef.current) return;
       if (!cameraOnRef.current) return;
       const stream = await session.applyCameraQuality(quality);
       if (!stream) setMicError("Couldn't apply camera quality.");
@@ -1046,12 +1077,38 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     [mediaQuality],
   );
 
+  const lockSpeakPublish = useCallback(async () => {
+    speakLockedRef.current = true;
+    setSpeakLocked(true);
+    if (!mutedRef.current) {
+      setMuted(true);
+      mutedRef.current = true;
+      sessionRef.current?.setMuted(true);
+      void persistFlags(true, deafenedRef.current);
+    }
+    const session = sessionRef.current;
+    if (!session || !connectionRef.current) return;
+    const hadCamera = cameraOnRef.current;
+    const hadScreen = screenSharingRef.current || screenSharePendingRef.current;
+    cameraOnRef.current = false;
+    screenSharingRef.current = false;
+    if (hadCamera) {
+      await session.setCameraEnabled(false);
+    }
+    if (hadScreen) {
+      playSound("screenshare-stop");
+      await session.setScreenShareEnabled(false);
+    }
+    await persistMediaFlags(false, false);
+  }, [persistFlags, persistMediaFlags]);
+
   const setScreenQuality = useCallback(
     async (quality: ScreenQualityId) => {
       mediaQuality.setScreenQuality(quality);
       const session = sessionRef.current;
       if (!session) return;
       session.setMediaQualityPrefs({ screenQuality: quality });
+      if (speakLockedRef.current) return;
       if (!screenSharingRef.current) return;
       const stream = await session.applyScreenShareSettings({ quality });
       if (stream) {
@@ -1136,13 +1193,23 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (connectionRef.current) return;
 
       if (skipAutoJoinRef.current.has(data.channel_id)) {
-        await supabase.from("voice_states").delete().eq("user_id", uid);
+        if (connectionRef.current) return;
+        await supabase
+          .from("voice_states")
+          .delete()
+          .eq("user_id", uid)
+          .eq("channel_id", data.channel_id);
         return;
       }
 
       const ageMs = Date.now() - new Date(data.updated_at).getTime();
       if (Number.isFinite(ageMs) && ageMs > VOICE_STALE_AFTER_MS) {
-        await supabase.from("voice_states").delete().eq("user_id", uid);
+        if (connectionRef.current) return;
+        await supabase
+          .from("voice_states")
+          .delete()
+          .eq("user_id", uid)
+          .eq("channel_id", data.channel_id);
         return;
       }
 
@@ -1328,7 +1395,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       const updatedAt = new Date().toISOString();
       const { data: updatedRows, error } = await supabase
         .from("voice_states")
-        .update({ updated_at: updatedAt })
+        .update({
+          updated_at: updatedAt,
+          camera_on: cameraOnRef.current,
+          screen_on: screenSharingRef.current,
+        })
         .eq("user_id", userId)
         .eq("channel_id", channelId)
         .select("user_id");
@@ -1357,6 +1428,22 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       }
       if (seatError) return;
       if (!seat) {
+        // A throttled background tab can miss the stale window while LiveKit
+        // is still up. Rewrite the seat instead of dropping a live session.
+        if (sessionRef.current?.connected) {
+          await saveVoiceState({
+            user_id: userId,
+            channel_id: channelId,
+            server_id: connectionRef.current.serverId,
+            muted: mutedRef.current,
+            deafened: deafenedRef.current,
+            camera_on: cameraOnRef.current,
+            screen_on: screenSharingRef.current,
+            speaking: speakingLocalRef.current,
+            updated_at: new Date().toISOString(),
+          });
+          return;
+        }
         void leaveVoice();
       }
     }
@@ -1456,10 +1543,14 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             ) {
               return;
             }
-            if (cameraOnRef.current) {
+            const hadCamera = cameraOnRef.current;
+            const hadScreen = screenSharingRef.current;
+            cameraOnRef.current = false;
+            screenSharingRef.current = false;
+            if (hadCamera) {
               await session.setCameraEnabled(false);
             }
-            if (screenSharingRef.current) {
+            if (hadScreen) {
               playSound("screenshare-stop");
               await session.setScreenShareEnabled(false);
             }
@@ -1488,6 +1579,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     function onWake() {
       if (document.visibilityState === "hidden") return;
       void beat();
+      void enforcePermissions();
     }
     document.addEventListener("visibilitychange", onWake);
     window.addEventListener("online", onWake);
@@ -1729,6 +1821,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       screenQuality: mediaQuality.prefs.screenQuality,
       setCameraQuality,
       setScreenQuality,
+      lockSpeakPublish,
       setInputDeviceId: devices.setInputDeviceId,
       setOutputDeviceId: devices.setOutputDeviceId,
       setInputVolume: devices.setInputVolume,
@@ -1773,6 +1866,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       mediaQuality.prefs.screenQuality,
       setCameraQuality,
       setScreenQuality,
+      lockSpeakPublish,
       shouldSkipAutoJoin,
       clearSkipAutoJoin,
     ],

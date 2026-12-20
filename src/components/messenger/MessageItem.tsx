@@ -11,6 +11,10 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  containFixedStyle,
+  messengerPortalRoot,
+} from "@/lib/messenger-portal";
+import {
   Check,
   Copy,
   Forward,
@@ -105,14 +109,20 @@ function MessageFloatingMenu({
       const gap = 4;
       const spaceBelow = window.innerHeight - rect.bottom - gap;
       const openUp = spaceBelow < estimatedHeight && rect.top > spaceBelow;
-      setStyle({
-        position: "fixed",
-        right: Math.max(8, window.innerWidth - rect.right),
-        zIndex: 95,
-        ...(openUp
-          ? { bottom: Math.max(8, window.innerHeight - rect.top + gap) }
-          : { top: Math.min(window.innerHeight - 8, rect.bottom + gap) }),
-      });
+      const root = messengerPortalRoot(anchor);
+      setStyle(
+        containFixedStyle(
+          {
+            position: "fixed",
+            right: Math.max(8, window.innerWidth - rect.right),
+            zIndex: 95,
+            ...(openUp
+              ? { bottom: Math.max(8, window.innerHeight - rect.top + gap) }
+              : { top: Math.min(window.innerHeight - 8, rect.bottom + gap) }),
+          },
+          root,
+        ),
+      );
     }
     place();
     window.addEventListener("resize", place);
@@ -129,7 +139,7 @@ function MessageFloatingMenu({
     <div ref={menuRef} style={style} className={className}>
       {children}
     </div>,
-    document.body,
+    messengerPortalRoot(anchorRef.current),
   );
 }
 
@@ -156,6 +166,8 @@ type MessageItemProps = {
   roleColorByUserId?: Record<string, string>;
   /** Discover preview: look around only — no reply/edit/react/delete. */
   readOnly?: boolean;
+  /** Managers who can already see hidden authors should also see their quotes. */
+  revealHiddenAuthors?: boolean;
   customEmojis?: ServerEmoji[];
   emojiCatalog?: Map<string, ServerEmoji>;
   serverNamesById?: Record<string, string>;
@@ -198,6 +210,7 @@ export function MessageItem({
   serverNickByUserId,
   roleColorByUserId,
   readOnly = false,
+  revealHiddenAuthors = false,
   customEmojis = [],
   emojiCatalog,
   serverNamesById = {},
@@ -261,7 +274,9 @@ export function MessageItem({
     !!reply && (profileUi?.ignoredIds?.includes(reply.user_id) ?? false);
   const replyInboundBlocked =
     !!reply && inboundBlockedIds.includes(reply.user_id);
-  const replyHidden = replyBlocked || replyIgnored || replyInboundBlocked;
+  const replyHidden =
+    !revealHiddenAuthors &&
+    (replyBlocked || replyIgnored || replyInboundBlocked);
   const showToolbar = !readOnly && !message.optimistic && !editing;
 
   function openAuthorProfile(element: HTMLElement) {

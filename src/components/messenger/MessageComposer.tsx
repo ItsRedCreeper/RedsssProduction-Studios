@@ -12,6 +12,10 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  containFixedStyle,
+  messengerPortalRoot,
+} from "@/lib/messenger-portal";
+import {
   Eye,
   EyeOff,
   FileText,
@@ -471,14 +475,20 @@ export function MessageComposer({
       const height = emojiOpen ? 360 : stickerOpen ? 280 : 400;
       const spaceAbove = rect.top - 8;
       const openUp = spaceAbove >= height || spaceAbove > window.innerHeight - rect.bottom;
-      setPickerStyle({
-        position: "fixed",
-        right: Math.max(8, window.innerWidth - rect.right),
-        zIndex: 95,
-        ...(openUp
-          ? { bottom: Math.max(8, window.innerHeight - rect.top + 6) }
-          : { top: Math.min(window.innerHeight - 8, rect.bottom + 6) }),
-      });
+      const root = messengerPortalRoot(anchor);
+      setPickerStyle(
+        containFixedStyle(
+          {
+            position: "fixed",
+            right: Math.max(8, window.innerWidth - rect.right),
+            zIndex: 95,
+            ...(openUp
+              ? { bottom: Math.max(8, window.innerHeight - rect.top + 6) }
+              : { top: Math.min(window.innerHeight - 8, rect.bottom + 6) }),
+          },
+          root,
+        ),
+      );
     }
     place();
     window.addEventListener("resize", place);
@@ -1319,7 +1329,13 @@ export function MessageComposer({
               />
             )}
           </div>,
-          document.body,
+          messengerPortalRoot(
+            emojiOpen
+              ? emojiBtnRef.current
+              : stickerOpen
+                ? stickerBtnRef.current ?? emojiBtnRef.current
+                : gifBtnRef.current ?? emojiBtnRef.current,
+          ),
         )}
     </div>
   );

@@ -648,14 +648,15 @@ export function ServerSettingsModal({
     setDeletingServer(true);
     setError(null);
     const supabase = createClient();
-    const { error: deleteError } = await supabase
+    const { data: deletedRows, error: deleteError } = await supabase
       .from("servers")
       .delete()
       .eq("id", server.id)
-      .eq("owner_id", userId);
+      .eq("owner_id", userId)
+      .select("id");
     setDeletingServer(false);
-    if (deleteError) {
-      setError(deleteError.message || "Could not delete server.");
+    if (deleteError || !deletedRows?.length) {
+      setError(deleteError?.message || "Could not delete server.");
       return;
     }
     setDeleteConfirmOpen(false);
@@ -1400,12 +1401,13 @@ export function ServerSettingsModal({
       setError(detachError.message);
       return;
     }
-    const { error: deleteError } = await supabase
+    const { data: deletedRows, error: deleteError } = await supabase
       .from("channel_categories")
       .delete()
-      .eq("id", categoryId);
-    if (deleteError) {
-      setError(deleteError.message);
+      .eq("id", categoryId)
+      .select("id");
+    if (deleteError || !deletedRows?.length) {
+      setError(deleteError?.message ?? "Could not delete that category.");
       return;
     }
     onChannelsChanged(
@@ -1610,12 +1612,13 @@ export function ServerSettingsModal({
   async function deleteChannel(channelId: string) {
     setError(null);
     const supabase = createClient();
-    const { error: deleteError } = await supabase
+    const { data: deletedRows, error: deleteError } = await supabase
       .from("channels")
       .delete()
-      .eq("id", channelId);
-    if (deleteError) {
-      setError(deleteError.message);
+      .eq("id", channelId)
+      .select("id");
+    if (deleteError || !deletedRows?.length) {
+      setError(deleteError?.message ?? "Could not delete that channel.");
       setConfirmChannelId(null);
       return;
     }

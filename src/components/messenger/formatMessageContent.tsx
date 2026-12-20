@@ -66,7 +66,17 @@ export function formatMessageContent(
   const parts: ReactNode[] = [];
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-    const line = lines[lineIndex]!;
+    let line = lines[lineIndex]!;
+    const spoilerStart = line.indexOf("||");
+    if (spoilerStart >= 0 && line.indexOf("||", spoilerStart + 2) < 0) {
+      while (
+        lineIndex + 1 < lines.length &&
+        line.indexOf("||", line.indexOf("||") + 2) < 0
+      ) {
+        lineIndex += 1;
+        line += `\n${lines[lineIndex]!}`;
+      }
+    }
     const isLast = lineIndex === lines.length - 1;
 
     const header = line.match(/^(#{1,3}) (.+)$/);

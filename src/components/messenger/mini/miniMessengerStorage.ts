@@ -39,9 +39,11 @@ export function clampMiniBounds(
   viewportH = typeof window !== "undefined" ? window.innerHeight : 800,
 ): MiniMessengerBounds {
   const w = Math.min(Math.max(bounds.w, MINI_MIN_SIZE.w), Math.max(MINI_MIN_SIZE.w, viewportW - 16));
-  const h = Math.min(Math.max(bounds.h, MINI_MIN_SIZE.h), Math.max(MINI_MIN_SIZE.h, viewportH - 16));
+  // Keep the panel under the 56px navbar and above the bottom edge.
+  const maxH = Math.max(MINI_MIN_SIZE.h, viewportH - 56 - 8);
+  const h = Math.min(Math.max(bounds.h, MINI_MIN_SIZE.h), maxH);
   const x = Math.min(Math.max(bounds.x, 0), Math.max(0, viewportW - w));
-  const y = Math.min(Math.max(bounds.y, 56), Math.max(56, viewportH - h));
+  const y = Math.min(Math.max(bounds.y, 56), Math.max(56, viewportH - h - 8));
   return { x, y, w, h };
 }
 

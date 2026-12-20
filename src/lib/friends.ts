@@ -411,8 +411,14 @@ export async function declineOrCancelFriendRequest(requestId: string) {
     });
   }
 
-  const { error } = await supabase.from("friends").delete().eq("id", requestId);
-  if (error) return { error: error.message };
+  const { data: deletedRows, error } = await supabase
+    .from("friends")
+    .delete()
+    .eq("id", requestId)
+    .select("id");
+  if (error || !deletedRows?.length) {
+    return { error: error?.message ?? "Could not update that friend request." };
+  }
 
   return { error: null as string | null };
 }
@@ -455,8 +461,14 @@ export async function removeFriendship(edgeId: string) {
     });
   }
 
-  const { error } = await supabase.from("friends").delete().eq("id", edgeId);
-  if (error) return { error: error.message };
+  const { data: deletedRows, error } = await supabase
+    .from("friends")
+    .delete()
+    .eq("id", edgeId)
+    .select("id");
+  if (error || !deletedRows?.length) {
+    return { error: error?.message ?? "Could not remove that friendship." };
+  }
 
   // Keep the shared DM for both people — unfriending is not the same as closing/hiding chat.
   if (otherId !== user.id) {

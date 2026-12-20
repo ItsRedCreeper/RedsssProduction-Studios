@@ -218,6 +218,10 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         .eq("blocked_id", user.id),
     ]);
     if (requestId !== refreshRequestRef.current) return;
+    if (blocked.error || ignored.error || inbound.error) {
+      setLoading(false);
+      return;
+    }
     const hideActors = new Set([
       ...blocked.ids,
       ...ignored.ids,
@@ -478,6 +482,9 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
                     .select("blocker_id")
                     .eq("blocked_id", user.id),
                 ]);
+                if (blocked.error || ignored.error || inbound.error) {
+                  return;
+                }
                 if (
                   blocked.ids.includes(actor) ||
                   ignored.ids.includes(actor) ||
@@ -734,8 +741,14 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
           return meta.channel_id !== channelId && !item.link?.includes(channelId);
         }),
       );
+      const saveError = await saveChannelRead(user.id, channelId, when);
+      if (saveError) {
+        pendingChannelReadsRef.current.delete(channelId);
+        pendingChannelNotifCutoffRef.current.delete(channelId);
+        void refresh();
+        return;
+      }
       publishReadSync({ type: "channel", channelId, at: when });
-      await saveChannelRead(user.id, channelId, when);
       if ((channelReadGenRef.current.get(channelId) ?? 0) !== gen) return;
       const supabase = createClient();
       const deletes: PromiseLike<unknown>[] = [
@@ -814,8 +827,14 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
             !item.link?.includes(conversationId),
         ),
       );
+      const saveError = await saveDmRead(user.id, conversationId, when);
+      if (saveError) {
+        pendingDmReadsRef.current.delete(conversationId);
+        pendingDmNotifCutoffRef.current.delete(conversationId);
+        void refresh();
+        return;
+      }
       publishReadSync({ type: "dm", conversationId, at: when });
-      await saveDmRead(user.id, conversationId, when);
       const supabase = createClient();
       const deletes: PromiseLike<unknown>[] = [
         supabase

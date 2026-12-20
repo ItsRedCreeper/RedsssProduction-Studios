@@ -76,6 +76,7 @@ type BigProfileModalProps = {
   ready: BigProfileReadyData;
   isBlocked?: boolean;
   isIgnored?: boolean;
+  listsPending?: boolean;
   displayName?: string;
   nickname?: string | null;
   nicknameFor?: (userId: string | null | undefined) => string | null;
@@ -101,6 +102,7 @@ export function BigProfileModal({
   ready,
   isBlocked = false,
   isIgnored = false,
+  listsPending = false,
   displayName,
   nickname = null,
   nicknameFor,
@@ -586,7 +588,7 @@ export function BigProfileModal({
                 <Ban className="h-4 w-4" strokeWidth={1.75} />
                 Block
               </button>
-            ) : (
+            ) : listsPending ? null : (
               <>
                 <button
                   type="button"
@@ -925,7 +927,7 @@ export function BigProfileModal({
             </div>
             )}
 
-            {!isSelf && !isBlocked && !restricted && (
+            {!isSelf && !isBlocked && !restricted && !listsPending && (
               <>
                 <div
                   ref={friendsSectionRef}

@@ -56,10 +56,10 @@ export function MiniMessengerHost() {
     const leftMessenger = wasOnMessenger.current && mini.allowed;
     wasOnMessenger.current = !mini.allowed;
     if (!leftMessenger) return;
-    if (call?.connection || call?.outgoing || voice?.connection) {
+    if (call?.connection || call?.outgoing || call?.incoming || voice?.connection) {
       mini.openPanel();
     }
-  }, [mini, call?.connection, call?.outgoing, voice?.connection]);
+  }, [mini, call?.connection, call?.outgoing, call?.incoming, voice?.connection]);
 
   const title = useMemo(() => {
     if (call?.connection) {
@@ -70,6 +70,13 @@ export function MiniMessengerHost() {
     }
     return titleFromPath(mini.path);
   }, [mini.path, voice?.connection, call?.connection]);
+
+  const shellReady = mini.allowed && mini.open && !!voice;
+  const setShellMounted = mini.setShellMounted;
+  useEffect(() => {
+    setShellMounted(shellReady);
+    return () => setShellMounted(false);
+  }, [setShellMounted, shellReady]);
 
   if (!mini.allowed || !mini.open) return null;
 

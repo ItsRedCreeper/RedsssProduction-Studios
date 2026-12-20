@@ -35,31 +35,10 @@ export function LiveStatusDot({
   const { isBlocked } = useBlockedUsers();
   const hidden = hidesPresence(userId) || isBlocked(userId);
 
-  const propSeen = lastSeenAt ? Date.parse(lastSeenAt) : Number.NaN;
-  const liveSeen = live?.lastSeenAt ? Date.parse(live.lastSeenAt) : Number.NaN;
-  const propStatus = status?.toLowerCase() ?? null;
-  const liveStatus = live?.status?.toLowerCase() ?? null;
-  // Heartbeat can bump last_seen without the feed having the new manual status
-  // yet. Prefer an explicit prop status on mismatch unless live is clearly newer.
-  const statusMismatch =
-    propStatus != null && liveStatus != null && propStatus !== liveStatus;
-  const liveClearlyNewer =
-    !Number.isNaN(propSeen) &&
-    !Number.isNaN(liveSeen) &&
-    liveSeen > propSeen + 4_000;
-  const preferProps =
-    status != null &&
-    (statusMismatch
-      ? !liveClearlyNewer
-      : !Number.isNaN(propSeen) &&
-        (Number.isNaN(liveSeen) || propSeen >= liveSeen));
-
-  const mergedStatus = preferProps
-    ? status
-    : (live?.status ?? status ?? null);
-  const mergedLastSeen = preferProps
-    ? (lastSeenAt ?? live?.lastSeenAt ?? null)
-    : (live?.lastSeenAt ?? lastSeenAt ?? null);
+  // A feed snapshot is already redacted. Null last-seen means Offline/Invisible,
+  // so hydrate-time Online props must not win.
+  const mergedStatus = live ? (live.status ?? null) : (status ?? null);
+  const mergedLastSeen = live ? (live.lastSeenAt ?? null) : (lastSeenAt ?? null);
 
   return (
     <StatusPresenceBadge

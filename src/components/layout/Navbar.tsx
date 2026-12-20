@@ -96,6 +96,8 @@ export function Navbar() {
   useEffect(() => {
     setNavOpen(false);
     setVoiceMenuOpen(false);
+    setNotificationsOpen(false);
+    setAccountSettingsOpen(false);
   }, [pathname]);
 
   useEffect(() => {

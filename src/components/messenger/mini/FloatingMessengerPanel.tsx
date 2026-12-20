@@ -118,6 +118,7 @@ export function FloatingMessengerPanel({
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", endDrag);
     window.removeEventListener("pointercancel", endDrag);
+    window.removeEventListener("lostpointercapture", endDrag);
   }, [onPointerMove]);
 
   // Panel can unmount/minimize mid-drag — drop window listeners.
@@ -128,6 +129,7 @@ export function FloatingMessengerPanel({
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", endDrag);
       window.removeEventListener("pointercancel", endDrag);
+      window.removeEventListener("lostpointercapture", endDrag);
     };
   }, [onPointerMove, endDrag]);
 
@@ -145,9 +147,15 @@ export function FloatingMessengerPanel({
       origin: { ...mini.bounds },
       edge,
     };
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      /* ignore */
+    }
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", endDrag);
     window.addEventListener("pointercancel", endDrag);
+    window.addEventListener("lostpointercapture", endDrag);
   }
 
   if (!mini.open) return null;
@@ -198,6 +206,7 @@ export function FloatingMessengerPanel({
   return (
     <div
       ref={panelRef}
+      data-mini-messenger-root=""
       role="dialog"
       aria-label="Messenger"
       className="fixed z-[85] flex flex-col overflow-hidden rounded-xl border border-[var(--ms-border)] bg-[var(--ms-chat)] shadow-2xl shadow-black/60"

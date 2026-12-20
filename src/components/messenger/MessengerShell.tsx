@@ -12,6 +12,10 @@ import {
   type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
+import {
+  containFixedStyle,
+  messengerPortalRoot,
+} from "@/lib/messenger-portal";
 import { Hash, MessagesSquare, Volume2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
@@ -218,6 +222,7 @@ import { roleColorForMember } from "@/lib/roles";
 import {
   contentHasMentionSignal,
   displayUserFacingText,
+  redactSpoilers,
   encodeMentions,
   stripUnauthorizedEveryoneMentions,
   type MentionMaps,
@@ -283,6 +288,38 @@ function keepNewerEdit(
 }
 
 /** A fresh page that stubs a missing parent also drops a stale cached parent. */
+async function stubGoneReplyParents(
+  rows: ChatMessage[],
+  table: "messages" | "dm_messages",
+) {
+  const loaded = new Set(rows.map((row) => row.id));
+  const missing = [
+    ...new Set(
+      rows
+        .map((row) => row.reply_to_id)
+        .filter((id): id is string => !!id && !loaded.has(id)),
+    ),
+  ];
+  if (missing.length === 0) return rows;
+  const supabase = createClient();
+  const { data, error } = await supabase.from(table).select("id").in("id", missing);
+  if (error) return rows;
+  const alive = new Set((data ?? []).map((row) => row.id));
+  return rows.map((row) => {
+    if (!row.reply_to_id || loaded.has(row.reply_to_id) || alive.has(row.reply_to_id)) {
+      return row;
+    }
+    if (!row.reply_to) return row;
+    return {
+      ...row,
+      reply_to: {
+        ...row.reply_to,
+        content: "Original message was deleted.",
+      },
+    };
+  });
+}
+
 function dropDeletedReplyParents(
   map: Map<string, ChatMessage>,
   fetched: ChatMessage[],
@@ -520,12 +557,17 @@ export function MessengerShell({
   const [selfTyping, setSelfTyping] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [dmMessages, setDmMessages] = useState<ChatMessage[]>([]);
+  const dmMessagesRef = useRef(dmMessages);
   const [reactions, setReactions] = useState<Reaction[]>([]);
   const [threads, setThreads] = useState<DmThread[]>([]);
   const [voiceStates, setVoiceStates] = useState<VoiceState[]>([]);
   const [readAt, setReadAt] = useState<Record<string, string>>({});
   const readAtRef = useRef<Record<string, string>>(readAt);
   readAtRef.current = readAt;
+  const readReloadSeqRef = useRef(0);
+  const readReloadStartedRef = useRef(0);
+  const readWriteAtRef = useRef<Record<string, number>>({});
+  const dmReadWriteAtRef = useRef<Record<string, number>>({});
   const [viewAccessTick, setViewAccessTick] = useState(0);
   const [dmReadAt, setDmReadAt] = useState<Record<string, string>>({});
   /** Read cursor when the channel/DM was opened — used for the New messages divider. */
@@ -596,6 +638,9 @@ export function MessengerShell({
   const [voiceChatOpen, setVoiceChatOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchExtraHits, setSearchExtraHits] = useState<ChatMessage[]>([]);
+  const [jumpTarget, setJumpTarget] = useState<{ id: string; pages: number } | null>(null);
+  const [deepLinkJumpPending, setDeepLinkJumpPending] = useState(false);
   const [requestEditMessageId, setRequestEditMessageId] = useState<string | null>(
     null,
   );
@@ -654,6 +699,7 @@ export function MessengerShell({
   const threadsRequest = useRef(0);
   const rolesReloadRequest = useRef(0);
   const channelApplySeqRef = useRef(0);
+  const catalogReloadRef = useRef<(() => void) | null>(null);
   const sendRequest = useRef(0);
   const sendingRef = useRef(false);
   const messagesChannelRef = useRef<string | null>(null);
@@ -683,6 +729,7 @@ export function MessengerShell({
   routeServerRef.current = routeServerId;
   activeChannelRef.current = activeChannelId;
   messagesRef.current = messages;
+  dmMessagesRef.current = dmMessages;
   conversationRef.current = activeConversationId;
   userIdRef.current = user?.id ?? null;
   channelIdsRef.current = new Set(channels.map((channel) => channel.id));
@@ -1027,7 +1074,10 @@ export function MessengerShell({
     } = supabase.auth.onAuthStateChange((event) => {
       if (event !== "SIGNED_OUT") return;
       try {
-        if (sessionStorage.getItem("redsss-signout")) return;
+        if (sessionStorage.getItem("redsss-signout")) {
+          sessionStorage.removeItem("redsss-signout");
+          return;
+        }
       } catch {
         /* ignore */
       }
@@ -1070,6 +1120,7 @@ export function MessengerShell({
             setPinsOpen(false);
             setPinnedExtra([]);
             setForwardMessage(null);
+            catalogReloadRef.current?.();
           }
           return;
         }
@@ -1082,9 +1133,9 @@ export function MessengerShell({
           (min, row) => Math.min(min, Date.parse(row.created_at)),
           Infinity,
         );
-        setMessages((prev) => {
+        const merged = (() => {
           const map = new Map<string, ChatMessage>();
-          for (const row of prev) {
+          for (const row of messagesRef.current) {
             // Keep optimistic sends, thread replies, rows that arrived after the RPC started,
             // and older paged history. Prune deleted main-channel rows inside the fetched window.
             const isTemp = row.id.startsWith("temp-");
@@ -1108,7 +1159,12 @@ export function MessengerShell({
           return [...map.values()].sort(
             (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
           );
-        });
+        })();
+        const stubbed =
+          !("reactionsLoaded" in result) || result.reactionsLoaded !== false
+            ? await stubGoneReplyParents(merged, "messages")
+            : merged;
+        if (!cancelled) setMessages(stubbed);
         if (!("reactionsLoaded" in result) || result.reactionsLoaded !== false) {
           setReactions((prev) => {
             // Replace reactions for fetched messages so offline removals disappear.
@@ -1174,9 +1230,9 @@ export function MessengerShell({
           (min, row) => Math.min(min, Date.parse(row.created_at)),
           Infinity,
         );
-        setDmMessages((prev) => {
+        const mergedDm = (() => {
           const map = new Map<string, ChatMessage>();
-          for (const row of prev) {
+          for (const row of dmMessagesRef.current) {
             const isTemp = row.id.startsWith("temp-");
             const rowTs = Date.parse(row.created_at);
             const arrivedDuringFetch = !Number.isNaN(rowTs) && rowTs >= dmFetchStartedAt - 1000;
@@ -1193,7 +1249,11 @@ export function MessengerShell({
           return [...map.values()].sort(
             (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
           );
-        });
+        })();
+        const stubbedDm = await stubGoneReplyParents(mergedDm, "dm_messages");
+        if (!cancelled && conversationRef.current === conversationId) {
+          setDmMessages(stubbedDm);
+        }
         const ids = hydrated
           .map((row) => row.id)
           .filter((id) => !id.startsWith("temp-"));
@@ -1297,8 +1357,27 @@ export function MessengerShell({
   }, [pathname, searchParams, wantsPreview, previewMode]);
 
   useEffect(() => {
+    const tab = searchParams.get("friends");
+    if (
+      tab !== "add" &&
+      tab !== "pending" &&
+      tab !== "friends" &&
+      tab !== "online" &&
+      tab !== "blocked" &&
+      tab !== "ignored"
+    ) {
+      return;
+    }
+    profileUi?.openFriends(tab);
+    const next = new URLSearchParams(searchParams.toString());
+    next.delete("friends");
+    const qs = next.toString();
+    navigate(qs ? `${pathname}?${qs}` : pathname, "replace");
+  }, [searchParams, profileUi, navigate, pathname]);
+
+  useEffect(() => {
     setMobileListOpen(false);
-  }, [pathname, activeChannelId, activeConversationId]);
+  }, [pathname, searchParams, activeChannelId, activeConversationId]);
 
   // History navigation keeps this shell mounted. Close sheets and modals that
   // would otherwise cover the next channel or submit against the new target.
@@ -1306,6 +1385,8 @@ export function MessengerShell({
     setInviteOpen(false);
     setCreateChannelOpen(false);
     setCreateCategoryOpen(false);
+    setCreateOpen(false);
+    setGroupDmOpen(false);
     setPollOpen(false);
     setEditChannelId(null);
     setSettingsOpen(false);
@@ -1313,7 +1394,7 @@ export function MessengerShell({
     if (window.matchMedia("(min-width: 1024px)").matches) return;
     setMembersOpen(false);
     setVoiceChatOpen(false);
-  }, [pathname, activeServerId, activeChannelId, activeConversationId]);
+  }, [pathname, searchParams, activeServerId, activeChannelId, activeConversationId]);
 
   useEffect(() => {
     if (!authLoading) {
@@ -2128,25 +2209,56 @@ export function MessengerShell({
   useEffect(() => {
     if (!user) return;
     const supabase = createClient();
+    readReloadStartedRef.current = Date.now();
+    const readReloadSeq = ++readReloadSeqRef.current;
     void supabase
       .from("user_channel_reads")
       .select("*")
       .eq("user_id", user.id)
-      .then(({ data }) => {
+      .then(({ data, error }) => {
+        if (error || readReloadSeq !== readReloadSeqRef.current) return;
         const map: Record<string, string> = {};
         for (const row of data ?? []) map[row.channel_id] = row.last_read_at;
-        setReadAt((prev) => (reconnectTick > 0 ? map : { ...map, ...prev }));
+        setReadAt((prev) => {
+          if (reconnectTick === 0) return { ...map, ...prev };
+          const next = { ...map };
+          for (const [channelId, at] of Object.entries(prev)) {
+            const localWrite = readWriteAtRef.current[channelId] ?? 0;
+            if (
+              localWrite >= readReloadStartedRef.current &&
+              (!next[channelId] || Date.parse(at) >= Date.parse(next[channelId]))
+            ) {
+              next[channelId] = at;
+            }
+          }
+          return next;
+        });
       });
     void supabase
       .from("user_dm_reads")
       .select("*")
       .eq("user_id", user.id)
-      .then(({ data }) => {
+      .then(({ data, error }) => {
+        if (error || readReloadSeq !== readReloadSeqRef.current) return;
         const map: Record<string, string> = {};
         for (const row of (data as { conversation_id: string; last_read_at: string }[] | null) ?? []) {
           map[row.conversation_id] = row.last_read_at;
         }
-        setDmReadAt((prev) => (reconnectTick > 0 ? map : { ...map, ...prev }));
+        setDmReadAt((prev) => {
+          if (reconnectTick === 0) return { ...map, ...prev };
+          const next = { ...map };
+          for (const [conversationId, at] of Object.entries(prev)) {
+            const localWrite = dmReadWriteAtRef.current[conversationId] ?? 0;
+            if (
+              localWrite >= readReloadStartedRef.current &&
+              (!next[conversationId] ||
+                Date.parse(at) >= Date.parse(next[conversationId]))
+            ) {
+              next[conversationId] = at;
+            }
+          }
+          return next;
+        });
       });
 
     function applyChannelRead(
@@ -2163,6 +2275,7 @@ export function MessengerShell({
         ) {
           return prev;
         }
+        readWriteAtRef.current[channelId] = Date.now();
         return { ...prev, [channelId]: at };
       });
     }
@@ -2180,6 +2293,7 @@ export function MessengerShell({
         ) {
           return prev;
         }
+        dmReadWriteAtRef.current[conversationId] = Date.now();
         return { ...prev, [conversationId]: at };
       });
     }
@@ -3386,7 +3500,11 @@ export function MessengerShell({
           void reloadRoles();
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          bumpReconnect({ resubscribe: true });
+        }
+      });
     return () => {
       cancelled = true;
       void supabase.removeChannel(channel);
@@ -3430,7 +3548,17 @@ export function MessengerShell({
         setCategories(categoryResult.data as Category[]);
       }
     }
+    const reloadCatalog = () => {
+      void reloadChannelsAndCategories();
+    };
+    catalogReloadRef.current = reloadCatalog;
     void reloadChannelsAndCategories();
+    // Overwrite View Channel loss does not deliver a Realtime UPDATE to the
+    // victim, because they can no longer SELECT the hidden row. Refetch the
+    // catalog so the sidebar and open channel drop without waiting for reconnect.
+    const catalogTimer = window.setInterval(() => {
+      void reloadChannelsAndCategories();
+    }, 15_000);
 
     const channel = supabase
       .channel(`channels-visibility:${serverId}`)
@@ -3458,9 +3586,17 @@ export function MessengerShell({
           void reloadChannelsAndCategories();
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          bumpReconnect({ resubscribe: true });
+        }
+      });
     return () => {
       cancelled = true;
+      window.clearInterval(catalogTimer);
+      if (catalogReloadRef.current === reloadCatalog) {
+        catalogReloadRef.current = null;
+      }
       void supabase.removeChannel(channel);
     };
   }, [activeServerId, previewMode, realtimeEpoch, reconnectTick]);
@@ -3780,8 +3916,8 @@ export function MessengerShell({
     ) {
       if (!stillCurrent()) return;
       // Merge by id so a realtime insert during the query is not wiped.
-      setMessages((prev) => {
-        const map = new Map(prev.map((row) => [row.id, row]));
+      const merged = (() => {
+        const map = new Map(messagesRef.current.map((row) => [row.id, row]));
         for (const row of nextMessages) {
           map.set(row.id, keepNewerEdit(map.get(row.id), row));
         }
@@ -3789,7 +3925,12 @@ export function MessengerShell({
         return [...map.values()].sort(
           (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
         );
-      });
+      })();
+      const stubbed = parentsAuthoritative
+        ? await stubGoneReplyParents(merged, "messages")
+        : merged;
+      if (!stillCurrent()) return;
+      setMessages(stubbed);
       setReactions((prev) => {
         const map = new Map(prev.map((row) => [row.id, row]));
         for (const row of reactionRows ?? []) map.set(row.id, row);
@@ -3900,6 +4041,7 @@ export function MessengerShell({
           setPinnedExtra([]);
           setForwardMessage(null);
           setPollVotesByMessage({});
+          catalogReloadRef.current?.();
         }
         setLoadingChannelMessages(false);
         return;
@@ -4446,15 +4588,17 @@ export function MessengerShell({
       const hydrated = await fillHiddenReplyAuthors(
         hydrateMessages(rows, profiles, parents),
       );
-      setDmMessages((prev) => {
-        const map = new Map(prev.map((row) => [row.id, row]));
+      const mergedDm = (() => {
+        const map = new Map(dmMessagesRef.current.map((row) => [row.id, row]));
         for (const row of hydrated) {
           map.set(row.id, keepNewerEdit(map.get(row.id), row));
         }
         return [...map.values()].sort(
           (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
         );
-      });
+      })();
+      const stubbedDm = await stubGoneReplyParents(mergedDm, "dm_messages");
+      if (stillCurrent()) setDmMessages(stubbedDm);
       setReactions((prev) => {
         const map = new Map(prev.map((row) => [row.id, row]));
         for (const row of (reactionRows as Reaction[]) ?? []) map.set(row.id, row);
@@ -4760,6 +4904,7 @@ export function MessengerShell({
         setReadAt((prev) => {
           const current = prev[channelId];
           if (current && Date.parse(current) >= Date.parse(at)) return prev;
+          readWriteAtRef.current[channelId] = Date.now();
           return { ...prev, [channelId]: at };
         });
       }
@@ -4794,6 +4939,8 @@ export function MessengerShell({
     attentionTick,
   ]);
 
+  const typingApplyGenRef = useRef(0);
+  const typingDeletedAtRef = useRef<Record<string, number>>({});
   async function applyTypingRow(
     row: {
       user_id?: string;
@@ -4802,6 +4949,7 @@ export function MessengerShell({
     selfId: string,
     setter: typeof setTypingUsers,
     removed: boolean,
+    typingGen: number,
   ) {
     const userId = row?.user_id;
     if (!userId || userId === selfId) return;
@@ -4813,6 +4961,7 @@ export function MessengerShell({
       return;
     }
     if (removed) {
+      typingDeletedAtRef.current[userId] = Date.now();
       setter((prev) => {
         if (!prev[userId]) return prev;
         const next = { ...prev };
@@ -4821,9 +4970,13 @@ export function MessengerShell({
       });
       return;
     }
+    if (typingApplyGenRef.current !== typingGen) return;
     const stamped = row?.updated_at ? Date.parse(row.updated_at) : Date.now();
     if (!Number.isNaN(stamped) && Date.now() - stamped > 10_000) return;
+    const hydrateStarted = Date.now();
     const profiles = await loadProfiles([userId]);
+    if (typingApplyGenRef.current !== typingGen) return;
+    if ((typingDeletedAtRef.current[userId] ?? 0) >= hydrateStarted) return;
     const profileRow = profiles[0];
     setter((prev) => ({
       ...prev,
@@ -4859,6 +5012,7 @@ export function MessengerShell({
       typingKey.startsWith("dm:") ? activeConversationId : null;
     setSelfTyping(false);
     setTypingUsers({});
+    const typingGen = ++typingApplyGenRef.current;
     const supabase = createClient();
     const filter = scopeChannelId
       ? `channel_id=eq.${scopeChannelId}`
@@ -4882,10 +5036,15 @@ export function MessengerShell({
             selfId,
             setTypingUsers,
             payload.eventType === "DELETE",
+            typingGen,
           );
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          bumpReconnect({ resubscribe: true });
+        }
+      });
     typingChannelRef.current = channel;
     void (async () => {
       let query = supabase
@@ -4896,8 +5055,9 @@ export function MessengerShell({
         ? query.eq("channel_id", scopeChannelId)
         : query.eq("conversation_id", scopeConversationId!);
       const { data } = await query;
+      if (typingApplyGenRef.current !== typingGen) return;
       for (const row of data ?? []) {
-        void applyTypingRow(row, selfId, setTypingUsers, false);
+        void applyTypingRow(row, selfId, setTypingUsers, false, typingGen);
       }
     })();
     if (typingWantedRef.current) {
@@ -4917,6 +5077,7 @@ export function MessengerShell({
       });
     }, 400);
     return () => {
+      typingApplyGenRef.current += 1;
       window.clearInterval(tick);
       if (typingWantedRef.current && user?.id) {
         let clear = supabase
@@ -4941,6 +5102,8 @@ export function MessengerShell({
     activeChannelId,
     activeChannel?.type,
     user,
+    realtimeEpoch,
+    reconnectTick,
   ]);
 
   // Watch ALL DM threads for typing so the sidebar shows who is typing even
@@ -5015,7 +5178,11 @@ export function MessengerShell({
           }));
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          bumpReconnect({ resubscribe: true });
+        }
+      });
     void (async () => {
       if (watchIds.length === 0) return;
       const { data } = await supabase
@@ -5066,7 +5233,7 @@ export function MessengerShell({
       window.clearInterval(tick);
       void supabase.removeChannel(channel);
     };
-  }, [user, pane, dmThreadWatchKey, activeConversationId]);
+  }, [user, pane, dmThreadWatchKey, activeConversationId, realtimeEpoch, reconnectTick]);
 
   useEffect(() => {
     if (
@@ -5088,7 +5255,15 @@ export function MessengerShell({
         .order("created_at", { ascending: false });
       if (cancelled || pinError || !data) return;
       const profiles = await loadProfiles(data.map((row) => row.user_id));
-      if (!cancelled) setPinnedExtra(hydrateMessages(data, profiles));
+      if (cancelled) return;
+      const fetched = hydrateMessages(data, profiles);
+      setPinnedExtra((prev) => {
+        const map = new Map(fetched.map((message) => [message.id, message]));
+        for (const message of prev) {
+          if (!map.has(message.id) && message.pinned) map.set(message.id, message);
+        }
+        return [...map.values()].filter((message) => message.pinned);
+      });
     })();
     return () => {
       cancelled = true;
@@ -5110,7 +5285,14 @@ export function MessengerShell({
       if (cancelled || pinError || !data) return;
       const profiles = await loadProfiles(data.map((row) => row.user_id));
       if (!cancelled) {
-        setPinnedExtra(hydrateMessages(dmRowsToMessages(data), profiles));
+        const fetched = hydrateMessages(dmRowsToMessages(data), profiles);
+        setPinnedExtra((prev) => {
+          const map = new Map(fetched.map((message) => [message.id, message]));
+          for (const message of prev) {
+            if (!map.has(message.id) && message.pinned) map.set(message.id, message);
+          }
+          return [...map.values()].filter((message) => message.pinned);
+        });
       }
     })();
     return () => {
@@ -5394,17 +5576,29 @@ export function MessengerShell({
   // SPEAK denied → stay muted and stop camera/screen immediately.
   useEffect(() => {
     if (!connection || canSpeakInConnectedChannel) return;
-    if (!muted) voice.toggleMute();
-    if (voice.cameraOn) void voice.toggleCamera();
-    if (voice.screenSharing) void voice.toggleScreenShare();
+    void voice.lockSpeakPublish();
   }, [connection, canSpeakInConnectedChannel, muted, voice]);
 
   // Timeout while seated — leave immediately (realtime may not publish timed_out_until).
   useEffect(() => {
-    if (!connection || !isTimedOut) return;
+    if (!connection) return;
     if (connection.serverId !== activeServerId) return;
+    // timeoutsPending is a composer/join gate. Reloading chrome must not
+    // treat "timeouts not loaded yet" as an actual timeout and drop voice.
+    const actuallyTimedOut =
+      !isServerOwner &&
+      !myPerms.ADMINISTRATOR &&
+      !!selfMember?.timed_out_until &&
+      Date.parse(selfMember.timed_out_until) > Date.now();
+    if (!actuallyTimedOut) return;
     void leaveVoiceRef.current();
-  }, [connection, isTimedOut, activeServerId]);
+  }, [
+    connection,
+    activeServerId,
+    isServerOwner,
+    myPerms.ADMINISTRATOR,
+    selfMember?.timed_out_until,
+  ]);
 
   // Poll timeouts — timed_out_until is excluded from realtime publication.
   useEffect(() => {
@@ -5810,15 +6004,28 @@ export function MessengerShell({
   useEffect(() => {
     if (pane !== "server" || !routeServerId || loadingServers) return;
     if (wantsPreview || previewMode || isMemberOfActiveServer) return;
-    navigate(messengerHomePath(), "replace");
+    // Copied member links have no preview flag. Open the public preview and
+    // keep ?msg= / ?thread= so a non-member is not bounced Home.
+    const path = routeChannelId
+      ? messengerChannelPath(routeServerId, routeChannelId)
+      : messengerServerPath(routeServerId);
+    const keep = new URLSearchParams();
+    keep.set("preview", "1");
+    const msg = searchParams.get("msg");
+    const thread = searchParams.get("thread");
+    if (msg) keep.set("msg", msg);
+    if (thread) keep.set("thread", thread);
+    navigate(`${path}?${keep.toString()}`, "replace");
   }, [
     pane,
     routeServerId,
+    routeChannelId,
     loadingServers,
     wantsPreview,
     previewMode,
     isMemberOfActiveServer,
     navigate,
+    searchParams,
   ]);
 
   // Land only on VIEW_CHANNEL-visible channels (bare URL, deep link, or lost access).
@@ -5927,13 +6134,20 @@ export function MessengerShell({
       map[member.user_id] = member.nickname?.trim() || member.username;
     }
     for (const thread of threads) {
-      if (!map[thread.otherUserId]) map[thread.otherUserId] = thread.username;
+      const nick = profileUi?.nicknameFor(thread.otherUserId);
+      if (!map[thread.otherUserId]) {
+        map[thread.otherUserId] = nick?.trim() || thread.username;
+      }
+      for (const id of thread.participantIds ?? []) {
+        if (map[id]) continue;
+        map[id] = profileUi?.nicknameFor(id)?.trim() || "User";
+      }
     }
     if (user?.id && profile?.username) {
       map[user.id] = profile.username;
     }
     return map;
-  }, [members, threads, user?.id, profile?.username]);
+  }, [members, threads, user?.id, profile?.username, profileUi]);
 
   const visibleMembers = useMemo(
     () => members.filter((member) => !isBlocked(member.user_id)),
@@ -5958,7 +6172,7 @@ export function MessengerShell({
       const users = peerIds.map((id) => {
         const fromThread =
           !activeThread.isGroup && id === activeThread.otherUserId
-            ? activeThread.username
+            ? profileUi?.nicknameFor(id)?.trim() || activeThread.username
             : null;
         const fromMap = reactorNamesById[id];
         let label = fromThread || fromMap || "User";
@@ -6025,6 +6239,22 @@ export function MessengerShell({
         username: member.nickname?.trim() || member.username,
       };
     }
+    for (const thread of threads) {
+      const ids = thread.isGroup
+        ? (thread.participantIds ?? [])
+        : thread.otherUserId
+          ? [thread.otherUserId]
+          : [];
+      for (const id of ids) {
+        if (usersById[id]) continue;
+        usersById[id] = {
+          id,
+          username:
+            profileUi?.nicknameFor(id)?.trim() ||
+            (id === thread.otherUserId ? thread.username : "User"),
+        };
+      }
+    }
     const rolesById: MentionMaps["rolesById"] = {};
     for (const role of serverRoles) {
       rolesById[role.id] = { id: role.id, name: role.name };
@@ -6034,7 +6264,7 @@ export function MessengerShell({
       channelsById[channel.id] = { id: channel.id, name: channel.name };
     }
     return { usersById, rolesById, channelsById };
-  }, [members, serverRoles, visibleChannels]);
+  }, [members, serverRoles, visibleChannels, threads, profileUi]);
 
   const roleNames = useMemo(
     () => serverRoles.map((role) => role.name),
@@ -6470,9 +6700,9 @@ export function MessengerShell({
         (min, row) => Math.min(min, Date.parse(row.created_at)),
         Infinity,
       );
-      setMessages((prev) => {
+      const mergedThread = (() => {
         const map = new Map<string, ChatMessage>();
-        for (const row of prev) {
+        for (const row of messagesRef.current) {
           // Reconnect keeps thread rows the main-channel page omits. Drop
           // replies the latest thread page proves were deleted while offline.
           if (row.thread_id === threadId) {
@@ -6500,7 +6730,9 @@ export function MessengerShell({
         return [...map.values()].sort(
           (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
         );
-      });
+      })();
+      const stubbedThread = await stubGoneReplyParents(mergedThread, "messages");
+      if (activeThreadId === threadId) setMessages(stubbedThread);
       setThreadHasMore(result.hasMore);
       setThreadMessagesLoadedFor(threadId);
       const reactionIds = [
@@ -6708,8 +6940,16 @@ export function MessengerShell({
     if (!userId) return;
     lastTypingSentRef.current = 0;
     const supabase = createClient();
-    void supabase.from("typing_states").delete().eq("user_id", userId);
-  }, [user?.id]);
+    let clear = supabase.from("typing_states").delete().eq("user_id", userId);
+    if (pane === "home" && activeConversationId) {
+      clear = clear.eq("conversation_id", activeConversationId);
+    } else if (activeChannelId) {
+      clear = clear.eq("channel_id", activeChannelId);
+    } else {
+      return;
+    }
+    void clear;
+  }, [user?.id, pane, activeConversationId, activeChannelId]);
 
   const [unreadDotTick, setUnreadDotTick] = useState(0);
   useEffect(() => {
@@ -7006,6 +7246,31 @@ export function MessengerShell({
 
   const searchNeedle =
     searchOpen ? searchQuery.trim().toLowerCase() : "";
+  useEffect(() => {
+    if (!searchNeedle || dmMode || activeThreadId || !activeChannelId || previewMode) {
+      setSearchExtraHits([]);
+      return;
+    }
+    let cancelled = false;
+    const channelId = activeChannelId;
+    void (async () => {
+      const supabase = createClient();
+      const { data, error } = await supabase
+        .from("messages")
+        .select("*")
+        .eq("channel_id", channelId)
+        .not("thread_id", "is", null)
+        .ilike("content", `%${searchNeedle.replace(/[%_]/g, "")}%`)
+        .order("created_at", { ascending: false })
+        .limit(40);
+      if (cancelled || error || !data) return;
+      const profiles = await loadProfiles(data.map((row) => row.user_id));
+      if (!cancelled) setSearchExtraHits(hydrateMessages(data, profiles));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [searchNeedle, dmMode, activeThreadId, activeChannelId, previewMode]);
   const activeThreadMeta = activeThreadId
     ? channelThreads.find((thread) => thread.id === activeThreadId) ?? null
     : null;
@@ -7067,14 +7332,22 @@ export function MessengerShell({
   const visibleMessages = useMemo(
     () =>
       searchNeedle
-        ? threadScopedMessages.filter((message) =>
-            messageMatchesSearch(message, searchNeedle),
-          )
+        ? [
+            ...threadScopedMessages,
+            ...(!activeThreadId
+              ? searchExtraHits.filter(
+                  (message) =>
+                    !threadScopedMessages.some((row) => row.id === message.id),
+                )
+              : []),
+          ].filter((message) => messageMatchesSearch(message, searchNeedle))
         : threadScopedMessages,
     // messageMatchesSearch closes over display names and mention maps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       threadScopedMessages,
+      searchExtraHits,
+      activeThreadId,
       searchNeedle,
       dmMode,
       profileUi,
@@ -7368,13 +7641,14 @@ export function MessengerShell({
       await call.leaveCall();
     }
     const supabase = createClient();
-    const { error: hideError } = await supabase
+    const { data: hiddenRows, error: hideError } = await supabase
       .from("dm_participants")
       .update({ hidden: true })
       .eq("conversation_id", threadId)
-      .eq("user_id", user.id);
-    if (hideError) {
-      setError(hideError.message);
+      .eq("user_id", user.id)
+      .select("conversation_id");
+    if (hideError || !hiddenRows?.length) {
+      setError(hideError?.message ?? "Could not close that conversation.");
       return;
     }
     setThreads((prev) => prev.filter((thread) => thread.id !== threadId));
@@ -7392,25 +7666,36 @@ export function MessengerShell({
       nodes[0] ??
       null;
     if (!element) return false;
-    element.scrollIntoView({ behavior: "smooth", block: "center" });
+    element.scrollIntoView({ behavior: "auto", block: "center" });
     element.classList.add("bg-accent/15");
     window.setTimeout(() => element.classList.remove("bg-accent/15"), 1200);
     setPinsOpen(false);
     return true;
   }
 
-  const [jumpTarget, setJumpTarget] = useState<{ id: string; pages: number } | null>(null);
-  const [deepLinkJumpPending, setDeepLinkJumpPending] = useState(false);
   const deepLinkThreadHandledRef = useRef<string | null>(null);
   const deepLinkHandledRef = useRef<string | null>(null);
+  const deepLinkHrefRef = useRef<string | null>(null);
   const deepLinkPagesRef = useRef<{ key: string; count: number }>({ key: "", count: 0 });
 
   function jumpToMessage(messageId: string) {
+    setShowUnreadDivider(false);
     if (searchOpen) {
       setSearchOpen(false);
       setSearchQuery("");
+      setJumpTarget({ id: messageId, pages: 0 });
+      setPinsOpen(false);
+      return;
     }
-    const pinned = pinnedExtra.find((message) => message.id === messageId);
+    if (voiceMode && !voiceChatOpen) {
+      setVoiceChatOpen(true);
+      setJumpTarget({ id: messageId, pages: 0 });
+      setPinsOpen(false);
+      return;
+    }
+    const pinned =
+      pinnedExtra.find((message) => message.id === messageId) ??
+      searchExtraHits.find((message) => message.id === messageId);
     const loaded = messages.find((message) => message.id === messageId);
     const threadId = pinned?.thread_id ?? loaded?.thread_id ?? null;
     if (threadId && threadId !== activeThreadId) {
@@ -7440,8 +7725,15 @@ export function MessengerShell({
   // State-driven paging for jumpToMessage so every page sees fresh hasMore/cursor state.
   useEffect(() => {
     if (!jumpTarget) return;
+    if (searchOpen) return;
+    if (voiceMode && !voiceChatOpen) {
+      setVoiceChatOpen(true);
+      return;
+    }
+    if (loadingChannelMessages || loadingDmMessages) return;
     if (highlightMessageNode(jumpTarget.id)) {
       setJumpTarget(null);
+      setDeepLinkJumpPending(false);
       return;
     }
     // Opening a thread pin sets jumpTarget before that thread's page arrives.
@@ -7468,7 +7760,7 @@ export function MessengerShell({
     if (dmMode) void loadOlderDm();
     else void loadOlderChannel();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally drives one page per fresh render
-  }, [jumpTarget, loadingOlderMessages, dmMode, dmHasMore, activeThreadId, threadHasMore, channelHasMore, messages.length, dmMessages.length, threadMessagesLoadedFor]);
+  }, [jumpTarget, loadingOlderMessages, loadingChannelMessages, loadingDmMessages, dmMode, dmHasMore, activeThreadId, threadHasMore, channelHasMore, messages.length, dmMessages.length, threadMessagesLoadedFor, searchOpen, voiceMode, voiceChatOpen]);
 
   // Deep-link ?msg= / ?thread= from copied message links.
   // Thread-only (?thread= without ?msg=) must still open the thread pane —
@@ -7476,6 +7768,15 @@ export function MessengerShell({
   // Do not gate thread open on threadMessagesLoadedFor — that flag is only set
   // after activeThreadId is set (otherwise ?thread= deadlocks).
   useEffect(() => {
+    const hrefKey = `${pathname}?${searchParams.toString()}`;
+    // Back/Forward restores the same ?msg= / ?thread= URL on a still-mounted shell.
+    // Clear the handled keys when the href changes, but keep them when the user
+    // closes a thread without changing the URL.
+    if (deepLinkHrefRef.current !== hrefKey) {
+      deepLinkHrefRef.current = hrefKey;
+      deepLinkHandledRef.current = null;
+      deepLinkThreadHandledRef.current = null;
+    }
     const msgId = searchParams.get("msg");
     const threadId = searchParams.get("thread");
     if (!threadId && !msgId) return;
@@ -7484,8 +7785,10 @@ export function MessengerShell({
     if (msgId && searchOpen) {
       setSearchOpen(false);
       setSearchQuery("");
+      setShowUnreadDivider(false);
       return;
     }
+    if (msgId) setShowUnreadDivider(false);
     // Voice chat starts closed, so a copied ?msg= link has no timeline to highlight.
     if (msgId && voiceMode && !voiceChatOpen) {
       setDeepLinkJumpPending(true);
@@ -7611,6 +7914,7 @@ export function MessengerShell({
       window.clearTimeout(timer);
     };
   }, [
+    pathname,
     searchParams,
     loadingChannels,
     loadingChannelMessages,
@@ -8455,6 +8759,9 @@ export function MessengerShell({
       return false;
     }
     const previous = messages.find((message) => message.id === messageId);
+    const previousQuotes = messages
+      .filter((message) => message.reply_to_id === messageId)
+      .map((message) => ({ id: message.id, reply_to: message.reply_to }));
     const withEmojis = resolveEmojiShortcodes(
       content,
       customEmojis,
@@ -8495,11 +8802,12 @@ export function MessengerShell({
       }),
     );
     const supabase = createClient();
-    const { error: updateError } = await supabase
+    const { data: updatedRows, error: updateError } = await supabase
       .from("messages")
       .update({ content: nextContent, edited_at: editedAt })
-      .eq("id", messageId);
-    if (updateError) {
+      .eq("id", messageId)
+      .select("id");
+    if (updateError || !updatedRows?.length) {
       // Only roll back our optimistic edit — don't clobber concurrent realtime updates
       // or resurrect a message deleted while we were editing.
       if (previous) {
@@ -8512,18 +8820,22 @@ export function MessengerShell({
           ) {
             return prev;
           }
-          return prev.map((message) =>
-            message.id === messageId
-              ? {
-                  ...message,
-                  content: previous.content,
-                  edited_at: previous.edited_at,
-                }
-              : message,
-          );
+          return prev.map((message) => {
+            if (message.id === messageId) {
+              return {
+                ...message,
+                content: previous.content,
+                edited_at: previous.edited_at,
+              };
+            }
+            const quote = previousQuotes.find((row) => row.id === message.id);
+            return quote
+              ? { ...message, reply_to: quote.reply_to }
+              : message;
+          });
         });
       }
-      setError(updateError.message);
+      setError(updateError?.message ?? "Could not edit that message.");
       return false;
     }
     if (
@@ -8549,6 +8861,9 @@ export function MessengerShell({
 
   async function editDm(messageId: string, content: string) {
     const previous = dmMessages.find((message) => message.id === messageId);
+    const previousQuotes = dmMessages
+      .filter((message) => message.reply_to_id === messageId)
+      .map((message) => ({ id: message.id, reply_to: message.reply_to }));
     const nextContent = resolveEmojiShortcodes(content, customEmojis, null);
     const editedAt = new Date().toISOString();
     setDmMessages((prev) =>
@@ -8566,11 +8881,12 @@ export function MessengerShell({
       }),
     );
     const supabase = createClient();
-    const { error: updateError } = await supabase
+    const { data: updatedRows, error: updateError } = await supabase
       .from("dm_messages")
       .update({ content: nextContent, edited_at: editedAt })
-      .eq("id", messageId);
-    if (updateError) {
+      .eq("id", messageId)
+      .select("id");
+    if (updateError || !updatedRows?.length) {
       if (previous) {
         setDmMessages((prev) => {
           const current = prev.find((message) => message.id === messageId);
@@ -8581,18 +8897,22 @@ export function MessengerShell({
           ) {
             return prev;
           }
-          return prev.map((message) =>
-            message.id === messageId
-              ? {
-                  ...message,
-                  content: previous.content,
-                  edited_at: previous.edited_at,
-                }
-              : message,
-          );
+          return prev.map((message) => {
+            if (message.id === messageId) {
+              return {
+                ...message,
+                content: previous.content,
+                edited_at: previous.edited_at,
+              };
+            }
+            const quote = previousQuotes.find((row) => row.id === message.id);
+            return quote
+              ? { ...message, reply_to: quote.reply_to }
+              : message;
+          });
         });
       }
-      setError(updateError.message);
+      setError(updateError?.message ?? "Could not edit that message.");
       return false;
     }
     return true;
@@ -8629,12 +8949,13 @@ export function MessengerShell({
         ),
     );
     const supabase = createClient();
-    const { error: deleteError } = await supabase
+    const { data: deletedRows, error: deleteError } = await supabase
       .from("messages")
       .delete()
-      .eq("id", messageId);
-    if (deleteError) {
-      setError(deleteError.message);
+      .eq("id", messageId)
+      .select("id");
+    if (deleteError || !deletedRows?.length) {
+      setError(deleteError?.message ?? "Could not delete that message.");
       // Restore only if the row is still missing (avoid resurrecting after realtime DELETE).
       if (snapshotRow && messagesChannelRef.current === snapshotRow.channel_id) {
         setMessages((prev) => {
@@ -8684,12 +9005,13 @@ export function MessengerShell({
         ),
     );
     const supabase = createClient();
-    const { error: deleteError } = await supabase
+    const { data: deletedRows, error: deleteError } = await supabase
       .from("dm_messages")
       .delete()
-      .eq("id", messageId);
-    if (deleteError) {
-      setError(deleteError.message);
+      .eq("id", messageId)
+      .select("id");
+    if (deleteError || !deletedRows?.length) {
+      setError(deleteError?.message ?? "Could not delete that message.");
       if (
         snapshotRow &&
         conversationRef.current === (snapshotRow.channel_id || activeConversationId)
@@ -8758,18 +9080,20 @@ export function MessengerShell({
     const supabase = createClient();
     if (existing) {
       setReactions((prev) => prev.filter((reaction) => reaction.id !== existing.id));
-      const { error: deleteError } = dmMode
+      const { data: deletedRows, error: deleteError } = dmMode
         ? await supabase
             .from("dm_message_reactions")
             .delete()
             .eq("id", existing.id)
+            .select("id")
         : await supabase
             .from("message_reactions")
             .delete()
-            .eq("id", existing.id);
-      if (deleteError) {
+            .eq("id", existing.id)
+            .select("id");
+      if (deleteError || !deletedRows?.length) {
         setReactions((prev) => upsertReaction(prev, existing));
-        setError(deleteError.message);
+        setError(deleteError?.message ?? "Could not remove that reaction.");
       }
       return;
     }
@@ -8861,11 +9185,12 @@ export function MessengerShell({
       return updated.filter((item) => item.pinned);
     });
     const supabase = createClient();
-    const { error: updateError } = await supabase
+    const { data: updatedRows, error: updateError } = await supabase
       .from(isDm ? "dm_messages" : "messages")
       .update({ pinned: next })
-      .eq("id", message.id);
-    if (updateError) {
+      .eq("id", message.id)
+      .select("id");
+    if (updateError || !updatedRows?.length) {
       if (isDm) {
         setDmMessages((prev) =>
           prev.map((item) =>
@@ -8888,7 +9213,7 @@ export function MessengerShell({
         }
         return updated.filter((item) => item.pinned);
       });
-      setError(updateError.message);
+      setError(updateError?.message ?? "Could not update that pin.");
       return;
     }
     // Discord: system notice when pinning (not itself pinnable).
@@ -8988,7 +9313,9 @@ export function MessengerShell({
         return;
       }
       const name =
-        displayUserFacingText(message.content, mentionMaps).trim().slice(0, 80) ||
+        redactSpoilers(
+          displayUserFacingText(message.content, mentionMaps),
+        ).trim().slice(0, 80) ||
         `thread-${message.id.slice(0, 6)}`;
       const { error: insertError } = await supabase.from("channel_threads").insert({
         channel_id: activeChannelId,
@@ -9203,15 +9530,16 @@ export function MessengerShell({
               ),
           ),
         }));
-        const { error: deleteError } = await supabase
+        const { data: deletedVotes, error: deleteError } = await supabase
           .from("poll_votes")
           .delete()
           .eq("message_id", messageId)
           .eq("user_id", user.id)
-          .eq("option_index", optionIndex);
-        if (deleteError) {
+          .eq("option_index", optionIndex)
+          .select("option_index");
+        if (deleteError || !deletedVotes?.length) {
           setPollVotesByMessage((prev) => ({ ...prev, [messageId]: previous }));
-          setError(deleteError.message);
+          setError(deleteError?.message ?? "Could not update that vote.");
         }
         return;
       }
@@ -9239,14 +9567,15 @@ export function MessengerShell({
         ...prev,
         [messageId]: existing.filter((vote) => vote.user_id !== user.id),
       }));
-      const { error: deleteError } = await supabase
+      const { data: deletedVotes, error: deleteError } = await supabase
         .from("poll_votes")
         .delete()
         .eq("message_id", messageId)
-        .eq("user_id", user.id);
-      if (deleteError) {
+        .eq("user_id", user.id)
+        .select("option_index");
+      if (deleteError || !deletedVotes?.length) {
         setPollVotesByMessage((prev) => ({ ...prev, [messageId]: previous }));
-        setError(deleteError.message);
+        setError(deleteError?.message ?? "Could not update that vote.");
       }
       return;
     }
@@ -9298,13 +9627,14 @@ export function MessengerShell({
       await voice.leaveVoice();
     }
     const supabase = createClient();
-    const { error: deleteError } = await supabase
+    const { data: deletedMembers, error: deleteError } = await supabase
       .from("server_members")
       .delete()
       .eq("server_id", activeServer.id)
-      .eq("user_id", user.id);
-    if (deleteError) {
-      setError(deleteError.message);
+      .eq("user_id", user.id)
+      .select("user_id");
+    if (deleteError || !deletedMembers?.length) {
+      setError(deleteError?.message ?? "Could not leave that server.");
       return;
     }
     await supabase
@@ -9657,7 +9987,11 @@ export function MessengerShell({
     >
     <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {call.connection || call.incoming || call.outgoing ? (
-        <CallOverlay contained={isMini} searchOpen={searchOpen} />
+        <CallOverlay
+          contained={isMini}
+          searchOpen={searchOpen}
+          serverChrome={pane === "server"}
+        />
       ) : null}
       <ServerRail
         servers={servers}
@@ -10233,7 +10567,10 @@ export function MessengerShell({
                   ref={pinsPanelRef}
                   role="dialog"
                   aria-label="Pinned messages"
-                  style={{ top: pinsAnchor.top, right: pinsAnchor.right }}
+                  style={containFixedStyle(
+                    { top: pinsAnchor.top, right: pinsAnchor.right },
+                    messengerPortalRoot(pinsButtonRef.current),
+                  )}
                   className="fixed z-[90] max-h-96 w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-md border border-[var(--ms-border)] bg-[var(--ms-sidebar)] p-2 shadow-xl shadow-black/50"
                 >
                   <p className="px-2 py-1 text-xs font-semibold uppercase tracking-wide text-[var(--ms-text-muted)]">
@@ -10257,14 +10594,16 @@ export function MessengerShell({
                         </p>
                         <p className="truncate text-sm text-[var(--ms-text)]">
                           {message.content
-                            ? displayUserFacingText(message.content, mentionMaps)
+                            ? redactSpoilers(
+                                displayUserFacingText(message.content, mentionMaps),
+                              )
                             : "Attachment"}
                         </p>
                       </button>
                     ))
                   )}
                 </div>,
-                document.body,
+                messengerPortalRoot(pinsButtonRef.current),
               )
             : null}
 
@@ -10280,6 +10619,7 @@ export function MessengerShell({
 
           {dmMode && !channelPending && !needsSignIn && (
             <ChatTimeline
+              revealHiddenAuthors={moderationReveal}
               messages={visibleDmMessages}
               loading={loadingDmMessages}
               emptyIcon="dm"
@@ -10295,7 +10635,13 @@ export function MessengerShell({
                   ? "No messages match that search."
                   : activeThread?.isGroup
                     ? "This is the beginning of the group DM."
-                    : `This is the beginning of your direct message history with ${activeThread?.username ?? "this user"}.`
+                    : `This is the beginning of your direct message history with ${
+                        (activeThread?.otherUserId
+                          ? profileUi?.nicknameFor(activeThread.otherUserId)
+                          : null) ||
+                        activeThread?.username ||
+                        "this user"
+                      }.`
               }
               scrollKey={activeConversationId ?? ""}
               currentUserId={user?.id ?? null}
@@ -10309,6 +10655,7 @@ export function MessengerShell({
               loadingOlder={loadingOlderMessages}
               onLoadOlder={() => void loadOlderDm()}
               preferFriendNickname
+              mentionMaps={mentionMaps}
               showChannelStart={!searchNeedle}
               disableGrouping={!!searchNeedle}
               firstUnreadMessageId={
@@ -10366,6 +10713,7 @@ export function MessengerShell({
                 </div>
               ) : null}
               <ChatTimeline
+                revealHiddenAuthors={moderationReveal}
                 messages={visibleMessages}
                 loading={loadingChannelMessages}
                 emptyIcon="hash"
@@ -10626,7 +10974,13 @@ export function MessengerShell({
                           ? "Reply to a hidden message"
                           : `Reply to @${replyTo.profiles?.username ?? "user"}`
                         : dmMode
-                          ? `Message @${activeThread?.username ?? "user"}`
+                          ? `Message @${
+                              (activeThread?.otherUserId
+                                ? profileUi?.nicknameFor(activeThread.otherUserId)
+                                : null) ||
+                              activeThread?.username ||
+                              "user"
+                            }`
                           : `Message #${visibleActiveChannel?.name ?? "channel"}`
                 }
                 draft={composerDraft}
@@ -10641,7 +10995,9 @@ export function MessengerShell({
                   composerReply
                     ? isMessageHidden(composerReply.user_id)
                       ? "Blocked message"
-                      : displayUserFacingText(composerReply.content, mentionMaps)
+                      : redactSpoilers(
+                          displayUserFacingText(composerReply.content, mentionMaps),
+                        )
                     : null
                 }
                 replyPing={replyPing}
@@ -10765,6 +11121,7 @@ export function MessengerShell({
             </div>
             <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               <ChatTimeline
+                revealHiddenAuthors={moderationReveal}
                 messages={visibleMessages}
                 loading={loadingChannelMessages}
                 emptyIcon="hash"
@@ -10869,7 +11226,9 @@ export function MessengerShell({
                   composerReply
                     ? isMessageHidden(composerReply.user_id)
                       ? "Blocked message"
-                      : displayUserFacingText(composerReply.content, mentionMaps)
+                      : redactSpoilers(
+                          displayUserFacingText(composerReply.content, mentionMaps),
+                        )
                     : null
                 }
                 replyPing={replyPing}

@@ -1,9 +1,20 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: preview join and seat-loss return)
+**Last updated:** 2026-12-20 (Pass 31 in progress: category RLS and View Channel catalog refresh)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
+
+## Pass 31
+
+Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default model only. Hunt is still in progress.
+
+### Issues found and fixed
+
+| ID | Severity | Issue | Fix |
+|---|---|---|---|
+| **P31-1** | High | Category RLS asked `channels` through the viewer's own SELECT, so hidden private channels disappeared and a Manage Channels member could read or change a category they cannot view | `private.category_has_channels` and `private.category_has_unviewable_channel` see every channel in the category. Empty-category manage access stays only when the helper reports zero rows |
+| **P31-2** | High | Losing View Channel through an overwrite often never reached the victim, because Realtime does not deliver an UPDATE they can no longer SELECT | The open server refetches viewable channels every 15s, and a View Channel history error reloads the catalog immediately |
 
 ## Pass 30
 

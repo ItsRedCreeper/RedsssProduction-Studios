@@ -14,6 +14,7 @@ import { useAudioDevices } from "@/hooks/useAudioDevices";
 import { useVoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
 import { useMediaQualityPrefs } from "@/hooks/useMediaQualityPrefs";
 import { useOptionalVoiceSession } from "@/components/messenger/voice/voiceSessionContext";
+import { useOptionalMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
 import { useBlockedUsers } from "@/hooks/useBlockedUsers";
 import { useIgnoredUsers } from "@/hooks/useIgnoredUsers";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
@@ -190,6 +191,7 @@ type RingtoneHandle = {
 export function CallSessionProvider({ children }: { children: ReactNode }) {
   const { user, profile } = useCurrentProfile();
   const voice = useOptionalVoiceSession();
+  const mini = useOptionalMiniMessenger();
   const { isBlocked, blockedIds } = useBlockedUsers();
   const { isIgnored, ignoredIds } = useIgnoredUsers();
   const devices = useAudioDevices();
@@ -1451,11 +1453,19 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const mediaFlagWriteRef = useRef(Promise.resolve());
   const persistMediaFlags = useCallback(
     async (camera: boolean, screen: boolean) => {
-      const conn = connectionRef.current;
-      if (!conn || !user) return;
-      await supabaseFlags(conn.conversationId, user.id, camera, screen);
+      const write = mediaFlagWriteRef.current.then(async () => {
+        const conn = connectionRef.current;
+        if (!conn || !user) return;
+        await supabaseFlags(conn.conversationId, user.id, camera, screen);
+      });
+      mediaFlagWriteRef.current = write.then(
+        () => undefined,
+        () => undefined,
+      );
+      await write;
     },
     [user],
   );
@@ -2817,7 +2827,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           </div>
         </div>
       ) : null}
-      {outgoing && connection ? (
+      {outgoing && connection && !(mini?.allowed && mini.open && !mini.minimized) ? (
         <div className="pointer-events-none fixed inset-x-0 top-16 z-[95] flex justify-center px-4">
           <div className="pointer-events-auto flex items-center gap-3 rounded-md border border-[var(--ms-border)] bg-[var(--ms-chat)] px-4 py-2 shadow-xl">
             <span className="text-sm text-[var(--ms-text)]">

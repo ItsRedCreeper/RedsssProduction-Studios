@@ -17,7 +17,11 @@ import {
   writeMiniMessengerState,
   type MiniMessengerBounds,
 } from "@/components/messenger/mini/miniMessengerStorage";
-import { messengerHomePath, rememberMessengerPath } from "@/lib/messenger-routes";
+import {
+  messengerHomePath,
+  recallMessengerPath,
+  rememberMessengerPath,
+} from "@/lib/messenger-routes";
 
 type MiniMessengerContextValue = {
   /** True when the floating panel may show (not on /messenger routes). */
@@ -26,6 +30,9 @@ type MiniMessengerContextValue = {
   minimized: boolean;
   bounds: MiniMessengerBounds;
   path: string;
+  /** True only while MiniMessengerHost has actually rendered MessengerShell. */
+  shellMounted: boolean;
+  setShellMounted: (value: boolean) => void;
   openPanel: () => void;
   closePanel: () => void;
   togglePanel: () => void;
@@ -54,6 +61,7 @@ export function MiniMessengerProvider({ children }: { children: ReactNode }) {
     defaultMiniBounds(),
   );
   const [path, setPathState] = useState(messengerHomePath());
+  const [shellMounted, setShellMounted] = useState(false);
 
   useEffect(() => {
     const saved = readMiniMessengerState();
@@ -76,7 +84,14 @@ export function MiniMessengerProvider({ children }: { children: ReactNode }) {
       if (!isPreview) {
         const query = searchParams.toString();
         rememberMessengerPath(query ? `${pathname}?${query}` : pathname);
-        setPathState(query ? `${pathname}?${query}` : pathname);
+        // Bare /messenger is only an entry hop. Keep the last real channel so
+        // opening mini before the replace finishes does not land on Home.
+        if (pathname === "/messenger" || pathname === "/messenger/") {
+          const recalled = recallMessengerPath();
+          if (recalled) setPathState(recalled);
+        } else {
+          setPathState(query ? `${pathname}?${query}` : pathname);
+        }
       }
       // Full messenger owns the experience — hide floating shell to avoid
       // double realtime subscriptions.
@@ -135,6 +150,8 @@ export function MiniMessengerProvider({ children }: { children: ReactNode }) {
       minimized,
       bounds,
       path,
+      shellMounted,
+      setShellMounted,
       openPanel,
       closePanel,
       togglePanel,
@@ -148,6 +165,7 @@ export function MiniMessengerProvider({ children }: { children: ReactNode }) {
       minimized,
       bounds,
       path,
+      shellMounted,
       openPanel,
       closePanel,
       togglePanel,

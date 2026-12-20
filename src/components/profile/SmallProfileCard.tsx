@@ -40,6 +40,7 @@ type SmallProfileCardProps = {
   isSelf: boolean;
   isBlocked?: boolean;
   isIgnored?: boolean;
+  listsPending?: boolean;
   displayName?: string;
   nicknameFor?: (userId: string | null | undefined) => string | null;
   /** Highest role color when viewing inside a server. */
@@ -65,6 +66,7 @@ export function SmallProfileCard({
   isSelf,
   isBlocked = false,
   isIgnored = false,
+  listsPending = false,
   displayName,
   nicknameFor,
   nameColor = null,
@@ -352,7 +354,7 @@ export function SmallProfileCard({
               This user has blocked you. Profile details are hidden.
             </div>
           )}
-          {!isSelf && !isBlocked && !restricted && (
+          {!isSelf && !isBlocked && !restricted && !listsPending && (
             <div className="flex gap-2">
               {!isIgnored && (
                 <button

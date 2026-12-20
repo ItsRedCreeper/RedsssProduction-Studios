@@ -19,6 +19,10 @@ import {
   SignalZero,
 } from "lucide-react";
 import { createPortal } from "react-dom";
+import {
+  containFixedStyle,
+  messengerPortalRoot,
+} from "@/lib/messenger-portal";
 import { useEffect, useId, useRef } from "react";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
 import {
@@ -101,6 +105,24 @@ function menuPosition(
   return { bottom, left };
 }
 
+function portalForAnchor(anchor: {
+  top: number;
+  left: number;
+  bottom: number;
+  right: number;
+}) {
+  const mini = document.querySelector("[data-mini-messenger-root]");
+  if (mini instanceof HTMLElement) {
+    const box = mini.getBoundingClientRect();
+    const cx = (anchor.left + anchor.right) / 2;
+    const cy = (anchor.top + anchor.bottom) / 2;
+    if (cx >= box.left && cx <= box.right && cy >= box.top && cy <= box.bottom) {
+      return mini;
+    }
+  }
+  return document.body;
+}
+
 function VolumeSlider({
   label,
   value,
@@ -170,13 +192,14 @@ function DevicePickerPanel({
 
   if (!open || !anchor || typeof document === "undefined") return null;
   const { bottom, left } = menuPosition(anchor, 280);
+  const root = portalForAnchor(anchor);
 
   return createPortal(
     <div
       data-voice-device-menu
       role="menu"
       aria-label={label}
-      style={{ bottom, left }}
+      style={containFixedStyle({ bottom, left }, root)}
       className="fixed z-[130] max-h-[min(22rem,calc(100dvh-2rem))] w-[280px] overflow-y-auto rounded-md border border-[var(--ms-border)] bg-[#111214] py-1 shadow-xl shadow-black/50"
     >
       <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--ms-text-muted)]">
@@ -208,7 +231,7 @@ function DevicePickerPanel({
         })
       )}
     </div>,
-    document.body,
+    portalForAnchor(anchor),
   );
 }
 
@@ -256,6 +279,7 @@ function SettingsPanel({
 
   if (!open || !anchor || typeof document === "undefined") return null;
   const { bottom, left } = menuPosition(anchor, 300);
+  const root = portalForAnchor(anchor);
   const selected =
     devices.find((device) => device.deviceId === selectedDeviceId)?.label ?? "Default";
 
@@ -264,7 +288,7 @@ function SettingsPanel({
       data-voice-device-menu
       role="menu"
       aria-label={kind === "input" ? "Input settings" : "Output settings"}
-      style={{ bottom, left }}
+      style={containFixedStyle({ bottom, left }, root)}
       className="fixed z-[120] w-[300px] overflow-hidden rounded-md border border-[var(--ms-border)] bg-[#111214] py-1 shadow-xl shadow-black/50"
     >
       <button
@@ -288,7 +312,7 @@ function SettingsPanel({
         onChange={onVolumeChange}
       />
     </div>,
-    document.body,
+    root,
   );
 }
 
@@ -354,13 +378,14 @@ function CameraSettingsPanel({
 
   if (!open || !anchor || typeof document === "undefined") return null;
   const { bottom, left } = menuPosition(anchor, 260);
+  const root = portalForAnchor(anchor);
 
   return createPortal(
     <div
       data-voice-device-menu
       role="menu"
       aria-label="Camera quality"
-      style={{ bottom, left }}
+      style={containFixedStyle({ bottom, left }, root)}
       className="fixed z-[120] w-[260px] overflow-hidden rounded-md border border-[var(--ms-border)] bg-[#111214] py-1 shadow-xl shadow-black/50"
     >
       <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--ms-text-muted)]">
@@ -378,7 +403,7 @@ function CameraSettingsPanel({
         />
       ))}
     </div>,
-    document.body,
+    root,
   );
 }
 
@@ -416,13 +441,14 @@ function ScreenSettingsPanel({
 
   if (!open || !anchor || typeof document === "undefined") return null;
   const { bottom, left } = menuPosition(anchor, 260);
+  const root = portalForAnchor(anchor);
 
   return createPortal(
     <div
       data-voice-device-menu
       role="menu"
       aria-label="Screen quality"
-      style={{ bottom, left }}
+      style={containFixedStyle({ bottom, left }, root)}
       className="fixed z-[120] w-[260px] overflow-hidden rounded-md border border-[var(--ms-border)] bg-[#111214] py-1 shadow-xl shadow-black/50"
     >
       <p className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--ms-text-muted)]">
@@ -440,7 +466,7 @@ function ScreenSettingsPanel({
         />
       ))}
     </div>,
-    document.body,
+    root,
   );
 }
 

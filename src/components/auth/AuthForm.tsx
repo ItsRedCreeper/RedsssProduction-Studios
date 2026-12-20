@@ -130,6 +130,11 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
 
   function goAfterAuth() {
     adoptAccountSessionKeyFromCookie();
+    try {
+      sessionStorage.removeItem("redsss-signout");
+    } catch {
+      /* ignore */
+    }
     const target = nextPath.startsWith("/") ? nextPath : "/";
     // Full navigation so the proxy reliably reads the new session cookies.
     window.location.assign(target);

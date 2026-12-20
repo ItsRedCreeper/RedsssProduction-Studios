@@ -29,6 +29,7 @@ import {
 } from "@/lib/messenger-routes";
 import { avatarLetter } from "@/lib/avatar";
 import { toColonEmojiText } from "@/lib/emoji";
+import { redactSpoilers } from "@/lib/mentions";
 
 function isFriendNotification(type: string) {
   return type.startsWith("friend");
@@ -55,7 +56,7 @@ function friendActorFromNotification(item: AppNotification): {
 function notificationBodyText(item: AppNotification): string | null {
   if (!item.body) return null;
   if (isFriendNotification(item.type)) return null;
-  return toColonEmojiText(item.body);
+  return redactSpoilers(toColonEmojiText(item.body));
 }
 
 type FriendsOpenTab = "friends" | "pending" | "add" | "blocked";
