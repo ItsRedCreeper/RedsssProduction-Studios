@@ -1,13 +1,13 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: mini messenger chrome)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: invite rejoin and friend invites)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
 
 ## Pass 30
 
-Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, `20261220053000_pass30_preview_reactions`, `20261220054000_pass30_channel_message_followup`, `20261220055000_pass30_uncategorized_synced_move`, `20261220056000_pass30_signup_session_profile_urls`, `20261220057000_pass30_reserved_username_length`, `20261220058000_pass30_presence_voice_privacy`, `20261220059000_pass30_channel_scope_permissions`, `20261220059100_pass30_channel_scope_followup`, `20261220060000_pass30_channel_create_sync`, and `20261220061000_pass30_google_link_intent`.
+Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, `20261220053000_pass30_preview_reactions`, `20261220054000_pass30_channel_message_followup`, `20261220055000_pass30_uncategorized_synced_move`, `20261220056000_pass30_signup_session_profile_urls`, `20261220057000_pass30_reserved_username_length`, `20261220058000_pass30_presence_voice_privacy`, `20261220059000_pass30_channel_scope_permissions`, `20261220059100_pass30_channel_scope_followup`, `20261220060000_pass30_channel_create_sync`, `20261220061000_pass30_google_link_intent`, and `20261220062000_pass30_invite_rejoin_reads`.
 
 ### Issues found and fixed
 
@@ -129,6 +129,10 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-114** | Med | Notification clicks from Home, Games, and other host pages left the page for full messenger | Those clicks open mini when the panel is allowed |
 | **P30-115** | Med | Opening full messenger through `/messenger` dropped saved `?msg=`, `?thread=`, and `?dm=` links | Last-path storage keeps the messenger query string |
 | **P30-116** | Low | Session expiry on a host page returned to login only while the mini shell was mounted | The account session guard returns login to the current host URL when the shell is unmounted |
+| **P30-117** | High | Rejoining through an invite kept the old channel read cursors, so history from the previous membership lit unread again | Invite join moves existing read cursors to the join time |
+| **P30-118** | Med | A paused invite modal kept a stale friend list or said there were no friends while the link still said it was creating | Pause clears the list and link and says invites are paused |
+| **P30-119** | Med | A friend invite could show Invited when the direct message never sent | Invited is set only after the invite message is delivered, and a retry resends that message |
+| **P30-120** | Med | Invite People could offer Invite for current members before the member list loaded | Invite waits for membership and treats anyone on the live member list as already joined |
 
 ### Intentionally left alone
 
@@ -174,6 +178,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - Open profile restriction, block-check errors, ignored Message buttons, live member tags, nickname Clear, mutual-friend nicknames, and restricted Ignore were already closed by P30-17, P30-55, and P30-56.
 - Closing or minimizing mini messenger still hides the call stage. The navbar voice menu can mute and disconnect, and reopening mini restores the stage.
 - Whole-page screen share still portals over the viewport until page view is closed.
+- Invite People already hides ignored, blocked, and inbound-blocked friends. That picker gap was closed by P30-47.
 
 ### Remaining limitations
 

@@ -90,6 +90,7 @@ export function InvitePeopleModal({
       setQuery("");
       try {
         if (server.invites_paused) {
+          setFriends([]);
           setInviteCode(null);
           setError("Invites are paused for this server.");
           setLoading(false);
@@ -117,6 +118,9 @@ export function InvitePeopleModal({
             .select("blocker_id")
             .eq("blocked_id", userId),
         ]);
+        if (blocked.error) throw new Error(blocked.error);
+        if (ignored.error) throw new Error(ignored.error);
+        if (inbound.error) throw new Error(inbound.error.message);
         const hidden = new Set([
           ...blocked.ids,
           ...ignored.ids,
@@ -162,7 +166,7 @@ export function InvitePeopleModal({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- avoid wiping search/invite state on member array churn
-  }, [open, server.id, userId]);
+  }, [open, server.id, server.invites_paused, userId]);
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -184,7 +188,15 @@ export function InvitePeopleModal({
   }
 
   async function inviteFriend(friend: FriendRow) {
-    if (friend.alreadyInvited || friend.alreadyMember || !inviteCode) return;
+    if (
+      friend.alreadyInvited ||
+      friend.alreadyMember ||
+      memberIds.has(friend.id) ||
+      memberUserIds.length === 0 ||
+      !inviteCode
+    ) {
+      return;
+    }
     setSendingId(friend.id);
     setError(null);
     const supabase = createClient();
@@ -195,61 +207,68 @@ export function InvitePeopleModal({
       invitee_id: friend.id,
     });
 
-    if (insertError) {
+    if (insertError && !/duplicate|unique/i.test(insertError.message)) {
       setSendingId(null);
-      if (/duplicate|unique/i.test(insertError.message)) {
-        setFriends((prev) =>
-          prev.map((row) =>
-            row.id === friend.id ? { ...row, alreadyInvited: true } : row,
-          ),
-        );
-        return;
-      }
       setError(insertError.message);
       return;
     }
 
     // Deliver the permanent invite link in a DM so the friend can open the preview.
+    // A saved invite row is not delivery. Retry the DM if the row already exists.
     try {
-      const { data: mine } = await supabase
+      const { data: mine, error: mineError } = await supabase
         .from("dm_participants")
         .select("conversation_id")
         .eq("user_id", userId);
+      if (mineError) throw new Error(mineError.message);
       const mineIds = new Set((mine ?? []).map((row) => row.conversation_id));
-      const { data: theirs } = await supabase
+      const { data: theirs, error: theirsError } = await supabase
         .from("dm_participants")
         .select("conversation_id")
         .eq("user_id", friend.id);
+      if (theirsError) throw new Error(theirsError.message);
       // Prefer a true 1:1 — never drop a server invite into a shared group DM.
       let conversationId: string | null = null;
       const sharedIds = (theirs ?? [])
         .map((row) => row.conversation_id)
         .filter((id) => mineIds.has(id));
       if (sharedIds.length > 0) {
-        const { data: convos } = await supabase
+        const { data: convos, error: convoError } = await supabase
           .from("dm_conversations")
           .select("id, is_group")
           .in("id", sharedIds);
+        if (convoError) throw new Error(convoError.message);
         conversationId =
           (convos ?? []).find((row) => !row.is_group)?.id ?? null;
       }
 
       if (!conversationId) {
-        const { data: ensured } = await supabase.rpc("ensure_dm_conversation", {
-          other_user_id: friend.id,
-        });
+        const { data: ensured, error: ensureError } = await supabase.rpc(
+          "ensure_dm_conversation",
+          { other_user_id: friend.id },
+        );
+        if (ensureError) throw new Error(ensureError.message);
         conversationId = (ensured as string | null) ?? null;
       }
 
-      if (conversationId) {
-        await supabase.from("dm_messages").insert({
-          conversation_id: conversationId,
-          user_id: userId,
-          content: `You're invited to join ${server.name}: ${inviteUrl(inviteCode)}`,
-        });
+      if (!conversationId) {
+        throw new Error("Could not open a direct message for this invite.");
       }
-    } catch {
-      /* friend invite row already saved — DM delivery is best-effort */
+
+      const { error: dmError } = await supabase.from("dm_messages").insert({
+        conversation_id: conversationId,
+        user_id: userId,
+        content: `You're invited to join ${server.name}: ${inviteUrl(inviteCode)}`,
+      });
+      if (dmError) throw new Error(dmError.message);
+    } catch (deliveryError) {
+      setSendingId(null);
+      setError(
+        deliveryError instanceof Error
+          ? deliveryError.message
+          : "Could not send the invite message.",
+      );
+      return;
     }
 
     setFriends((prev) =>
@@ -305,6 +324,14 @@ export function InvitePeopleModal({
         <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
           {loading ? (
             <p className="px-2 py-4 text-sm text-[var(--ms-text-muted)]">Loading friends…</p>
+          ) : server.invites_paused ? (
+            <p className="px-2 py-4 text-sm text-[var(--ms-text-muted)]">
+              Invites are paused for this server.
+            </p>
+          ) : memberUserIds.length === 0 ? (
+            <p className="px-2 py-4 text-sm text-[var(--ms-text-muted)]">
+              Loading members…
+            </p>
           ) : visible.length === 0 ? (
             <p className="px-2 py-4 text-sm text-[var(--ms-text-muted)]">
               {friends.length === 0
@@ -314,8 +341,13 @@ export function InvitePeopleModal({
           ) : (
             <ul className="space-y-1">
               {visible.map((friend) => {
+                const alreadyMember =
+                  friend.alreadyMember || memberIds.has(friend.id);
                 const disabled =
-                  friend.alreadyMember || friend.alreadyInvited || sendingId === friend.id;
+                  alreadyMember ||
+                  friend.alreadyInvited ||
+                  sendingId === friend.id ||
+                  memberUserIds.length === 0;
                 return (
                   <li
                     key={friend.id}
@@ -342,12 +374,12 @@ export function InvitePeopleModal({
                       disabled={disabled}
                       onClick={() => void inviteFriend(friend)}
                       className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold ${
-                        friend.alreadyMember || friend.alreadyInvited
+                        alreadyMember || friend.alreadyInvited
                           ? "bg-[var(--ms-border)] text-[var(--ms-text-faint)]"
                           : "bg-[var(--ms-connected)] text-white hover:brightness-110 disabled:opacity-60"
                       }`}
                     >
-                      {friend.alreadyMember ? (
+                      {alreadyMember ? (
                         "Joined"
                       ) : friend.alreadyInvited ? (
                         <>
@@ -384,7 +416,11 @@ export function InvitePeopleModal({
           <div className="flex items-center gap-2">
             <input
               readOnly
-              value={link || "Creating link…"}
+              value={
+                server.invites_paused
+                  ? "Invites paused"
+                  : link || "Creating link…"
+              }
               className="min-w-0 flex-1 truncate rounded-md border border-[var(--ms-border)] bg-[var(--ms-border)] px-3 py-2 text-sm text-[var(--ms-text)]"
             />
             <button
