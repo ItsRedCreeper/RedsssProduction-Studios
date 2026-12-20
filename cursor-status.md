@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 31 in progress: call rings, leftover sessions, and signaling)
+**Last updated:** 2026-12-20 (Pass 31 in progress: thread paging, mentions, and archived writes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -27,6 +27,10 @@ Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default
 | **P31-12** | High | Blocking or ignoring during a ring only hid the modal, and teardown inbox writes were refused after the block | Local dismiss still sends decline, teardown inbox writes stay allowed after block or ignore, and the callee drops the ring when the session is gone |
 | **P31-13** | High | A leftover 1:1 session started by the peer made Start Call a no-op, and ghost seats could revive rings or empty joins | Start Call rings through a stale leftover session. Recover, Join, and open-call banners require a fresh seat heartbeat, and 1:1 joins leave if the peer never appears |
 | **P31-14** | High | A failed HTTP call signal could unsubscribe the live `call-ctrl` channel, and rings ignored block/ignore until those lists loaded | HTTP send retries without tearing down a watched channel. Invites, recover, and Accept wait until the block and ignore lists have loaded |
+| **P31-15** | Med | An older thread page could finish after a thread switch and rewrite the new thread’s paging state | Older-page writes abort unless the same channel and thread are still open |
+| **P31-16** | Med | Same-channel reloads merged reactions and kept removals that were no longer on the server | Reloads drop reactions for the fetched message ids, then insert the fetched rows |
+| **P31-17** | High | Duplicate nicknames encoded `@Name` to whichever member sorted first | Encode binds a label only when it matches exactly one member. Colliding picker labels fall back to the username |
+| **P31-18** | High | Archived threads still accepted votes, reactions, and edits | Those writes are rejected unless the actor is the owner or can manage messages, and the archived timeline stays read-only for everyone else |
 
 ## Pass 30
 

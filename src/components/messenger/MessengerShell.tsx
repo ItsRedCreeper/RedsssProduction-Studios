@@ -224,6 +224,7 @@ import {
   displayUserFacingText,
   redactSpoilers,
   encodeMentions,
+  mentionUsersForEncode,
   stripUnauthorizedEveryoneMentions,
   type MentionMaps,
 } from "@/lib/mentions";
@@ -686,6 +687,7 @@ export function MessengerShell({
   const paneRef = useRef(pane);
   const routeServerRef = useRef(routeServerId);
   const activeChannelRef = useRef(activeChannelId);
+  const activeThreadIdRef = useRef<string | null>(null);
   const messagesRef = useRef(messages);
   const conversationRef = useRef(activeConversationId);
   const voiceLeftTombstonesRef = useRef(new Map<string, number>());
@@ -729,6 +731,7 @@ export function MessengerShell({
   paneRef.current = pane;
   routeServerRef.current = routeServerId;
   activeChannelRef.current = activeChannelId;
+  activeThreadIdRef.current = activeThreadId;
   messagesRef.current = messages;
   dmMessagesRef.current = dmMessages;
   conversationRef.current = activeConversationId;
@@ -3934,7 +3937,9 @@ export function MessengerShell({
       if (!stillCurrent()) return;
       setMessages(stubbed);
       setReactions((prev) => {
-        const map = new Map(prev.map((row) => [row.id, row]));
+        const fetchedIds = new Set(nextMessages.map((message) => message.id));
+        const kept = prev.filter((row) => !fetchedIds.has(row.message_id));
+        const map = new Map(kept.map((row) => [row.id, row]));
         for (const row of reactionRows ?? []) map.set(row.id, row);
         return [...map.values()];
       });
@@ -6243,13 +6248,25 @@ export function MessengerShell({
           { id: "here", label: "here", kind: "role" as const },
         ]
       : [];
-    const users = visibleMembers
-      .filter((member) => !isMessageHidden(member.user_id))
-      .map((member) => ({
+    const mentionableMembers = visibleMembers.filter(
+      (member) => !isMessageHidden(member.user_id),
+    );
+    const mentionLabelCounts = new Map<string, number>();
+    for (const member of mentionableMembers) {
+      const label = (member.nickname?.trim() || member.username).toLowerCase();
+      mentionLabelCounts.set(label, (mentionLabelCounts.get(label) ?? 0) + 1);
+    }
+    const users = mentionableMembers.map((member) => {
+      const nick = member.nickname?.trim() || "";
+      const preferred = nick || member.username;
+      const collides =
+        (mentionLabelCounts.get(preferred.toLowerCase()) ?? 0) > 1;
+      return {
         id: member.user_id,
-        label: member.nickname?.trim() || member.username,
+        label: collides ? member.username : preferred,
         kind: "user" as const,
-      }));
+      };
+    });
     const roles = mentionableRoles.map((role) => ({
       id: role.id,
       label: role.name,
@@ -6484,7 +6501,9 @@ export function MessengerShell({
     const oldest = oldestInView;
     if (!oldest) return;
     setLoadingOlderMessages(true);
-    const stillHere = () => activeChannelRef.current === channelId;
+    const stillHere = () =>
+      activeChannelRef.current === channelId &&
+      activeThreadIdRef.current === threadId;
     if (previewMode) {
       const result = await loadPublicChannelMessages(channelId, {
         before: oldest,
@@ -8084,12 +8103,15 @@ export function MessengerShell({
       : "";
     const encoded = withEmojis
       ? encodeMentions(withEmojis, {
-          users: members
-            .filter((member) => !isMessageHidden(member.user_id))
-            .map((member) => ({
-              id: member.user_id,
-              username: member.nickname?.trim() || member.username,
-            })),
+          users: mentionUsersForEncode(
+            members
+              .filter((member) => !isMessageHidden(member.user_id))
+              .map((member) => ({
+                id: member.user_id,
+                username: member.username,
+                nickname: member.nickname,
+              })),
+          ),
           roles: mentionableRoles.map((role) => ({
             id: role.id,
             name: role.name,
@@ -8807,6 +8829,10 @@ export function MessengerShell({
 
   async function editChannel(messageId: string, content: string) {
     if (viewAsRoleId || previewMode) return false;
+    if (!canPostInActiveThread) {
+      setError("This thread is archived.");
+      return false;
+    }
     if (isTimedOut || !canSendMessages) {
       setError(
         isTimedOut
@@ -8825,12 +8851,15 @@ export function MessengerShell({
       activeServer?.id,
     );
     const encoded = encodeMentions(withEmojis, {
-      users: members
-        .filter((member) => !isMessageHidden(member.user_id))
-        .map((member) => ({
-          id: member.user_id,
-          username: member.nickname?.trim() || member.username,
-        })),
+      users: mentionUsersForEncode(
+        members
+          .filter((member) => !isMessageHidden(member.user_id))
+          .map((member) => ({
+            id: member.user_id,
+            username: member.username,
+            nickname: member.nickname,
+          })),
+      ),
       roles: mentionableRoles.map((role) => ({
         id: role.id,
         name: role.name,
@@ -9118,6 +9147,10 @@ export function MessengerShell({
 
   async function toggleReaction(messageId: string, emoji: string) {
     if (viewAsRoleId || previewMode) return;
+    if (!dmMode && !canPostInActiveThread) {
+      setError("This thread is archived.");
+      return;
+    }
     if (!user || messageId.startsWith("temp-")) return;
     const userId = user.id;
     const existing = reactions.find(
@@ -9559,6 +9592,10 @@ export function MessengerShell({
 
   async function votePoll(messageId: string, optionIndex: number) {
     if (viewAsRoleId || previewMode) return;
+    if (!dmMode && !canPostInActiveThread) {
+      setError("This thread is archived.");
+      return;
+    }
     if (!user) return;
     if (pane === "server" && (isTimedOut || !canSendMessages)) {
       setError(
@@ -10815,7 +10852,7 @@ export function MessengerShell({
                 hasMore={activeThreadId ? threadHasMore : channelHasMore}
                 loadingOlder={loadingOlderMessages}
                 onLoadOlder={() => void loadOlderChannel()}
-                readOnly={previewMode || !!viewAsRoleId}
+                readOnly={previewMode || !!viewAsRoleId || !canPostInActiveThread}
                 showChannelStart={!searchNeedle && !activeThreadId}
                 disableGrouping={!!searchNeedle}
                 firstUnreadMessageId={
@@ -11215,13 +11252,13 @@ export function MessengerShell({
                 onLoadOlder={() => void loadOlderChannel()}
                 jumpPending={!!jumpTarget || deepLinkJumpPending}
                 disableGrouping={!!searchNeedle}
-                readOnly={previewMode || !!viewAsRoleId}
+                readOnly={previewMode || !!viewAsRoleId || !canPostInActiveThread}
                 onReply={setReplyTo}
                 onEdit={editChannel}
                 onDelete={deleteChannel}
                 onJumpToReply={jumpToMessage}
                 onReact={
-                  !viewAsRoleId && canAddReactions
+                  !viewAsRoleId && canAddReactions && canPostInActiveThread
                     ? (messageId, emoji) => void toggleReaction(messageId, emoji)
                     : undefined
                 }

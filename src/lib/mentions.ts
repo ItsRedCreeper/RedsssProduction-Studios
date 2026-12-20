@@ -11,6 +11,21 @@
  */
 
 export type MentionUser = { id: string; username: string };
+
+/** Encode both a unique nickname and the username when they differ. */
+export function mentionUsersForEncode(
+  members: { id: string; username: string; nickname?: string | null }[],
+): MentionUser[] {
+  const users: MentionUser[] = [];
+  for (const member of members) {
+    const nick = member.nickname?.trim() ?? "";
+    if (nick) users.push({ id: member.id, username: nick });
+    if (!nick || nick.toLowerCase() !== member.username.toLowerCase()) {
+      users.push({ id: member.id, username: member.username });
+    }
+  }
+  return users;
+}
 export type MentionRole = { id: string; name: string };
 export type MentionChannel = { id: string; name: string };
 
@@ -84,11 +99,20 @@ export function encodeMentions(
       next = next.replace(re, `<@&${role.id}>`);
     }
 
+    const labelCounts = new Map<string, number>();
+    for (const user of opts.users) {
+      const key = user.username.trim().toLowerCase();
+      if (!key) continue;
+      labelCounts.set(key, (labelCounts.get(key) ?? 0) + 1);
+    }
     const users = [...opts.users].sort(
       (a, b) => b.username.length - a.username.length,
     );
     for (const user of users) {
       if (!user.username || isBroadcastMentionName(user.username)) continue;
+      if ((labelCounts.get(user.username.trim().toLowerCase()) ?? 0) !== 1) {
+        continue;
+      }
       const re = new RegExp(
         `@${escapeRegExp(user.username)}(?=$|[\\s.,!?;:])`,
         "gi",
