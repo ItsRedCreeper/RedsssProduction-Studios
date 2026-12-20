@@ -99,6 +99,7 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-84** | High | Timed-out members could delete scoped channel attachments after losing View Channel, because the timeout lookup failed open | Delete and upload resolve the channel server through a definer helper and fail closed when the channel cannot be resolved |
 | **P32-85** | High | Closing a DM left reply inbox rows that could reopen as an unavailable chat | Hidden DM reply notifications are no longer visible, hide deletes those rows, and notification clicks unhide the conversation first |
 | **P32-86** | Med | Friend accepted/declined/removed notifications stayed SELECT-readable after block or ignore | Those rows are hidden and deleted when the actor is blocked or ignored |
+| **P32-87** | High | `/api/livekit/token` still minted 2-hour tokens for stale voice and call seats the roster already hid | Minting requires a fresh seat (180s voice, 90s calls), stale identities are dropped from LiveKit, and tokens last 10 minutes |
 
 ## Pass 31
 

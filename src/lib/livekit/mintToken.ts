@@ -1,6 +1,8 @@
 import { AccessToken, type VideoGrant } from "livekit-server-sdk";
 
-const TOKEN_TTL = "2h";
+// LiveKit Cloud keeps connected clients alive by refreshing tokens. A short
+// TTL still limits reuse after a full disconnect, including stale-seat ghosts.
+const TOKEN_TTL = "10m";
 
 export async function mintLiveKitToken(args: {
   identity: string;

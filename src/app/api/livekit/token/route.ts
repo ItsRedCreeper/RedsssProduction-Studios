@@ -1,7 +1,18 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { mintLiveKitToken } from "@/lib/livekit/mintToken";
-import { canonicalRoomName, parseRoomName } from "@/lib/livekit/rooms";
+import { dropLiveKitParticipant } from "@/lib/livekit/roomService";
+import {
+  callRoomName,
+  canonicalRoomName,
+  parseRoomName,
+  voiceRoomName,
+} from "@/lib/livekit/rooms";
+import {
+  CALL_SEAT_STALE_AFTER_MS,
+  VOICE_STALE_AFTER_MS,
+  seatStampIsFresh,
+} from "@/lib/livekit/seatFreshness";
 
 type Body = {
   roomName?: string;
@@ -126,14 +137,19 @@ export async function POST(request: Request) {
     if (blockedOccupantRes.error || blockedOccupantRes.data === true) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
-    // Require a roster seat so clients cannot ghost-listen without showing up.
+    // Require a fresh roster seat so clients cannot ghost-listen without showing up.
     const { data: seat, error: seatError } = await supabase
       .from("voice_states")
-      .select("user_id")
+      .select("user_id, updated_at")
       .eq("user_id", user.id)
       .eq("channel_id", channel.id)
       .maybeSingle();
-    if (seatError || !seat) {
+    if (
+      seatError ||
+      !seat ||
+      !seatStampIsFresh(seat.updated_at, VOICE_STALE_AFTER_MS)
+    ) {
+      await dropLiveKitParticipant(voiceRoomName(channel.id), user.id);
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
     canPublish = canSpeak === true;
@@ -175,12 +191,22 @@ export async function POST(request: Request) {
           .maybeSingle(),
         supabase
           .from("dm_call_participants")
-          .select("user_id")
+          .select("user_id, updated_at, joined_at")
           .eq("conversation_id", parsed.id)
           .eq("user_id", user.id)
           .maybeSingle(),
       ]);
-    if (callSessionError || !callSession || callSeatError || !callSeat) {
+    if (
+      callSessionError ||
+      !callSession ||
+      callSeatError ||
+      !callSeat ||
+      !seatStampIsFresh(
+        callSeat.updated_at || callSeat.joined_at,
+        CALL_SEAT_STALE_AFTER_MS,
+      )
+    ) {
+      await dropLiveKitParticipant(callRoomName(parsed.id), user.id);
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
     authorizedId = parsed.id;
