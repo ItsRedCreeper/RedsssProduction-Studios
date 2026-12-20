@@ -7844,7 +7844,10 @@ export function MessengerShell({
     }
     if (msgId) setShowUnreadDivider(false);
     // Voice chat starts closed, so a copied ?msg= link has no timeline to highlight.
+    // After that jump is handled, leave chat under the user's control even if ?msg= stays.
     if (msgId && voiceMode && !voiceChatOpen) {
+      const pendingKey = `${activeChannelId ?? activeConversationId ?? ""}:${msgId}:${threadId ?? ""}`;
+      if (deepLinkHandledRef.current === pendingKey) return;
       setDeepLinkJumpPending(true);
       setVoiceChatOpen(true);
       return;
@@ -11177,7 +11180,9 @@ export function MessengerShell({
               <button
                 type="button"
                 onClick={() => setVoiceChatOpen(false)}
-                className={`rounded-md px-2 py-1 text-xs font-medium text-[var(--ms-text)] hover:bg-white/10 ${isMini ? "" : "lg:hidden"}`}
+                className={`rounded-md px-2 py-1 text-xs font-medium text-[var(--ms-text)] hover:bg-white/10 ${
+                  isMini || previewMode ? "" : "lg:hidden"
+                }`}
               >
                 Close
               </button>

@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 31 in progress: roster, pin, and typing switch guards)
+**Last updated:** 2026-12-20 (Pass 31 in progress: voice chat close and deep-link jumps)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -19,6 +19,8 @@ Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default
 | **P31-4** | Med | The View Channel roster reload replaced the whole seat list and could resurrect someone who had just left | The reload merges by `updated_at`, honors leave tombstones, and keeps only seats in currently visible voice channels |
 | **P31-5** | Med | A failed pin or unpin could restore the previous channel’s pins after a switch | Rollback runs only if the original channel or DM is still open, and the pins list ignores extras from another scope |
 | **P31-6** | Med | Typing snapshots and late deletes could paint or clear typers on the newly opened channel or DM | Typing applies only while the same generation is current, including deletes and the initial snapshot |
+| **P31-7** | Med | Closing voice chat reopened it while `?msg=` stayed in the URL | The deep link opens voice chat only while that jump is still unhandled |
+| **P31-8** | Med | Preview voice chat had no desktop Close control, because the header chat toggle is hidden in preview | Preview keeps a visible Close button on the voice chat sidebar |
 
 ## Pass 30
 
