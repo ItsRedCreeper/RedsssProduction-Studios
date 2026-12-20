@@ -380,9 +380,20 @@ export function AccountSettingsModal({
 
       const { error: updateError } = await supabase.auth.updateUser({
         password: newPassword,
+        current_password: currentPassword,
       });
       if (updateError) {
         setError(updateError.message);
+        return;
+      }
+
+      const { error: revokeError } = await supabase.auth.signOut({
+        scope: "others",
+      });
+      if (revokeError) {
+        setError(
+          "Password updated, but other sessions could not be signed out. Try again.",
+        );
         return;
       }
 

@@ -268,6 +268,9 @@ export function MessageItem({
   const replyRoleColor = reply
     ? (roleColorByUserId?.[reply.user_id] ?? null)
     : null;
+  const replyListsPending =
+    !!reply &&
+    (!profileUi || profileUi.blockedLoading || profileUi.ignoredLoading);
   const replyBlocked =
     !!reply && (profileUi?.blockedIds?.includes(reply.user_id) ?? false);
   const replyIgnored =
@@ -276,7 +279,7 @@ export function MessageItem({
     !!reply && (!inboundReady || inboundBlockedIds.includes(reply.user_id));
   const replyHidden =
     !revealHiddenAuthors &&
-    (replyBlocked || replyIgnored || replyInboundBlocked);
+    (replyListsPending || replyBlocked || replyIgnored || replyInboundBlocked);
   const showToolbar = !readOnly && !message.optimistic && !editing;
 
   function openAuthorProfile(element: HTMLElement) {
@@ -975,7 +978,7 @@ export function MessageItem({
                   {existingThreadId ? "Open Thread" : "Create Thread"}
                 </button>
               )}
-              {onMarkUnread && (
+              {onMarkUnread && !message.thread_id && (
                 <button
                   type="button"
                   onClick={() => {

@@ -133,6 +133,9 @@ Deno.serve(async (req: Request) => {
     ).error;
   }
   if (revokeError) {
+    await userClient.rpc("reopen_password_reset_request", {
+      p_request_id: claimed.id,
+    });
     const { data: profile } = await userClient
       .from("profiles")
       .select("username")

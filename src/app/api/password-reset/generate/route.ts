@@ -215,6 +215,9 @@ export async function POST(request: Request) {
   }
   if (revokeError) {
     console.error("[password-reset/generate] revoke", revokeError.message);
+    await supabase.rpc("reopen_password_reset_request", {
+      p_request_id: claimed.id,
+    });
     const { data: profile } = await supabase
       .from("profiles")
       .select("username")

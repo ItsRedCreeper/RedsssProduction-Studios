@@ -100,6 +100,15 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-85** | High | Closing a DM left reply inbox rows that could reopen as an unavailable chat | Hidden DM reply notifications are no longer visible, hide deletes those rows, and notification clicks unhide the conversation first |
 | **P32-86** | Med | Friend accepted/declined/removed notifications stayed SELECT-readable after block or ignore | Those rows are hidden and deleted when the actor is blocked or ignored |
 | **P32-87** | High | `/api/livekit/token` still minted 2-hour tokens for stale voice and call seats the roster already hid | Minting requires a fresh seat (180s voice, 90s calls), stale identities are dropped from LiveKit, and tokens last 10 minutes |
+| **P32-88** | High | Ignored 1:1 DMs and reply quotes could open or leak authors before block/ignore lists loaded | Opening, bouncing, and rendering 1:1 DMs wait for those lists, and reply quotes stay hidden until the lists are ready |
+| **P32-89** | Med | Discover preview kept stale channels, members, and older-page state after the 8-second poll | The poll reloads public preview chrome, leaves a channel that disappeared, and keeps older history already loaded |
+| **P32-90** | High | A failed session revoke left owner password-reset requests stuck in `processing` | Revoke failure reopens the request so Generate can be retried |
+| **P32-91** | Med | Private-channel member lists and mention pickers still showed members who could not view the channel | The channel roster keeps only the owner and members with View Channel |
+| **P32-92** | Med | A denied category delete still detached viewable channels first | Category delete no longer detaches channels up front; the existing delete trigger and FK handle a successful delete |
+| **P32-93** | Med | Channel Create Invite allows could not create invites, and Invite People kept stale Joined/Invited rows | Channel Create Invite can mint a channel invite, and the modal follows the live member list |
+| **P32-94** | Med | Deleted DM pins stayed listed, mark-unread could snap back on reconnect, and thread replies offered a no-op Mark Unread | DM deletes drop pin extras, mark-unread stamps the local write, and thread replies hide Mark Unread |
+| **P32-95** | High | AutoMod missed visible mention labels and thread names, and re-forwarding a scoped file required the original channel or DM | AutoMod expands mention labels and scans thread names, and forwards succeed when the sender can read any copy |
+| **P32-96** | High | A pending Google-link session could change password or email, and Account Settings changed passwords without the current password or signing out other sessions | Auth user updates reject password/email changes while the Google link is pending, and password change requires the current password and signs out other sessions |
 
 ## Pass 31
 

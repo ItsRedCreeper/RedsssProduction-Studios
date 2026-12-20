@@ -1484,15 +1484,8 @@ export function ServerSettingsModal({
   async function deleteCategory(categoryId: string) {
     setError(null);
     const supabase = createClient();
-    // Detach channels first so they become uncategorized.
-    const { error: detachError } = await supabase
-      .from("channels")
-      .update({ category_id: null })
-      .eq("category_id", categoryId);
-    if (detachError) {
-      setError(detachError.message);
-      return;
-    }
+    // Delete the category only. The BEFORE DELETE trigger materializes synced
+    // overrides, and the FK sets remaining channels' category_id to null.
     const { data: deletedRows, error: deleteError } = await supabase
       .from("channel_categories")
       .delete()
@@ -1502,12 +1495,17 @@ export function ServerSettingsModal({
       setError(deleteError?.message ?? "Could not delete that category.");
       return;
     }
+    const { data: refreshedChannels } = await supabase
+      .from("channels")
+      .select("*")
+      .eq("server_id", server.id);
     onChannelsChanged(
-      channels.map((channel) =>
-        channel.category_id === categoryId
-          ? { ...channel, category_id: null }
-          : channel,
-      ),
+      (refreshedChannels as typeof channels | null) ??
+        channels.map((channel) =>
+          channel.category_id === categoryId
+            ? { ...channel, category_id: null }
+            : channel,
+        ),
       categories.filter((category) => category.id !== categoryId),
     );
   }

@@ -29,6 +29,8 @@ type InvitePeopleModalProps = {
   server: Server;
   userId: string;
   memberUserIds: string[];
+  channelId?: string | null;
+  canCreateServerInvites?: boolean;
   onClose: () => void;
 };
 
@@ -60,11 +62,48 @@ async function ensurePermanentInvite(serverId: string, userId: string) {
   return data;
 }
 
+async function ensureChannelInvite(
+  serverId: string,
+  channelId: string,
+  userId: string,
+) {
+  const supabase = createClient();
+  const { data: existing } = await supabase
+    .from("invites")
+    .select("*")
+    .eq("server_id", serverId)
+    .eq("channel_id", channelId)
+    .eq("creator_id", userId)
+    .eq("is_permanent", false)
+    .maybeSingle();
+  if (existing) return existing;
+
+  const code = makeInviteCode();
+  const { data, error } = await supabase
+    .from("invites")
+    .insert({
+      code,
+      server_id: serverId,
+      channel_id: channelId,
+      creator_id: userId,
+      max_uses: null,
+      expires_at: null,
+      is_permanent: false,
+      uses: 0,
+    })
+    .select("*")
+    .single();
+  if (error || !data) throw new Error(error?.message ?? "Could not create invite link.");
+  return data;
+}
+
 export function InvitePeopleModal({
   open,
   server,
   userId,
   memberUserIds,
+  channelId = null,
+  canCreateServerInvites = true,
   onClose,
 }: InvitePeopleModalProps) {
   const memberIds = useMemo(() => new Set(memberUserIds), [memberUserIds]);
@@ -96,9 +135,16 @@ export function InvitePeopleModal({
           setLoading(false);
           return;
         }
-        const permanent = await ensurePermanentInvite(server.id, userId);
+        const invite = canCreateServerInvites
+          ? await ensurePermanentInvite(server.id, userId)
+          : channelId
+            ? await ensureChannelInvite(server.id, channelId, userId)
+            : null;
+        if (!invite) {
+          throw new Error("You don't have permission to create invites.");
+        }
         if (cancelled) return;
-        setInviteCode(permanent.code);
+        setInviteCode(invite.code);
 
         const { data: friendRows, error: friendsError } = await supabase
           .from("friends")
@@ -171,7 +217,21 @@ export function InvitePeopleModal({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- avoid wiping search/invite state on member array churn
-  }, [open, server.id, server.invites_paused, userId]);
+  }, [open, server.id, server.invites_paused, userId, channelId, canCreateServerInvites]);
+
+  useEffect(() => {
+    if (!open) return;
+    setFriends((prev) =>
+      prev.map((friend) => {
+        const alreadyMember = memberIds.has(friend.id);
+        if (friend.alreadyMember && !alreadyMember) {
+          return { ...friend, alreadyMember: false, alreadyInvited: false };
+        }
+        if (friend.alreadyMember === alreadyMember) return friend;
+        return { ...friend, alreadyMember };
+      }),
+    );
+  }, [open, memberIds]);
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -194,8 +254,7 @@ export function InvitePeopleModal({
 
   async function inviteFriend(friend: FriendRow) {
     if (
-      friend.alreadyInvited ||
-      friend.alreadyMember ||
+      (friend.alreadyInvited && !memberIds.has(friend.id)) ||
       memberIds.has(friend.id) ||
       memberUserIds.length === 0 ||
       !inviteCode
@@ -359,11 +418,12 @@ export function InvitePeopleModal({
           ) : (
             <ul className="space-y-1">
               {visible.map((friend) => {
-                const alreadyMember =
-                  friend.alreadyMember || memberIds.has(friend.id);
+                const alreadyMember = memberIds.has(friend.id);
+                const alreadyInvited =
+                  !alreadyMember && friend.alreadyInvited;
                 const disabled =
                   alreadyMember ||
-                  friend.alreadyInvited ||
+                  alreadyInvited ||
                   sendingId === friend.id ||
                   memberUserIds.length === 0;
                 return (
@@ -392,14 +452,14 @@ export function InvitePeopleModal({
                       disabled={disabled}
                       onClick={() => void inviteFriend(friend)}
                       className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold ${
-                        alreadyMember || friend.alreadyInvited
+                        alreadyMember || alreadyInvited
                           ? "bg-[var(--ms-border)] text-[var(--ms-text-faint)]"
                           : "bg-[var(--ms-connected)] text-white hover:brightness-110 disabled:opacity-60"
                       }`}
                     >
                       {alreadyMember ? (
                         "Joined"
-                      ) : friend.alreadyInvited ? (
+                      ) : alreadyInvited ? (
                         <>
                           <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
                           Invited

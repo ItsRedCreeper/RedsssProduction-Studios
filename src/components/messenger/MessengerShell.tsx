@@ -875,6 +875,8 @@ export function MessengerShell({
       if (!userId) return false;
       // Managers still need the row so pin and delete are not blocked by a hide.
       if (moderationReveal) return false;
+      // Fail closed until block/ignore lists load — empty lists must not leak authors.
+      if (!relationListsReady && userId !== user?.id) return true;
       if (isBlocked(userId) || isIgnored(userId)) return true;
       if (!inboundReady && userId !== user?.id) return true;
       if (inboundBlockedIds.includes(userId)) return true;
@@ -888,6 +890,7 @@ export function MessengerShell({
       isIgnored,
       inboundBlockedIds,
       inboundReady,
+      relationListsReady,
       user?.id,
       dmBlockedByThem,
       dmOtherId,
@@ -903,6 +906,11 @@ export function MessengerShell({
     dmMode &&
     dmThreadsReady &&
     (!activeThread || (!activeThread.isGroup && !activeThread.otherUserId));
+  const dmRelationPending =
+    dmMode &&
+    !!activeThread &&
+    !activeThread.isGroup &&
+    (!relationListsReady || !inboundReady);
 
   // Voice channels use chat (not the member list); close chat when leaving voice.
   useEffect(() => {
@@ -2113,9 +2121,23 @@ export function MessengerShell({
     };
   }, [user, refreshThreads, unreadFeed, reconnectTick, realtimeEpoch]);
 
+  const waitForRelationLists = useCallback(async () => {
+    if (relationListsReadyRef.current && inboundReadyRef.current) return true;
+    const started = Date.now();
+    while (Date.now() - started < 4000) {
+      if (relationListsReadyRef.current && inboundReadyRef.current) return true;
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    }
+    return relationListsReadyRef.current && inboundReadyRef.current;
+  }, []);
+
   const openDm = useCallback(
     async (otherUserId: string) => {
       if (!user || otherUserId === user.id) return null;
+      if (!(await waitForRelationLists())) {
+        setError("Checking conversation…");
+        return null;
+      }
       if (isBlocked(otherUserId)) {
         setError("You blocked this user. Unblock them to send messages.");
         return null;
@@ -2195,7 +2217,7 @@ export function MessengerShell({
       dmLocks.current.set(otherUserId, promise);
       return promise;
     },
-    [user, refreshThreads, isBlocked, isIgnored],
+    [user, refreshThreads, isBlocked, isIgnored, waitForRelationLists],
   );
 
   const unhideOwnDm = useCallback(
@@ -2223,6 +2245,7 @@ export function MessengerShell({
 
   useEffect(() => {
     if (!user || pane !== "home" || !activeConversationId) return;
+    if (!relationListsReady || !inboundReady) return;
     let cancelled = false;
     void (async () => {
       const supabase = createClient();
@@ -2286,10 +2309,13 @@ export function MessengerShell({
     navigate,
     refreshThreads,
     unhideOwnDm,
+    relationListsReady,
+    inboundReady,
   ]);
 
   useEffect(() => {
     if (!user || !dmParam || pane !== "home") return;
+    if (!relationListsReady || !inboundReady) return;
     let cancelled = false;
     void (async () => {
       // ?dm= may be a user id (profile CTA) or an existing conversation id.
@@ -2356,7 +2382,7 @@ export function MessengerShell({
     return () => {
       cancelled = true;
     };
-  }, [user, dmParam, pane, openDm, navigate, isBlocked, isIgnored, unhideOwnDm]);
+  }, [user, dmParam, pane, openDm, navigate, isBlocked, isIgnored, unhideOwnDm, relationListsReady, inboundReady]);
 
   useEffect(() => {
     if (!user) return;
@@ -2376,10 +2402,7 @@ export function MessengerShell({
           const next = { ...map };
           for (const [channelId, at] of Object.entries(prev)) {
             const localWrite = readWriteAtRef.current[channelId] ?? 0;
-            if (
-              localWrite >= readReloadStartedRef.current &&
-              (!next[channelId] || Date.parse(at) >= Date.parse(next[channelId]))
-            ) {
+            if (localWrite >= readReloadStartedRef.current) {
               next[channelId] = at;
             }
           }
@@ -4978,6 +5001,11 @@ export function MessengerShell({
           const row = payload.old as { id?: string };
           if (!row.id) return;
           setReplyTo((prev) => (prev?.id === row.id ? null : prev));
+          setPinnedExtra((prev) =>
+            prev.some((message) => message.id === row.id)
+              ? prev.filter((message) => message.id !== row.id)
+              : prev,
+          );
           setDmMessages((prev) =>
             prev
               .filter((message) => message.id !== row.id)
@@ -5070,6 +5098,59 @@ export function MessengerShell({
   }, [previewMode, activeChannelId]);
 
   useEffect(() => {
+    if (!previewMode || !activeServerId) return;
+    if (reconnectTick === 0 && previewPollTick === 0) return;
+    const serverId = activeServerId;
+    let cancelled = false;
+    void (async () => {
+      const { preview, error: previewError } =
+        await loadPublicServerPreview(serverId);
+      if (cancelled || routeServerRef.current !== serverId) return;
+      if (previewError || !preview) {
+        setPreviewServer(null);
+        setPreviewUnavailable(true);
+        setChannels([]);
+        setCategories([]);
+        setMembers([]);
+        setMessages([]);
+        setReactions([]);
+        return;
+      }
+      setPreviewUnavailable(false);
+      setPreviewServer(preview.server);
+      setChannels(preview.channels);
+      setCategories(preview.categories);
+      setMembers(
+        preview.members.map((row) => ({
+          user_id: row.user_id,
+          nickname: row.nickname,
+          joined_at: row.joined_at,
+          username: row.username,
+          avatar_url: row.avatar_url,
+          status: row.status,
+          status_text: row.status_text,
+          last_seen_at: row.last_seen_at,
+          bio: row.bio,
+          banner_url: row.banner_url,
+          banner_color: row.banner_color,
+          profile_tags: [],
+          roleIds: [] as string[],
+        })),
+      );
+      const openId = activeChannelRef.current;
+      if (openId && !preview.channels.some((channel) => channel.id === openId)) {
+        const next = preview.channels[0];
+        if (next) {
+          navigate(messengerChannelPath(serverId, next.id), "replace");
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [previewMode, activeServerId, reconnectTick, previewPollTick, navigate]);
+
+  useEffect(() => {
     if (!previewMode || !activeChannelId) return;
     if (reconnectTick === 0 && previewPollTick === 0) return;
     let cancelled = false;
@@ -5117,7 +5198,10 @@ export function MessengerShell({
         );
       })();
       setMessages(merged);
-      setChannelHasMore(result.hasMore);
+      const keptOlder = merged.some(
+        (row) => !fetchedIds.has(row.id) && !row.id.startsWith("temp-"),
+      );
+      setChannelHasMore(keptOlder ? false : result.hasMore);
       setReactions((prev) => {
         const kept = prev.filter((row) => !fetchedIds.has(row.message_id));
         const map = new Map(kept.map((row) => [row.id, row]));
@@ -6550,13 +6634,39 @@ export function MessengerShell({
     return map;
   }, [members, threads, user?.id, profile?.username, profileUi]);
 
-  const visibleMembers = useMemo(
-    () =>
-      relationListsReady
-        ? members.filter((member) => !isBlocked(member.user_id))
-        : [],
-    [members, isBlocked, relationListsReady],
-  );
+  const visibleMembers = useMemo(() => {
+    if (!relationListsReady) return [];
+    const unblocked = members.filter((member) => !isBlocked(member.user_id));
+    if (previewMode || pane !== "server" || !activeChannel) return unblocked;
+    const overrides = effectiveChannelOverrides(activeChannel, categories);
+    return unblocked.filter((member) => {
+      if (activeServer?.owner_id === member.user_id) return true;
+      const roleIds = member.roleIds ?? [];
+      const base = mergeRolePermissions(
+        serverRoles
+          .filter((role) => roleIds.includes(role.id) || role.is_default)
+          .map((role) => role.permissions),
+      );
+      return can(base, PERMISSIONS.VIEW_CHANNEL, {
+        isOwner: false,
+        overrides,
+        roleIds,
+        userId: member.user_id,
+        everyoneRoleId,
+      });
+    });
+  }, [
+    members,
+    isBlocked,
+    relationListsReady,
+    previewMode,
+    pane,
+    activeChannel,
+    categories,
+    activeServer?.owner_id,
+    serverRoles,
+    everyoneRoleId,
+  ]);
 
   const mentionableRoles = useMemo(() => {
     // MENTION_EVERYONE gates @everyone / @here / all role pings.
@@ -7960,6 +8070,7 @@ export function MessengerShell({
     ],
   );
   const visibleDmMessages = useMemo(() => {
+    if (dmRelationPending) return [];
     const scoped = activeConversationId
       ? unblockedDmMessages.filter(
           (message) =>
@@ -7975,6 +8086,7 @@ export function MessengerShell({
     searchNeedle,
     activeConversationId,
     dmMode,
+    dmRelationPending,
     profileUi,
     serverNickByUserId,
     mentionMaps,
@@ -8619,7 +8731,11 @@ export function MessengerShell({
       return;
     }
     const automodHit = findAutomodHit(
-      [content, ...filesSnapshot.map((item) => item.file.name)].join(" "),
+      [
+        content,
+        displayUserFacingText(content, mentionMaps),
+        ...filesSnapshot.map((item) => item.file.name),
+      ].join(" "),
       automodRules,
     );
     if (automodHit && !isServerOwner && !myPerms.ADMINISTRATOR) {
@@ -9426,6 +9542,14 @@ export function MessengerShell({
     const previousQuotes = messages
       .filter((message) => message.reply_to_id === messageId)
       .map((message) => ({ id: message.id, reply_to: message.reply_to }));
+    const automodHit = findAutomodHit(
+      [content, displayUserFacingText(content, mentionMaps)].join(" "),
+      automodRules,
+    );
+    if (automodHit && !isServerOwner && !myPerms.ADMINISTRATOR) {
+      setError(`Message blocked by AutoMod (matched “${automodHit}”).`);
+      return false;
+    }
     const withEmojis = resolveEmojiShortcodes(
       content,
       customEmojis,
@@ -9689,6 +9813,11 @@ export function MessengerShell({
       .filter((message) => message.reply_to_id === messageId)
       .map((message) => ({ id: message.id, reply_to: message.reply_to }));
     setReplyTo((prev) => (prev?.id === messageId ? null : prev));
+    setPinnedExtra((prev) =>
+      prev.some((message) => message.id === messageId)
+        ? prev.filter((message) => message.id !== messageId)
+        : prev,
+    );
     setDmMessages((prev) =>
       prev
         .filter((message) => message.id !== messageId)
@@ -9732,6 +9861,13 @@ export function MessengerShell({
               : message,
           );
         });
+        if (snapshotRow.pinned) {
+          setPinnedExtra((prev) =>
+            prev.some((message) => message.id === snapshotRow.id)
+              ? prev
+              : [snapshotRow, ...prev],
+          );
+        }
       }
     }
   }
@@ -10004,6 +10140,7 @@ export function MessengerShell({
     const previousAt = readAtRef.current[activeChannelId] ?? null;
     suppressAutoMarkRef.current[activeChannelId] = true;
     unreadFeedRef.current?.cancelChannelRead(activeChannelId);
+    readWriteAtRef.current[activeChannelId] = Date.now();
     readAtRef.current = { ...readAtRef.current, [activeChannelId]: at };
     setReadAt((prev) => ({ ...prev, [activeChannelId]: at }));
     setDividerFloor({ key: `channel:${activeChannelId}`, at });
@@ -10089,6 +10226,11 @@ export function MessengerShell({
           displayUserFacingText(message.content, mentionMaps),
         ).trim().slice(0, 80) ||
         `thread-${message.id.slice(0, 6)}`;
+      const automodHit = findAutomodHit(name, automodRules);
+      if (automodHit && !isServerOwner && !myPerms.ADMINISTRATOR) {
+        setError(`Thread name blocked by AutoMod (matched “${automodHit}”).`);
+        return;
+      }
       const { error: insertError } = await supabase.from("channel_threads").insert({
         channel_id: activeChannelId,
         server_id: activeServer.id,
@@ -11174,6 +11316,7 @@ export function MessengerShell({
               !channelPending &&
               !!activeThread &&
               !dmBlocked &&
+              !dmRelationPending &&
               dmBlockedByThem === false &&
               !(
                 !!activeThread.otherUserId &&
@@ -11185,6 +11328,7 @@ export function MessengerShell({
             joinCallAvailable={
               !!activeConversationId &&
               !dmBlocked &&
+              !dmRelationPending &&
               dmBlockedByThem === false &&
               !(
                 !!activeThread?.otherUserId &&
@@ -11213,6 +11357,7 @@ export function MessengerShell({
               activeThread &&
               activeConversationId &&
               !dmBlocked &&
+              !dmRelationPending &&
               dmBlockedByThem === false &&
               (activeThread.isGroup || dmIgnoredByThem === false) &&
               !(
@@ -11426,7 +11571,7 @@ export function MessengerShell({
             <ChatTimeline
               revealHiddenAuthors={moderationReveal}
               messages={visibleDmMessages}
-              loading={loadingDmMessages}
+              loading={loadingDmMessages || dmRelationPending}
               emptyIcon="dm"
               emptyTitle={
                 searchNeedle
@@ -11737,6 +11882,10 @@ export function MessengerShell({
             (dmMode && dmPeerHidden ? (
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
                 This conversation is unavailable.
+              </div>
+            ) : dmMode && dmRelationPending ? (
+              <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
+                Checking conversation…
               </div>
             ) : dmMode && dmBlocked ? (
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#f23f43]">
@@ -12230,6 +12379,8 @@ export function MessengerShell({
           server={activeServer}
           userId={user.id}
           memberUserIds={memberUserIds}
+          channelId={activeChannelId}
+          canCreateServerInvites={canCreateServerInvites}
           onClose={() => setInviteOpen(false)}
         />
       )}
