@@ -7,9 +7,11 @@ import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 type Snapshot = {
   ids: string[];
   userId: string | null;
+  /** False until the first successful load for the current user. */
+  ready: boolean;
 };
 
-let snapshot: Snapshot = { ids: [], userId: null };
+let snapshot: Snapshot = { ids: [], userId: null, ready: false };
 const listeners = new Set<() => void>();
 let startedForUser: string | null = null;
 let loadGeneration = 0;
@@ -35,10 +37,17 @@ async function refreshInbound(userId: string) {
     .eq("blocked_id", userId);
   if (generation !== loadGeneration) return;
   if (snapshot.userId !== userId) return;
-  if (error) return;
+  if (error) {
+    // Fail closed: keep the list unloaded so hidden peers stay hidden.
+    window.setTimeout(() => {
+      if (snapshot.userId === userId && !snapshot.ready) void refreshInbound(userId);
+    }, 1000);
+    return;
+  }
   setSnapshot({
     ids: (data ?? []).map((row) => row.blocker_id),
     userId,
+    ready: true,
   });
 }
 
@@ -56,12 +65,16 @@ function ensureInboundStore(userId: string | null) {
       void supabase.removeChannel(realtimeChannel);
       realtimeChannel = null;
     }
-    setSnapshot({ ids: [], userId: null });
+    setSnapshot({ ids: [], userId: null, ready: false });
     return;
   }
   if (startedForUser === userId) return;
   startedForUser = userId;
-  setSnapshot({ ids: snapshot.userId === userId ? snapshot.ids : [], userId });
+  setSnapshot({
+    ids: snapshot.userId === userId ? snapshot.ids : [],
+    userId,
+    ready: snapshot.userId === userId ? snapshot.ready : false,
+  });
 
   bootTimer = window.setTimeout(() => {
     bootTimer = null;
@@ -101,7 +114,7 @@ function getSnapshot() {
   return snapshot;
 }
 
-const serverSnapshot: Snapshot = { ids: [], userId: null };
+const serverSnapshot: Snapshot = { ids: [], userId: null, ready: false };
 
 function getServerSnapshot() {
   return serverSnapshot;
@@ -120,7 +133,10 @@ export function useInboundBlockedUsers() {
 
   return {
     inboundBlockedIds: state.ids,
+    inboundReady: state.ready,
     hidesPresence: (userId: string | null | undefined) =>
-      !!userId && userId !== user?.id && state.ids.includes(userId),
+      !!userId &&
+      userId !== user?.id &&
+      (!state.ready || state.ids.includes(userId)),
   };
 }

@@ -318,6 +318,12 @@ export async function sendFriendRequest(fromUserId: string, toUserId: string) {
         error: "You can't send a friend request while a block is in place.",
       };
     }
+    if (error?.code === "23505" || /friends_pair_unique|duplicate key/i.test(message)) {
+      return {
+        edge: null,
+        error: "A friend request already exists between you.",
+      };
+    }
     return { edge: null, error: message };
   }
 

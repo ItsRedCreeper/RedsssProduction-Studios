@@ -105,10 +105,12 @@ type ProfileContextValue = {
   messageUser: (userId: string) => Promise<{ error: string | null }>;
   isBlocked: (userId: string | null | undefined) => boolean;
   blockedIds: string[];
+  blockedLoading: boolean;
   requestBlock: (userId: string, username: string) => void;
   unblockUser: (userId: string) => Promise<{ error: string | null }>;
   isIgnored: (userId: string | null | undefined) => boolean;
   ignoredIds: string[];
+  ignoredLoading: boolean;
   requestIgnore: (userId: string, username: string) => void;
   unignoreUser: (userId: string) => Promise<{ error: string | null }>;
   nicknames: NicknameMap;
@@ -190,19 +192,22 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     isBlocked,
     blockUser,
     unblockUser: unblockUserFn,
+    loading: blockedLoading,
   } = useBlockedUsers();
   const {
     ignoredIds,
     isIgnored,
     ignoreUser: ignoreUserFn,
     unignoreUser: unignoreUserFn,
+    loading: ignoredLoading,
   } = useIgnoredUsers();
   const {
     nicknames,
     nicknameFor,
     setNickname,
   } = useFriendNicknames();
-  const { inboundBlockedIds, hidesPresence } = useInboundBlockedUsers();
+  const { inboundBlockedIds, inboundReady, hidesPresence } =
+    useInboundBlockedUsers();
   const [friendsOpen, setFriendsOpen] = useState(false);
   const [friendsTab, setFriendsTab] = useState<FriendsTab>("friends");
   const [small, setSmall] = useState<{
@@ -349,7 +354,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
 
   // If they block or unblock you while the card is open, refresh restriction.
   useEffect(() => {
-    if (!user) return;
+    if (!user || !inboundReady) return;
     let cancelled = false;
 
     async function syncOpenRestriction(
@@ -469,6 +474,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     inboundBlockedIds,
     isBlocked,
     blockedIds,
+    inboundReady,
   ]);
 
   // Refresh open profile cards when that user edits avatar/banner/bio/username.
@@ -884,10 +890,12 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       messageUser,
       isBlocked,
       blockedIds,
+      blockedLoading,
       requestBlock,
       unblockUser: unblockUserFn,
       isIgnored,
       ignoredIds,
+      ignoredLoading,
       requestIgnore,
       unignoreUser: unignoreUserFn,
       nicknames,
@@ -907,10 +915,12 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       messageUser,
       isBlocked,
       blockedIds,
+      blockedLoading,
       requestBlock,
       unblockUserFn,
       isIgnored,
       ignoredIds,
+      ignoredLoading,
       requestIgnore,
       unignoreUserFn,
       nicknames,

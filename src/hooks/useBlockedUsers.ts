@@ -54,7 +54,16 @@ async function refreshBlocked(userId: string) {
       if (generation !== loadGeneration) return;
       if (snapshot.userId !== userId) return;
       // Fail closed: keep prior ids on error so a 504 does not unhide everyone.
+      // A failed first load stays loading and retries so blocked DMs stay hidden.
       if (error) {
+        if (snapshot.loading) {
+          window.setTimeout(() => {
+            if (snapshot.userId === userId && snapshot.loading) {
+              void refreshBlocked(userId);
+            }
+          }, 1000);
+          return;
+        }
         setSnapshot({
           ids: snapshot.ids,
           loading: false,

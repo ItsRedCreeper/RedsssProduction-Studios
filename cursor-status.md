@@ -1,13 +1,13 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: mention code spans and @everyone)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: block and ignore leftovers)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
 
 ## Pass 30
 
-Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, and `20261220051000_pass30_mention_code_span_grants`.
+Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, and `20261220052000_pass30_block_ignore_followup`.
 
 ### Issues found and fixed
 
@@ -70,6 +70,12 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-55** | Med | An open profile stayed unrestricted after they blocked you, a block from another tab left mutuals on screen, and a block-check error painted the blocked-you profile | Open cards follow inbound blocks. A block from another tab closes the card. A failed block check does not open a restricted profile |
 | **P30-56** | Low | Member-list reward tags stayed stale, mutual friends ignored nicknames, nickname Clear ignored a failed save, and a restricted small card still offered Ignore | Live profile updates refresh tags. Mutual friends use nicknames. Clear stays open on failure. Restricted small cards hide Ignore |
 | **P30-57** | Med | `@everyone` and `@here` rendered as plain text, a member or role named everyone or here stole the broadcast token, and mentions inside markdown code still notified | Broadcast mentions highlight and stay reserved. Code spans are left alone on encode, strip, and notify |
+| **P30-58** | Med | Ignored or blocked 1:1 DMs could appear on boot before the block and ignore lists loaded, and a failed first load left those lists empty | Home hides 1:1 threads until both lists load. A failed first load stays loading and retries |
+| **P30-59** | High | A blocked 1:1 deep link stayed on an empty composer because the peer row is hidden, and send skipped the block check when the peer id was missing | Missing 1:1 peers bounce home. Send refuses a conversation with no peer |
+| **P30-60** | Med | The inbound block list failed open on the first load error, so people who blocked you were treated as not blocking | A failed first load stays unread and retries. Presence stays hidden until the list loads |
+| **P30-61** | Med | Mutual friends returned raw presence, including stale Online and Invisible | `get_mutual_friends` uses the same redaction as `get_profile_presence` |
+| **P30-62** | Low | A reaction could still be inserted on a message whose author the viewer hides | Reaction INSERT refuses hidden authors |
+| **P30-63** | Low | A reverse friend request hit the unordered pair unique index and showed a raw database error | The client reports that a friend request already exists |
 
 ### Intentionally left alone
 
@@ -90,6 +96,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - GoTrue password and email changes while a Google link is pending cannot be gated without an Auth hook.
 - The single-session seat is client session UI, not a data-plane authorization boundary.
 - Editing a message older than two minutes still stores new mention text without sending a notification. The replay window blocks delayed mention inserts on old rows.
+- Incoming 1:1 rings do not auto-decline when the block check errors. A false decline would drop a real call; later RLS and LiveKit checks still gate the call.
 
 ### Remaining limitations
 

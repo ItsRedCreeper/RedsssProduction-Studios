@@ -462,6 +462,8 @@ export function MessengerShell({
   const profileUi = useOptionalProfileUi();
   const blockedIds = profileUi?.blockedIds ?? EMPTY_BLOCKED_IDS;
   const ignoredIds = profileUi?.ignoredIds ?? EMPTY_BLOCKED_IDS;
+  const relationListsReady =
+    !!profileUi && !profileUi.blockedLoading && !profileUi.ignoredLoading;
   const { inboundBlockedIds } = useInboundBlockedUsers();
   const isBlocked = useCallback(
     (userId: string | null | undefined) =>
@@ -619,6 +621,7 @@ export function MessengerShell({
   const [threadHasMore, setThreadHasMore] = useState(false);
   const [dmHasMore, setDmHasMore] = useState(false);
   const [loadingThreads, setLoadingThreads] = useState(false);
+  const [dmThreadsReady, setDmThreadsReady] = useState(false);
   /** Server id whose channel thread list has finished loading (deep-link gate). */
   const [threadsReadyFor, setThreadsReadyFor] = useState<string | null>(null);
   const [authTimedOut, setAuthTimedOut] = useState(false);
@@ -760,12 +763,12 @@ export function MessengerShell({
     (userId: string | null | undefined) => {
       if (!userId) return false;
       if (isBlocked(userId) || isIgnored(userId)) return true;
-      if (userId !== user?.id && inboundBlockedIds.includes(userId)) return true;
+      if (inboundBlockedIds.includes(userId)) return true;
       if (!dmOtherId || userId !== dmOtherId) return false;
       // While the blocked-by check is in flight, treat peer content as hidden.
       return dmBlockedByThem !== false;
     },
-    [isBlocked, isIgnored, inboundBlockedIds, user?.id, dmBlockedByThem, dmOtherId],
+    [isBlocked, isIgnored, inboundBlockedIds, dmBlockedByThem, dmOtherId],
   );
   useEffect(() => {
     if (replyTo && isMessageHidden(replyTo.user_id)) setReplyTo(null);
@@ -773,6 +776,10 @@ export function MessengerShell({
   const textMode = pane === "server" && activeChannel?.type === "text";
   const voiceMode = pane === "server" && activeChannel?.type === "voice";
   const dmMode = pane === "home" && !!activeConversationId;
+  const dmPeerHidden =
+    dmMode &&
+    dmThreadsReady &&
+    (!activeThread || (!activeThread.isGroup && !activeThread.otherUserId));
 
   // Voice channels use chat (not the member list); close chat when leaving voice.
   useEffect(() => {
@@ -1504,6 +1511,7 @@ export function MessengerShell({
     if (!user) {
       setThreads([]);
       setLoadingThreads(false);
+      setDmThreadsReady(false);
       return;
     }
     const requestId = ++threadsRequest.current;
@@ -1527,6 +1535,7 @@ export function MessengerShell({
       const ids = (mine ?? []).map((row) => row.conversation_id);
       if (ids.length === 0) {
         setThreads([]);
+        setDmThreadsReady(true);
         return;
       }
       const { data: parts, error: partsError } = await supabase
@@ -1713,6 +1722,7 @@ export function MessengerShell({
           return thread;
         });
       });
+      setDmThreadsReady(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load DMs");
     } finally {
@@ -1721,9 +1731,14 @@ export function MessengerShell({
   }, [user]);
 
   useEffect(() => {
+    setDmThreadsReady(false);
+  }, [user?.id]);
+
+  useEffect(() => {
     if (!user) {
       setThreads([]);
       setLoadingThreads(false);
+      setDmThreadsReady(false);
       return;
     }
     void refreshThreads();
@@ -1967,7 +1982,20 @@ export function MessengerShell({
         .select("user_id")
         .eq("conversation_id", activeConversationId)
         .neq("user_id", user.id);
-      if (cancelled || !peers || peers.length !== 1) return;
+      if (cancelled || !peers) return;
+      if (peers.length !== 1) {
+        const { data: convo } = await supabase
+          .from("dm_conversations")
+          .select("is_group")
+          .eq("id", activeConversationId)
+          .maybeSingle();
+        if (cancelled) return;
+        if (convo && !convo.is_group) {
+          setError("This conversation is unavailable.");
+          navigate(messengerHomePath(), "replace");
+        }
+        return;
+      }
       const otherId = peers[0]?.user_id;
       if (!otherId) return;
       if (isBlocked(otherId) || isIgnored(otherId)) {
@@ -2019,6 +2047,19 @@ export function MessengerShell({
           .eq("conversation_id", asConvo.conversation_id)
           .neq("user_id", user.id);
         const otherId = peers?.length === 1 ? peers[0]?.user_id : null;
+        if (!otherId) {
+          const { data: convo } = await supabase
+            .from("dm_conversations")
+            .select("is_group")
+            .eq("id", asConvo.conversation_id)
+            .maybeSingle();
+          if (cancelled) return;
+          if (convo && !convo.is_group) {
+            setError("This conversation is unavailable.");
+            navigate(messengerHomePath(), "replace");
+            return;
+          }
+        }
         if (otherId) {
           if (isBlocked(otherId) || isIgnored(otherId)) {
             setError(
@@ -5918,13 +5959,14 @@ export function MessengerShell({
       threads
         .filter((thread) => {
           if (thread.isGroup) return true;
+          if (!relationListsReady) return false;
           return (
             !isBlocked(thread.otherUserId) && !isIgnored(thread.otherUserId)
           );
         })
         .slice()
         .sort((a, b) => compareDmThreads(a, b, dmSidebarTypingIds)),
-    [threads, isBlocked, isIgnored, dmSidebarTypingIds],
+    [threads, isBlocked, isIgnored, dmSidebarTypingIds, relationListsReady],
   );
 
   const typingUserIdsKey = useMemo(
@@ -7792,6 +7834,10 @@ export function MessengerShell({
       threads.find((row) => row.id === conversationId) ?? activeThread;
     const isGroup = !!thread?.isGroup;
     const otherId = isGroup ? null : (thread?.otherUserId ?? null);
+    if (!isGroup && !otherId) {
+      setError("This conversation is unavailable.");
+      return;
+    }
     if (otherId && isBlocked(otherId)) {
       setError("You blocked this user. Unblock them to send messages.");
       return;
@@ -10255,7 +10301,11 @@ export function MessengerShell({
             !channelPending &&
             !previewMode &&
             (dmMode || canViewActiveChannel) &&
-            (dmMode && dmBlocked ? (
+            (dmMode && dmPeerHidden ? (
+              <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
+                This conversation is unavailable.
+              </div>
+            ) : dmMode && dmBlocked ? (
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#f23f43]">
                 You blocked this user. Unblock them from Friends → Blocked to
                 message again.
