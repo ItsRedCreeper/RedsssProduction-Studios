@@ -3,7 +3,7 @@ import { getClientUser } from "@/lib/supabase/auth-user";
 import type { PresenceStatus } from "@/components/messenger/data";
 import { notifyProfileUpdated } from "@/hooks/useCurrentProfile";
 import {
-  loadProfilePresence,
+  loadProfilePresenceResult,
   presenceOrOffline,
 } from "@/lib/profile-presence";
 
@@ -279,7 +279,19 @@ export async function setManualStatus(opts: {
   let status: string | null | undefined;
   let statusText: string | null | undefined;
   if (user) {
-    const data = presenceOrOffline(await loadProfilePresence([user.id]), user.id);
+    const loaded = await loadProfilePresenceResult([user.id]);
+    if (loaded.error) {
+      notifyProfileUpdated();
+      return {
+        error: null,
+        manualStatusExpiresAt: undefined,
+        statusTextExpiresAt: undefined,
+        manualStatus: undefined,
+        status: undefined,
+        statusText: undefined,
+      };
+    }
+    const data = presenceOrOffline(loaded.map, user.id);
     manualStatusExpiresAt = data.manual_status_expires_at ?? null;
     statusTextExpiresAt = data.status_text_expires_at ?? null;
     manualStatus = data.manual_status ?? null;

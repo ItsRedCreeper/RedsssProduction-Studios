@@ -612,6 +612,22 @@ export type Database = {
         Update: Partial<Database["public"]["Tables"]["user_dm_reads"]["Insert"]>
         Relationships: []
       }
+      typing_states: {
+        Row: {
+          user_id: string
+          channel_id: string | null
+          conversation_id: string | null
+          updated_at: string
+        }
+        Insert: {
+          user_id: string
+          channel_id?: string | null
+          conversation_id?: string | null
+          updated_at?: string
+        }
+        Update: Partial<Database["public"]["Tables"]["typing_states"]["Insert"]>
+        Relationships: []
+      }
       voice_states: {
         Row: {
           user_id: string
@@ -957,6 +973,10 @@ export type Database = {
       are_users_ignored: {
         Args: { a: string; b: string }
         Returns: boolean
+      }
+      hidden_reply_authors: {
+        Args: { p_message_ids: string[] }
+        Returns: { id: string; user_id: string }[]
       }
       block_user: {
         Args: { target_id: string }

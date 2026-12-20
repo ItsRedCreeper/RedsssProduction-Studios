@@ -1,9 +1,70 @@
 # Cursor Status
 
-**Last updated:** 2026-12-19 (Pass 29 follow-up: slowmode bypass follows channel overrides)
+**Last updated:** 2026-12-20 (Pass 30: attachment, call, timeout, and visibility fixes)
 
 ## Localhost health
-**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 (after redirect). Unauthenticated `/api/oembed`, `/api/media-search`, `POST /api/livekit/token`, and `POST /api/livekit/disconnect` return 401; invalid `/api/preview-attachment` returns 400. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
+**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
+
+## Pass 30
+
+Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments` and `20261220020000_pass30_followup_visibility`.
+
+### Issues found and fixed
+
+| ID | Severity | Issue | Fix |
+|---|---|---|---|
+| **P30-1** | High | Attachment mention checks matched a path planted in JSON `name` or other fields, so a readable message could unlock a leftover file | Mentions now require the stored URL or bare object path |
+| **P30-2** | High | Non-storage attachment URLs skipped scope checks and loaded in the recipient's browser | Only `message-attachments` object paths are accepted |
+| **P30-3** | High | DM authors could edit a forwarded message or change `forwarded_from` and attach other readable files | Forward metadata is frozen, and forwarded DMs cannot be edited |
+| **P30-4** | High | A group owner could DELETE a populated group and wipe every member's history | Owner delete is limited to an empty conversation |
+| **P30-5** | High | An expired ban INSERT still kicked and purged, and ban UPDATE skipped the target's current rank | Expired inserts are rejected. Reactivating a ban rechecks role hierarchy |
+| **P30-6** | High | Timed-out members could delete channel attachment objects and publish channel typing | Storage delete and typing writes honor timeout |
+| **P30-7** | High | Stale presence and activity RPCs still returned Online/Idle/DND to other viewers | Other viewers see offline when `last_seen_at` is missing or older than two minutes |
+| **P30-8** | High | Usernames were unique only as exact text, while password reset matched `lower(username)` | `lower(username)` is unique, and reset requires exactly one case-insensitive match |
+| **P30-9** | High | Anyone could list the public `profile-assets` bucket, and server icon/emoji/sticker URLs accepted arbitrary hosts | Listing is owner-only. Server asset URLs are bound to the storage buckets |
+| **P30-10** | High | Call inbox SELECT is owner-only, so the caller could not subscribe and never delivered invite/cancel/end. Hangup writes also ran after the session was gone | Inbox signaling uses HTTP send. Cancel, end, left, and decline can write after teardown; invites still need a live call |
+| **P30-11** | High | LiveKit treated UUID aliases as different rooms, so a seated member could join a parallel room | Token and disconnect canonicalize voice and call room names |
+| **P30-12** | High | A second tab's boot cleanup deleted a live call seat | A tab lock skips cleanup while another tab holds the call |
+| **P30-13** | High | Entering `/messenger` unmounted presence for 400ms and heartbeated the user offline | `PresenceController` stays mounted during messenger boot |
+| **P30-14** | High | Typing broadcasts trusted client `userId`, so a viewer could spoof someone else's typing | Typing uses `typing_states` rows bound to `auth.uid()` |
+| **P30-15** | High | Thread history cursors, older-page order, reactions, and starter poll votes were wrong, and opening the parent channel deleted thread mention notifications | Thread paging, reactions, votes, and mark-read now stay on the thread |
+| **P30-16** | Med | Voice/search/composer and pins could stay up after View Channel loss. Channel edits and the voice composer ignored timeout | Those surfaces hide or disable as soon as view or timeout says so |
+| **P30-17** | Med | Inbound ignore still showed the 1:1 composer, and ignored profiles still offered Message | Composer locks on either-side ignore. Message is hidden while ignored |
+| **P30-18** | Med | Voice leave deleted any seat, and join could land after a later leave. Screen-share `ended` could stop a replacement share | Leave is scoped to the channel. Join aborts if superseded. Share stop checks the active generation |
+| **P30-19** | Med | Channel reload merged stale poll votes back, including after View Channel loss | Fetched poll votes replace the previous tally, and view loss clears votes |
+| **P30-20** | Med | Replies to blocked or ignored authors rendered as deleted, and Discover preview dropped reply quotes | Hidden parents keep the author id with no content. Public messages return reply quotes |
+| **P30-21** | Med | A blocked profile could keep showing live presence, and a failed presence read could heartbeat the signed-in user offline | Either-side blocks hide presence. A failed self presence read does not write Offline |
+| **P30-22** | Med | Mutual friends still listed ignored people. Preview member lists stopped at 40 | Mutual friends hide ignored users. Preview returns the full public roster |
+| **P30-23** | Med | AutoMod scanned poll JSON keys, unauthorized `@everyone` was client-only, and `@everyone!` did not notify | AutoMod reads question and options. The server strips unauthorized everyone/here/role tokens. Trailing punctuation still pings |
+| **P30-24** | Med | Live inserts could miss reactions that arrived first, reconnect skipped the open thread, pins, and read cursors, and an incoming call stayed up after block or ignore | Inserts hydrate reactions and votes. Reconnect reloads the open thread, pins, and read cursors. Block or ignore dismisses the ring |
+| **P30-25** | Low | Quote spoilers were visible, local deletes left child quotes, YouTube matching accepted lookalike hosts, and mention stripping collapsed whitespace | Quotes redact spoilers. Deletes stub children. YouTube requires a real host. Mention stripping leaves spacing alone |
+
+### Intentionally left alone
+
+- Pause invites still only stops invite-link joins. Discover public join while paused stays available.
+- Discover preview still forces member presence offline.
+- Ignore still does not hide voice occupancy or presence.
+- Group calls stay joinable across a block and are muted on the client.
+- Members who can view a channel can still read `permission_overrides`.
+- LiveKit SPEAK changes mid-call still wait for a new token. An already-issued JWT can reconnect until it expires.
+- Shared realtime topics remain, except typing, which now uses RLS-protected rows.
+- A seated member can still mark their own `voice_states.speaking` flag.
+- A signed attachment URL copied by a member remains usable until its TTL.
+- Honest Invisible clients heartbeat `status=offline`.
+- Closing a DM keeps history.
+- Private-server custom emoji still cannot render for a DM recipient who is not a member. Opening those files would expose private-server assets.
+- Deleting a message still leaves the storage object. Unmentioned leftovers are no longer readable through a planted path.
+- Overlay stacking, slash commands in DMs, and draft emoji-slot restore were left as lower-impact UI gaps.
+- GoTrue password and email changes while a Google link is pending cannot be gated without an Auth hook.
+- The single-session seat is client session UI, not a data-plane authorization boundary.
+
+### Remaining limitations
+
+- Signed-in messenger, voice, call, Google-link, attachment, preview, and mini-messenger flows were not exercised in the browser (no account session).
+- Kick, ban, timeout, and block remove database seats. The official client leaves and requests LiveKit removal, but a modified client can keep the old token until expiry.
+- Shared realtime topics cannot hide one blocked publisher from one subscriber without per-recipient channels.
+- Presence heartbeats stay unpublished on `profiles` realtime. Live presence comes from `get_profile_presence` polling and the presence feed.
+- Call inbox HTTP send depends on the Realtime HTTP broadcast endpoint. The subscribe fallback still cannot join another user's inbox.
 
 ## Pass 29
 

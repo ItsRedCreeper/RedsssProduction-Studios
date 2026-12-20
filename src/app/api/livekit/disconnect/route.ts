@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { RoomServiceClient } from "livekit-server-sdk";
 import { createClient } from "@/lib/supabase/server";
-import { parseRoomName } from "@/lib/livekit/rooms";
+import { canonicalRoomName, parseRoomName } from "@/lib/livekit/rooms";
 
 function livekitHttpUrl(url: string) {
   return url.replace(/^wss:/i, "https:").replace(/^ws:/i, "http:");
@@ -29,7 +29,8 @@ export async function POST(request: Request) {
   }
 
   const roomName = body.roomName?.trim();
-  if (!roomName || !parseRoomName(roomName)) {
+  const canonical = roomName ? canonicalRoomName(roomName) : null;
+  if (!roomName || !parseRoomName(roomName) || !canonical) {
     return NextResponse.json({ error: "Invalid roomName" }, { status: 400 });
   }
 
@@ -42,7 +43,14 @@ export async function POST(request: Request) {
 
   try {
     const rooms = new RoomServiceClient(livekitHttpUrl(url), apiKey, apiSecret);
-    await rooms.removeParticipant(roomName, user.id);
+    await rooms.removeParticipant(canonical, user.id);
+    if (roomName !== canonical) {
+      try {
+        await rooms.removeParticipant(roomName, user.id);
+      } catch {
+        /* Alias room may never have formed. */
+      }
+    }
   } catch {
     // Already gone, or the room never formed. Leaving locally still succeeded.
   }

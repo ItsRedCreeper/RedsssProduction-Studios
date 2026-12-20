@@ -23,7 +23,7 @@ import {
 import { loadFriendEdges } from "@/lib/friends";
 import { loadFriendNicknames } from "@/lib/nicknames";
 import {
-  loadProfilePresence,
+  loadProfilePresenceResult,
   presenceOrOffline,
 } from "@/lib/profile-presence";
 import { presenceCaption, resolveDisplayStatus } from "@/lib/presence";
@@ -150,13 +150,15 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
       if (unique.length === 0) return;
       const viewerAtStart = viewerIdRef.current;
       const supabase = createClient();
-      const [{ data: profiles }, presenceMap, { rows: activities }] =
+      const [{ data: profiles }, presenceLoad, { rows: activities }] =
         await Promise.all([
           supabase.from("profiles").select("id").in("id", unique),
-          loadProfilePresence(unique),
+          loadProfilePresenceResult(unique),
           loadActivitiesFor(unique),
         ]);
       if (viewerIdRef.current !== viewerAtStart) return;
+      if (presenceLoad.error) return;
+      const presenceMap = presenceLoad.map;
       const activityMap = new Map(activities.map((row) => [row.user_id, row]));
       for (const profile of profiles ?? []) {
         const presence = presenceOrOffline(presenceMap, profile.id);

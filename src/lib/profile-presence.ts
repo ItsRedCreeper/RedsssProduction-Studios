@@ -20,13 +20,19 @@ const EMPTY_PRESENCE: Omit<ProfilePresence, "id"> = {
 };
 
 export async function loadProfilePresence(ids: string[]) {
+  const loaded = await loadProfilePresenceResult(ids);
+  return loaded.map;
+}
+
+export async function loadProfilePresenceResult(ids: string[]) {
   const unique = [...new Set(ids.filter(Boolean))];
   const map = new Map<string, ProfilePresence>();
-  if (unique.length === 0) return map;
+  if (unique.length === 0) return { map, error: null as string | null };
   const supabase = createClient();
-  const { data } = await supabase.rpc("get_profile_presence", {
+  const { data, error } = await supabase.rpc("get_profile_presence", {
     p_user_ids: unique,
   });
+  if (error) return { map, error: error.message };
   for (const row of data ?? []) {
     map.set(row.id, {
       id: row.id,
@@ -38,7 +44,7 @@ export async function loadProfilePresence(ids: string[]) {
       status_text_expires_at: row.status_text_expires_at ?? null,
     });
   }
-  return map;
+  return { map, error: null as string | null };
 }
 
 export function presenceOrOffline(

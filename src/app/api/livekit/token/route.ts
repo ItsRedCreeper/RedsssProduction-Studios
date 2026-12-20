@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { mintLiveKitToken } from "@/lib/livekit/mintToken";
-import { parseRoomName } from "@/lib/livekit/rooms";
+import { canonicalRoomName, parseRoomName } from "@/lib/livekit/rooms";
 
 type Body = {
   roomName?: string;
@@ -49,6 +49,7 @@ export async function POST(request: Request) {
   }
 
   let canPublish = true;
+  let authorizedId = parsed.id;
 
   if (parsed.kind === "voice") {
     const { data: channel, error: channelError } = await supabase
@@ -62,6 +63,7 @@ export async function POST(request: Request) {
     if (channel.type !== "voice") {
       return NextResponse.json({ error: "Not a voice channel" }, { status: 400 });
     }
+    authorizedId = channel.id;
     const { data: membership, error: memberError } = await supabase
       .from("server_members")
       .select("user_id")
@@ -173,7 +175,15 @@ export async function POST(request: Request) {
     if (callSessionError || !callSession || callSeatError || !callSeat) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
+    authorizedId = parsed.id;
   }
+
+  const mintedRoom =
+    canonicalRoomName(
+      parsed.kind === "voice"
+        ? `voice:${authorizedId}`
+        : `call:${authorizedId}`,
+    ) ?? roomName;
 
   const { data: profile } = await supabase
     .from("profiles")
@@ -193,10 +203,10 @@ export async function POST(request: Request) {
     const token = await mintLiveKitToken({
       identity: user.id,
       name: profile?.username || "Member",
-      roomName,
+      roomName: mintedRoom,
       canPublish,
     });
-    return NextResponse.json({ token, url, roomName });
+    return NextResponse.json({ token, url, roomName: mintedRoom });
   } catch (error) {
     console.error("[livekit/token]", error);
     return NextResponse.json(

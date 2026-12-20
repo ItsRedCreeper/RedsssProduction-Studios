@@ -4,10 +4,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import type { Tables } from "@/lib/supabase/database.types";
-import {
-  loadProfilePresence,
-  presenceOrOffline,
-} from "@/lib/profile-presence";
+import { loadProfilePresenceResult } from "@/lib/profile-presence";
 
 export type CurrentProfile = Tables<"profiles">;
 
@@ -62,18 +59,42 @@ async function fetchProfile(userId: string) {
       setSnapshot({ ...snapshot, profile: null, loading: false });
       return;
     }
-    const presence = presenceOrOffline(await loadProfilePresence([userId]), userId);
+    const loaded = await loadProfilePresenceResult([userId]);
     if (snapshot.user?.id !== userId) return;
+    if (loaded.error) {
+      // A failed presence read must not rewrite the signed-in user as Offline.
+      if (snapshot.profile?.id === userId) {
+        setSnapshot({ ...snapshot, loading: false });
+        return;
+      }
+      setSnapshot({
+        ...snapshot,
+        profile: {
+          ...data,
+          status: snapshot.profile?.status ?? "online",
+          status_text: snapshot.profile?.status_text ?? null,
+          last_seen_at: snapshot.profile?.last_seen_at ?? null,
+          manual_status: snapshot.profile?.manual_status ?? "online",
+          manual_status_expires_at:
+            snapshot.profile?.manual_status_expires_at ?? null,
+          status_text_expires_at:
+            snapshot.profile?.status_text_expires_at ?? null,
+        },
+        loading: false,
+      });
+      return;
+    }
+    const presence = loaded.map.get(userId);
     setSnapshot({
       ...snapshot,
       profile: {
         ...data,
-        status: presence.status,
-        status_text: presence.status_text,
-        last_seen_at: presence.last_seen_at,
-        manual_status: presence.manual_status ?? "offline",
-        manual_status_expires_at: presence.manual_status_expires_at,
-        status_text_expires_at: presence.status_text_expires_at,
+        status: presence?.status ?? snapshot.profile?.status ?? "online",
+        status_text: presence?.status_text ?? null,
+        last_seen_at: presence?.last_seen_at ?? null,
+        manual_status: presence?.manual_status ?? "online",
+        manual_status_expires_at: presence?.manual_status_expires_at ?? null,
+        status_text_expires_at: presence?.status_text_expires_at ?? null,
       },
       loading: false,
     });

@@ -347,14 +347,16 @@ export function SmallProfileCard({
           )}
           {!isSelf && !isBlocked && !restricted && (
             <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={onMessage}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white hover:bg-accent-hover"
-              >
-                <MessageSquare className="h-4 w-4" strokeWidth={1.75} />
-                Message
-              </button>
+              {!isIgnored && (
+                <button
+                  type="button"
+                  onClick={onMessage}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white hover:bg-accent-hover"
+                >
+                  <MessageSquare className="h-4 w-4" strokeWidth={1.75} />
+                  Message
+                </button>
+              )}
               <ProfileFriendButton
                 otherUserId={profile.id}
                 size="sm"

@@ -151,6 +151,7 @@ import {
   fetchLastMessageMap,
   groupReactions,
   hydrateDmMessageRows,
+  fillHiddenReplyAuthors,
   hydrateMessages,
   loadChannelMessages,
   loadThreadMessages,
@@ -258,11 +259,13 @@ let historyWindowActive = false;
 function keepNewerEdit(
   existing: ChatMessage | undefined,
   incoming: ChatMessage,
+  parentStillPresent = true,
 ): ChatMessage {
   if (!existing) return incoming;
-  // Never overwrite a hydrated reply preview with the fallback deleted stub,
-  // unless the live history window has already hidden that parent.
+  // Keep a hydrated quote only while that parent is still on screen.
+  // A real delete must replace the quote with the deleted stub.
   const keepReply =
+    parentStillPresent &&
     !historyWindowActive &&
     existing.reply_to &&
     existing.reply_to.content !== "Original message was deleted." &&
@@ -577,6 +580,7 @@ export function MessengerShell({
   const [loadingServers, setLoadingServers] = useState(true);
   const [loadingChannels, setLoadingChannels] = useState(false);
   const [loadedServerId, setLoadedServerId] = useState<string | null>(null);
+  const [timeoutsReadyFor, setTimeoutsReadyFor] = useState<string | null>(null);
   /** Public server chrome while Discover preview (?preview=1) is active. */
   const [previewServer, setPreviewServer] = useState<Server | null>(null);
   const [joiningPreview, setJoiningPreview] = useState(false);
@@ -724,6 +728,7 @@ export function MessengerShell({
   /** null = still checking; never paint peer messages until resolved. */
   const [dmBlockedByThem, setDmBlockedByThem] = useState<boolean | null>(null);
   const dmBlockedByThemRequest = useRef(0);
+  const [dmIgnoredByThem, setDmIgnoredByThem] = useState<boolean | null>(null);
   const dmOtherId =
     activeThread && !activeThread.isGroup ? activeThread.otherUserId : null;
   /** Block, ignore, or (DM) blocked-by-them — hide messages / typing content. */
@@ -753,7 +758,9 @@ export function MessengerShell({
     pane === "server" &&
     !!user &&
     !!activeServerId &&
-    (loadingChannels || loadedServerId !== activeServerId);
+    (loadingChannels ||
+      loadedServerId !== activeServerId ||
+      (!previewMode && timeoutsReadyFor !== activeServerId));
   const connection = voice.connection;
   const muted = voice.muted;
   const deafened = voice.deafened;
@@ -1020,7 +1027,12 @@ export function MessengerShell({
             map.set(row.id, row);
           }
           for (const row of result.messages) {
-            map.set(row.id, keepNewerEdit(map.get(row.id), row));
+            const parentPresent =
+              !row.reply_to_id || map.has(row.reply_to_id);
+            map.set(
+              row.id,
+              keepNewerEdit(map.get(row.id), row, parentPresent),
+            );
           }
           return [...map.values()].sort(
             (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
@@ -1105,7 +1117,12 @@ export function MessengerShell({
             map.set(row.id, row);
           }
           for (const row of hydrated) {
-            map.set(row.id, keepNewerEdit(map.get(row.id), row));
+            const parentPresent =
+              !row.reply_to_id || map.has(row.reply_to_id);
+            map.set(
+              row.id,
+              keepNewerEdit(map.get(row.id), row, parentPresent),
+            );
           }
           return [...map.values()].sort(
             (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
@@ -1141,6 +1158,28 @@ export function MessengerShell({
       cancelled = true;
     };
   }, [reconnectTick, activeChannelId, activeConversationId, previewMode]);
+
+  useEffect(() => {
+    if (!dmMode || !dmOtherId || !user) {
+      setDmIgnoredByThem(false);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const supabase = createClient();
+      const { data, error } = await supabase.rpc("are_users_ignored", {
+        a: user.id,
+        b: dmOtherId,
+      });
+      if (cancelled) return;
+      // Fail closed while the check is unknown.
+      if (error) return;
+      setDmIgnoredByThem(Boolean(data) && !isIgnored(dmOtherId));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [dmMode, dmOtherId, user, isIgnored]);
 
   useEffect(() => {
     if (!dmMode || !dmOtherId || dmBlocked || dmIgnored || !user) {
@@ -1951,7 +1990,7 @@ export function MessengerShell({
       .then(({ data }) => {
         const map: Record<string, string> = {};
         for (const row of data ?? []) map[row.channel_id] = row.last_read_at;
-        setReadAt((prev) => ({ ...map, ...prev }));
+        setReadAt((prev) => (reconnectTick > 0 ? map : { ...map, ...prev }));
       });
     void supabase
       .from("user_dm_reads")
@@ -1962,7 +2001,7 @@ export function MessengerShell({
         for (const row of (data as { conversation_id: string; last_read_at: string }[] | null) ?? []) {
           map[row.conversation_id] = row.last_read_at;
         }
-        setDmReadAt((prev) => ({ ...map, ...prev }));
+        setDmReadAt((prev) => (reconnectTick > 0 ? map : { ...map, ...prev }));
       });
 
     function applyChannelRead(
@@ -1982,10 +2021,20 @@ export function MessengerShell({
         return { ...prev, [channelId]: at };
       });
     }
-    function applyDmRead(conversationId: string, at: string) {
+    function applyDmRead(
+      conversationId: string,
+      at: string,
+      opts?: { allowBackdate?: boolean },
+    ) {
       setDmReadAt((prev) => {
         const current = prev[conversationId];
-        if (current && Date.parse(current) >= Date.parse(at)) return prev;
+        if (
+          !opts?.allowBackdate &&
+          current &&
+          Date.parse(current) >= Date.parse(at)
+        ) {
+          return prev;
+        }
         return { ...prev, [conversationId]: at };
       });
     }
@@ -2072,7 +2121,9 @@ export function MessengerShell({
             last_read_at?: string;
           } | null;
           if (row?.channel_id && row.last_read_at) {
-            applyChannelRead(row.channel_id, row.last_read_at);
+            applyChannelRead(row.channel_id, row.last_read_at, {
+              allowBackdate: true,
+            });
           }
         },
       )
@@ -2090,7 +2141,9 @@ export function MessengerShell({
             last_read_at?: string;
           } | null;
           if (row?.conversation_id && row.last_read_at) {
-            applyDmRead(row.conversation_id, row.last_read_at);
+            applyDmRead(row.conversation_id, row.last_read_at, {
+              allowBackdate: true,
+            });
           }
         },
       )
@@ -2101,7 +2154,7 @@ export function MessengerShell({
       bc?.close();
       void supabase.removeChannel(channel);
     };
-  }, [user]);
+  }, [user, reconnectTick, realtimeEpoch]);
 
   // Members who open a preview URL get upgraded to the live server view.
   useEffect(() => {
@@ -2166,6 +2219,7 @@ export function MessengerShell({
     // Soft-refresh of the same server must not blank the chat to "Loading…".
     if (loadedServerId !== serverId) {
       setLoadingChannels(true);
+      setTimeoutsReadyFor(null);
       // Drop prior server's thread index immediately so affordances don't leak.
       setChannelThreads([]);
       setThreadsReadyFor(null);
@@ -2360,11 +2414,16 @@ export function MessengerShell({
         return;
       }
       const memberRows = memberResult.data ?? [];
-      const { data: timeoutRows } = await supabase.rpc(
+      const { data: timeoutRows, error: timeoutError } = await supabase.rpc(
         "get_server_member_timeouts",
         { p_server_id: serverId },
       );
       if (cancelled || routeServerRef.current !== serverId) return;
+      if (timeoutError) {
+        setError(timeoutError.message);
+        return;
+      }
+      setTimeoutsReadyFor(serverId);
       const timeoutByUser = new Map(
         (timeoutRows ?? []).map((row) => [row.user_id, row.timed_out_until]),
       );
@@ -3258,7 +3317,7 @@ export function MessengerShell({
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [activeServerId, previewMode, realtimeEpoch, reconnectTick]);
+  }, [activeServerId, previewMode, realtimeEpoch, reconnectTick, viewAccessTick, blockedIds, ignoredIds]);
 
   // Keep profile cards aware of the active server's roles.
   const setServerMemberRoles = profileUi?.setServerMemberRoles;
@@ -3509,7 +3568,8 @@ export function MessengerShell({
       setMessages((prev) => {
         const map = new Map(prev.map((row) => [row.id, row]));
         for (const row of nextMessages) {
-          map.set(row.id, keepNewerEdit(map.get(row.id), row));
+          const parentPresent = !row.reply_to_id || map.has(row.reply_to_id);
+          map.set(row.id, keepNewerEdit(map.get(row.id), row, parentPresent));
         }
         return [...map.values()].sort(
           (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
@@ -3554,6 +3614,7 @@ export function MessengerShell({
           setPinsOpen(false);
           setPinnedExtra([]);
           setForwardMessage(null);
+          setPollVotesByMessage({});
         }
         setLoadingChannelMessages(false);
         return;
@@ -3586,6 +3647,7 @@ export function MessengerShell({
           setPinsOpen(false);
           setPinnedExtra([]);
           setForwardMessage(null);
+          setPollVotesByMessage({});
         }
         setLoadingChannelMessages(false);
         return;
@@ -3618,19 +3680,7 @@ export function MessengerShell({
         setPollVotesByMessage((prev) => {
           const next = { ...prev };
           for (const [messageId, list] of Object.entries(map)) {
-            const merged = [...list];
-            for (const vote of prev[messageId] ?? []) {
-              if (
-                !merged.some(
-                  (item) =>
-                    item.user_id === vote.user_id &&
-                    item.option_index === vote.option_index,
-                )
-              ) {
-                merged.push(vote);
-              }
-            }
-            next[messageId] = merged;
+            next[messageId] = list;
           }
           return next;
         });
@@ -3702,7 +3752,45 @@ export function MessengerShell({
           if (full.channel_id && full.channel_id !== channelId) return;
           const nextMessage = full;
           setMessages((prev) => mergeIncoming(prev, nextMessage));
-          if (!nextMessage.thread_id && !nextMessage.is_system) {
+          void (async () => {
+            const supabaseLive = createClient();
+            const [{ data: reactionRows }, voteResult] = await Promise.all([
+              supabaseLive
+                .from("message_reactions")
+                .select("*")
+                .eq("message_id", nextMessage.id),
+              nextMessage.message_kind === "poll"
+                ? supabaseLive
+                    .from("poll_votes")
+                    .select("message_id, user_id, option_index")
+                    .eq("message_id", nextMessage.id)
+                : Promise.resolve({ data: [] as { user_id: string; option_index: number }[] }),
+            ]);
+            if (!stillCurrent()) return;
+            if (reactionRows) {
+              setReactions((prev) => {
+                let next = prev;
+                for (const row of reactionRows) next = upsertReaction(next, row);
+                return next;
+              });
+            }
+            if (nextMessage.message_kind === "poll" && voteResult.data) {
+              setPollVotesByMessage((prev) => ({
+                ...prev,
+                [nextMessage.id]: voteResult.data.map((vote) => ({
+                  user_id: vote.user_id,
+                  option_index: vote.option_index,
+                })),
+              }));
+            }
+          })();
+          if (
+            !nextMessage.thread_id &&
+            !nextMessage.is_system &&
+            !blockedIdsRef.current.includes(nextMessage.user_id) &&
+            !ignoredIdsRef.current.includes(nextMessage.user_id) &&
+            !inboundBlockedIdsRef.current.includes(nextMessage.user_id)
+          ) {
             setLastMessageAt((prev) => ({
               ...prev,
               [channelId]: nextMessage.created_at,
@@ -3919,7 +4007,8 @@ export function MessengerShell({
               pollMsg?.poll &&
                 typeof pollMsg.poll === "object" &&
                 !Array.isArray(pollMsg.poll) &&
-                (pollMsg.poll as { allowMultiple?: boolean }).allowMultiple,
+                ((pollMsg.poll as { allowMultiple?: boolean }).allowMultiple ||
+                  (pollMsg.poll as { allow_multiple?: boolean }).allow_multiple),
             );
             const cleaned = allowMultiple
               ? without
@@ -3990,11 +4079,15 @@ export function MessengerShell({
           setReactions((prev) => prev.filter((reaction) => reaction.id !== row.id));
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          bumpReconnect({ resubscribe: true });
+        }
+      });
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, []);
+  }, [realtimeEpoch]);
 
   useEffect(() => {
     if (!activeConversationId) {
@@ -4064,11 +4157,14 @@ export function MessengerShell({
               .in("message_id", ids)
           : { data: [] as Tables<"dm_message_reactions">[] };
       if (!stillCurrent()) return;
-      const hydrated = hydrateMessages(rows, profiles, parents);
+      const hydrated = await fillHiddenReplyAuthors(
+        hydrateMessages(rows, profiles, parents),
+      );
       setDmMessages((prev) => {
         const map = new Map(prev.map((row) => [row.id, row]));
         for (const row of hydrated) {
-          map.set(row.id, keepNewerEdit(map.get(row.id), row));
+          const parentPresent = !row.reply_to_id || map.has(row.reply_to_id);
+          map.set(row.id, keepNewerEdit(map.get(row.id), row, parentPresent));
         }
         return [...map.values()].sort(
           (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
@@ -4122,6 +4218,20 @@ export function MessengerShell({
           const [hydrated] = await hydrateDmMessageRows([data]);
           if (!hydrated || !stillCurrent()) return;
           setDmMessages((prev) => mergeIncoming(prev, hydrated));
+          void (async () => {
+            const { data: reactionRows } = await supabase
+              .from("dm_message_reactions")
+              .select("*")
+              .eq("message_id", hydrated.id);
+            if (!stillCurrent() || !reactionRows) return;
+            setReactions((prev) => {
+              let next = prev;
+              for (const row of reactionRows as Reaction[]) {
+                next = upsertReaction(next, row);
+              }
+              return next;
+            });
+          })();
           // Message sent → drop that user's typing indicator immediately.
           if (hydrated.user_id && hydrated.user_id !== userIdRef.current) {
             const hidden =
@@ -4335,7 +4445,9 @@ export function MessengerShell({
         !!feed &&
         (feed.channels.some((c) => c.channel_id === channelId) ||
           feed.notifications.some(
-            (n) => n.meta?.channel_id === channelId || !!n.link?.includes(channelId),
+            (n) =>
+              !n.meta?.thread_id &&
+              (n.meta?.channel_id === channelId || !!n.link?.includes(channelId)),
           ));
       if (!alreadyCurrent || hasUnread) {
         // markChannelRead calls saveChannelRead and publishes read-sync for other tabs.
@@ -4359,26 +4471,16 @@ export function MessengerShell({
     attentionTick,
   ]);
 
-  function applyTypingBroadcast(
-    message: unknown,
+  async function applyTypingRow(
+    row: {
+      user_id?: string;
+      updated_at?: string;
+    } | null,
     selfId: string,
     setter: typeof setTypingUsers,
+    removed: boolean,
   ) {
-    const raw = message as {
-      payload?: {
-        userId?: string;
-        username?: string;
-        avatarUrl?: string | null;
-        stop?: boolean;
-      };
-      userId?: string;
-      username?: string;
-      avatarUrl?: string | null;
-      stop?: boolean;
-    };
-    const data = raw.payload ?? raw;
-    const userId = data.userId;
-    // Self is tracked locally for member-list dots; ignore echo.
+    const userId = row?.user_id;
     if (!userId || userId === selfId) return;
     if (
       blockedIdsRef.current.includes(userId) ||
@@ -4387,7 +4489,7 @@ export function MessengerShell({
     ) {
       return;
     }
-    if (data.stop) {
+    if (removed) {
       setter((prev) => {
         if (!prev[userId]) return prev;
         const next = { ...prev };
@@ -4396,12 +4498,16 @@ export function MessengerShell({
       });
       return;
     }
+    const stamped = row?.updated_at ? Date.parse(row.updated_at) : Date.now();
+    if (!Number.isNaN(stamped) && Date.now() - stamped > 10_000) return;
+    const profiles = await loadProfiles([userId]);
+    const profileRow = profiles[0];
     setter((prev) => ({
       ...prev,
       [userId]: {
         until: Date.now() + 10_000,
-        username: data.username || prev[userId]?.username || "Someone",
-        avatarUrl: data.avatarUrl ?? prev[userId]?.avatarUrl ?? null,
+        username: profileRow?.username || prev[userId]?.username || "Someone",
+        avatarUrl: profileRow?.avatar_url ?? prev[userId]?.avatarUrl ?? null,
       },
     }));
   }
@@ -4424,40 +4530,65 @@ export function MessengerShell({
     }
 
     const selfId = user.id;
+    const scopeChannelId =
+      typingKey.startsWith("channel:") ? activeChannelId : null;
+    const scopeConversationId =
+      typingKey.startsWith("dm:") ? activeConversationId : null;
     setSelfTyping(false);
     setTypingUsers({});
     const supabase = createClient();
+    const filter = scopeChannelId
+      ? `channel_id=eq.${scopeChannelId}`
+      : `conversation_id=eq.${scopeConversationId}`;
     const channel = supabase
-      .channel(`typing:${typingKey}`, {
-        config: { private: true, broadcast: { self: false } },
-      })
-      .on("broadcast", { event: "typing" }, (message) => {
-        applyTypingBroadcast(message, selfId, setTypingUsers);
-        // Keep inbox sidebar in sync when this is the open DM.
-        if (pane === "home") {
-          applyTypingBroadcast(message, selfId, setInboxTypingUsers);
-        }
-      })
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          typingChannelRef.current = channel;
-          if (typingWantedRef.current && user?.id) {
-            lastTypingSentRef.current = 0;
-            if (pane === "server") setSelfTyping(true);
-            void channel.send({
-              type: "broadcast",
-              event: "typing",
-              payload: {
-                userId: user.id,
-                username: profile?.username ?? "Someone",
-                avatarUrl: profile?.avatar_url ?? null,
-                stop: false,
-              },
-            });
-            lastTypingSentRef.current = Date.now();
+      .channel(`typing-rows:${typingKey}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "typing_states",
+          filter,
+        },
+        (payload) => {
+          const row = (payload.eventType === "DELETE"
+            ? payload.old
+            : payload.new) as { user_id?: string; updated_at?: string };
+          void applyTypingRow(
+            row,
+            selfId,
+            setTypingUsers,
+            payload.eventType === "DELETE",
+          );
+          if (pane === "home") {
+            void applyTypingRow(
+              row,
+              selfId,
+              setInboxTypingUsers,
+              payload.eventType === "DELETE",
+            );
           }
-        }
-      });
+        },
+      )
+      .subscribe();
+    typingChannelRef.current = channel;
+    void (async () => {
+      let query = supabase
+        .from("typing_states")
+        .select("user_id, updated_at")
+        .gt("updated_at", new Date(Date.now() - 10_000).toISOString());
+      query = scopeChannelId
+        ? query.eq("channel_id", scopeChannelId)
+        : query.eq("conversation_id", scopeConversationId!);
+      const { data } = await query;
+      for (const row of data ?? []) {
+        void applyTypingRow(row, selfId, setTypingUsers, false);
+      }
+    })();
+    if (typingWantedRef.current) {
+      lastTypingSentRef.current = 0;
+      if (pane === "server") setSelfTyping(true);
+    }
     const tick = window.setInterval(() => {
       const now = Date.now();
       setTypingUsers((prev) => {
@@ -4472,18 +4603,15 @@ export function MessengerShell({
     }, 400);
     return () => {
       window.clearInterval(tick);
-      // Tell peers we stopped before tearing down the broadcast channel.
       if (typingWantedRef.current && user?.id) {
-        void channel.send({
-          type: "broadcast",
-          event: "typing",
-          payload: {
-            userId: user.id,
-            username: profile?.username ?? "Someone",
-            avatarUrl: profile?.avatar_url ?? null,
-            stop: true,
-          },
-        });
+        let clear = supabase
+          .from("typing_states")
+          .delete()
+          .eq("user_id", user.id);
+        clear = scopeChannelId
+          ? clear.eq("channel_id", scopeChannelId)
+          : clear.eq("conversation_id", scopeConversationId!);
+        void clear;
       }
       typingWantedRef.current = false;
       setSelfTyping(false);
@@ -4498,8 +4626,6 @@ export function MessengerShell({
     activeChannelId,
     activeChannel?.type,
     user,
-    profile?.username,
-    profile?.avatar_url,
   ]);
 
   // Watch ALL DM threads for typing so the sidebar shows who is typing even
@@ -4524,16 +4650,41 @@ export function MessengerShell({
     // Skip the open DM — already covered by the active typing channel above
     // (avoids double-subscribe on the same Realtime topic).
     const watchIds = ids.filter((id) => id !== activeConversationId);
-    const channels = watchIds.map((conversationId) =>
-      supabase
-        .channel(`typing:dm:${conversationId}`, {
-          config: { private: true, broadcast: { self: false } },
-        })
-        .on("broadcast", { event: "typing" }, (message) => {
-          applyTypingBroadcast(message, selfId, setInboxTypingUsers);
-        })
-        .subscribe(),
-    );
+    const watchSet = new Set(watchIds);
+    const channel = supabase
+      .channel("typing-rows:dm-inbox")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "typing_states" },
+        (payload) => {
+          const row = (payload.eventType === "DELETE"
+            ? payload.old
+            : payload.new) as {
+            user_id?: string;
+            conversation_id?: string | null;
+            updated_at?: string;
+          };
+          if (!row.conversation_id || !watchSet.has(row.conversation_id)) return;
+          void applyTypingRow(
+            row,
+            selfId,
+            setInboxTypingUsers,
+            payload.eventType === "DELETE",
+          );
+        },
+      )
+      .subscribe();
+    void (async () => {
+      if (watchIds.length === 0) return;
+      const { data } = await supabase
+        .from("typing_states")
+        .select("user_id, conversation_id, updated_at")
+        .in("conversation_id", watchIds)
+        .gt("updated_at", new Date(Date.now() - 10_000).toISOString());
+      for (const row of data ?? []) {
+        void applyTypingRow(row, selfId, setInboxTypingUsers, false);
+      }
+    })();
     const tick = window.setInterval(() => {
       const now = Date.now();
       setInboxTypingUsers((prev) => {
@@ -4548,14 +4699,18 @@ export function MessengerShell({
     }, 400);
     return () => {
       window.clearInterval(tick);
-      for (const channel of channels) {
-        void supabase.removeChannel(channel);
-      }
+      void supabase.removeChannel(channel);
     };
   }, [user, pane, dmThreadWatchKey, activeConversationId]);
 
   useEffect(() => {
-    if (!pinsOpen || !activeChannelId || activeChannel?.type !== "text") return;
+    if (
+      !pinsOpen ||
+      !activeChannelId ||
+      (activeChannel?.type !== "text" && activeChannel?.type !== "voice")
+    ) {
+      return;
+    }
     const channelId = activeChannelId;
     const supabase = createClient();
     let cancelled = false;
@@ -4573,7 +4728,7 @@ export function MessengerShell({
     return () => {
       cancelled = true;
     };
-  }, [pinsOpen, activeChannelId, activeChannel?.type]);
+  }, [pinsOpen, activeChannelId, activeChannel?.type, reconnectTick]);
 
   useEffect(() => {
     if (!pinsOpen || !dmMode || !activeConversationId) return;
@@ -4596,7 +4751,7 @@ export function MessengerShell({
     return () => {
       cancelled = true;
     };
-  }, [pinsOpen, dmMode, activeConversationId]);
+  }, [pinsOpen, dmMode, activeConversationId, reconnectTick]);
 
   useLayoutEffect(() => {
     if (!pinsOpen) {
@@ -4710,11 +4865,17 @@ export function MessengerShell({
     () => (user ? members.find((member) => member.user_id === user.id) : undefined),
     [members, user],
   );
+  const timeoutsPending =
+    pane === "server" &&
+    !!activeServerId &&
+    !previewMode &&
+    timeoutsReadyFor !== activeServerId;
   const isTimedOut =
-    !!selfMember?.timed_out_until &&
-    Date.parse(selfMember.timed_out_until) > Date.now() &&
     !isServerOwner &&
-    !myPerms.ADMINISTRATOR;
+    !myPerms.ADMINISTRATOR &&
+    (timeoutsPending ||
+      (!!selfMember?.timed_out_until &&
+        Date.parse(selfMember.timed_out_until) > Date.now()));
   const timedOutUntilLabel = selfMember?.timed_out_until
     ? new Date(selfMember.timed_out_until).toLocaleString()
     : null;
@@ -4906,12 +5067,13 @@ export function MessengerShell({
     // Off-server seats are owned by VoiceSessionProvider permission polling.
     if (connection.serverId !== activeServerId) return true;
     if (channelPending || loadedServerId !== activeServerId) return true;
-    if (isServerOwner) return true;
     const connectedChannel = channels.find(
       (channel) => channel.id === connection.channelId,
     );
     // Missing row after load = deleted or RLS hid it (no View Channel).
+    // Owners are not exempt: a deleted channel cannot keep a live seat.
     if (!connectedChannel) return false;
+    if (isServerOwner) return true;
     const overrides = overridesFor(connectedChannel);
     return (
       can(myPerms, PERMISSIONS.VIEW_CHANNEL, {
@@ -5201,6 +5363,7 @@ export function MessengerShell({
     setForwardMessage(null);
     setMembersOpen(false);
     setVoiceChatOpen(false);
+    setPollVotesByMessage({});
     // Seated in a channel you can no longer view — drop the voice seat.
     const seated = voiceConnectionRef.current;
     if (seated && seated.channelId === activeChannelId) {
@@ -5574,26 +5737,19 @@ export function MessengerShell({
     ) {
       return;
     }
-    if (historyLimitedRef.current) {
-      setChannelHasMore(false);
-      setThreadHasMore(false);
-      return;
-    }
     const channelId = activeChannelId;
     const threadId = activeThreadId;
     const oldestInView = threadId
       ? messages
-          .filter(
-            (message) =>
-              message.thread_id === threadId ||
-              message.id ===
-                channelThreads.find((thread) => thread.id === threadId)
-                  ?.starter_message_id,
-          )
+          .filter((message) => message.thread_id === threadId)
           .sort(
             (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
           )[0]?.created_at
-      : messages[0]?.created_at;
+      : messages
+          .filter((message) => !message.thread_id)
+          .sort(
+            (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+          )[0]?.created_at;
     const oldest = oldestInView;
     if (!oldest) return;
     setLoadingOlderMessages(true);
@@ -5648,17 +5804,45 @@ export function MessengerShell({
         setLoadingOlderMessages(false);
         return;
       }
-      const olderRows = data ?? [];
+      const olderRows = [...(data ?? [])].reverse();
       if (olderRows.length > 0) {
-        const profiles = await loadProfiles(
-          olderRows.map((row) => row.user_id),
+        const parentIds = [
+          ...new Set(
+            olderRows
+              .map((row) => row.reply_to_id)
+              .filter((id): id is string => !!id),
+          ),
+        ];
+        const [{ data: parents }, profiles] = await Promise.all([
+          parentIds.length > 0
+            ? supabase.from("messages").select("*").in("id", parentIds)
+            : Promise.resolve({ data: [] as typeof olderRows }),
+          loadProfiles(olderRows.map((row) => row.user_id)),
+        ]);
+        if (!stillHere()) {
+          setLoadingOlderMessages(false);
+          return;
+        }
+        const hydrated = await fillHiddenReplyAuthors(
+          hydrateMessages(olderRows, profiles, parents ?? []),
         );
-        const hydrated = hydrateMessages(olderRows, profiles);
         setMessages((prev) => {
           const seen = new Set(prev.map((message) => message.id));
           const older = hydrated.filter((message) => !seen.has(message.id));
           return [...older, ...prev];
         });
+        const reactionIds = olderRows.map((row) => row.id);
+        const { data: reactionRows } = await supabase
+          .from("message_reactions")
+          .select("*")
+          .in("message_id", reactionIds);
+        if (stillHere() && reactionRows) {
+          setReactions((prev) => {
+            let next = prev;
+            for (const row of reactionRows) next = upsertReaction(next, row);
+            return next;
+          });
+        }
       }
       setThreadHasMore(olderRows.length >= CHANNEL_MESSAGE_PAGE_SIZE);
       const pollIds = olderRows
@@ -5776,6 +5960,12 @@ export function MessengerShell({
     setThreadHasMore(true);
   }, [activeThreadId]);
 
+  // Opening a thread clears that thread's mention/reply inbox rows.
+  useEffect(() => {
+    if (!activeThreadId || previewMode) return;
+    void unreadFeedRef.current?.markThreadRead(activeThreadId);
+  }, [activeThreadId, previewMode]);
+
   // Channel pages omit thread replies, so load the open thread on its own.
   useEffect(() => {
     if (!activeThreadId || !activeChannelId || previewMode) return;
@@ -5794,7 +5984,8 @@ export function MessengerShell({
       setMessages((prev) => {
         const map = new Map(prev.map((row) => [row.id, row]));
         for (const row of result.messages) {
-          map.set(row.id, keepNewerEdit(map.get(row.id), row));
+          const parentPresent = !row.reply_to_id || map.has(row.reply_to_id);
+          map.set(row.id, keepNewerEdit(map.get(row.id), row, parentPresent));
         }
         return [...map.values()].sort(
           (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
@@ -5802,6 +5993,21 @@ export function MessengerShell({
       });
       setThreadHasMore(result.hasMore);
       setThreadMessagesLoadedFor(threadId);
+      const reactionIds = result.messages.map((message) => message.id);
+      if (reactionIds.length > 0) {
+        const supabase = createClient();
+        const { data: reactionRows } = await supabase
+          .from("message_reactions")
+          .select("*")
+          .in("message_id", reactionIds);
+        if (!cancelled && reactionRows && activeChannelRef.current === channelId) {
+          setReactions((prev) => {
+            let next = prev;
+            for (const row of reactionRows) next = upsertReaction(next, row);
+            return next;
+          });
+        }
+      }
       const pollIds = result.messages
         .filter((message) => message.message_kind === "poll")
         .map((message) => message.id);
@@ -5840,12 +6046,39 @@ export function MessengerShell({
             (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
           );
         });
+        const supabase = createClient();
+        const { data: starterReactions } = await supabase
+          .from("message_reactions")
+          .select("*")
+          .eq("message_id", starter.id);
+        if (!cancelled && starterReactions && activeChannelRef.current === channelId) {
+          setReactions((prev) => {
+            let next = prev;
+            for (const row of starterReactions) next = upsertReaction(next, row);
+            return next;
+          });
+        }
+        if (starter.message_kind === "poll") {
+          const { data: starterVotes } = await supabase
+            .from("poll_votes")
+            .select("message_id, user_id, option_index")
+            .eq("message_id", starter.id);
+          if (!cancelled && starterVotes && activeChannelRef.current === channelId) {
+            setPollVotesByMessage((prev) => ({
+              ...prev,
+              [starter.id]: starterVotes.map((vote) => ({
+                user_id: vote.user_id,
+                option_index: vote.option_index,
+              })),
+            }));
+          }
+        }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [activeThreadId, activeChannelId, previewMode, channelThreads]);
+  }, [activeThreadId, activeChannelId, previewMode, channelThreads, reconnectTick]);
 
   const loadOlderDm = useCallback(async () => {
     if (!activeConversationId || loadingOlderMessages || !dmHasMore) return;
@@ -5907,42 +6140,43 @@ export function MessengerShell({
     typingWantedRef.current = true;
     // Local self dots for member list (Discord) — don't wait on Realtime round-trip.
     if (pane === "server") setSelfTyping(true);
-    const channel = typingChannelRef.current;
-    if (!userId || !channel) return;
+    if (!userId) return;
     const now = Date.now();
     // Throttle so multi-user typing stays responsive without flooding Realtime.
     if (now - lastTypingSentRef.current < 900) return;
     lastTypingSentRef.current = now;
-    void channel.send({
-      type: "broadcast",
-      event: "typing",
-      payload: {
-        userId,
-        username: profile?.username ?? "Someone",
-        avatarUrl: profile?.avatar_url ?? null,
-        stop: false,
-      },
-    });
-  }, [user?.id, profile?.username, profile?.avatar_url, pane]);
+    const supabase = createClient();
+    const scope =
+      pane === "home" && activeConversationId
+        ? { conversation_id: activeConversationId, channel_id: null }
+        : activeChannelId
+          ? { channel_id: activeChannelId, conversation_id: null }
+          : null;
+    if (!scope) return;
+    void (async () => {
+      let clear = supabase.from("typing_states").delete().eq("user_id", userId);
+      clear = scope.channel_id
+        ? clear.eq("channel_id", scope.channel_id)
+        : clear.eq("conversation_id", scope.conversation_id!);
+      await clear;
+      await supabase.from("typing_states").insert({
+        user_id: userId,
+        channel_id: scope.channel_id,
+        conversation_id: scope.conversation_id,
+        updated_at: new Date().toISOString(),
+      });
+    })();
+  }, [user?.id, pane, activeConversationId, activeChannelId]);
 
   const publishTypingStop = useCallback(() => {
     const userId = user?.id;
     typingWantedRef.current = false;
     setSelfTyping(false);
-    const channel = typingChannelRef.current;
-    if (!userId || !channel) return;
+    if (!userId) return;
     lastTypingSentRef.current = 0;
-    void channel.send({
-      type: "broadcast",
-      event: "typing",
-      payload: {
-        userId,
-        username: profile?.username ?? "Someone",
-        avatarUrl: profile?.avatar_url ?? null,
-        stop: true,
-      },
-    });
-  }, [user?.id, profile?.username, profile?.avatar_url]);
+    const supabase = createClient();
+    void supabase.from("typing_states").delete().eq("user_id", userId);
+  }, [user?.id]);
 
   const unreadChannelIds = useMemo(() => {
     const unread = new Set<string>();
@@ -7149,6 +7383,24 @@ export function MessengerShell({
         setError("This user has blocked you.");
         return;
       }
+      const supabaseIgnore = createClient();
+      const { data: ignoredEither, error: ignoreError } = await supabaseIgnore.rpc(
+        "are_users_ignored",
+        { a: user.id, b: otherId },
+      );
+      if (
+        activeConversationId !== conversationId ||
+        scopeRef.current !== sendScope
+      ) {
+        sendingRef.current = false;
+        return;
+      }
+      if (ignoreError || ignoredEither) {
+        sendingRef.current = false;
+        setDmIgnoredByThem(true);
+        setError("This conversation isn't accepting messages.");
+        return;
+      }
     }
     const content = (contentOverride ?? draftSnapshot).trim();
     const filesSnapshot = pendingFiles;
@@ -7470,6 +7722,14 @@ export function MessengerShell({
 
   async function editChannel(messageId: string, content: string) {
     if (viewAsRoleId || previewMode) return false;
+    if (isTimedOut || !canSendMessages) {
+      setError(
+        isTimedOut
+          ? "You are timed out."
+          : "You don't have permission to send messages.",
+      );
+      return false;
+    }
     const previous = messages.find((message) => message.id === messageId);
     const withEmojis = resolveEmojiShortcodes(
       content,
@@ -7622,7 +7882,23 @@ export function MessengerShell({
     }
     const snapshotRow = messages.find((message) => message.id === messageId);
     setReplyTo((prev) => (prev?.id === messageId ? null : prev));
-    setMessages((prev) => prev.filter((message) => message.id !== messageId));
+    setMessages((prev) =>
+      prev
+        .filter((message) => message.id !== messageId)
+        .map((message) =>
+          message.reply_to_id === messageId
+            ? {
+                ...message,
+                reply_to: {
+                  id: messageId,
+                  content: "Original message was deleted.",
+                  user_id: message.reply_to?.user_id ?? "",
+                  profiles: message.reply_to?.profiles ?? null,
+                },
+              }
+            : message,
+        ),
+    );
     const supabase = createClient();
     const { error: deleteError } = await supabase
       .from("messages")
@@ -7650,7 +7926,23 @@ export function MessengerShell({
     }
     const snapshotRow = dmMessages.find((message) => message.id === messageId);
     setReplyTo((prev) => (prev?.id === messageId ? null : prev));
-    setDmMessages((prev) => prev.filter((message) => message.id !== messageId));
+    setDmMessages((prev) =>
+      prev
+        .filter((message) => message.id !== messageId)
+        .map((message) =>
+          message.reply_to_id === messageId
+            ? {
+                ...message,
+                reply_to: {
+                  id: messageId,
+                  content: "Original message was deleted.",
+                  user_id: message.reply_to?.user_id ?? "",
+                  profiles: message.reply_to?.profiles ?? null,
+                },
+              }
+            : message,
+        ),
+    );
     const supabase = createClient();
     const { error: deleteError } = await supabase
       .from("dm_messages")
@@ -7883,6 +8175,8 @@ export function MessengerShell({
   async function markMessageUnread(message: ChatMessage) {
     if (viewAsRoleId || previewMode) return;
     if (!user || pane !== "server" || !activeChannelId) return;
+    // Thread replies do not count toward channel unread.
+    if (message.thread_id) return;
     const at = new Date(Date.parse(message.created_at) - 1).toISOString();
     suppressAutoMarkRef.current[activeChannelId] = true;
     unreadFeedRef.current?.cancelChannelRead(activeChannelId);
@@ -8119,7 +8413,8 @@ export function MessengerShell({
       pollMessage?.poll &&
         typeof pollMessage.poll === "object" &&
         !Array.isArray(pollMessage.poll) &&
-        (pollMessage.poll as { allowMultiple?: boolean }).allowMultiple,
+        ((pollMessage.poll as { allowMultiple?: boolean }).allowMultiple ||
+          (pollMessage.poll as { allow_multiple?: boolean }).allow_multiple),
     );
     const supabase = createClient();
     const existing = pollVotesByMessage[messageId] ?? [];
@@ -8361,6 +8656,7 @@ export function MessengerShell({
   }
 
   async function pickGif(gif: GifResult) {
+    const startScope = scopeRef.current;
     setError(null);
     if (pendingFiles.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
       setError(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files.`);
@@ -8369,6 +8665,7 @@ export function MessengerShell({
     try {
       // gif.url is already a first-party /api/m/:id proxy (no giphy host in browser).
       const res = await fetch(gif.url, { credentials: "same-origin" });
+      if (scopeRef.current !== startScope) return;
       if (!res.ok) throw new Error("Could not download GIF");
       const blob = await res.blob();
       const safeTitle = (gif.title || "gif")
@@ -8386,6 +8683,7 @@ export function MessengerShell({
   }
 
   async function pickSticker(sticker: { id: string; name: string; url: string }) {
+    const startScope = scopeRef.current;
     setError(null);
     if (pendingFiles.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
       setError(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files.`);
@@ -8393,6 +8691,7 @@ export function MessengerShell({
     }
     try {
       const res = await fetch(serverAssetSrc(sticker.url));
+      if (scopeRef.current !== startScope) return;
       if (!res.ok) throw new Error("Could not download sticker");
       const blob = await res.blob();
       const mime = blob.type.startsWith("image/") ? blob.type : "image/png";
@@ -8875,7 +9174,7 @@ export function MessengerShell({
               (dmMode || canViewActiveChannel)
             }
             showPins={
-              (textMode || dmMode) &&
+              (textMode || dmMode || voiceMode) &&
               !channelPending &&
               !previewMode &&
               (dmMode || canViewActiveChannel)
@@ -9018,7 +9317,7 @@ export function MessengerShell({
             </div>
           ) : null}
 
-          {searchOpen && !channelPending && (
+          {searchOpen && !channelPending && (dmMode || canViewActiveChannel) && (
             <div className="border-b border-black/20 px-4 py-2">
               <input
                 value={searchQuery}
@@ -9088,7 +9387,7 @@ export function MessengerShell({
             </div>
           )}
 
-          {scopeSettled && pinsOpen && (dmMode || (textMode && canViewActiveChannel)) && pinsAnchor && typeof document !== "undefined"
+          {scopeSettled && pinsOpen && (dmMode || ((textMode || voiceMode) && canViewActiveChannel)) && pinsAnchor && typeof document !== "undefined"
             ? createPortal(
                 <div
                   ref={pinsPanelRef}
@@ -9432,6 +9731,7 @@ export function MessengerShell({
             !needsSignIn &&
             !channelPending &&
             !previewMode &&
+            (dmMode || canViewActiveChannel) &&
             (dmMode && dmBlocked ? (
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#f23f43]">
                 You blocked this user. Unblock them from Friends → Blocked to
@@ -9441,6 +9741,10 @@ export function MessengerShell({
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
                 You ignored this user. Unignore them to send messages.
               </div>
+            ) : dmMode && dmIgnoredByThem === true ? (
+              <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
+                This user isn&apos;t accepting messages from you.
+              </div>
             ) : dmMode && dmBlockedByThem === true ? (
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
                 This user has blocked you. You can&apos;t send them messages.
@@ -9449,7 +9753,7 @@ export function MessengerShell({
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
                 Checking conversation…
               </div>
-            ) : textMode && isTimedOut ? (
+            ) : (textMode || voiceMode) && isTimedOut ? (
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
                 You are timed out
                 {timedOutUntilLabel ? ` until ${timedOutUntilLabel}` : ""}.
@@ -9496,7 +9800,7 @@ export function MessengerShell({
                 }
                 disabled={
                   !user ||
-                  (textMode &&
+                  ((textMode || voiceMode) &&
                     (!canSendMessages || !!viewAsRoleId || isTimedOut))
                 }
                 mentionSuggestions={textMode ? mentionSuggestions : []}
@@ -9542,7 +9846,7 @@ export function MessengerShell({
             onClick={() => setMembersOpen(false)}
           />
         )}
-        {voiceMode && !channelPending && voiceChatOpen && (
+        {voiceMode && !channelPending && voiceChatOpen && canViewActiveChannel && (
           <button
             type="button"
             className={`absolute inset-0 z-10 bg-black/40 ${isMini ? "" : "lg:hidden"}`}
@@ -9563,7 +9867,7 @@ export function MessengerShell({
             className="absolute inset-y-0 right-0 z-20 flex shadow-2xl shadow-black/40 lg:static lg:shadow-none"
           />
         ) : null}
-        {voiceMode && !channelPending && voiceChatOpen && (
+        {voiceMode && !channelPending && voiceChatOpen && canViewActiveChannel && (
           <aside
             className={
               isMini
@@ -9697,7 +10001,9 @@ export function MessengerShell({
                 allowAttach={
                   canSendMessages && canAttachFiles && !viewAsRoleId
                 }
-                disabled={!user || !canSendMessages || !!viewAsRoleId}
+                disabled={
+                  !user || !canSendMessages || !!viewAsRoleId || isTimedOut
+                }
                 mentionSuggestions={mentionSuggestions}
                 typingPeople={typingPeople}
                 customEmojis={customEmojis}

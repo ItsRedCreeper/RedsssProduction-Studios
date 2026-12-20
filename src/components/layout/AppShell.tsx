@@ -148,7 +148,7 @@ function AppShellInner({ children }: { children: ReactNode }) {
   const chrome = (
     <AppShellFrame lockViewport={lockViewport}>
       <AccountSessionGuard />
-      {secondaryReady ? <PresenceController /> : null}
+      <PresenceController />
       <Suspense
         fallback={
           <header className="z-30 h-14 shrink-0 border-b border-[var(--ms-border,#1e1f22)] bg-[var(--ms-rail,#1a1b1e)]/95 backdrop-blur-md" />

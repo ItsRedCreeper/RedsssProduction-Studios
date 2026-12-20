@@ -199,6 +199,12 @@ export function BigProfileModal({
   // Expiry / manual_status come from profile props (ProfileProvider + notifyProfileUpdated).
   useEffect(() => {
     if (!feedPresence) return;
+    if (!isSelf && (isBlocked || restricted)) {
+      setLiveStatus("offline");
+      setLiveLastSeen(null);
+      setLiveStatusText(null);
+      return;
+    }
     if (feedPresence.status) setLiveStatus(feedPresence.status);
     if (feedPresence.lastSeenAt !== undefined) {
       setLiveLastSeen(feedPresence.lastSeenAt);
@@ -217,6 +223,8 @@ export function BigProfileModal({
     feedPresence?.statusText,
     feedPresence,
     isSelf,
+    isBlocked,
+    restricted,
   ]);
 
   // When presence reverts to Online (timed clear), hide the main-status expiry line
@@ -629,14 +637,16 @@ export function BigProfileModal({
                     {isFavorite ? "Favorited" : "Favorite"}
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={onMessage}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-2 text-sm font-semibold text-white hover:bg-accent-hover"
-                >
-                  <MessageSquare className="h-4 w-4" strokeWidth={1.75} />
-                  Message
-                </button>
+                {!isIgnored && (
+                  <button
+                    type="button"
+                    onClick={onMessage}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-2 text-sm font-semibold text-white hover:bg-accent-hover"
+                  >
+                    <MessageSquare className="h-4 w-4" strokeWidth={1.75} />
+                    Message
+                  </button>
+                )}
               </>
             )}
           </div>

@@ -108,9 +108,7 @@ export function extractMentionRoleIds(content: string): string[] {
 export function stripUnauthorizedEveryoneMentions(content: string): string {
   return content
     .replace(/<@&[0-9a-f-]{36}>/gi, "")
-    .replace(/(^|[\s])@(everyone|here)\b/gi, "$1")
-    .replace(/\s{2,}/g, " ")
-    .trim();
+    .replace(/(^|[\s])@(everyone|here)\b/gi, "$1");
 }
 
 export function contentHasMentionSignal(content: string): boolean {
@@ -137,6 +135,10 @@ export function displayMentionText(content: string, maps?: MentionMaps | null): 
  * User-visible message preview / edit draft text: mentions as @Name and
  * custom emoji as `:name:` (never raw `<:name:uuid>` storage tokens).
  */
+export function redactSpoilers(content: string): string {
+  return content.replace(/\|\|[\s\S]*?\|\|/g, "Spoiler");
+}
+
 export function displayUserFacingText(
   content: string,
   maps?: MentionMaps | null,

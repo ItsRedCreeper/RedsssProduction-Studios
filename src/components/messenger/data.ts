@@ -214,6 +214,43 @@ export async function loadProfiles(ids: string[]): Promise<MiniProfile[]> {
   });
 }
 
+export async function fillHiddenReplyAuthors(
+  messages: ChatMessage[],
+): Promise<ChatMessage[]> {
+  const missing = [
+    ...new Set(
+      messages
+        .filter(
+          (message) =>
+            message.reply_to &&
+            !message.reply_to.user_id &&
+            message.reply_to.content === "Original message was deleted.",
+        )
+        .map((message) => message.reply_to!.id),
+    ),
+  ];
+  if (missing.length === 0) return messages;
+  const supabase = createClient();
+  const { data } = await supabase.rpc("hidden_reply_authors", {
+    p_message_ids: missing,
+  });
+  if (!data?.length) return messages;
+  const authors = new Map(data.map((row) => [row.id, row.user_id]));
+  return messages.map((message) => {
+    const authorId = message.reply_to ? authors.get(message.reply_to.id) : null;
+    if (!authorId || !message.reply_to) return message;
+    return {
+      ...message,
+      reply_to: {
+        ...message.reply_to,
+        user_id: authorId,
+        content: "",
+        profiles: null,
+      },
+    };
+  });
+}
+
 export function hydrateMessages(
   rows: Tables<"messages">[],
   profiles: MiniProfile[],
@@ -342,7 +379,9 @@ export async function hydrateDmMessageRows(
     .filter((id) => !authorIds.includes(id));
   const extraProfiles =
     missingAuthorIds.length > 0 ? await loadProfiles(missingAuthorIds) : [];
-  return hydrateMessages(rows, [...authorProfiles, ...extraProfiles], parents);
+  return fillHiddenReplyAuthors(
+    hydrateMessages(rows, [...authorProfiles, ...extraProfiles], parents),
+  );
 }
 
 async function hydrateMessageRows(
@@ -376,7 +415,9 @@ async function hydrateMessageRows(
     .filter((id) => !authorIds.includes(id));
   const extraProfiles =
     missingAuthorIds.length > 0 ? await loadProfiles(missingAuthorIds) : [];
-  return hydrateMessages(rows, [...authorProfiles, ...extraProfiles], parents);
+  return fillHiddenReplyAuthors(
+    hydrateMessages(rows, [...authorProfiles, ...extraProfiles], parents),
+  );
 }
 
 const messageLoadInflight = new Map<
@@ -598,6 +639,7 @@ type PublicPreviewMessageRow = Tables<"messages"> & {
     banner_url?: string | null;
     banner_color?: string | null;
   } | null;
+  reply_to?: ChatMessage["reply_to"];
 };
 
 export async function loadPublicChannelMessages(
@@ -633,11 +675,26 @@ export async function loadPublicChannelMessages(
       profiles: profiles
         ? { username: profiles.username, avatar_url: profiles.avatar_url }
         : null,
-      reply_to: null,
+      reply_to:
+        row.reply_to && typeof row.reply_to === "object"
+          ? (row.reply_to as ChatMessage["reply_to"])
+          : null,
+    };
+  });
+  const withReplies = messages.map((message) => {
+    if (message.reply_to || !message.reply_to_id) return message;
+    return {
+      ...message,
+      reply_to: {
+        id: message.reply_to_id,
+        content: "Original message was deleted.",
+        user_id: "",
+        profiles: null,
+      },
     };
   });
   return {
-    messages,
+    messages: await fillHiddenReplyAuthors(withReplies),
     hasMore: rows.length >= limit,
     error: null as string | null,
   };
@@ -769,7 +826,10 @@ export async function loadSingleMessage(messageId: string) {
     data.user_id,
     ...parents.map((row) => row.user_id),
   ]);
-  return hydrateMessages([data], profiles, parents)[0] ?? null;
+  const [hydrated] = await fillHiddenReplyAuthors(
+    hydrateMessages([data], profiles, parents),
+  );
+  return hydrated ?? null;
 }
 
 export function dmRowsToMessages(rows: Tables<"dm_messages">[]): Tables<"messages">[] {

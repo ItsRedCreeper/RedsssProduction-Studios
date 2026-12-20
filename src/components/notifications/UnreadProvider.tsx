@@ -50,6 +50,7 @@ type UnreadContextValue = {
   markNotificationRead: (id: string, read?: boolean) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
   markChannelRead: (channelId: string, at?: string) => Promise<void>;
+  markThreadRead: (threadId: string) => Promise<void>;
   markDmRead: (conversationId: string, at?: string) => Promise<void>;
   markServerRead: (serverId: string) => Promise<void>;
   deleteNotification: (id: string) => Promise<void>;
@@ -359,6 +360,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         setNotifications((prev) =>
           prev.filter((item) => {
             const meta = item.meta ?? {};
+            if (meta.thread_id) return true;
             return !(
               meta.channel_id === payload.channelId ||
               item.link?.includes(payload.channelId)
@@ -662,6 +664,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       const matchingNotifIds = notificationsRef.current
         .filter((item) => {
           const meta = item.meta ?? {};
+          if (meta.thread_id) return false;
           return meta.channel_id === channelId || !!item.link?.includes(channelId);
         })
         .map((item) => item.id);
@@ -674,6 +677,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       setNotifications((prev) =>
         prev.filter((item) => {
           const meta = item.meta ?? {};
+          if (meta.thread_id) return true;
           return meta.channel_id !== channelId && !item.link?.includes(channelId);
         }),
       );
@@ -687,6 +691,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
           .delete()
           .eq("user_id", user.id)
           .filter("meta->>channel_id", "eq", channelId)
+          .filter("meta->>thread_id", "is", null)
           .lte("created_at", sweepCutoff),
       ];
       if (matchingNotifIds.length > 0) {
@@ -701,6 +706,33 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       await Promise.all(deletes);
     },
     [user, channels],
+  );
+
+  const markThreadRead = useCallback(
+    async (threadId: string) => {
+      if (!user || !threadId) return;
+      const ids = notificationsRef.current
+        .filter((item) => item.meta?.thread_id === threadId)
+        .map((item) => item.id);
+      setNotifications((prev) =>
+        prev.filter((item) => item.meta?.thread_id !== threadId),
+      );
+      const supabase = createClient();
+      const deletes: PromiseLike<unknown>[] = [
+        supabase
+          .from("notifications")
+          .delete()
+          .eq("user_id", user.id)
+          .filter("meta->>thread_id", "eq", threadId),
+      ];
+      if (ids.length > 0) {
+        deletes.push(
+          supabase.from("notifications").delete().eq("user_id", user.id).in("id", ids),
+        );
+      }
+      await Promise.all(deletes);
+    },
+    [user],
   );
 
   const markDmRead = useCallback(
@@ -767,6 +799,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       const matchingNotifIds = notificationsRef.current
         .filter((item) => {
           const meta = item.meta ?? {};
+          if (meta.thread_id) return false;
           return (
             meta.server_id === serverId ||
             !!item.link?.includes(`/channels/${serverId}/`)
@@ -781,6 +814,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       setNotifications((prev) =>
         prev.filter((item) => {
           const meta = item.meta ?? {};
+          if (meta.thread_id) return true;
           return (
             meta.server_id !== serverId &&
             !item.link?.includes(`/channels/${serverId}/`)
@@ -798,6 +832,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
           .delete()
           .eq("user_id", user.id)
           .filter("meta->>server_id", "eq", serverId)
+          .filter("meta->>thread_id", "is", null)
           .lte("created_at", now),
       ];
       if (matchingNotifIds.length > 0) {
@@ -932,6 +967,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       markNotificationRead,
       markAllNotificationsRead,
       markChannelRead,
+      markThreadRead,
       cancelChannelRead,
       markDmRead,
       markServerRead,
@@ -954,6 +990,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       markNotificationRead,
       markAllNotificationsRead,
       markChannelRead,
+      markThreadRead,
       cancelChannelRead,
       markDmRead,
       markServerRead,

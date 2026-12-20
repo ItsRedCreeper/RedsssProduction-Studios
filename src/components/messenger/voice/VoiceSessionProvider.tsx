@@ -657,7 +657,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     if (userId) {
       try {
         const supabase = createClient();
-        await supabase.from("voice_states").delete().eq("user_id", userId);
+        // Scope the delete to the channel we left so a fast rejoin cannot
+        // lose the new seat to this teardown.
+        let query = supabase.from("voice_states").delete().eq("user_id", userId);
+        if (left) query = query.eq("channel_id", left.channelId);
+        await query;
       } catch {
         /* best-effort */
       }
@@ -685,7 +689,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       cancelPendingLeave();
       const userId = userIdRef.current;
       if (!userId) return;
+      const op = ++voiceOpRef.current;
       await leaveDmCallForVoice();
+      if (op !== voiceOpRef.current) return;
       skipAutoJoinRef.current.delete(args.channelId);
       writeSkipChannels(skipAutoJoinRef.current);
 
@@ -703,6 +709,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         setMicError("Could not verify timeout status. Try again.");
         return;
       }
+      if (op !== voiceOpRef.current) return;
       const ownTimeout = (timeouts ?? []).find(
         (row) => row.user_id === userId,
       )?.timed_out_until;
@@ -726,8 +733,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         );
         return;
       }
+      if (op !== voiceOpRef.current) return;
 
-      const op = ++voiceOpRef.current;
       seatReadyRef.current = false;
 
       const next: VoiceConnection = {

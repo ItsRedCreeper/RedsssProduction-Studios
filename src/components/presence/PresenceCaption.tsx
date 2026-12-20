@@ -12,6 +12,7 @@ import {
   useUserPresence,
 } from "@/components/presence/PresenceFeed";
 import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
+import { useBlockedUsers } from "@/hooks/useBlockedUsers";
 
 type PresenceCaptionProps = {
   userId: string;
@@ -47,7 +48,8 @@ export function PresenceCaption({
   const feed = useOptionalPresenceFeed();
   const live = useUserPresence(userId);
   const { hidesPresence } = useInboundBlockedUsers();
-  const hidden = hideLive || hidesPresence(userId);
+  const { isBlocked } = useBlockedUsers();
+  const hidden = hideLive || hidesPresence(userId) || isBlocked(userId);
 
   useEffect(() => {
     if (hideLive || !feed || !userId) return;

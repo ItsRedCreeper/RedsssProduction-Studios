@@ -720,6 +720,9 @@ export class LiveKitMediaSession {
       videoTrack.addEventListener(
         "ended",
         () => {
+          // A quality change stops the previous track after the replacement
+          // share has started. Only the active generation may tear the share down.
+          if (this.screenShareGen !== shareGen || this.closed) return;
           console.info("[screenshare] video track ended → stop share");
           void this.setScreenShareEnabled(false);
         },

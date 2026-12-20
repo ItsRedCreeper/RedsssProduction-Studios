@@ -114,17 +114,35 @@ export function measureImage(
   });
 }
 
-const YT_PATTERNS = [
-  /(?:https?:\/\/)?(?:www\.)?youtube\.com\/watch\?(?:[^#\s]*&)?v=([\w-]{6,})/i,
-  /(?:https?:\/\/)?(?:www\.)?youtu\.be\/([\w-]{6,})/i,
-  /(?:https?:\/\/)?(?:www\.)?youtube\.com\/shorts\/([\w-]{6,})/i,
-  /(?:https?:\/\/)?(?:www\.)?youtube\.com\/embed\/([\w-]{6,})/i,
-];
+const YT_HOSTS = new Set([
+  "youtube.com",
+  "www.youtube.com",
+  "m.youtube.com",
+  "youtu.be",
+  "www.youtu.be",
+]);
 
 export function extractYoutubeId(text: string): string | null {
-  for (const pattern of YT_PATTERNS) {
-    const match = text.match(pattern);
-    if (match?.[1]) return match[1];
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+  if (!YT_HOSTS.has(url.hostname.toLowerCase())) return null;
+  if (url.hostname.toLowerCase().endsWith("youtu.be")) {
+    const id = url.pathname.split("/").filter(Boolean)[0] ?? "";
+    return /^[\w-]{6,}$/.test(id) ? id : null;
+  }
+  const watch = url.searchParams.get("v");
+  if (watch && /^[\w-]{6,}$/.test(watch)) return watch;
+  const parts = url.pathname.split("/").filter(Boolean);
+  if (
+    (parts[0] === "shorts" || parts[0] === "embed") &&
+    parts[1] &&
+    /^[\w-]{6,}$/.test(parts[1])
+  ) {
+    return parts[1];
   }
   return null;
 }

@@ -52,7 +52,11 @@ const EmojiPicker = dynamic(
 import { ReactionInfoTip } from "@/components/messenger/EmojiInfo";
 import { useOptionalProfileUi } from "@/components/profile/ProfileProvider";
 import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
-import { displayUserFacingText, type MentionMaps } from "@/lib/mentions";
+import {
+  displayUserFacingText,
+  redactSpoilers,
+  type MentionMaps,
+} from "@/lib/mentions";
 import { MESSAGE_MAX, MESSAGE_MAX_REACHED } from "@/lib/field-limits";
 import {
   isEmojiOnlyMessage,
@@ -533,7 +537,7 @@ export function MessageItem({
               </span>
               <span className="min-w-0 truncate text-xs text-[var(--ms-text-muted)]">
                 {reply.content
-                  ? displayUserFacingText(reply.content, mentionMaps)
+                  ? redactSpoilers(displayUserFacingText(reply.content, mentionMaps))
                   : "Attachment"}
               </span>
             </button>
@@ -690,7 +694,8 @@ export function MessageItem({
                   poll={{
                     question: raw.question,
                     options: raw.options as string[],
-                    allowMultiple: raw.allowMultiple === true,
+                    allowMultiple:
+                      raw.allowMultiple === true || raw.allow_multiple === true,
                   }}
                   votes={pollVotes}
                   currentUserId={currentUserId}

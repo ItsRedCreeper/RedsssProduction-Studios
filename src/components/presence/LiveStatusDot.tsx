@@ -3,6 +3,7 @@
 import { StatusPresenceBadge } from "@/components/messenger/StatusPresenceBadge";
 import { useUserPresence } from "@/components/presence/PresenceFeed";
 import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
+import { useBlockedUsers } from "@/hooks/useBlockedUsers";
 
 type LiveStatusDotProps = {
   userId: string;
@@ -31,7 +32,8 @@ export function LiveStatusDot({
 }: LiveStatusDotProps) {
   const live = useUserPresence(userId);
   const { hidesPresence } = useInboundBlockedUsers();
-  const hidden = hidesPresence(userId);
+  const { isBlocked } = useBlockedUsers();
+  const hidden = hidesPresence(userId) || isBlocked(userId);
 
   const propSeen = lastSeenAt ? Date.parse(lastSeenAt) : Number.NaN;
   const liveSeen = live?.lastSeenAt ? Date.parse(live.lastSeenAt) : Number.NaN;

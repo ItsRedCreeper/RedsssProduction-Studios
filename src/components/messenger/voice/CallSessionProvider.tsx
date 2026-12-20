@@ -78,6 +78,17 @@ type CtrlPayload =
 
 async function broadcastOnTopic(topic: string, payload: CtrlPayload) {
   const supabase = createClient();
+  // Inbox SELECT is owner-only, so the caller cannot join the peer topic.
+  // HTTP send writes without subscribing and does not expose the inbox.
+  const channel = supabase.channel(topic, {
+    config: { private: true, broadcast: { self: false } },
+  });
+  try {
+    const sent = await channel.httpSend("ctrl", payload);
+    if (sent.success) return;
+  } catch {
+    /* Fall through to the subscribed send for older realtime servers. */
+  }
   const existing = supabase
     .getChannels()
     .find(
@@ -86,20 +97,82 @@ async function broadcastOnTopic(topic: string, payload: CtrlPayload) {
         ch.topic === `realtime:${topic}` ||
         ch.topic.endsWith(`:${topic}`),
     );
-  if (existing) {
+  if (existing && existing !== channel) {
     await existing.send({ type: "broadcast", event: "ctrl", payload });
     return;
   }
-  const channel = supabase.channel(topic, {
-    config: { private: true, broadcast: { self: false } },
-  });
-  await new Promise<void>((resolve) => {
+  await new Promise<void>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error("Call signal timed out"));
+    }, 4000);
     channel.subscribe((status) => {
-      if (status === "SUBSCRIBED") resolve();
+      if (status === "SUBSCRIBED") {
+        window.clearTimeout(timer);
+        resolve();
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        window.clearTimeout(timer);
+        reject(new Error("Call signal failed"));
+      }
     });
   });
   await channel.send({ type: "broadcast", event: "ctrl", payload });
   void supabase.removeChannel(channel);
+}
+
+const CALL_TAB_KEY = "redsss-call-tab";
+
+function callTabId() {
+  try {
+    const existing = sessionStorage.getItem(CALL_TAB_KEY);
+    if (existing) return existing;
+    const next =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `tab-${Date.now().toString(36)}`;
+    sessionStorage.setItem(CALL_TAB_KEY, next);
+    return next;
+  } catch {
+    return "tab";
+  }
+}
+
+function callLockKey(userId: string) {
+  return `redsss-call-live:${userId}`;
+}
+
+function writeCallLock(userId: string, conversationId: string | null) {
+  try {
+    if (!conversationId) {
+      const raw = localStorage.getItem(callLockKey(userId));
+      const parsed = raw ? (JSON.parse(raw) as { tabId?: string }) : null;
+      if (!parsed || parsed.tabId === callTabId()) {
+        localStorage.removeItem(callLockKey(userId));
+      }
+      return;
+    }
+    localStorage.setItem(
+      callLockKey(userId),
+      JSON.stringify({
+        tabId: callTabId(),
+        conversationId,
+        at: Date.now(),
+      }),
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+function otherTabHoldsCall(userId: string) {
+  try {
+    const raw = localStorage.getItem(callLockKey(userId));
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { tabId?: string; at?: number };
+    if (!parsed?.tabId || parsed.tabId === callTabId()) return false;
+    return typeof parsed.at === "number" && Date.now() - parsed.at < 20_000;
+  } catch {
+    return false;
+  }
 }
 
 async function broadcastCtrl(conversationId: string, payload: CtrlPayload) {
@@ -192,6 +265,23 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   connectionRef.current = connection;
+  useEffect(() => {
+    const uid = user?.id;
+    if (!uid) return;
+    const conversationId =
+      connection?.conversationId ?? outgoing?.conversationId ?? null;
+    writeCallLock(uid, conversationId);
+    if (!conversationId) return;
+    const timer = window.setInterval(() => {
+      writeCallLock(uid, conversationId);
+    }, 5_000);
+    const clear = () => writeCallLock(uid, null);
+    window.addEventListener("pagehide", clear);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("pagehide", clear);
+    };
+  }, [user?.id, connection?.conversationId, outgoing?.conversationId]);
   outgoingRef.current = outgoing;
   incomingRef.current = incoming;
   mutedRef.current = muted;
@@ -2035,6 +2125,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     })();
   }, [blockedIds, ignoredIds, isBlocked, isIgnored, leaveCall, connection]);
 
+  useEffect(() => {
+    const invite = incoming;
+    if (!invite) return;
+    const peerId = invite.fromUserId;
+    if (!peerId) return;
+    if (isBlocked(peerId) || isIgnored(peerId)) {
+      stopIncomingAlerts();
+      setIncoming(null);
+    }
+  }, [incoming, isBlocked, isIgnored, blockedIds, ignoredIds, stopIncomingAlerts]);
+
   // Keep dm_call_participants heartbeat fresh while in a call; sweep crashed seats.
   useEffect(() => {
     if (!connection || !user) return;
@@ -2324,7 +2425,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           uid &&
           !connectionRef.current &&
           !outgoingRef.current &&
-          !callOpBusyRef.current
+          !callOpBusyRef.current &&
+          !otherTabHoldsCall(uid)
         ) {
           const supabase = createClient();
           const { data: seats } = await supabase
