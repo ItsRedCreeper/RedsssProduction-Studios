@@ -69,7 +69,12 @@ type UnreadContextValue = {
   noteDmActivity: (
     conversationId: string,
     at: string,
-    meta?: { title?: string; avatarUrl?: string | null },
+    meta?: {
+      title?: string;
+      avatarUrl?: string | null;
+      isGroup?: boolean;
+      groupName?: string | null;
+    },
   ) => void;
 };
 
@@ -974,7 +979,12 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     (
       conversationId: string,
       at: string,
-      meta?: { title?: string; avatarUrl?: string | null },
+      meta?: {
+        title?: string;
+        avatarUrl?: string | null;
+        isGroup?: boolean;
+        groupName?: string | null;
+      },
     ) => {
       const pending = pendingDmReadsRef.current.get(conversationId);
       if (pending && Date.parse(pending) >= Date.parse(at)) return;
@@ -998,13 +1008,17 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         return [
           {
             conversation_id: conversationId,
-            is_group: false,
-            group_name: null,
+            is_group: !!meta?.isGroup,
+            group_name: meta?.isGroup
+              ? (meta.groupName ?? meta.title ?? "Group DM")
+              : null,
             unread_count: 1,
             latest_at: at,
             other_user_id: null,
-            other_username: meta?.title ?? "Direct Message",
-            other_avatar_url: meta?.avatarUrl ?? null,
+            other_username: meta?.isGroup
+              ? null
+              : (meta?.title ?? "Direct Message"),
+            other_avatar_url: meta?.isGroup ? null : (meta?.avatarUrl ?? null),
           },
           ...prev,
         ];

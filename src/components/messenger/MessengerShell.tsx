@@ -2018,6 +2018,7 @@ export function MessengerShell({
             content?: string | null;
             created_at?: string | null;
             user_id?: string | null;
+            is_system?: boolean | null;
           };
           const hiddenSender =
             !!row.user_id &&
@@ -2035,6 +2036,7 @@ export function MessengerShell({
           }
           if (
             !hiddenSender &&
+            !row.is_system &&
             row.conversation_id &&
             row.created_at &&
             row.user_id &&
@@ -2046,7 +2048,9 @@ export function MessengerShell({
             );
             unreadFeed?.noteDmActivity(row.conversation_id, row.created_at, {
               title: thread?.groupName || thread?.username || undefined,
-              avatarUrl: thread?.avatar_url ?? null,
+              avatarUrl: thread?.isGroup ? null : (thread?.avatar_url ?? null),
+              isGroup: !!thread?.isGroup,
+              groupName: thread?.groupName ?? null,
             });
           }
         },
@@ -2210,6 +2214,16 @@ export function MessengerShell({
         .eq("conversation_id", activeConversationId)
         .maybeSingle();
       if (cancelled || !mine) return;
+      const { data: convo } = await supabase
+        .from("dm_conversations")
+        .select("is_group")
+        .eq("id", activeConversationId)
+        .maybeSingle();
+      if (cancelled) return;
+      if (convo?.is_group) {
+        await unhideOwnDm(activeConversationId);
+        return;
+      }
       const { data: peers } = await supabase
         .from("dm_participants")
         .select("user_id")
@@ -2217,18 +2231,8 @@ export function MessengerShell({
         .neq("user_id", user.id);
       if (cancelled || !peers) return;
       if (peers.length !== 1) {
-        const { data: convo } = await supabase
-          .from("dm_conversations")
-          .select("is_group")
-          .eq("id", activeConversationId)
-          .maybeSingle();
-        if (cancelled) return;
-        if (convo && !convo.is_group) {
-          setError("This conversation is unavailable.");
-          navigate(messengerHomePath(), "replace");
-          return;
-        }
-        if (convo?.is_group) await unhideOwnDm(activeConversationId);
+        setError("This conversation is unavailable.");
+        navigate(messengerHomePath(), "replace");
         return;
       }
       const otherId = peers[0]?.user_id;
@@ -2279,6 +2283,18 @@ export function MessengerShell({
         .maybeSingle();
       if (cancelled) return;
       if (asConvo?.conversation_id) {
+        const { data: convo } = await supabase
+          .from("dm_conversations")
+          .select("is_group")
+          .eq("id", asConvo.conversation_id)
+          .maybeSingle();
+        if (cancelled) return;
+        if (convo?.is_group) {
+          await unhideOwnDm(asConvo.conversation_id);
+          if (cancelled) return;
+          navigate(messengerDmPath(asConvo.conversation_id), "replace");
+          return;
+        }
         // Mirror openDm guards before landing on an existing 1:1 thread.
         const { data: peers } = await supabase
           .from("dm_participants")
@@ -2287,17 +2303,9 @@ export function MessengerShell({
           .neq("user_id", user.id);
         const otherId = peers?.length === 1 ? peers[0]?.user_id : null;
         if (!otherId) {
-          const { data: convo } = await supabase
-            .from("dm_conversations")
-            .select("is_group")
-            .eq("id", asConvo.conversation_id)
-            .maybeSingle();
-          if (cancelled) return;
-          if (convo && !convo.is_group) {
-            setError("This conversation is unavailable.");
-            navigate(messengerHomePath(), "replace");
-            return;
-          }
+          setError("This conversation is unavailable.");
+          navigate(messengerHomePath(), "replace");
+          return;
         }
         if (otherId) {
           if (isBlocked(otherId) || isIgnored(otherId)) {
@@ -6443,13 +6451,16 @@ export function MessengerShell({
       map[member.user_id] = member.nickname?.trim() || member.username;
     }
     for (const thread of threads) {
+      if (thread.isGroup) {
+        for (const id of thread.participantIds ?? []) {
+          if (map[id]) continue;
+          map[id] = profileUi?.nicknameFor(id)?.trim() || "User";
+        }
+        continue;
+      }
       const nick = profileUi?.nicknameFor(thread.otherUserId);
       if (!map[thread.otherUserId]) {
         map[thread.otherUserId] = nick?.trim() || thread.username;
-      }
-      for (const id of thread.participantIds ?? []) {
-        if (map[id]) continue;
-        map[id] = profileUi?.nicknameFor(id)?.trim() || "User";
       }
     }
     if (user?.id && profile?.username) {
@@ -6573,7 +6584,9 @@ export function MessengerShell({
           id,
           username:
             profileUi?.nicknameFor(id)?.trim() ||
-            (id === thread.otherUserId ? thread.username : "User"),
+            (!thread.isGroup && id === thread.otherUserId
+              ? thread.username
+              : "User"),
         };
       }
     }
@@ -10435,8 +10448,10 @@ export function MessengerShell({
         (visibleChannels.length > 0 || !canViewActiveChannel)));
   const headerTitle = dmMode
     ? (activeThread
-        ? profileUi?.nicknameFor(activeThread.otherUserId) ||
-          activeThread.username
+        ? activeThread.isGroup
+          ? activeThread.groupName?.trim() || activeThread.username || "Group DM"
+          : profileUi?.nicknameFor(activeThread.otherUserId) ||
+            activeThread.username
         : "Direct Message")
     : homeEmpty
       ? "Direct Messages"
@@ -11585,7 +11600,13 @@ export function MessengerShell({
                           ? "Reply to a hidden message"
                           : `Reply to @${replyTo.profiles?.username ?? "user"}`
                         : dmMode
-                          ? `Message @${
+                          ? activeThread?.isGroup
+                            ? `Message ${
+                                activeThread.groupName?.trim() ||
+                                activeThread.username ||
+                                "Group DM"
+                              }`
+                            : `Message @${
                               (activeThread?.otherUserId
                                 ? profileUi?.nicknameFor(activeThread.otherUserId)
                                 : null) ||

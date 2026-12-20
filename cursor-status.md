@@ -49,6 +49,12 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-34** | Med | Jumping from a search hit in a thread closed search first and then looked on the main timeline | Jump resolves the thread from extra hits before search closes, then opens that thread |
 | **P32-35** | High | Mention picker labels could still collide with another member’s nickname or username | Picker labels use the same uniqueness set as encode, and a fully colliding name inserts the `<@id>` token |
 | **P32-36** | High | The default `@everyone` role was still mentionable and could ping every member of that role | Default roles are excluded from mention suggestions and role encode; `@everyone` / `@here` stay the broadcast path |
+| **P32-37** | High | Blocking one group member could make the remaining visible peer look like a 1:1 and bounce the whole group Home | Group opens load `is_group` first and skip the 1:1 block/ignore bounce |
+| **P32-38** | High | An ignored 1:1 DM could still be edited because the pin UPDATE policy only checked block | The pin policy and pin trigger now use the same block-or-ignore gate as author edits |
+| **P32-39** | Med | An open group DM header and composer used the first member’s nickname as the title | Group headers and composer placeholders use the group name |
+| **P32-40** | Med | Mention maps labeled the first group member with the group title | Group participant labels come from nicknames/usernames, never the group title |
+| **P32-41** | Med | Missed-call system rows counted as DM unreads | DM unread summary and inbox activity skip `is_system` rows |
+| **P32-42** | Med | Optimistic DM unread rows painted a group as a 1:1 until the next refresh | `noteDmActivity` carries `is_group` and `group_name` onto the optimistic row |
 
 ## Pass 31
 
