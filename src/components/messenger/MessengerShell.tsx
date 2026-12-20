@@ -5120,8 +5120,11 @@ export function MessengerShell({
       setPreviewServer(preview.server);
       setChannels(preview.channels);
       setCategories(preview.categories);
-      setMembers(
-        preview.members.map((row) => ({
+      setMembers((prev) => {
+        const tagsById = new Map(
+          prev.map((member) => [member.user_id, member.profile_tags]),
+        );
+        return preview.members.map((row) => ({
           user_id: row.user_id,
           nickname: row.nickname,
           joined_at: row.joined_at,
@@ -5133,10 +5136,30 @@ export function MessengerShell({
           bio: row.bio,
           banner_url: row.banner_url,
           banner_color: row.banner_color,
-          profile_tags: [],
+          profile_tags: tagsById.get(row.user_id) ?? [],
           roleIds: [] as string[],
-        })),
+        }));
+      });
+      const tagProfiles = await loadProfiles(
+        preview.members.map((row) => row.user_id),
       );
+      if (cancelled || routeServerRef.current !== serverId) return;
+      if (tagProfiles.length > 0) {
+        const freshTags = new Map(
+          tagProfiles.map((profile) => [profile.id, profile.profile_tags]),
+        );
+        setMembers((prev) =>
+          prev.map((member) => ({
+            ...member,
+            profile_tags: freshTags.get(member.user_id) ?? member.profile_tags,
+          })),
+        );
+      }
+      setChannelServerMap((prev) => {
+        const next = { ...prev };
+        for (const channel of preview.channels) next[channel.id] = serverId;
+        return next;
+      });
       const openId = activeChannelRef.current;
       if (openId && !preview.channels.some((channel) => channel.id === openId)) {
         const next = preview.channels[0];
@@ -5201,7 +5224,8 @@ export function MessengerShell({
       const keptOlder = merged.some(
         (row) => !fetchedIds.has(row.id) && !row.id.startsWith("temp-"),
       );
-      setChannelHasMore(keptOlder ? false : result.hasMore);
+      // Latest-page polls must not clobber hasMore after the guest paged older.
+      if (!keptOlder) setChannelHasMore(result.hasMore);
       setReactions((prev) => {
         const kept = prev.filter((row) => !fetchedIds.has(row.message_id));
         const map = new Map(kept.map((row) => [row.id, row]));
