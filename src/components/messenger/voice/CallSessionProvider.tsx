@@ -992,16 +992,21 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       if (existing) {
         const { data: seated, error: seatedError } = await supabase
           .from("dm_call_participants")
-          .select("user_id")
+          .select("user_id, updated_at, joined_at")
           .eq("conversation_id", args.conversationId);
         if (opGen !== sessionGenRef.current) return;
         if (seatedError) {
           setMicError("Could not start call. Try again.");
           return;
         }
-        const otherSeated = (seated ?? []).some(
-          (row) => row.user_id !== user.id,
-        );
+        // A crashed peer can leave a seat until the 90s sweep. Only a recently
+        // heartbeating seat means the call was actually answered.
+        const freshAfter = Date.now() - 50_000;
+        const otherSeated = (seated ?? []).some((row) => {
+          if (row.user_id === user.id) return false;
+          const stamped = Date.parse(row.updated_at || row.joined_at || "");
+          return !Number.isNaN(stamped) && stamped >= freshAfter;
+        });
         if (
           !isGroup &&
           !otherSeated &&
@@ -1014,7 +1019,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         // A leftover 1:1 session with nobody else seated is not an answered call.
         // Joining it silently skips the ring.
         if (isGroup || otherSeated) {
-          await joinMesh({
+          const joined = await joinMesh({
             conversationId: args.conversationId,
             label: args.label,
             withVideo: existing.with_video || withVideo,
@@ -1023,6 +1028,22 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             peerNames: args.peerNames,
             createSession: false,
           });
+          // A fresh-looking ghost seat can still skip the ring. If the peer
+          // never appears in LiveKit, leave instead of sitting alone.
+          if (joined && !isGroup) {
+            const peerUserId = args.peerUserIds[0];
+            const joinGen = sessionGenRef.current;
+            window.setTimeout(() => {
+              if (joinGen !== sessionGenRef.current) return;
+              if (
+                peerUserId &&
+                connectionRef.current?.conversationId === args.conversationId &&
+                !callJoinedPeersRef.current.has(peerUserId)
+              ) {
+                void leaveCall();
+              }
+            }, 8_000);
+          }
           return;
         }
       }
@@ -1148,19 +1169,30 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               // stuck on Ringing… after the timer has already fired.
               const { data: peerSeat, error: peerSeatError } = await supabase
                 .from("dm_call_participants")
-                .select("user_id")
+                .select("user_id, updated_at, joined_at")
                 .eq("conversation_id", args.conversationId)
                 .eq("user_id", peerUserId)
                 .maybeSingle();
+              const peerStamp = Date.parse(
+                peerSeat?.updated_at || peerSeat?.joined_at || "",
+              );
+              const peerFresh =
+                !!peerSeat &&
+                !Number.isNaN(peerStamp) &&
+                peerStamp >= Date.now() - 50_000;
               if (
                 !peerSeatError &&
-                peerSeat &&
+                peerFresh &&
                 outgoingRef.current?.conversationId === args.conversationId
               ) {
                 callJoinedPeersRef.current.add(peerUserId);
                 clearRingTimer();
                 setOutgoing(null);
+                return;
               }
+              clearRingTimer();
+              setOutgoing(null);
+              await leaveCall();
               return;
             }
             clearRingTimer();
@@ -2151,18 +2183,36 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         .select("user_id")
         .maybeSingle();
       if (connectionRef.current?.conversationId !== convId) return;
-      if (!beatErr && row) return;
-      // Update error (hidden DM / RLS) or zero rows — confirm the seat, then leave.
-      const { data: seat, error: seatError } = await supabase
-        .from("dm_call_participants")
-        .select("user_id")
-        .eq("conversation_id", convId)
-        .eq("user_id", uid)
-        .maybeSingle();
-      if (connectionRef.current?.conversationId !== convId) return;
-      if (seatError) return;
-      if (!seat) {
-        void leaveCallRef.current();
+      if (beatErr || !row) {
+        // Update error (hidden DM / RLS) or zero rows — confirm the seat, then leave.
+        const { data: seat, error: seatError } = await supabase
+          .from("dm_call_participants")
+          .select("user_id")
+          .eq("conversation_id", convId)
+          .eq("user_id", uid)
+          .maybeSingle();
+        if (connectionRef.current?.conversationId !== convId) return;
+        if (seatError) return;
+        if (!seat) {
+          void leaveCallRef.current();
+          return;
+        }
+      }
+      // Caller reload can drop their seat while the callee is already connected.
+      // 1:1 auto-end only runs after the peer had joined LiveKit.
+      const active = connectionRef.current;
+      const peerId = active && !active.isGroup ? active.peerUserIds[0] : null;
+      if (peerId && !outgoingRef.current) {
+        const { data: peerSeat, error: peerError } = await supabase
+          .from("dm_call_participants")
+          .select("user_id")
+          .eq("conversation_id", convId)
+          .eq("user_id", peerId)
+          .maybeSingle();
+        if (connectionRef.current?.conversationId !== convId) return;
+        if (!peerError && !peerSeat) {
+          void leaveCallRef.current();
+        }
       }
     };
     const timer = window.setInterval(() => void beat(), 25_000);
@@ -2179,7 +2229,25 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         setIncoming(null);
       }
     }, 45_000);
-    return () => window.clearTimeout(timer);
+    const peerId = incoming.fromUserId;
+    const poll = window.setInterval(() => {
+      const uid = userIdRef.current;
+      if (!uid || incomingRef.current?.conversationId !== convId) return;
+      void (async () => {
+        const { data: ignoredEither, error } = await createClient().rpc(
+          "are_users_ignored",
+          { a: uid, b: peerId },
+        );
+        if (error || !ignoredEither) return;
+        if (incomingRef.current?.conversationId !== convId) return;
+        stopIncomingAlerts();
+        setIncoming(null);
+      })();
+    }, 5_000);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(poll);
+    };
   }, [incoming, stopIncomingAlerts]);
 
   // Re-check inbound blocks while a call is live (group mute / 1:1 hangup).
@@ -2187,6 +2255,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     if (!connection || !user) return;
     let cancelled = false;
 
+    const supabase = createClient();
     async function rescan() {
       const active = connectionRef.current;
       if (!active) return;
@@ -2206,8 +2275,15 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           if (inboundBlockedRef.current.includes(peerId)) inbound.push(peerId);
           continue;
         }
+        const uid = userIdRef.current;
+        if (!uid) return;
+        const { data: ignoredEither, error: ignoreError } = await supabase.rpc(
+          "are_users_ignored",
+          { a: uid, b: peerId },
+        );
+        if (cancelled) return;
         tempMutedPeerIdsRef.current.delete(peerId);
-        if (blockedByThem) inbound.push(peerId);
+        if (blockedByThem || ignoreError || ignoredEither) inbound.push(peerId);
       }
       if (cancelled) return;
       inboundBlockedRef.current = inbound;
@@ -2227,7 +2303,6 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
 
     void rescan();
     const timer = window.setInterval(() => void rescan(), 5_000);
-    const supabase = createClient();
     const channel = supabase
       .channel(`call-inbound-blocks:${user.id}`)
       .on(
@@ -2433,6 +2508,13 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             .from("dm_call_participants")
             .select("conversation_id")
             .eq("user_id", uid);
+          const leftoverIds = (seats ?? []).map((seat) => seat.conversation_id);
+          const { data: started } = leftoverIds.length
+            ? await supabase
+                .from("dm_call_sessions")
+                .select("conversation_id, started_by")
+                .in("conversation_id", leftoverIds)
+            : { data: [] as { conversation_id: string; started_by: string | null }[] };
           if (
             !connectionRef.current &&
             !outgoingRef.current &&
@@ -2446,7 +2528,29 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               ) {
                 break;
               }
+              const session = (started ?? []).find(
+                (row) => row.conversation_id === seat.conversation_id,
+              );
+              const { data: others } = await supabase
+                .from("dm_call_participants")
+                .select("user_id")
+                .eq("conversation_id", seat.conversation_id)
+                .neq("user_id", uid);
               await removeSelfPresence(seat.conversation_id);
+              // Reload drops LiveKit without an end signal. Tell a 1:1 peer so
+              // they do not stay in an empty call or keep ringing.
+              if (session?.started_by === uid) {
+                const peerId = others?.[0]?.user_id;
+                if (peerId) {
+                  const payload: CtrlPayload = {
+                    kind: others && others.length > 0 ? "end" : "cancel",
+                    from: uid,
+                    conversationId: seat.conversation_id,
+                  };
+                  void broadcastCtrl(seat.conversation_id, payload);
+                  void broadcastInbox(peerId, payload);
+                }
+              }
             }
           }
         }

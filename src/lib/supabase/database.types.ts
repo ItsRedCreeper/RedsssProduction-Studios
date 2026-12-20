@@ -150,6 +150,7 @@ export type Database = {
           camera_on: boolean
           screen_on: boolean
           joined_at: string
+          updated_at: string | null
         }
         Insert: {
           conversation_id: string
@@ -157,6 +158,7 @@ export type Database = {
           camera_on?: boolean
           screen_on?: boolean
           joined_at?: string
+          updated_at?: string | null
         }
         Update: Partial<Database["public"]["Tables"]["dm_call_participants"]["Insert"]>
         Relationships: []

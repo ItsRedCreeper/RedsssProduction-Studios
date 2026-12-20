@@ -1,13 +1,13 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: call overlay stacking and group-call labels)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: ghost call seats, reload hangup, ignore mid-call)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
 
 ## Pass 30
 
-Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments` and `20261220020000_pass30_followup_visibility`.
+Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, and `20261220030000_pass30_call_ghost_seats`.
 
 ### Issues found and fixed
 
@@ -47,6 +47,9 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-32** | Med | Expanded calls covered navbar panels, opening mini messenger during a call hid the mini UI, and the minimized bar covered search | Navbar panels sit above the call stage. Mini messenger keeps the call inside the panel. The minimized bar sits below search |
 | **P30-33** | Med | The phone channel sheet covered the site navbar, and mini messenger could be dragged over navbar controls | The sheet starts below the navbar. Mini bounds stay under the navbar |
 | **P30-34** | Low | Group DM calls were labeled as direct or DM calls | Connection bar and voice menu use the call's group flag |
+| **P30-35** | High | A leftover peer seat skipped 1:1 ringing, and a stale seat could make ring timeout treat the call as answered | Only a recently heartbeating peer seat counts as answered. A silent join that never sees the peer leaves |
+| **P30-36** | High | Reloading during a 1:1 call deleted the seat without telling the peer, so the other side could stay in an empty call | Boot cleanup broadcasts cancel or end. The callee also leaves when the peer seat disappears |
+| **P30-37** | Med | Ignore mid-call left the ignored user connected until the 25s heartbeat, and an inbound ignore did not clear an incoming ring | The live-call rescan and incoming ring poll `are_users_ignored` and hang up or dismiss |
 
 ### Intentionally left alone
 
