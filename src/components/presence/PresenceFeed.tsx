@@ -283,6 +283,14 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
             void refreshPrivacy();
           },
         )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "blocked_users" },
+          () => {
+            const ids = [...watchedRef.current];
+            if (ids.length) void fetchUsers(ids);
+          },
+        )
         .subscribe();
     }, 900);
 

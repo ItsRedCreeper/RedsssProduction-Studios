@@ -25,6 +25,7 @@ import { PresenceCaption } from "@/components/presence/PresenceCaption";
 import { LiveStatusDot } from "@/components/presence/LiveStatusDot";
 import { useOptionalPresenceFeed } from "@/components/presence/PresenceFeed";
 import { useOptionalProfileUi, type FriendsTab } from "@/components/profile/ProfileProvider";
+import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
 import { ProfileTagsPills } from "@/components/profile/ProfileTagsPills";
 import { resolveDisplayStatus } from "@/lib/presence";
 import {
@@ -116,6 +117,8 @@ export function FriendsPanel({
 }: FriendsPanelProps) {
   const profileUi = useOptionalProfileUi();
   const presenceFeed = useOptionalPresenceFeed();
+  const { inboundBlockedIds, inboundReady, hidesPresence } =
+    useInboundBlockedUsers();
   const { isFavorite, setFavorite } = useFriendFavorites();
   const { width, beginResize } = useFriendsPanelWidth();
   useEscapeToClose(open, onClose);
@@ -141,10 +144,6 @@ export function FriendsPanel({
   const [blockedUsers, setBlockedUsers] = useState<BlockedUser[]>([]);
   const [ignoredUsers, setIgnoredUsers] = useState<IgnoredUser[]>([]);
   const [seenBlockedIds, setSeenBlockedIds] = useState<Set<string>>(() => new Set());
-  /** Search hits who have blocked the current user. */
-  const [blockedByThemIds, setBlockedByThemIds] = useState<Set<string>>(
-    () => new Set(),
-  );
   const [unblockTarget, setUnblockTarget] = useState<BlockedUser | null>(null);
   const [unblocking, setUnblocking] = useState(false);
   const [unignoreBusyId, setUnignoreBusyId] = useState<string | null>(null);
@@ -335,7 +334,6 @@ export function FriendsPanel({
     const q = query.trim();
     if (q.length < 1) {
       setResults([]);
-      setBlockedByThemIds(new Set());
       setSearching(false);
       return;
     }
@@ -347,16 +345,6 @@ export function FriendsPanel({
         if (cancelled) return;
         setResults(next);
         if (searchError) setError(searchError);
-        const blockedChecks = await Promise.all(
-          next.map(async (person) => {
-            const { blockedByThem } = await loadIsBlockedBy(person.id);
-            return blockedByThem ? person.id : null;
-          }),
-        );
-        if (cancelled) return;
-        setBlockedByThemIds(
-          new Set(blockedChecks.filter((id): id is string => !!id)),
-        );
         setSearching(false);
       })();
     }, 250);
@@ -409,7 +397,7 @@ export function FriendsPanel({
   useEffect(() => {
     if (!open || tab !== "add") return;
     presenceFeed?.watchMany(results.map((person) => person.id));
-  }, [open, tab, results, presenceFeed]);
+  }, [open, tab, results, presenceFeed, inboundBlockedIds]);
 
   async function handleToggleFavorite(friendId: string) {
     setFavoriteBusyId(friendId);
@@ -584,13 +572,12 @@ export function FriendsPanel({
       setError("Unignore this user before sending a friend request.");
       return;
     }
-    if (blockedByThemIds.has(person.id)) {
+    if (inboundReady && inboundBlockedIds.includes(person.id)) {
       setError("This user has blocked you.");
       return;
     }
     const { blockedByThem } = await loadIsBlockedBy(person.id);
     if (blockedByThem) {
-      setBlockedByThemIds((prev) => new Set(prev).add(person.id));
       setError("This user has blocked you.");
       return;
     }
@@ -1033,7 +1020,10 @@ export function FriendsPanel({
                 {results.map((person) => {
                   const blocked = profileUi?.isBlocked(person.id) ?? false;
                   const ignored = profileUi?.isIgnored(person.id) ?? false;
-                  const blockedByThem = blockedByThemIds.has(person.id);
+                  const blockedByThem =
+                    inboundReady && inboundBlockedIds.includes(person.id);
+                  const hideSearchPresence =
+                    hidesPresence(person.id) || blockedByThem;
                   const rel = userId
                     ? relationshipFor(userId, person.id, edges)
                     : { status: "none" as const, edge: null };
@@ -1063,7 +1053,9 @@ export function FriendsPanel({
                                 ? "Ignored"
                                 : blockedByThem
                                   ? "Blocked you"
-                                  : statusLabel(
+                                  : hideSearchPresence
+                                    ? statusLabel("offline")
+                                    : statusLabel(
                                       resolveDisplayStatus(
                                         presenceFeed?.get(person.id)?.status ??
                                           person.status,

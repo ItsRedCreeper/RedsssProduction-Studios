@@ -352,19 +352,42 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     };
   }, [user, openSmallFriendId, openBigFriendId]);
 
-  // A block from another tab should close the open card, same as a local block.
+  // Close an open card only when a block is applied while that card is already up.
+  // Opening an already-blocked profile must keep the blocked-card UI visible.
+  const prevBlockedIdsRef = useRef<Set<string> | null>(null);
   useEffect(() => {
-    if (!user) return;
-    if (small && small.profile.id !== user.id && isBlocked(small.profile.id)) {
+    if (!user) {
+      prevBlockedIdsRef.current = null;
+      return;
+    }
+    if (blockedLoading) {
+      prevBlockedIdsRef.current = null;
+      return;
+    }
+    const next = new Set(blockedIds);
+    const prev = prevBlockedIdsRef.current;
+    prevBlockedIdsRef.current = next;
+    if (!prev) return;
+    if (
+      small &&
+      small.profile.id !== user.id &&
+      next.has(small.profile.id) &&
+      !prev.has(small.profile.id)
+    ) {
       openReqRef.current += 1;
       setSmall(null);
     }
-    if (big && big.profile.id !== user.id && isBlocked(big.profile.id)) {
+    if (
+      big &&
+      big.profile.id !== user.id &&
+      next.has(big.profile.id) &&
+      !prev.has(big.profile.id)
+    ) {
       openReqRef.current += 1;
       setBig(null);
       setBigFocus(null);
     }
-  }, [user, small, big, isBlocked, blockedIds]);
+  }, [user, small, big, blockedIds, blockedLoading]);
 
   // If they block or unblock you while the card is open, refresh restriction.
   useEffect(() => {

@@ -34,6 +34,8 @@ import {
 } from "@/components/messenger/data";
 import { resolveDisplayStatus } from "@/lib/presence";
 import { useOptionalPresenceFeed } from "@/components/presence/PresenceFeed";
+import { useBlockedUsers } from "@/hooks/useBlockedUsers";
+import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
 import {
   CATEGORY_NAME_MAX,
   CATEGORY_NAME_MIN,
@@ -179,6 +181,8 @@ export function ServerSettingsModal({
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [presenceTick, setPresenceTick] = useState(0);
   const presenceFeed = useOptionalPresenceFeed();
+  const { isBlocked } = useBlockedUsers();
+  const { hidesPresence } = useInboundBlockedUsers();
   const memberIdsKey = members.map((member) => member.user_id).join(",");
   useEffect(() => {
     const timer = window.setInterval(() => setPresenceTick(Date.now()), 30_000);
@@ -2625,6 +2629,9 @@ export function ServerSettingsModal({
                   .map((member) => {
                   const label = member.nickname || member.username;
                   const memberIsOwner = member.user_id === server.owner_id;
+                  const hideMemberPresence =
+                    member.user_id !== userId &&
+                    (isBlocked(member.user_id) || hidesPresence(member.user_id));
                   return (
                     <li
                       key={member.user_id}
@@ -2647,12 +2654,14 @@ export function ServerSettingsModal({
                           </p>
                           <p className="truncate text-xs text-muted">
                             {statusLabel(
-                              resolveDisplayStatus(
-                                presenceFeed?.get(member.user_id)?.status ??
-                                  member.status,
-                                presenceFeed?.get(member.user_id)?.lastSeenAt ??
-                                  member.last_seen_at,
-                              ),
+                              hideMemberPresence
+                                ? "offline"
+                                : resolveDisplayStatus(
+                                    presenceFeed?.get(member.user_id)?.status ??
+                                      member.status,
+                                    presenceFeed?.get(member.user_id)?.lastSeenAt ??
+                                      member.last_seen_at,
+                                  ),
                             )}
                           </p>
                         </div>

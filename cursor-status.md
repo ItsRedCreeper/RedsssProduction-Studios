@@ -70,6 +70,9 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-55** | High | Thread replies to the starter message were rejected as a different thread | Replies may target the same thread or that thread’s starter |
 | **P32-56** | High | Manage Channels could create or move a channel into a category they cannot fully view, leaking that private category’s name and overwrite map | Channel insert and category moves now require the same full-view rule as category UPDATE; empty categories stay allowed |
 | **P32-57** | Med | Server Settings still showed Permissions, Rename, and Match category from server-level roles after a channel overwrite denied them | Those controls now use channel-level Manage Permissions and Manage Channel, matching Edit Channel |
+| **P32-58** | Med | Server Settings kept showing live presence after an either-side block, and a failed presence poll could leave that snapshot stuck | Members tab treats either-side blocks as Offline, and the presence feed refetches watched users when `blocked_users` changes |
+| **P32-59** | Med | Friends Add search kept a one-shot inbound-block check, so a later block could leave live Online/Idle/DND on the result row | Search rows follow the live inbound block list and hide presence until that list is ready |
+| **P32-60** | Med | Opening an already-blocked profile immediately closed the card, so the blocked-card Unblock UI never stayed up | Cards close only when a block is applied while that card is already open |
 
 ## Pass 31
 
