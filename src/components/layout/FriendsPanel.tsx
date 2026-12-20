@@ -498,6 +498,20 @@ export function FriendsPanel({
       setError("This user has blocked you.");
       return;
     }
+    const supabase = createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (user) {
+      const { data: ignoredEither, error: ignoreError } = await supabase.rpc(
+        "are_users_ignored",
+        { a: user.id, b: person.id },
+      );
+      if (ignoreError || ignoredEither) {
+        setError("This conversation isn't accepting calls.");
+        return;
+      }
+    }
     const friend = {
       id: person.id,
       username: person.username,

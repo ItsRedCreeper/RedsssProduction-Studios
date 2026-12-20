@@ -503,7 +503,7 @@ export function MessengerShell({
   const ignoredIds = profileUi?.ignoredIds ?? EMPTY_BLOCKED_IDS;
   const relationListsReady =
     !!profileUi && !profileUi.blockedLoading && !profileUi.ignoredLoading;
-  const { inboundBlockedIds } = useInboundBlockedUsers();
+  const { inboundBlockedIds, inboundReady } = useInboundBlockedUsers();
   const isBlocked = useCallback(
     (userId: string | null | undefined) =>
       !!userId && blockedIds.includes(userId),
@@ -711,9 +711,11 @@ export function MessengerShell({
   > | null>(null);
   const lastTypingSentRef = useRef(0);
   const typingWantedRef = useRef(false);
+  const typingWriteGenRef = useRef(0);
   const blockedIdsRef = useRef(blockedIds);
   const ignoredIdsRef = useRef(ignoredIds);
   const inboundBlockedIdsRef = useRef(inboundBlockedIds);
+  const inboundReadyRef = useRef(inboundReady);
   const threadsRef = useRef(threads);
   const voiceConnectionRef = useRef(voice.connection);
   const leaveVoiceRef = useRef(voice.leaveVoice);
@@ -724,6 +726,7 @@ export function MessengerShell({
   blockedIdsRef.current = blockedIds;
   ignoredIdsRef.current = ignoredIds;
   inboundBlockedIdsRef.current = inboundBlockedIds;
+  inboundReadyRef.current = inboundReady;
   threadsRef.current = threads;
   voiceConnectionRef.current = voice.connection;
   leaveVoiceRef.current = voice.leaveVoice;
@@ -1295,6 +1298,7 @@ export function MessengerShell({
       return;
     }
     let cancelled = false;
+    setDmIgnoredByThem(null);
     void (async () => {
       const supabase = createClient();
       const { data, error } = await supabase.rpc("are_users_ignored", {
@@ -1303,7 +1307,10 @@ export function MessengerShell({
       });
       if (cancelled) return;
       // Fail closed while the check is unknown.
-      if (error) return;
+      if (error) {
+        setDmIgnoredByThem(true);
+        return;
+      }
       setDmIgnoredByThem(Boolean(data) && !isIgnored(dmOtherId));
     })();
     return () => {
@@ -1666,11 +1673,15 @@ export function MessengerShell({
         if (partsError) setError(partsError.message);
         return;
       }
-      const { data: convos } = await supabase
+      const { data: convos, error: convosError } = await supabase
         .from("dm_conversations")
         .select("id, name, is_group")
         .in("id", ids);
-      const convoById = new Map((convos ?? []).map((row) => [row.id, row]));
+      if (convosError || !convos) {
+        if (convosError) setError(convosError.message);
+        return;
+      }
+      const convoById = new Map(convos.map((row) => [row.id, row]));
       const others = parts.filter((row) => row.user_id !== user.id);
       const profiles = await loadProfiles(others.map((row) => row.user_id));
       const profileMap = new Map(profiles.map((item) => [item.id, item]));
@@ -1685,9 +1696,16 @@ export function MessengerShell({
         string,
         { content: string | null; created_at: string; user_id: string } | null
       >();
-      const { data: lastRows } = await supabase.rpc("get_dm_last_messages", {
-        convo_ids: ids,
-      });
+      const { data: lastRows, error: lastError } = await supabase.rpc(
+        "get_dm_last_messages",
+        {
+          convo_ids: ids,
+        },
+      );
+      if (lastError) {
+        setError(lastError.message);
+        return;
+      }
       for (const row of lastRows ?? []) {
         lastByConvo.set(row.conversation_id, {
           content: row.content,
@@ -4866,6 +4884,33 @@ export function MessengerShell({
     }
   }, [dividerFloor, showUnreadDivider, readAt, dmReadAt]);
 
+  useEffect(() => {
+    if (!previewMode || !activeChannelId || reconnectTick === 0) return;
+    let cancelled = false;
+    void (async () => {
+      const result = await loadPublicChannelMessages(activeChannelId);
+      if (cancelled || result.error) return;
+      const reactionRows = await loadPublicMessageReactions(
+        result.messages.map((message) => message.id),
+      );
+      if (cancelled) return;
+      setMessages(result.messages);
+      setReactions(reactionRows);
+      const pollIds = result.messages
+        .filter((message) => message.message_kind === "poll")
+        .map((message) => message.id);
+      if (pollIds.length > 0) {
+        const votes = await loadPublicPollVotes(pollIds);
+        if (!cancelled) {
+          setPollVotesByMessage((prev) => ({ ...prev, ...votes }));
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [previewMode, activeChannelId, reconnectTick]);
+
   // Auto-mark channel as read after a short delay. Divider stays until scroll.
   // Skip while a thread pane is focused — thread viewing must not clear
   const [attentionTick, setAttentionTick] = useState(0);
@@ -4887,6 +4932,7 @@ export function MessengerShell({
   useEffect(() => {
     if (
       !user ||
+      previewMode ||
       pane !== "server" ||
       !activeChannelId ||
       activeChannel?.type !== "text" ||
@@ -4944,6 +4990,7 @@ export function MessengerShell({
     activeLast,
     activeThreadId,
     attentionTick,
+    previewMode,
   ]);
 
   const typingApplyGenRef = useRef(0);
@@ -4961,6 +5008,7 @@ export function MessengerShell({
     const userId = row?.user_id;
     if (!userId || userId === selfId) return;
     if (
+      !inboundReadyRef.current ||
       blockedIdsRef.current.includes(userId) ||
       ignoredIdsRef.current.includes(userId) ||
       inboundBlockedIdsRef.current.includes(userId)
@@ -6201,8 +6249,11 @@ export function MessengerShell({
   }, [members, threads, user?.id, profile?.username, profileUi]);
 
   const visibleMembers = useMemo(
-    () => members.filter((member) => !isBlocked(member.user_id)),
-    [members, isBlocked],
+    () =>
+      relationListsReady
+        ? members.filter((member) => !isBlocked(member.user_id))
+        : [],
+    [members, isBlocked, relationListsReady],
   );
 
   const mentionableRoles = useMemo(() => {
@@ -6439,14 +6490,24 @@ export function MessengerShell({
       threads
         .filter((thread) => {
           if (thread.isGroup) return true;
-          if (!relationListsReady) return false;
+          if (!relationListsReady || !inboundReady) return false;
           return (
-            !isBlocked(thread.otherUserId) && !isIgnored(thread.otherUserId)
+            !isBlocked(thread.otherUserId) &&
+            !isIgnored(thread.otherUserId) &&
+            !inboundBlockedIds.includes(thread.otherUserId)
           );
         })
         .slice()
         .sort((a, b) => compareDmThreads(a, b, dmSidebarTypingIds)),
-    [threads, isBlocked, isIgnored, dmSidebarTypingIds, relationListsReady],
+    [
+      threads,
+      isBlocked,
+      isIgnored,
+      dmSidebarTypingIds,
+      relationListsReady,
+      inboundReady,
+      inboundBlockedIds,
+    ],
   );
 
   const typingUserIdsKey = useMemo(
@@ -6989,18 +7050,46 @@ export function MessengerShell({
           ? { channel_id: activeChannelId, conversation_id: null }
           : null;
     if (!scope) return;
+    const writeGen = typingWriteGenRef.current;
     void (async () => {
-      let clear = supabase.from("typing_states").delete().eq("user_id", userId);
-      clear = scope.channel_id
-        ? clear.eq("channel_id", scope.channel_id)
-        : clear.eq("conversation_id", scope.conversation_id!);
-      await clear;
+      if (
+        typingWriteGenRef.current !== writeGen ||
+        !typingWantedRef.current
+      ) {
+        return;
+      }
+      const stamp = new Date().toISOString();
+      let update = supabase
+        .from("typing_states")
+        .update({ updated_at: stamp })
+        .eq("user_id", userId);
+      update = scope.channel_id
+        ? update.eq("channel_id", scope.channel_id)
+        : update.eq("conversation_id", scope.conversation_id!);
+      const { data: updatedRows } = await update.select("user_id");
+      if (
+        typingWriteGenRef.current !== writeGen ||
+        !typingWantedRef.current
+      ) {
+        return;
+      }
+      if (updatedRows?.length) return;
       await supabase.from("typing_states").insert({
         user_id: userId,
         channel_id: scope.channel_id,
         conversation_id: scope.conversation_id,
-        updated_at: new Date().toISOString(),
+        updated_at: stamp,
       });
+      if (
+        typingWriteGenRef.current !== writeGen ||
+        !typingWantedRef.current
+      ) {
+        let clear = supabase.from("typing_states").delete().eq("user_id", userId);
+        clear = scope.channel_id
+          ? clear.eq("channel_id", scope.channel_id)
+          : clear.eq("conversation_id", scope.conversation_id!);
+        await clear;
+      }
     })();
   }, [
     user?.id,
@@ -7016,6 +7105,7 @@ export function MessengerShell({
   const publishTypingStop = useCallback(() => {
     const userId = user?.id;
     typingWantedRef.current = false;
+    typingWriteGenRef.current += 1;
     setSelfTyping(false);
     if (!userId) return;
     lastTypingSentRef.current = 0;
@@ -8149,7 +8239,10 @@ export function MessengerShell({
     const sendScope = scopeRef.current;
     const restoreComposer = () => {
       // Don't dump a failed draft into a different channel/DM, or overwrite newly typed text.
-      if (scopeRef.current !== sendScope) return;
+      if (scopeRef.current !== sendScope) {
+        filesByScopeRef.current.set(sendScope, filesSnapshot);
+        return;
+      }
       setDraft((cur) => (composerDraftHasContent(cur) ? cur : content));
       setPendingFiles((cur) => (cur.length ? cur : filesSnapshot));
       if (replySnapshot) setReplyTo(replySnapshot);
@@ -8469,7 +8562,6 @@ export function MessengerShell({
       setError("Unignore them to message them.");
       return;
     }
-    const filesAtStart = pendingFilesRef.current;
     if (otherId) {
       sendingRef.current = true;
       setSending(true);
@@ -8513,8 +8605,7 @@ export function MessengerShell({
     let content = (contentOverride ?? draftSnapshot).trim();
     const slashExpanded = content ? expandSlashCommand(content) : null;
     if (slashExpanded !== null) content = slashExpanded;
-    const filesSnapshot =
-      pendingFilesRef.current.length > 0 ? pendingFilesRef.current : filesAtStart;
+    const filesSnapshot = pendingFilesRef.current;
     if (!content && filesSnapshot.length === 0) {
       sendingRef.current = false;
       setSending(false);
@@ -8549,7 +8640,10 @@ export function MessengerShell({
       replyTo && !isMessageHidden(replyTo.user_id) ? replyTo : null;
     if (replyTo && !replySnapshot) setReplyTo(null);
     const restoreComposer = () => {
-      if (scopeRef.current !== sendScope) return;
+      if (scopeRef.current !== sendScope) {
+        filesByScopeRef.current.set(sendScope, filesSnapshot);
+        return;
+      }
       setDraft((cur) => (composerDraftHasContent(cur) ? cur : content));
       setPendingFiles((cur) => (cur.length ? cur : filesSnapshot));
       if (replySnapshot) setReplyTo(replySnapshot);
@@ -8961,6 +9055,15 @@ export function MessengerShell({
   }
 
   async function editDm(messageId: string, content: string) {
+    if (
+      dmBlocked ||
+      dmIgnored ||
+      (!activeThread?.isGroup &&
+        (dmIgnoredByThem !== false || dmBlockedByThem !== false))
+    ) {
+      setError("This conversation isn't accepting messages.");
+      return false;
+    }
     const previous = dmMessages.find((message) => message.id === messageId);
     const previousQuotes = dmMessages
       .filter((message) => message.reply_to_id === messageId)
@@ -9162,6 +9265,10 @@ export function MessengerShell({
 
   async function toggleReaction(messageId: string, emoji: string) {
     if (viewAsRoleId || previewMode) return;
+    if (!dmMode && isTimedOut) {
+      setError("You are timed out in this server.");
+      return;
+    }
     if (!dmMode && !canPostInActiveThread) {
       setError("This thread is archived.");
       return;
@@ -9249,6 +9356,10 @@ export function MessengerShell({
 
   async function togglePin(message: ChatMessage) {
     if (viewAsRoleId || previewMode) return;
+    if (pane === "server" && isTimedOut) {
+      setError("You are timed out in this server.");
+      return;
+    }
     if (message.id.startsWith("temp-")) return;
     if (message.is_system) return;
     const next = !message.pinned;
@@ -9403,6 +9514,10 @@ export function MessengerShell({
 
   async function createThreadFromMessage(message: ChatMessage) {
     if (viewAsRoleId || previewMode) return;
+    if (isTimedOut) {
+      setError("You are timed out in this server.");
+      return;
+    }
     if (!user || !activeServer || !activeChannelId) return;
     if (creatingThreadRef.current) return;
     const existing = channelThreads.find(
@@ -9472,6 +9587,10 @@ export function MessengerShell({
     serverId?: string;
   }) {
     if (viewAsRoleId || previewMode) return;
+    if (pane === "server" && isTimedOut) {
+      setError("You are timed out in this server.");
+      return;
+    }
     if (!user || !forwardMessage || forwardingRef.current) return;
     forwardingRef.current = true;
     try {
@@ -9915,6 +10034,7 @@ export function MessengerShell({
       if (scopeRef.current !== startScope) return;
       if (!res.ok) throw new Error("Could not download GIF");
       const blob = await res.blob();
+      if (scopeRef.current !== startScope) return;
       const safeTitle = (gif.title || "gif")
         .replace(/[^\w\-]+/g, "_")
         .slice(0, 40);
@@ -9941,6 +10061,7 @@ export function MessengerShell({
       if (scopeRef.current !== startScope) return;
       if (!res.ok) throw new Error("Could not download sticker");
       const blob = await res.blob();
+      if (scopeRef.current !== startScope) return;
       const mime = blob.type.startsWith("image/") ? blob.type : "image/png";
       const ext = mime.includes("gif")
         ? "gif"
@@ -10533,6 +10654,7 @@ export function MessengerShell({
               activeConversationId &&
               !dmBlocked &&
               dmBlockedByThem === false &&
+              (activeThread.isGroup || dmIgnoredByThem === false) &&
               !(
                 !activeThread.isGroup && isIgnored(activeThread.otherUserId)
               )
@@ -10562,7 +10684,8 @@ export function MessengerShell({
               activeThread &&
               activeConversationId &&
               !dmBlocked &&
-              dmBlockedByThem === false
+              dmBlockedByThem === false &&
+              (activeThread.isGroup || dmIgnoredByThem === false)
                 ? () =>
                     void call.startCall({
                       conversationId: activeConversationId,
@@ -11070,7 +11193,7 @@ export function MessengerShell({
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
                 This user has blocked you. You can&apos;t send them messages.
               </div>
-            ) : dmMode && dmBlockedByThem === null ? (
+            ) : dmMode && (dmBlockedByThem === null || dmIgnoredByThem === null) ? (
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
                 Checking conversation…
               </div>
@@ -11138,7 +11261,9 @@ export function MessengerShell({
                   ((textMode || voiceMode) &&
                     (!canSendMessages || !!viewAsRoleId || isTimedOut))
                 }
-                mentionSuggestions={textMode ? mentionSuggestions : []}
+                mentionSuggestions={
+                  textMode || dmMode ? mentionSuggestions : []
+                }
                 typingPeople={typingPeople}
                 customEmojis={customEmojis}
                 serverNamesById={serverNamesById}

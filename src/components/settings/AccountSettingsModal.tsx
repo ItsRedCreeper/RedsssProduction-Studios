@@ -90,6 +90,7 @@ export function AccountSettingsModal({
   const [identitiesLoading, setIdentitiesLoading] = useState(false);
 
   const canChangePassword = identityFlags.hasPassword;
+  const passwordFlagsReady = !identitiesLoading;
   const googleConnected = identityFlags.hasGoogle;
   // No password ⇒ hide Disconnect (they have no other sign-in method).
   const googleOnly = identityFlags.hasGoogle && !identityFlags.hasPassword;
@@ -115,8 +116,8 @@ export function AccountSettingsModal({
     setIdentitiesLoading(true);
     try {
       const { flags, error: identityError } = await loadLiveAuthFlags();
-      if (identityError && !flags.hasGoogle && !flags.hasEmail) {
-        setIdentityFlags(flagsFromUser(accountUser ?? user));
+      if (identityError) {
+        setError(identityError);
         return;
       }
       setIdentityFlags(flags);
@@ -129,6 +130,7 @@ export function AccountSettingsModal({
     if (!open) return;
     setAccountUser(user);
     setIdentityFlags(flagsFromUser(user));
+    setIdentitiesLoading(true);
     setCurrentPassword("");
     setNewPassword("");
     setConfirmPassword("");
@@ -562,13 +564,19 @@ export function AccountSettingsModal({
                   Change Password
                 </h3>
                 <p className="mt-1 text-xs text-[var(--ms-text-muted)]">
-                  {canChangePassword
-                    ? "Update the password for your email sign-in."
-                    : "You don’t have a password yet. Request a temporary one above, then you can change it here."}
+                  {!passwordFlagsReady
+                    ? "Checking sign-in methods…"
+                    : canChangePassword
+                      ? "Update the password for your email sign-in."
+                      : "You don’t have a password yet. Request a temporary one above, then you can change it here."}
                 </p>
               </div>
 
-              {canChangePassword ? (
+              {!passwordFlagsReady ? (
+                <p className="rounded-md border border-white/10 bg-[var(--ms-border)] px-3 py-3 text-sm text-[#b5bac1]">
+                  Checking whether this account has a password…
+                </p>
+              ) : canChangePassword ? (
                 <form
                   onSubmit={(event) => void handlePasswordSubmit(event)}
                   className="space-y-3"

@@ -610,6 +610,10 @@ export async function createReport(input: {
   const description = input.description.trim();
   if (!title) return { id: null, error: "Title is required." };
   if (!description) return { id: null, error: "Description is required." };
+  if (title.length > 120) return { id: null, error: "Title must be 120 characters or fewer." };
+  if (description.length > 4000) {
+    return { id: null, error: "Description must be 4000 characters or fewer." };
+  }
 
   const detailsError = validateCategoryDetails(input.category, input.details);
   if (detailsError) return { id: null, error: detailsError };
@@ -679,6 +683,10 @@ export async function updateReportContent(
   const description = input.description.trim();
   if (!title) return { error: "Title is required." };
   if (!description) return { error: "Description is required." };
+  if (title.length > 120) return { error: "Title must be 120 characters or fewer." };
+  if (description.length > 4000) {
+    return { error: "Description must be 4000 characters or fewer." };
+  }
 
   const detailsError = validateCategoryDetails(input.category, input.details);
   if (detailsError) return { error: detailsError };

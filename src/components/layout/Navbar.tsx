@@ -205,9 +205,11 @@ export function Navbar() {
     await releaseAccountSession();
     clearAccountSessionKey();
     const supabase = createClient();
-    await supabase.auth.signOut();
-    router.push(loginPath("/"));
-    router.refresh();
+    const { error: signOutError } = await supabase.auth.signOut();
+    if (signOutError) {
+      await supabase.auth.signOut({ scope: "local" });
+    }
+    window.location.assign(loginPath("/"));
   }
 
   return (

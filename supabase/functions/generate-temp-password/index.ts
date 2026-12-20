@@ -120,6 +120,10 @@ Deno.serve(async (req: Request) => {
     );
   }
 
+  await admin.rpc("revoke_user_auth_sessions", {
+    p_user_id: claimed.user_id,
+  });
+
   let { error: finishError } = await userClient.rpc(
     "finish_password_reset_request",
     { p_request_id: claimed.id },

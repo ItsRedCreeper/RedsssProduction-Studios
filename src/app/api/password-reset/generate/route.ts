@@ -187,6 +187,13 @@ export async function POST(request: Request) {
     );
   }
 
+  const { error: revokeError } = await admin.rpc("revoke_user_auth_sessions", {
+    p_user_id: claimed.user_id,
+  });
+  if (revokeError) {
+    console.error("[password-reset/generate] revoke", revokeError.message);
+  }
+
   let finishError = (
     await supabase.rpc("finish_password_reset_request", {
       p_request_id: claimed.id,

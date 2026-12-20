@@ -77,6 +77,15 @@ export function formatMessageContent(
         line += `\n${lines[lineIndex]!}`;
       }
     }
+    if (line.includes("```") && line.indexOf("```", line.indexOf("```") + 3) < 0) {
+      while (
+        lineIndex + 1 < lines.length &&
+        line.indexOf("```", line.indexOf("```") + 3) < 0
+      ) {
+        lineIndex += 1;
+        line += `\n${lines[lineIndex]!}`;
+      }
+    }
     const isLast = lineIndex === lines.length - 1;
 
     const header = line.match(/^(#{1,3}) (.+)$/);

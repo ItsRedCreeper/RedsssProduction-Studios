@@ -845,6 +845,10 @@ export type Database = {
         Args: Record<string, never>
         Returns: number
       }
+      revoke_user_auth_sessions: {
+        Args: { p_user_id: string }
+        Returns: undefined
+      }
       list_recent_funding_contributions: {
         Args: { lim?: number }
         Returns: {

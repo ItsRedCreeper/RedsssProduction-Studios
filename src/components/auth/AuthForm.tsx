@@ -218,6 +218,13 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
     setError(null);
     try {
       const supabase = createClient();
+      const { data: pendingLink, error: pendingError } = await supabase.rpc(
+        "pending_google_email_link",
+      );
+      if (pendingError || pendingLink !== true) {
+        setError("Couldn't verify Google linking. Try again.");
+        return;
+      }
       const { data: identityData, error: identityError } =
         await supabase.auth.getUserIdentities();
       if (identityError) {

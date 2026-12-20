@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 31 in progress: send, speak, and timeout write holes)
+**Last updated:** 2026-12-20 (Pass 31 in progress: storage reads, invites, preview, and leftover write holes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -47,6 +47,28 @@ Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default
 | **P31-32** | High | A timed-out member could set a nickname on rejoin because carryover restore ran after the nickname check | Timeout restore now runs first, and nickname INSERT rejects an active timeout or carryover |
 | **P31-33** | High | SPEAK-denied members could still write unmuted, speaking, camera, and screen flags on `voice_states` | A voice-state trigger forces mute and clears speaking, camera, and screen when Speak is missing |
 | **P31-34** | High | SPEAK-denied LiveKit tokens could still publish speaking data packets | Voice tokens grant data publish only with Speak, and receivers ignore speaking packets from participants who cannot publish |
+| **P31-35** | High | Signed-in message and attachment reads failed because RLS called `viewer_can_read_channel_author` after EXECUTE was revoked from `authenticated` | Authenticated can execute that helper again, so message SELECT and storage signing work |
+| **P31-36** | High | Anonymous callers could list donor user ids and amounts through the funding RPCs | Those RPCs are no longer executable by `anon` |
+| **P31-37** | High | Attachment URLs accepted any host as long as the path contained `/message-attachments/` | Only the project storage host, a relative storage path, or a bare object path is accepted |
+| **P31-38** | High | A group owner could delete a group after blocking the other members, because RLS hid those participants and messages | Owner delete uses a definer emptiness check, so leftover members or history block the wipe |
+| **P31-39** | High | Discover preview auto-marked channels read and could write `user_channel_reads` for non-members | Preview skips auto-mark, and read-cursor writes require membership plus View Channel |
+| **P31-40** | Med | Guest preview stayed on the first snapshot after reconnect | Reconnect reloads the open preview channel, reactions, and poll votes |
+| **P31-41** | High | Preview and member history could quote a thread-only parent on the main timeline | Reply parents must share the same thread, and public/member history joins only matching parents |
+| **P31-42** | High | Invite rejoin restored old mention and reply notifications | Join deletes leftover mention/reply rows, and visibility requires the message to be newer than `joined_at` |
+| **P31-43** | Med | Public join seeded read cursors only for currently visible channels | Membership insert seeds every channel on the server |
+| **P31-44** | Med | Friend invites stayed Invited after a failed DM or after the friend left | Failed delivery deletes the invite row, leave clears leftover rows, and a non-member is not shown as Invited |
+| **P31-45** | High | A new friend request deleted every recent request notification for the recipient | The wipe is limited to the same actor |
+| **P31-46** | High | Notification owners could rewrite `type` and keep mention bodies after access loss | The UPDATE policy is gone, and visibility keys off `message_id` when present |
+| **P31-47** | Med | `@here` pinged Invisible or stale members | `@here` uses the same 2-minute presence and Invisible rules as the rest of the app |
+| **P31-48** | Med | Typing trusted client timestamps and a delete-then-insert heartbeat | The server stamps `updated_at`, and publish updates one row and aborts if stop won |
+| **P31-49** | High | Owner password reset left the target signed in | Reset revokes Auth sessions, refresh tokens, and the account seat |
+| **P31-50** | Med | Reports had no server-side length limits | Title, description, and extra now have DB caps matching the form |
+| **P31-51** | High | Ignored 1:1 DMs could still be edited | DM edits use the same block/ignore gate as sends |
+| **P31-52** | Med | GIF/sticker picks, failed sends, and DM file removals could attach or restore the wrong files | Scope is rechecked after download, failed sends stash files on the original scope, and DM send uses the current file list |
+| **P31-53** | Med | DM mention autocomplete was empty, and multiline fences rendered as plain lines | DMs get mention suggestions, and fences/spoilers can span lines |
+| **P31-54** | Med | Home, member list, typing, and the 1:1 composer failed open while block/ignore lists loaded | Those surfaces wait or hide until the lists and inbound-ignore check resolve |
+| **P31-55** | Med | Sign Out could leave the browser signed in, Google-link cancel could unlink on a failed pending check, and Account Settings treated accounts as passwordless while flags loaded | Sign-out falls back to a local clear, cancel requires a confirmed pending link, and password UI waits for live flags |
+| **P31-56** | Med | Timed-out members still saw reaction, pin, thread, and forward controls | Those actions refuse while timed out |
 
 ## Pass 30
 
