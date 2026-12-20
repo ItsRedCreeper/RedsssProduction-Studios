@@ -80,6 +80,10 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-65** | High | A leftover 1:1 session kept the crashed caller as starter, so a reverse Start Call never rang through | `ensure_dm_call_session` reclaims a stale 1:1 session, resets `started_by` and `created_at`, and drops the stale peer seat |
 | **P32-66** | High | Accept and the live ring still treated a crashed caller’s leftover session as live | Ring, poll, recover, and Accept require a caller seat heartbeating within 50s; Accept leaves after 8s if the caller never joins LiveKit |
 | **P32-67** | Med | Closing a DM during an incoming ring cleared the local modal without declining the caller | Close declines the incoming ring first, then hides the conversation |
+| **P32-68** | High | Sign-out never wrote Offline, so other viewers could keep seeing Online for up to two minutes | Sign-out writes Offline while still authenticated, then serializes presence writes so a later Online heartbeat cannot land |
+| **P32-69** | Med | A failed presence poll could keep a blocked user’s cached Online snapshot | Block changes immediately mark that watched user Offline, and a failed poll fail-closes blocked or inbound-hidden users |
+| **P32-70** | Med | A typing snapshot that finished after a DELETE could resurrect the typer for up to 10 seconds | Open-chat and inbox snapshots ignore rows deleted at or after the snapshot started |
+| **P32-71** | Med | Typing could show blocked or ignored members while block/ignore lists were still loading | Typing stays hidden until outbound block/ignore lists and inbound blocks are ready |
 
 ## Pass 31
 

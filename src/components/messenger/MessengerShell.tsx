@@ -766,6 +766,7 @@ export function MessengerShell({
   const ignoredIdsRef = useRef(ignoredIds);
   const inboundBlockedIdsRef = useRef(inboundBlockedIds);
   const inboundReadyRef = useRef(inboundReady);
+  const relationListsReadyRef = useRef(relationListsReady);
   const threadsRef = useRef(threads);
   const voiceConnectionRef = useRef(voice.connection);
   const leaveVoiceRef = useRef(voice.leaveVoice);
@@ -777,6 +778,7 @@ export function MessengerShell({
   ignoredIdsRef.current = ignoredIds;
   inboundBlockedIdsRef.current = inboundBlockedIds;
   inboundReadyRef.current = inboundReady;
+  relationListsReadyRef.current = relationListsReady;
   threadsRef.current = threads;
   voiceConnectionRef.current = voice.connection;
   leaveVoiceRef.current = voice.leaveVoice;
@@ -4858,6 +4860,9 @@ export function MessengerShell({
               inboundBlockedIdsRef.current.includes(hydrated.user_id);
             if (!hidden) playSound("message-receive");
             const clearId = hydrated.user_id;
+            typingDeletedAtRef.current[clearId] = Date.now();
+            inboxTypingDeletedAtRef.current[`${conversationId}:${clearId}`] =
+              Date.now();
             setTypingUsers((prev) => {
               if (!prev[clearId]) return prev;
               const next = { ...prev };
@@ -5217,6 +5222,7 @@ export function MessengerShell({
 
   const typingApplyGenRef = useRef(0);
   const typingDeletedAtRef = useRef<Record<string, number>>({});
+  const inboxTypingDeletedAtRef = useRef<Record<string, number>>({});
   async function applyTypingRow(
     row: {
       user_id?: string;
@@ -5231,6 +5237,7 @@ export function MessengerShell({
     if (!userId || userId === selfId) return;
     if (
       !inboundReadyRef.current ||
+      !relationListsReadyRef.current ||
       blockedIdsRef.current.includes(userId) ||
       ignoredIdsRef.current.includes(userId) ||
       inboundBlockedIdsRef.current.includes(userId)
@@ -5338,9 +5345,16 @@ export function MessengerShell({
       query = scopeChannelId
         ? query.eq("channel_id", scopeChannelId)
         : query.eq("conversation_id", scopeConversationId!);
+      const snapshotStartedAt = Date.now();
       const { data } = await query;
       if (cancelled || typingApplyGenRef.current !== typingGen) return;
       for (const row of data ?? []) {
+        if (
+          row.user_id &&
+          (typingDeletedAtRef.current[row.user_id] ?? 0) >= snapshotStartedAt
+        ) {
+          continue;
+        }
         void applyTypingRow(row, selfId, setTypingUsers, false, typingGen);
       }
     })();
@@ -5389,6 +5403,8 @@ export function MessengerShell({
     user,
     realtimeEpoch,
     reconnectTick,
+    relationListsReady,
+    inboundReady,
   ]);
 
   // Watch ALL DM threads for typing so the sidebar shows who is typing even
@@ -5432,6 +5448,8 @@ export function MessengerShell({
           const userId = row.user_id;
           if (!userId || userId === selfId) return;
           if (
+            !inboundReadyRef.current ||
+            !relationListsReadyRef.current ||
             blockedIdsRef.current.includes(userId) ||
             ignoredIdsRef.current.includes(userId) ||
             inboundBlockedIdsRef.current.includes(userId)
@@ -5440,6 +5458,8 @@ export function MessengerShell({
           }
           const conversationId = row.conversation_id;
           if (payload.eventType === "DELETE") {
+            inboxTypingDeletedAtRef.current[`${conversationId}:${userId}`] =
+              Date.now();
             setInboxTypingUsers((prev) => {
               const current = prev[conversationId];
               if (!current?.[userId]) return prev;
@@ -5475,6 +5495,7 @@ export function MessengerShell({
       });
     void (async () => {
       if (watchIds.length === 0) return;
+      const snapshotStartedAt = Date.now();
       const { data } = await supabase
         .from("typing_states")
         .select("user_id, conversation_id, updated_at")
@@ -5486,9 +5507,17 @@ export function MessengerShell({
         const conversationId = row.conversation_id;
         if (!userId || !conversationId || userId === selfId) continue;
         if (
+          !inboundReadyRef.current ||
+          !relationListsReadyRef.current ||
           blockedIdsRef.current.includes(userId) ||
           ignoredIdsRef.current.includes(userId) ||
           inboundBlockedIdsRef.current.includes(userId)
+        ) {
+          continue;
+        }
+        if (
+          (inboxTypingDeletedAtRef.current[`${conversationId}:${userId}`] ?? 0) >=
+          snapshotStartedAt
         ) {
           continue;
         }
@@ -5523,7 +5552,16 @@ export function MessengerShell({
       window.clearInterval(tick);
       void supabase.removeChannel(channel);
     };
-  }, [user, pane, dmThreadWatchKey, activeConversationId, realtimeEpoch, reconnectTick]);
+  }, [
+    user,
+    pane,
+    dmThreadWatchKey,
+    activeConversationId,
+    realtimeEpoch,
+    reconnectTick,
+    relationListsReady,
+    inboundReady,
+  ]);
 
   useEffect(() => {
     if (
@@ -6645,7 +6683,7 @@ export function MessengerShell({
 
   const typingPeople = useMemo<TypingPerson[]>(() => {
     const now = Date.now();
-    if (!scopeSettled) return [];
+    if (!scopeSettled || !relationListsReady || !inboundReady) return [];
     return Object.entries(typingUsers)
       .filter(
         ([userId, info]) => info.until > now && !isMessageHidden(userId),
@@ -6669,14 +6707,26 @@ export function MessengerShell({
       })
       // Stable order so avatar stacks don't jump while people keep typing.
       .sort((a, b) => a.username.localeCompare(b.username));
-  }, [typingUsers, membersById, isMessageHidden, activeThread, scopeSettled]);
+  }, [
+    typingUsers,
+    membersById,
+    isMessageHidden,
+    activeThread,
+    scopeSettled,
+    relationListsReady,
+    inboundReady,
+  ]);
 
   const typingUserIds = useMemo(() => {
     const now = Date.now();
     const ids = new Set(
-      Object.entries(typingUsers)
-        .filter(([userId, info]) => info.until > now && !isMessageHidden(userId))
-        .map(([userId]) => userId),
+      relationListsReady && inboundReady
+        ? Object.entries(typingUsers)
+            .filter(
+              ([userId, info]) => info.until > now && !isMessageHidden(userId),
+            )
+            .map(([userId]) => userId)
+        : [],
     );
     // Discord: your own dots appear on the server member list while you type.
     // Not on the DM list — you aren't listed there as the other person.
@@ -6696,12 +6746,15 @@ export function MessengerShell({
     user?.id,
     pane,
     activeChannel?.type,
+    relationListsReady,
+    inboundReady,
   ]);
 
   /** DM sidebar: conversations that currently have someone typing. */
   const dmSidebarTypingIds = useMemo(() => {
     const now = Date.now();
     const ids = new Set<string>();
+    if (!relationListsReady || !inboundReady) return ids;
     for (const [conversationId, users] of Object.entries(inboxTypingUsers)) {
       const active = Object.entries(users).some(
         ([userId, until]) => until > now && !isMessageHidden(userId),
@@ -6719,6 +6772,8 @@ export function MessengerShell({
     pane,
     typingUserIds,
     activeConversationId,
+    relationListsReady,
+    inboundReady,
   ]);
 
   // Newest message first; friends who are typing jump to the top while active.

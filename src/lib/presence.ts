@@ -318,17 +318,40 @@ export async function clearExpiredStatusText() {
   return { error: null as string | null };
 }
 
+let presenceWriteChain: Promise<unknown> = Promise.resolve();
+let presenceWritesClosed = false;
+
+/** Allow heartbeats again after a later sign-in. */
+export function openPresenceWrites() {
+  presenceWritesClosed = false;
+}
+
+/** Drop in-flight Online writes so they cannot land after sign-out Offline. */
+export function closePresenceWrites() {
+  presenceWritesClosed = true;
+}
+
 export async function heartbeatPresence(opts: {
   status: PresenceStatus;
   manualStatus?: ManualStatus | null;
 }) {
-  const supabase = createClient();
-  const { error } = await supabase.rpc("heartbeat_presence", {
-    p_status: opts.status,
-    p_manual_status: opts.manualStatus ?? null,
+  const run = presenceWriteChain.then(async () => {
+    if (presenceWritesClosed && opts.status !== "offline") {
+      return { error: null as string | null };
+    }
+    const supabase = createClient();
+    const { error } = await supabase.rpc("heartbeat_presence", {
+      p_status: opts.status,
+      p_manual_status: opts.manualStatus ?? null,
+    });
+    if (error) return { error: error.message };
+    return { error: null as string | null };
   });
-  if (error) return { error: error.message };
-  return { error: null as string | null };
+  presenceWriteChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
 }
 
 /** @deprecated Prefer setManualStatus — kept for StatusPicker migration. */

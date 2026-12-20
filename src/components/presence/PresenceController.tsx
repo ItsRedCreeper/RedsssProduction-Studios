@@ -9,6 +9,7 @@ import {
   clearExpiredStatusText,
   computeAutoEffectiveStatus,
   heartbeatPresence,
+  openPresenceWrites,
   type ManualStatus,
 } from "@/lib/presence";
 import type { PresenceStatus } from "@/components/messenger/data";
@@ -53,6 +54,7 @@ export function PresenceController() {
 
   useEffect(() => {
     if (!user) return;
+    openPresenceWrites();
 
     let cancelled = false;
     if (!tabIdRef.current) {

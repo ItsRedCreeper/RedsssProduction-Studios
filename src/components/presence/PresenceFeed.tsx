@@ -27,6 +27,8 @@ import {
   presenceOrOffline,
 } from "@/lib/profile-presence";
 import { presenceCaption, resolveDisplayStatus } from "@/lib/presence";
+import { useBlockedUsers } from "@/hooks/useBlockedUsers";
+import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
 
 export type PresenceSnapshot = {
   userId: string;
@@ -82,6 +84,14 @@ function buildCaption(
 
 export function PresenceFeedProvider({ children }: { children: ReactNode }) {
   const { user } = useCurrentProfile();
+  const { blockedIds } = useBlockedUsers();
+  const { inboundBlockedIds, inboundReady } = useInboundBlockedUsers();
+  const blockedIdsRef = useRef(blockedIds);
+  const inboundBlockedIdsRef = useRef(inboundBlockedIds);
+  const inboundReadyRef = useRef(inboundReady);
+  blockedIdsRef.current = blockedIds;
+  inboundBlockedIdsRef.current = inboundBlockedIds;
+  inboundReadyRef.current = inboundReady;
   const [version, setVersion] = useState(0);
   const snapsRef = useRef<Map<string, PresenceSnapshot>>(new Map());
   const watchedRef = useRef<Set<string>>(new Set());
@@ -157,7 +167,23 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
           loadActivitiesFor(unique),
         ]);
       if (viewerIdRef.current !== viewerAtStart) return;
-      if (presenceLoad.error) return;
+      if (presenceLoad.error) {
+        for (const id of unique) {
+          if (id === viewerIdRef.current) continue;
+          if (
+            blockedIdsRef.current.includes(id) ||
+            !inboundReadyRef.current ||
+            inboundBlockedIdsRef.current.includes(id)
+          ) {
+            upsert(id, {
+              status: "offline",
+              statusText: null,
+              lastSeenAt: null,
+            });
+          }
+        }
+        return;
+      }
       const presenceMap = presenceLoad.map;
       const activityMap = new Map(activities.map((row) => [row.user_id, row]));
       for (const profile of profiles ?? []) {
@@ -286,7 +312,20 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
         .on(
           "postgres_changes",
           { event: "*", schema: "public", table: "blocked_users" },
-          () => {
+          (payload) => {
+            const row = (payload.new ?? payload.old) as {
+              blocker_id?: string;
+              blocked_id?: string;
+            } | null;
+            const otherId =
+              row?.blocker_id === user!.id ? row.blocked_id : row?.blocker_id;
+            if (otherId && watchedRef.current.has(otherId)) {
+              upsert(otherId, {
+                status: "offline",
+                statusText: null,
+                lastSeenAt: null,
+              });
+            }
             const ids = [...watchedRef.current];
             if (ids.length) void fetchUsers(ids);
           },
