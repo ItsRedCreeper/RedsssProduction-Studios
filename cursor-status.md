@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 31 in progress: mark-unread races and missing join cursors)
+**Last updated:** 2026-12-20 (Pass 31 in progress: password-reset session revoke fail-closed)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -72,6 +72,7 @@ Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default
 | **P31-57** | Med | Start Call, Join Call, and Accept still proceeded when the peer had ignored you | Those call actions now refuse when either side has an ignore, matching Friends Call |
 | **P31-58** | Med | A failed Google pending-link check still opened the unlink dialog, and a failed Account Settings flag load could look passwordless | Unverified Google linking now offers retry or local sign-out only, and Account Settings waits for a successful live flag load |
 | **P31-59** | Med | An in-flight mark-read could overwrite mark-unread, and public join could leave missing channel read cursors | Channel cursor writes are serialized, mark-read skips a cancelled generation, and join seeds any channel that still has no cursor |
+| **P31-60** | High | Owner password reset still returned success if session revoke failed | Reset retries revoke and fails closed if existing sessions stay alive, while still showing the temporary password |
 
 ## Pass 30
 

@@ -120,9 +120,35 @@ Deno.serve(async (req: Request) => {
     );
   }
 
-  await admin.rpc("revoke_user_auth_sessions", {
-    p_user_id: claimed.user_id,
-  });
+  let revokeError = (
+    await admin.rpc("revoke_user_auth_sessions", {
+      p_user_id: claimed.user_id,
+    })
+  ).error;
+  if (revokeError) {
+    revokeError = (
+      await admin.rpc("revoke_user_auth_sessions", {
+        p_user_id: claimed.user_id,
+      })
+    ).error;
+  }
+  if (revokeError) {
+    const { data: profile } = await userClient
+      .from("profiles")
+      .select("username")
+      .eq("id", claimed.user_id)
+      .maybeSingle();
+    return jsonResponse(
+      {
+        error:
+          "Password was set, but existing sessions could not be revoked. Share the temporary password and try Generate again.",
+        temporaryPassword,
+        username: profile?.username ?? null,
+        identifier: claimed.identifier ?? null,
+      },
+      502,
+    );
+  }
 
   let { error: finishError } = await userClient.rpc(
     "finish_password_reset_request",

@@ -113,6 +113,13 @@ export function PasswordResetOwnerPanel() {
       }
 
       if (!res.ok || !data.temporaryPassword) {
+        if (data.temporaryPassword) {
+          setRevealed({
+            requestId,
+            username: data.username ?? null,
+            password: data.temporaryPassword,
+          });
+        }
         setError(
           data.code === "already_handled"
             ? "That request was already handled."

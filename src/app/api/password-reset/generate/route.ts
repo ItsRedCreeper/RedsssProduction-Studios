@@ -104,6 +104,20 @@ export async function POST(request: Request) {
         });
       }
 
+      if (edgeData.temporaryPassword) {
+        return NextResponse.json(
+          {
+            error:
+              edgeData.error ??
+              "Password was set, but existing sessions could not be revoked.",
+            temporaryPassword: edgeData.temporaryPassword,
+            username: edgeData.username ?? null,
+            identifier: edgeData.identifier ?? null,
+          },
+          { status: edgeRes.status || 502 },
+        );
+      }
+
       if (edgeRes.status === 409 || edgeData.code === "already_handled") {
         return NextResponse.json(
           {
@@ -187,11 +201,35 @@ export async function POST(request: Request) {
     );
   }
 
-  const { error: revokeError } = await admin.rpc("revoke_user_auth_sessions", {
-    p_user_id: claimed.user_id,
-  });
+  let revokeError = (
+    await admin.rpc("revoke_user_auth_sessions", {
+      p_user_id: claimed.user_id,
+    })
+  ).error;
+  if (revokeError) {
+    revokeError = (
+      await admin.rpc("revoke_user_auth_sessions", {
+        p_user_id: claimed.user_id,
+      })
+    ).error;
+  }
   if (revokeError) {
     console.error("[password-reset/generate] revoke", revokeError.message);
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("username")
+      .eq("id", claimed.user_id)
+      .maybeSingle();
+    return NextResponse.json(
+      {
+        error:
+          "Password was set, but existing sessions could not be revoked. Share the temporary password and try Generate again.",
+        temporaryPassword,
+        username: profile?.username ?? null,
+        identifier: claimed.identifier,
+      },
+      { status: 502 },
+    );
   }
 
   let finishError = (
