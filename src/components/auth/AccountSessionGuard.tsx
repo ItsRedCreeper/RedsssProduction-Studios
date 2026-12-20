@@ -6,8 +6,11 @@ import { createClient } from "@/lib/supabase/client";
 import { useOptionalMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
 import {
   clearAccountSessionKey,
+  clearAccountSignOutFlag,
   getOrCreateAccountSessionKey,
   heartbeatAccountSession,
+  isAccountSignOutInProgress,
+  markAccountSignOut,
   releaseAccountSession,
 } from "@/lib/account-session";
 import { loginPath } from "@/lib/login-url";
@@ -32,33 +35,37 @@ export function AccountSessionGuard() {
     let cancelled = false;
     const supabase = createClient();
 
+    async function kickToLogin() {
+      await releaseAccountSession();
+      clearAccountSessionKey();
+      markAccountSignOut();
+      await supabase.auth.signOut({ scope: "local" });
+      const next = `${window.location.pathname}${window.location.search}`;
+      router.replace(loginPath(next));
+    }
+
     async function tick() {
       const {
         data: { session },
       } = await supabase.auth.getSession();
       if (cancelled || !session) return;
-      try {
-        if (sessionStorage.getItem("redsss-signout")) return;
-      } catch {
-        /* ignore */
+      if (isAccountSignOutInProgress()) return;
+      const { data: userData, error: userError } = await supabase.auth.getUser();
+      if (cancelled) return;
+      if (!userData.user) {
+        const status = (userError as { status?: number } | null)?.status;
+        if (!userError || status === 401 || status === 403) {
+          await kickToLogin();
+        }
+        return;
       }
       // Cookie from /auth/callback is the source of truth after Google sign-in.
       getOrCreateAccountSessionKey();
       const status = await heartbeatAccountSession();
-      if (cancelled) return;
+      if (cancelled || isAccountSignOutInProgress()) return;
       if (status === "lost") {
         // Only kick when another browser truly owns the seat — not on key drift.
-        await releaseAccountSession();
-        clearAccountSessionKey();
-        // Local-only sign-out so we do not revoke the browser that now holds the seat.
-        try {
-          sessionStorage.setItem("redsss-signout", "1");
-        } catch {
-          /* ignore */
-        }
-        await supabase.auth.signOut({ scope: "local" });
-        const next = `${window.location.pathname}${window.location.search}`;
-        router.replace(loginPath(next));
+        await kickToLogin();
       }
     }
 
@@ -68,20 +75,15 @@ export function AccountSessionGuard() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
       if ((event === "SIGNED_IN" || event === "INITIAL_SESSION") && session) {
-        try {
-          sessionStorage.removeItem("redsss-signout");
-        } catch {
-          /* ignore */
-        }
+        clearAccountSignOutFlag();
       }
-      if (event !== "SIGNED_OUT" || messengerShellMounted) return;
-      try {
-        if (sessionStorage.getItem("redsss-signout")) {
-          sessionStorage.removeItem("redsss-signout");
-          return;
-        }
-      } catch {
-        /* ignore */
+      if (event !== "SIGNED_OUT") return;
+      void releaseAccountSession();
+      clearAccountSessionKey();
+      if (messengerShellMounted) return;
+      if (isAccountSignOutInProgress()) {
+        clearAccountSignOutFlag();
+        return;
       }
       // Closed or minimized mini unmounts the messenger shell, so the host
       // page still needs a login return that keeps the current URL.

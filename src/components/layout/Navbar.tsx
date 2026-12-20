@@ -207,14 +207,12 @@ export function Navbar() {
     } catch {
       /* ignore */
     }
-    const { releaseAccountSession, clearAccountSessionKey } = await import(
-      "@/lib/account-session"
-    );
-    try {
-      sessionStorage.setItem("redsss-signout", "1");
-    } catch {
-      /* ignore */
-    }
+    const {
+      releaseAccountSession,
+      clearAccountSessionKey,
+      markAccountSignOut,
+    } = await import("@/lib/account-session");
+    markAccountSignOut();
     await releaseAccountSession();
     clearAccountSessionKey();
     const supabase = createClient();

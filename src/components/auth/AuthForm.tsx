@@ -134,6 +134,7 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
   function goAfterAuth() {
     adoptAccountSessionKeyFromCookie();
     try {
+      localStorage.removeItem("redsss-signout");
       sessionStorage.removeItem("redsss-signout");
     } catch {
       /* ignore */
@@ -301,6 +302,7 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
       }
       clearPendingGoogleLinkCookie();
       try {
+        localStorage.setItem("redsss-signout", "1");
         sessionStorage.setItem("redsss-signout", "1");
       } catch {
         /* ignore */

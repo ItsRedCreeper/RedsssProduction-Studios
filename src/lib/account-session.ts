@@ -4,6 +4,47 @@ export const ACCOUNT_ALREADY_IN_USE =
   "This account is already in use somewhere else.";
 
 const SESSION_KEY_STORAGE = "redsss-account-session-key";
+const SIGNOUT_FLAG = "redsss-signout";
+
+export function markAccountSignOut() {
+  try {
+    localStorage.setItem(SIGNOUT_FLAG, "1");
+  } catch {
+    /* ignore */
+  }
+  try {
+    sessionStorage.setItem(SIGNOUT_FLAG, "1");
+  } catch {
+    /* ignore */
+  }
+}
+
+export function isAccountSignOutInProgress() {
+  try {
+    if (localStorage.getItem(SIGNOUT_FLAG)) return true;
+  } catch {
+    /* ignore */
+  }
+  try {
+    if (sessionStorage.getItem(SIGNOUT_FLAG)) return true;
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
+export function clearAccountSignOutFlag() {
+  try {
+    localStorage.removeItem(SIGNOUT_FLAG);
+  } catch {
+    /* ignore */
+  }
+  try {
+    sessionStorage.removeItem(SIGNOUT_FLAG);
+  } catch {
+    /* ignore */
+  }
+}
 
 /** Survives localStorage/cookie failures so claim + heartbeat share one key. */
 let memorySessionKey: string | null = null;
@@ -148,9 +189,13 @@ export async function heartbeatAccountSession(): Promise<"ok" | "lost"> {
   const { data, error } = await supabase.rpc("heartbeat_account_session", {
     p_session_key: sessionKey,
   });
-  if (error) return "ok";
+  if (error) {
+    const { data: userData } = await supabase.auth.getUser();
+    return userData.user ? "ok" : "lost";
+  }
   const result = parseClaim(data);
   if (!result.ok && (result.error === "already_in_use" || result.error === "no_seat")) {
+    if (isAccountSignOutInProgress()) return "ok";
     // One retry after forcing cookie adoption (handles race right after OAuth).
     const adopted = adoptAccountSessionKeyFromCookie();
     if (adopted && adopted !== sessionKey) {
@@ -160,6 +205,10 @@ export async function heartbeatAccountSession(): Promise<"ok" | "lost"> {
       const retryResult = parseClaim(retry.data);
       if (retryResult.ok) return "ok";
     }
+    // Reclaim only while Auth still has a live user. A revoked JWT must not
+    // recreate the seat after password reset or remote sign-out.
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user || isAccountSignOutInProgress()) return "lost";
     const claimKey = adopted ?? sessionKey;
     const claimed = await supabase.rpc("claim_account_session", {
       p_session_key: claimKey,

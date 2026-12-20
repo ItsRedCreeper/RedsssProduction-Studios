@@ -55,6 +55,8 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-40** | Med | Mention maps labeled the first group member with the group title | Group participant labels come from nicknames/usernames, never the group title |
 | **P32-41** | Med | Missed-call system rows counted as DM unreads | DM unread summary and inbox activity skip `is_system` rows |
 | **P32-42** | Med | Optimistic DM unread rows painted a group as a 1:1 until the next refresh | `noteDmActivity` carries `is_group` and `group_name` onto the optimistic row |
+| **P32-43** | High | Logout could race a heartbeat and recreate the account seat, so the next login looked already in use | Sign-out is visible to every tab, heartbeat will not reclaim a seat while signing out, and `SIGNED_OUT` releases the seat |
+| **P32-44** | High | Owner password reset left the target signed in, and the client could reclaim the deleted seat with a still-valid JWT | Guard and proxy use `getUser()`, heartbeat auth failures count as lost, and a revoked session cannot reclaim the seat |
 
 ## Pass 31
 

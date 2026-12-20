@@ -57,9 +57,11 @@ export async function updateSession(request: NextRequest) {
     },
   );
 
-  // Do not run logic between createServerClient and getClaims().
-  const { data } = await supabase.auth.getClaims();
-  const user = data?.claims;
+  // getUser() checks the Auth session still exists. getClaims() only verifies
+  // the JWT, so a password-reset revoke would keep serving signed-in pages.
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
 
   const path = request.nextUrl.pathname;
   const origin = publicRequestOrigin(request);

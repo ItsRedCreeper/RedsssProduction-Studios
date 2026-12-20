@@ -22,6 +22,10 @@ import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
 import { loginPath } from "@/lib/login-url";
 import {
+  clearAccountSessionKey,
+  releaseAccountSession,
+} from "@/lib/account-session";
+import {
   isMessengerHomeId,
   messengerChannelPath,
   messengerDiscoverPath,
@@ -1122,8 +1126,14 @@ export function MessengerShell({
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event) => {
       if (event !== "SIGNED_OUT") return;
+      void releaseAccountSession();
+      clearAccountSessionKey();
       try {
-        if (sessionStorage.getItem("redsss-signout")) {
+        if (
+          localStorage.getItem("redsss-signout") ||
+          sessionStorage.getItem("redsss-signout")
+        ) {
+          localStorage.removeItem("redsss-signout");
           sessionStorage.removeItem("redsss-signout");
           return;
         }
