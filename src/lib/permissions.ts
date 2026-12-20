@@ -444,6 +444,7 @@ export function resolveChannelPermission(
     isOwner?: boolean;
     roleIds?: string[];
     userId?: string | null;
+    everyoneRoleId?: string | null;
     permission: Permission;
   },
 ): boolean {
@@ -467,7 +468,9 @@ export function resolveChannelPermission(
   if (everyone === false) result = false;
   if (everyone === true) result = true;
 
-  const roleIds = opts.roleIds ?? [];
+  const roleIds = (opts.roleIds ?? []).filter(
+    (roleId) => roleId !== opts.everyoneRoleId,
+  );
   let anyRoleDeny = false;
   let anyRoleAllow = false;
   for (const roleId of roleIds) {
@@ -495,6 +498,7 @@ export function can(
     overrides?: unknown;
     roleIds?: string[];
     userId?: string | null;
+    everyoneRoleId?: string | null;
   },
 ) {
   if (opts?.overrides) {
@@ -502,6 +506,7 @@ export function can(
       isOwner: opts.isOwner,
       roleIds: opts.roleIds,
       userId: opts.userId,
+      everyoneRoleId: opts.everyoneRoleId,
       permission,
     });
   }
@@ -527,6 +532,7 @@ export function filterViewableChannels<
     isOwner?: boolean;
     roleIds?: string[];
     userId?: string | null;
+    everyoneRoleId?: string | null;
     previewMode?: boolean;
   },
 ): T[] {
@@ -543,6 +549,7 @@ export function filterViewableChannels<
       overrides: effectiveChannelOverrides(channel, opts.categories),
       roleIds: opts.roleIds,
       userId: opts.userId,
+      everyoneRoleId: opts.everyoneRoleId,
     }),
   );
 }

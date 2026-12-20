@@ -5726,6 +5726,8 @@ export function MessengerShell({
     const mine = members.find((member) => member.user_id === user?.id);
     return mine?.roleIds ?? [];
   }, [members, user?.id]);
+  const everyoneRoleId =
+    serverRoles.find((role) => role.is_default)?.id ?? null;
 
   const myPerms = useMemo(() => {
     if (isServerOwner) {
@@ -5769,18 +5771,21 @@ export function MessengerShell({
     isOwner: isServerOwner,
     overrides: activeOverrides,
     roleIds: myRoleIds,
+      everyoneRoleId,
     userId: user?.id,
   });
   const canEmbedLinks = can(myPerms, PERMISSIONS.EMBED_LINKS, {
     isOwner: isServerOwner,
     overrides: activeOverrides,
     roleIds: myRoleIds,
+      everyoneRoleId,
     userId: user?.id,
   });
   const canManageMessages = can(myPerms, PERMISSIONS.MANAGE_MESSAGES, {
     isOwner: isServerOwner,
     overrides: activeOverrides,
     roleIds: myRoleIds,
+      everyoneRoleId,
     userId: user?.id,
   });
   useEffect(() => {
@@ -5807,30 +5812,35 @@ export function MessengerShell({
       isOwner: isServerOwner,
       overrides: activeOverrides,
       roleIds: myRoleIds,
+      everyoneRoleId,
       userId: user?.id,
     });
   const canConnectVoice = can(myPerms, PERMISSIONS.CONNECT, {
     isOwner: isServerOwner,
     overrides: activeOverrides,
     roleIds: myRoleIds,
+      everyoneRoleId,
     userId: user?.id,
   });
   const canSpeakVoice = can(myPerms, PERMISSIONS.SPEAK, {
     isOwner: isServerOwner,
     overrides: activeOverrides,
     roleIds: myRoleIds,
+      everyoneRoleId,
     userId: user?.id,
   });
   const canAttachFiles = can(myPerms, PERMISSIONS.ATTACH_FILES, {
     isOwner: isServerOwner,
     overrides: activeOverrides,
     roleIds: myRoleIds,
+      everyoneRoleId,
     userId: user?.id,
   });
   const canAddReactions = can(myPerms, PERMISSIONS.ADD_REACTIONS, {
     isOwner: isServerOwner,
     overrides: activeOverrides,
     roleIds: myRoleIds,
+      everyoneRoleId,
     userId: user?.id,
   });
   const everyoneRole =
@@ -5862,6 +5872,7 @@ export function MessengerShell({
           isOwner: viewAsRoleId ? false : isServerOwner,
           overrides: activeOverrides,
           roleIds: viewAsRoleIds ?? myRoleIds,
+          everyoneRoleId,
           userId: viewAsRoleId ? null : user?.id,
         },
       );
@@ -5889,6 +5900,7 @@ export function MessengerShell({
       isOwner: false,
       overrides: overridesFor(connectedChannel),
       roleIds: myRoleIds,
+      everyoneRoleId,
       userId: user?.id,
     });
   }, [
@@ -5992,12 +6004,14 @@ export function MessengerShell({
         isOwner: false,
         overrides,
         roleIds: myRoleIds,
+      everyoneRoleId,
         userId: user?.id,
       }) &&
       can(myPerms, PERMISSIONS.CONNECT, {
         isOwner: false,
         overrides,
         roleIds: myRoleIds,
+      everyoneRoleId,
         userId: user?.id,
       })
     );
@@ -6027,6 +6041,7 @@ export function MessengerShell({
     isOwner: isServerOwner,
     overrides: activeOverrides,
     roleIds: myRoleIds,
+      everyoneRoleId,
     userId: user?.id,
   });
   const authorCanEmbedLinks = useCallback(
@@ -6068,6 +6083,7 @@ export function MessengerShell({
           isOwner: false,
           overrides: activeOverrides,
           roleIds: [...new Set([everyone?.id, viewAsRoleId].filter((id): id is string => !!id))],
+          everyoneRoleId,
           userId: null,
         },
       );
@@ -6076,6 +6092,7 @@ export function MessengerShell({
       isOwner: isServerOwner,
       overrides: activeOverrides,
       roleIds: myRoleIds,
+      everyoneRoleId,
       userId: user?.id,
     });
   }, [
@@ -6129,6 +6146,7 @@ export function MessengerShell({
       isOwner: viewAsRoleId ? false : isServerOwner,
       roleIds,
       userId: viewAsRoleId ? null : user?.id,
+      everyoneRoleId,
       previewMode,
     });
   }, [
@@ -6171,6 +6189,7 @@ export function MessengerShell({
           isOwner: isServerOwner,
           overrides: overridesFor(channel),
           roleIds: myRoleIds,
+      everyoneRoleId,
           userId: user?.id,
         });
       });
@@ -7481,6 +7500,7 @@ export function MessengerShell({
           isOwner: viewAsRoleId ? false : isServerOwner,
           overrides: overridesFor(channel),
           roleIds: viewAsRoleIds ?? myRoleIds,
+          everyoneRoleId,
           userId: viewAsRoleId ? null : user?.id,
         });
         if (!canHistory && Date.now() - Date.parse(last) > 60_000) continue;
@@ -7789,14 +7809,18 @@ export function MessengerShell({
       for (const row of [...(contentHits ?? []), ...(recentHits ?? [])]) {
         merged.set(row.id, row);
       }
-      const rows = [...merged.values()];
+      const cutoff = enforceLiveHistoryWindow ? Date.now() - 60_000 : null;
+      const rows = [...merged.values()].filter(
+        (row) =>
+          cutoff == null || Date.parse(row.created_at) >= cutoff,
+      );
       const profiles = await loadProfiles(rows.map((row) => row.user_id));
       if (!cancelled) setSearchExtraHits(hydrateMessages(rows, profiles));
     })();
     return () => {
       cancelled = true;
     };
-  }, [searchNeedle, dmMode, activeThreadId, activeChannelId, previewMode]);
+  }, [searchNeedle, dmMode, activeThreadId, activeChannelId, previewMode, enforceLiveHistoryWindow]);
   const activeThreadMeta = activeThreadId
     ? channelThreads.find((thread) => thread.id === activeThreadId) ?? null
     : null;
@@ -8079,6 +8103,7 @@ export function MessengerShell({
         isOwner: isServerOwner,
         overrides: overridesFor(target),
         roleIds: myRoleIds,
+      everyoneRoleId,
         userId: user?.id,
       });
       if (!allowed) {
@@ -10921,6 +10946,7 @@ export function MessengerShell({
                       isOwner: isServerOwner,
                       overrides: overridesFor(channel),
                       roleIds: myRoleIds,
+      everyoneRoleId,
                       userId: user?.id,
                     });
                     if (!allowed && !isServerOwner) {
@@ -12143,6 +12169,7 @@ export function MessengerShell({
               channels.find((channel) => channel.id === editChannelId),
             ),
             roleIds: myRoleIds,
+      everyoneRoleId,
             userId: user.id,
           })}
           existingNames={channels

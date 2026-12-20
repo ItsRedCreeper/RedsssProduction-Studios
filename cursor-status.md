@@ -84,6 +84,11 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-69** | Med | A failed presence poll could keep a blocked user’s cached Online snapshot | Block changes immediately mark that watched user Offline, and a failed poll fail-closes blocked or inbound-hidden users |
 | **P32-70** | Med | A typing snapshot that finished after a DELETE could resurrect the typer for up to 10 seconds | Open-chat and inbox snapshots ignore rows deleted at or after the snapshot started |
 | **P32-71** | Med | Typing could show blocked or ignored members while block/ignore lists were still loading | Typing stays hidden until outbound block/ignore lists and inbound blocks are ready |
+| **P32-72** | High | A default-role UUID overwrite could re-allow a channel after an `@everyone` View deny | Permission checks skip the default role id, and overwrite writes reject that UUID in favor of `@everyone` |
+| **P32-73** | High | A Manage Roles member could DELETE a higher role from themselves and skip hierarchy | Self role removal now uses the same rank check as managing anyone else |
+| **P32-74** | Med | Server Settings could save a stale role permission map and restore bits another manager just removed | The roles editor reloads on live role changes and refuses a save if the loaded row is stale |
+| **P32-75** | Med | View-as-role search could keep older thread hits in memory even after the timeline hid them | Extra thread hits are dropped with the same 60-second history window before they enter search state |
+| **P32-76** | Med | Role reorder used two independent updates and could leave two roles on the same rank | Rank swaps run in one RPC, positions are unique per server, and the live duplicate rank was repaired |
 
 ## Pass 31
 

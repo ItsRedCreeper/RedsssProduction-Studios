@@ -287,6 +287,7 @@ export function ServerSettingsModal({
       overrides: effectiveChannelOverrides(channel, categories),
       roleIds: actorRoleIds,
       userId,
+      everyoneRoleId: roles.find((role) => role.is_default)?.id ?? null,
     });
   }
   const visibleTabs = TABS.filter((item) => {
@@ -488,6 +489,39 @@ export function ServerSettingsModal({
       cancelled = true;
     };
   }, [open, server.id, userId]);
+
+  useEffect(() => {
+    if (!open) return;
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`settings-roles:${server.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "roles",
+          filter: `server_id=eq.${server.id}`,
+        },
+        () => {
+          void supabase
+            .from("roles")
+            .select("*")
+            .eq("server_id", server.id)
+            .order("position", { ascending: true })
+            .then(({ data, error: rolesError }) => {
+              if (rolesError || !data) return;
+              const next = [...data].sort(compareRolePositionDesc);
+              setRoles(next);
+              onRolesChanged?.(next);
+            });
+        },
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [open, server.id, onRolesChanged]);
 
   const overviewDirty =
     name.trim() !== server.name ||
@@ -913,6 +947,28 @@ export function ServerSettingsModal({
     }
     setError(null);
     const supabase = createClient();
+    const { data: liveRole, error: liveError } = await supabase
+      .from("roles")
+      .select("*")
+      .eq("id", role.id)
+      .maybeSingle();
+    if (liveError || !liveRole) {
+      setError(liveError?.message ?? "Could not update role.");
+      return;
+    }
+    if (
+      liveRole.position !== role.position ||
+      JSON.stringify(liveRole.permissions ?? {}) !==
+        JSON.stringify(role.permissions ?? {})
+    ) {
+      const next = roles
+        .map((item) => (item.id === liveRole.id ? (liveRole as Role) : item))
+        .sort(compareRolePositionDesc);
+      setRoles(next);
+      onRolesChanged?.(next);
+      setError("This role changed. Review it and save again.");
+      return;
+    }
     const { data, error: updateError } = await supabase
       .from("roles")
       .update({
@@ -957,33 +1013,20 @@ export function ServerSettingsModal({
     }
     setError(null);
     const supabase = createClient();
-    const aPos = current.position;
-    const bPos = other.position;
-    const [aResult, bResult] = await Promise.all([
-      supabase
-        .from("roles")
-        .update({ position: bPos })
-        .eq("id", current.id)
-        .select("*")
-        .single(),
-      supabase
-        .from("roles")
-        .update({ position: aPos })
-        .eq("id", other.id)
-        .select("*")
-        .single(),
-    ]);
-    if (aResult.error || bResult.error || !aResult.data || !bResult.data) {
-      setError(
-        aResult.error?.message ??
-          bResult.error?.message ??
-          "Could not reorder roles.",
-      );
+    const { data, error: swapError } = await supabase.rpc(
+      "swap_server_role_positions" as never,
+      {
+        p_role_a: current.id,
+        p_role_b: other.id,
+      } as never,
+    );
+    const swapped = (data as Role[] | null) ?? [];
+    if (swapError || swapped.length < 2) {
+      setError(swapError?.message ?? "Could not reorder roles.");
       return;
     }
     const byId = new Map(roles.map((role) => [role.id, role]));
-    byId.set(aResult.data.id, aResult.data);
-    byId.set(bResult.data.id, bResult.data);
+    for (const row of swapped) byId.set(row.id, row);
     const next = [...byId.values()].sort(compareRolePositionDesc);
     setRoles(next);
     onRolesChanged?.(next);
