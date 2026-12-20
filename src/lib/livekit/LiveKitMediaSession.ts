@@ -202,6 +202,13 @@ export class LiveKitMediaSession {
   publishSpeaking(speaking: boolean) {
     const room = this.room;
     if (!room || room.state !== "connected") return;
+    const localPerms = room.localParticipant.permissions;
+    if (
+      localPerms &&
+      (localPerms.canPublish === false || localPerms.canPublishData === false)
+    ) {
+      return;
+    }
     try {
       const data = new TextEncoder().encode(
         JSON.stringify({ t: "spk", s: speaking }),
@@ -934,6 +941,14 @@ export class LiveKitMediaSession {
           const raw = new TextDecoder().decode(payload);
           const msg = JSON.parse(raw) as { t?: string; s?: boolean };
           if (msg?.t !== "spk") return;
+          const perms = participant.permissions;
+          if (
+            perms &&
+            (perms.canPublish === false || perms.canPublishData === false)
+          ) {
+            this.setSpeaking(participant.identity, false);
+            return;
+          }
           this.setSpeaking(participant.identity, Boolean(msg.s));
         } catch {
           /* ignore non-JSON payloads */

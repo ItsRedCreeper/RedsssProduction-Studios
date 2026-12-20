@@ -25,7 +25,7 @@ export async function mintLiveKitToken(args: {
     roomJoin: true,
     canPublish: args.canPublish !== false,
     canSubscribe: true,
-    canPublishData: true,
+    canPublishData: args.canPublish !== false,
   };
   at.addGrant(grant);
   return at.toJwt();

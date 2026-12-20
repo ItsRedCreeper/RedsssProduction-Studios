@@ -6966,6 +6966,12 @@ export function MessengerShell({
   ]);
 
   const publishTyping = useCallback(() => {
+    if (
+      pane === "server" &&
+      (!canSendMessages || isTimedOut || !!viewAsRoleId || previewMode)
+    ) {
+      return;
+    }
     const userId = user?.id;
     typingWantedRef.current = true;
     // Local self dots for member list (Discord) — don't wait on Realtime round-trip.
@@ -6996,7 +7002,16 @@ export function MessengerShell({
         updated_at: new Date().toISOString(),
       });
     })();
-  }, [user?.id, pane, activeConversationId, activeChannelId]);
+  }, [
+    user?.id,
+    pane,
+    activeConversationId,
+    activeChannelId,
+    canSendMessages,
+    isTimedOut,
+    viewAsRoleId,
+    previewMode,
+  ]);
 
   const publishTypingStop = useCallback(() => {
     const userId = user?.id;

@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 31 in progress: attachment timeout, group DM reads, and legacy hide)
+**Last updated:** 2026-12-20 (Pass 31 in progress: send, speak, and timeout write holes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -42,6 +42,11 @@ Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default
 | **P31-27** | High | Timed-out members could still delete channel attachments because the delete policy bound `name` to the channel title | The delete policy reads the object path, so timeout is enforced on scoped channel files |
 | **P31-28** | High | Group DM attachment reads treated every group as a 1:1 chat because `name` bound to the conversation title | Group detection uses the object path, so blocking one member no longer breaks signing for the rest of the group |
 | **P31-29** | High | Legacy attachment reads skipped the uploader hide check that scoped forwards already enforce | Legacy reads hide blocked or ignored uploaders, and 1:1 DM reads also apply the peer block gate |
+| **P31-30** | High | Channel typing writes only required View Channel, so a member denied Send Messages could still publish typing | Typing INSERT/UPDATE now requires Send Messages, and the composer skip matches that gate |
+| **P31-31** | High | Poll unvote only required View Channel, so a member who lost Send Messages could still change the tally | Unvote now requires Send Messages, and archived threads stay locked unless the actor can manage messages |
+| **P31-32** | High | A timed-out member could set a nickname on rejoin because carryover restore ran after the nickname check | Timeout restore now runs first, and nickname INSERT rejects an active timeout or carryover |
+| **P31-33** | High | SPEAK-denied members could still write unmuted, speaking, camera, and screen flags on `voice_states` | A voice-state trigger forces mute and clears speaking, camera, and screen when Speak is missing |
+| **P31-34** | High | SPEAK-denied LiveKit tokens could still publish speaking data packets | Voice tokens grant data publish only with Speak, and receivers ignore speaking packets from participants who cannot publish |
 
 ## Pass 30
 
