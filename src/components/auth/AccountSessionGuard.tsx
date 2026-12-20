@@ -52,7 +52,8 @@ export function AccountSessionGuard() {
           /* ignore */
         }
         await supabase.auth.signOut({ scope: "local" });
-        router.replace(loginPath("/"));
+        const next = `${window.location.pathname}${window.location.search}`;
+        router.replace(loginPath(next));
       }
     }
 

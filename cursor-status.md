@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: settings kicks, invites, and re-bans)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: preview join and seat-loss return)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -138,6 +138,8 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-123** | Med | Kick, unban, and role removal treated a 0-row delete as success and updated the settings UI | Those actions require a returned row before the UI changes |
 | **P30-124** | High | Leaving a server left the member's invite codes readable and usable | Leave deletes that member's invites. Invite reads require current invite permission, and join rejects a creator who is no longer a member |
 | **P30-125** | High | Re-banning after an expired ban updated the leftover row and skipped the message-history purge | Ban effects purge the selected message window on insert and on update |
+| **P30-126** | Med | Preview Join dropped `?msg=` and `?thread=`, so the highlight disappeared after joining | Join keeps those deep-link params, matching the member preview upgrade |
+| **P30-127** | Med | Losing the account seat sent login back to Home instead of the current page and query | Seat loss returns login to the current path and query |
 
 ### Intentionally left alone
 
@@ -186,6 +188,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - Invite People already hides ignored, blocked, and inbound-blocked friends. That picker gap was closed by P30-47.
 - Expanded calls, navbar panels, the minimized call bar, and mini Close during a call were already fixed by P30-32. The call stage stays at `z-[90]`, and notifications, friends, account settings, and the open mobile nav sit above it. Mini calls stay inside the panel.
 - Pause invites still only stops invite-link joins. Server settings role, invite, emoji, sticker, and AutoMod deletes already checked returned rows.
+- Voice `?msg=` links already open voice chat before highlighting. Full-page session expiry already returns login to the current path and query. Last-path storage already keeps the messenger query string.
 
 ### Remaining limitations
 

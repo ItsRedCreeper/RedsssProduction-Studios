@@ -7203,12 +7203,17 @@ export function MessengerShell({
     setPreviewServer(null);
     setJoiningPreview(false);
     setToast("Joined server");
-    navigate(
-      channelId
-        ? messengerChannelPath(serverId, channelId)
-        : messengerServerPath(serverId),
-    "replace",
-    );
+    const path = channelId
+      ? messengerChannelPath(serverId, channelId)
+      : messengerServerPath(serverId);
+    // Keep the preview deep link after join, same as the member preview upgrade.
+    const keep = new URLSearchParams();
+    const msg = searchParams.get("msg");
+    const thread = searchParams.get("thread");
+    if (msg) keep.set("msg", msg);
+    if (thread) keep.set("thread", thread);
+    const qs = keep.toString();
+    navigate(qs ? `${path}?${qs}` : path, "replace");
   }
 
   function selectChannel(channelId: string) {
