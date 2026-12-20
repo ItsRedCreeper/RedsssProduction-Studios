@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: channel-scope permissions)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: legacy GIF redirect origin)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -106,6 +106,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-91** | Med | Timeout duration was capped at one week only in the UI | Timeout writes reject an end time more than 7 days ahead |
 | **P30-92** | Low | Nickname length was enforced only by the settings inputs | Nickname insert and update reject more than 32 characters |
 | **P30-93** | Med | Nickname insert checked server permissions before membership existed, so a join that included a nickname always failed | Insert reads the default role's Change Nickname permission before the member row exists |
+| **P30-94** | Med | Legacy `/api/gifs`, `/api/giphy`, and `/api/tenor` redirected with the request URL origin, so a CDN hop could send GIF search onto the Vercel host and drop the session cookie | Those redirects use the same public origin allowlist as auth and checkout |
 
 ### Intentionally left alone
 
@@ -140,6 +141,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - A server invite with no channel still uses the server Create Invite permission. Channel Create Invite only gates invites that open a specific channel.
 - Embed Links is checked from the author's current channel permissions, because messages do not store that permission at send time. Discover preview still shows public message embeds.
 - Channel delete still uses the server Manage Channels permission plus View Channel.
+- The delayed API and proxy audit found no remaining auth, IDOR, SSRF, or owner-only leaks on current routes. Preview attachment signing stays limited to main-timeline channel messages, which matches Discover preview. Legacy GIF paths are unused by the picker and now keep the public origin.
 
 ### Remaining limitations
 
