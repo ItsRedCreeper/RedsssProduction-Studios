@@ -611,6 +611,7 @@ export function MessengerShell({
   const readReloadSeqRef = useRef(0);
   const readReloadStartedRef = useRef(0);
   const readWriteAtRef = useRef<Record<string, number>>({});
+  const channelReadRewindInflightRef = useRef<Record<string, number>>({});
   const dmReadWriteAtRef = useRef<Record<string, number>>({});
   const [viewAccessTick, setViewAccessTick] = useState(0);
   const [dmReadAt, setDmReadAt] = useState<Record<string, string>>({});
@@ -2402,7 +2403,9 @@ export function MessengerShell({
           const next = { ...map };
           for (const [channelId, at] of Object.entries(prev)) {
             const localWrite = readWriteAtRef.current[channelId] ?? 0;
-            if (localWrite >= readReloadStartedRef.current) {
+            const rewindInflight =
+              (channelReadRewindInflightRef.current[channelId] ?? 0) > 0;
+            if (rewindInflight || localWrite >= readReloadStartedRef.current) {
               next[channelId] = at;
             }
           }
@@ -10164,6 +10167,8 @@ export function MessengerShell({
     const previousAt = readAtRef.current[activeChannelId] ?? null;
     suppressAutoMarkRef.current[activeChannelId] = true;
     unreadFeedRef.current?.cancelChannelRead(activeChannelId);
+    channelReadRewindInflightRef.current[activeChannelId] =
+      (channelReadRewindInflightRef.current[activeChannelId] ?? 0) + 1;
     readWriteAtRef.current[activeChannelId] = Date.now();
     readAtRef.current = { ...readAtRef.current, [activeChannelId]: at };
     setReadAt((prev) => ({ ...prev, [activeChannelId]: at }));
@@ -10172,6 +10177,11 @@ export function MessengerShell({
     const saveError = await enqueueChannelReadWrite(activeChannelId, () =>
       saveChannelRead(user.id, activeChannelId, at, { rewind: true }),
     );
+    channelReadRewindInflightRef.current[activeChannelId] = Math.max(
+      0,
+      (channelReadRewindInflightRef.current[activeChannelId] ?? 1) - 1,
+    );
+    readWriteAtRef.current[activeChannelId] = Date.now();
     if (saveError) {
       if (previousAt) {
         readAtRef.current = { ...readAtRef.current, [activeChannelId]: previousAt };
