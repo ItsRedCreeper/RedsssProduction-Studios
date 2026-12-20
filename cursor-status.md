@@ -89,6 +89,11 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-74** | Med | Server Settings could save a stale role permission map and restore bits another manager just removed | The roles editor reloads on live role changes and refuses a save if the loaded row is stale |
 | **P32-75** | Med | View-as-role search could keep older thread hits in memory even after the timeline hid them | Extra thread hits are dropped with the same 60-second history window before they enter search state |
 | **P32-76** | Med | Role reorder used two independent updates and could leave two roles on the same rank | Rank swaps run in one RPC, positions are unique per server, and the live duplicate rank was repaired |
+| **P32-77** | High | Missing channel read cursors counted pre-join history as unread | Unread is floored at `joined_at`, missing cursors were backfilled, and new channels seed reads for current members |
+| **P32-78** | High | A slow DM mark-read could rewind a newer cursor and resurrect unread | DM cursor writes are queued per conversation and refuse to move backwards unless mark-unread rewinds |
+| **P32-79** | High | Mark all and mark-server-read could overwrite a mark-unread rewind | Those writes now go through the per-channel queue and skip if a newer unread generation started |
+| **P32-80** | Med | Voice chat never marked read, so mention bells and unread stayed stuck | Voice channels use the same last-message, unread, sidebar, and auto-mark path as text when chat is open |
+| **P32-81** | Med | A failed mark-unread still toasted success and then lost the unread state on refresh | A failed rewind restores the previous cursor and shows an error instead of success |
 
 ## Pass 31
 

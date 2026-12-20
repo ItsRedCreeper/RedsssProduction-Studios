@@ -279,12 +279,14 @@ export function ChannelSidebar({
           categories={categories}
           active={channel.id === activeChannelId || connectedHere}
           unread={
-            channel.type === "text" &&
+            (channel.type === "text" || channel.type === "voice") &&
             ((unreadChannelCounts[channel.id] ?? 0) > 0 ||
               unreadChannelIds.has(channel.id))
           }
           unreadCount={
-            channel.type === "text" ? unreadChannelCounts[channel.id] ?? 0 : 0
+            channel.type === "text" || channel.type === "voice"
+              ? unreadChannelCounts[channel.id] ?? 0
+              : 0
           }
           onClick={() => onSelectChannel(channel.id)}
           onEdit={

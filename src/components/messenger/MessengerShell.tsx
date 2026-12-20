@@ -3114,7 +3114,7 @@ export function MessengerShell({
       const textIds: string[] = [];
       for (const row of data) {
         map[row.id] = row.server_id;
-        if (row.type === "text") textIds.push(row.id);
+        if (row.type === "text" || row.type === "voice") textIds.push(row.id);
       }
       setChannelServerMap((prev) => ({ ...prev, ...map }));
       const fetchStartedAt = Date.now();
@@ -5014,7 +5014,12 @@ export function MessengerShell({
   // Capture unread floor when opening a channel/DM so the divider can show
   // before auto-mark-as-read clears counts.
   useEffect(() => {
-    if (pane === "server" && activeChannelId && activeChannel?.type === "text") {
+    if (
+      pane === "server" &&
+      activeChannelId &&
+      (activeChannel?.type === "text" ||
+        (activeChannel?.type === "voice" && voiceChatOpen))
+    ) {
       setDividerFloor({
         key: `channel:${activeChannelId}`,
         at: readAt[activeChannelId] ?? null,
@@ -5034,7 +5039,7 @@ export function MessengerShell({
     setShowUnreadDivider(false);
     // Only reset floor when the viewed target changes — not when readAt updates.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pane, activeChannelId, activeChannel?.type, activeConversationId]);
+  }, [pane, activeChannelId, activeChannel?.type, activeConversationId, voiceChatOpen]);
 
   // If read cursors load after the target opens, backfill floor.at once while
   // the divider is still active (avoids treating an unread DM as fully unread).
@@ -5158,7 +5163,8 @@ export function MessengerShell({
       previewMode ||
       pane !== "server" ||
       !activeChannelId ||
-      activeChannel?.type !== "text" ||
+      (activeChannel?.type !== "text" &&
+        !(activeChannel?.type === "voice" && voiceChatOpen)) ||
       !activeLast ||
       activeThreadId
     ) {
@@ -5218,6 +5224,7 @@ export function MessengerShell({
     activeThreadId,
     attentionTick,
     previewMode,
+    voiceChatOpen,
   ]);
 
   const typingApplyGenRef = useRef(0);
@@ -7489,7 +7496,7 @@ export function MessengerShell({
       previewMode ||
       (!!activeServerId && loadedServerId === activeServerId);
     for (const channel of visibleChannels) {
-      if (channel.type !== "text") continue;
+      if (channel.type !== "text" && channel.type !== "voice") continue;
       if (pane === "server" && channel.id === activeChannelId) continue;
       const last = lastMessageAt[channel.id];
       if (!last) continue;
@@ -9994,15 +10001,35 @@ export function MessengerShell({
     // Thread replies do not count toward channel unread.
     if (message.thread_id) return;
     const at = new Date(Date.parse(message.created_at) - 1).toISOString();
+    const previousAt = readAtRef.current[activeChannelId] ?? null;
     suppressAutoMarkRef.current[activeChannelId] = true;
     unreadFeedRef.current?.cancelChannelRead(activeChannelId);
     readAtRef.current = { ...readAtRef.current, [activeChannelId]: at };
     setReadAt((prev) => ({ ...prev, [activeChannelId]: at }));
     setDividerFloor({ key: `channel:${activeChannelId}`, at });
     setShowUnreadDivider(true);
-    await enqueueChannelReadWrite(activeChannelId, () =>
+    const saveError = await enqueueChannelReadWrite(activeChannelId, () =>
       saveChannelRead(user.id, activeChannelId, at, { rewind: true }),
     );
+    if (saveError) {
+      if (previousAt) {
+        readAtRef.current = { ...readAtRef.current, [activeChannelId]: previousAt };
+        setReadAt((prev) => ({ ...prev, [activeChannelId]: previousAt }));
+      } else {
+        const nextRef = { ...readAtRef.current };
+        delete nextRef[activeChannelId];
+        readAtRef.current = nextRef;
+        setReadAt((prev) => {
+          const next = { ...prev };
+          delete next[activeChannelId];
+          return next;
+        });
+      }
+      suppressAutoMarkRef.current[activeChannelId] = false;
+      void unreadFeedRef.current?.refresh();
+      setError("Could not mark as unread.");
+      return;
+    }
     // Do not call markChannelRead / type:"channel" — those wipe bell rows.
     // channel-unread backdates cursors on other tabs without clearing notifs.
     publishReadSync({

@@ -143,6 +143,7 @@ export function CreateServerModal({
       onClose();
       return;
     }
+    await supabase.rpc("seed_missing_channel_reads", { p_server_id: server.id });
 
     // One permanent invite link for the life of the server.
     await supabase.from("invites").insert({

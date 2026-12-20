@@ -23,7 +23,9 @@ import {
 } from "@/lib/unread";
 import {
   enqueueChannelReadWrite,
+  enqueueDmReadWrite,
   saveChannelRead,
+  saveDmRead,
 } from "@/components/messenger/data";
 import {
   publishReadSync,
@@ -133,28 +135,6 @@ async function recheckMentionVisibility(
     void supabase.from("notifications").delete().in("id", staleIds);
   }
   return kept;
-}
-
-async function saveDmRead(userId: string, conversationId: string, at: string) {
-  const supabase = createClient();
-  const row = {
-    user_id: userId,
-    conversation_id: conversationId,
-    last_read_at: at,
-  };
-  const upserted = await supabase
-    .from("user_dm_reads")
-    .upsert(row, { onConflict: "user_id,conversation_id" });
-  if (!upserted.error) return null;
-  const updated = await supabase
-    .from("user_dm_reads")
-    .update({ last_read_at: at })
-    .eq("user_id", userId)
-    .eq("conversation_id", conversationId)
-    .select("user_id");
-  if (!updated.error && (updated.data?.length ?? 0) > 0) return null;
-  const inserted = await supabase.from("user_dm_reads").insert(row);
-  return inserted.error?.message ?? upserted.error.message;
 }
 
 export function UnreadProvider({ children }: { children: ReactNode }) {
@@ -706,8 +686,16 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     const supabase = createClient();
     await supabase.from("notifications").delete().eq("user_id", user.id);
     await Promise.all([
-      ...channelIds.map((id) => saveChannelRead(user.id, id, now)),
-      ...dmIds.map((id) => saveDmRead(user.id, id, now)),
+      ...channelIds.map((id) => {
+        const gen = channelReadGenRef.current.get(id) ?? 0;
+        return enqueueChannelReadWrite(id, async () => {
+          if ((channelReadGenRef.current.get(id) ?? 0) !== gen) return null;
+          return saveChannelRead(user.id, id, now);
+        });
+      }),
+      ...dmIds.map((id) =>
+        enqueueDmReadWrite(id, () => saveDmRead(user.id, id, now)),
+      ),
     ]);
     void refresh();
   }, [user, channels, dms, refresh]);
@@ -839,7 +827,9 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
             !item.link?.includes(conversationId),
         ),
       );
-      const saveError = await saveDmRead(user.id, conversationId, when);
+      const saveError = await enqueueDmReadWrite(conversationId, () =>
+        saveDmRead(user.id, conversationId, when),
+      );
       if (saveError) {
         pendingDmReadsRef.current.delete(conversationId);
         pendingDmNotifCutoffRef.current.delete(conversationId);
@@ -908,7 +898,15 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       for (const id of ids) {
         publishReadSync({ type: "channel", channelId: id, at: now });
       }
-      await Promise.all(ids.map((id) => saveChannelRead(user.id, id, now)));
+      await Promise.all(
+        ids.map((id) => {
+          const gen = channelReadGenRef.current.get(id) ?? 0;
+          return enqueueChannelReadWrite(id, async () => {
+            if ((channelReadGenRef.current.get(id) ?? 0) !== gen) return null;
+            return saveChannelRead(user.id, id, now);
+          });
+        }),
+      );
       const supabase = createClient();
       const deletes: PromiseLike<unknown>[] = [
         supabase

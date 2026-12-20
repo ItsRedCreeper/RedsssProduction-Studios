@@ -1035,6 +1035,7 @@ export async function resolveAttachmentUrl(url: string) {
 }
 
 const channelReadWriteChains = new Map<string, Promise<unknown>>();
+const dmReadWriteChains = new Map<string, Promise<unknown>>();
 
 export function enqueueChannelReadWrite<T>(
   channelId: string,
@@ -1082,6 +1083,57 @@ export async function saveChannelRead(
   if (!updated.error && (updated.data?.length ?? 0) > 0) return null;
 
   const inserted = await supabase.from("user_channel_reads").insert(row);
+  return inserted.error?.message ?? upserted.error.message;
+}
+
+export function enqueueDmReadWrite<T>(
+  conversationId: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  const previous = dmReadWriteChains.get(conversationId) ?? Promise.resolve();
+  const next = previous.then(work, work);
+  dmReadWriteChains.set(conversationId, next);
+  return next;
+}
+
+export async function saveDmRead(
+  userId: string,
+  conversationId: string,
+  at: string,
+  opts?: { rewind?: boolean },
+) {
+  const supabase = createClient();
+  if (!opts?.rewind) {
+    const { data: existing } = await supabase
+      .from("user_dm_reads")
+      .select("last_read_at")
+      .eq("user_id", userId)
+      .eq("conversation_id", conversationId)
+      .maybeSingle();
+    if (
+      existing?.last_read_at &&
+      Date.parse(existing.last_read_at) >= Date.parse(at)
+    ) {
+      return null;
+    }
+  }
+  const row = {
+    user_id: userId,
+    conversation_id: conversationId,
+    last_read_at: at,
+  };
+  const upserted = await supabase
+    .from("user_dm_reads")
+    .upsert(row, { onConflict: "user_id,conversation_id" });
+  if (!upserted.error) return null;
+  const updated = await supabase
+    .from("user_dm_reads")
+    .update({ last_read_at: at })
+    .eq("user_id", userId)
+    .eq("conversation_id", conversationId)
+    .select("user_id");
+  if (!updated.error && (updated.data?.length ?? 0) > 0) return null;
+  const inserted = await supabase.from("user_dm_reads").insert(row);
   return inserted.error?.message ?? upserted.error.message;
 }
 
