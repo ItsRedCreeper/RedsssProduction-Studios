@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: ghost call seats, reload hangup, ignore mid-call)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: live pins and open-thread reconnect)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -50,6 +50,8 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-35** | High | A leftover peer seat skipped 1:1 ringing, and a stale seat could make ring timeout treat the call as answered | Only a recently heartbeating peer seat counts as answered. A silent join that never sees the peer leaves |
 | **P30-36** | High | Reloading during a 1:1 call deleted the seat without telling the peer, so the other side could stay in an empty call | Boot cleanup broadcasts cancel or end. The callee also leaves when the peer seat disappears |
 | **P30-37** | Med | Ignore mid-call left the ignored user connected until the 25s heartbeat, and an inbound ignore did not clear an incoming ring | The live-call rescan and incoming ring poll `are_users_ignored` and hang up or dismiss |
+| **P30-38** | Med | An open pins panel missed a remote pin of a message outside the loaded timeline, and a reconnect unpin could stay listed from a stale extra row | Live pin updates hydrate the missing row while the panel is open. A loaded unpin drops the stale extra entry |
+| **P30-39** | Med | Reconnecting with a thread open kept deleted replies and reactions or votes removed while offline | The open thread reload prunes missing replies in the fetched window and replaces reactions and poll votes for the loaded thread rows |
 
 ### Intentionally left alone
 

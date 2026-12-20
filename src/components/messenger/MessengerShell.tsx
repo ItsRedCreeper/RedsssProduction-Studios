@@ -640,6 +640,7 @@ export function MessengerShell({
   const voiceConnectionRef = useRef(voice.connection);
   const leaveVoiceRef = useRef(voice.leaveVoice);
   const canViewActiveChannelRef = useRef(true);
+  const pinsOpenRef = useRef(false);
   const historyLimitedRef = useRef(false);
   const [historyWindowTick, setHistoryWindowTick] = useState(0);
   blockedIdsRef.current = blockedIds;
@@ -3905,6 +3906,25 @@ export function MessengerShell({
                 : m,
             );
           });
+          // A remote pin of a message outside the loaded timeline is absent
+          // from pinnedExtra until the panel is reopened.
+          if (row.pinned && pinsOpenRef.current) {
+            void (async () => {
+              const full = await loadSingleMessage(row.id);
+              if (!stillCurrent() || !full?.pinned) return;
+              if (full.channel_id && full.channel_id !== channelId) return;
+              setPinnedExtra((prev) => {
+                if (prev.some((message) => message.id === full.id)) {
+                  return prev.map((message) =>
+                    message.id === full.id
+                      ? keepNewerEdit(message, full)
+                      : message,
+                  );
+                }
+                return [full, ...prev];
+              });
+            })();
+          }
         },
       )
       .on(
@@ -4328,8 +4348,42 @@ export function MessengerShell({
             if (!row.pinned) {
               return prev.filter((item) => item.id !== row.id);
             }
-            return prev;
+            return prev.map((item) =>
+              item.id === row.id
+                ? keepNewerEdit(item, {
+                    ...item,
+                    content: row.content,
+                    edited_at: row.edited_at,
+                    pinned: true,
+                    attachment_url: row.attachment_url ?? null,
+                    attachment_type: row.attachment_type ?? null,
+                    attachments: row.attachments ?? [],
+                  })
+                : item,
+            );
           });
+          if (row.pinned && pinsOpenRef.current) {
+            void (async () => {
+              const { data } = await supabase
+                .from("dm_messages")
+                .select("*")
+                .eq("id", row.id)
+                .maybeSingle();
+              if (!stillCurrent() || !data?.pinned) return;
+              const [hydrated] = await hydrateDmMessageRows([data]);
+              if (!hydrated || !stillCurrent() || !hydrated.pinned) return;
+              setPinnedExtra((prev) => {
+                if (prev.some((message) => message.id === hydrated.id)) {
+                  return prev.map((message) =>
+                    message.id === hydrated.id
+                      ? keepNewerEdit(message, hydrated)
+                      : message,
+                  );
+                }
+                return [hydrated, ...prev];
+              });
+            })();
+          }
         },
       )
       .on(
@@ -5279,6 +5333,7 @@ export function MessengerShell({
   ]);
 
   canViewActiveChannelRef.current = canViewActiveChannel;
+  pinsOpenRef.current = pinsOpen;
   const visibleVoiceChannelKey = visibleChannels
     .filter((channel) => channel.type === "voice")
     .map((channel) => channel.id)
@@ -6005,6 +6060,7 @@ export function MessengerShell({
     let cancelled = false;
     setThreadMessagesLoadedFor(null);
     void (async () => {
+      const fetchStartedAt = Date.now();
       const result = await loadThreadMessages(channelId, threadId);
       if (cancelled) return;
       if (result.error) {
@@ -6012,8 +6068,36 @@ export function MessengerShell({
         return;
       }
       if (activeChannelRef.current !== channelId) return;
+      const fetchedIds = new Set(result.messages.map((row) => row.id));
+      const coversAll = !result.hasMore;
+      const oldestFetchedTs = result.messages.reduce(
+        (min, row) => Math.min(min, Date.parse(row.created_at)),
+        Infinity,
+      );
       setMessages((prev) => {
-        const map = new Map(prev.map((row) => [row.id, row]));
+        const map = new Map<string, ChatMessage>();
+        for (const row of prev) {
+          // Reconnect keeps thread rows the main-channel page omits. Drop
+          // replies the latest thread page proves were deleted while offline.
+          if (row.thread_id === threadId) {
+            const isTemp = row.id.startsWith("temp-");
+            const rowTs = Date.parse(row.created_at);
+            const arrivedDuringFetch =
+              !Number.isNaN(rowTs) && rowTs >= fetchStartedAt - 1000;
+            const inWindow =
+              coversAll ||
+              (result.messages.length > 0 && rowTs >= oldestFetchedTs);
+            if (
+              !isTemp &&
+              !arrivedDuringFetch &&
+              inWindow &&
+              !fetchedIds.has(row.id)
+            ) {
+              continue;
+            }
+          }
+          map.set(row.id, row);
+        }
         for (const row of result.messages) {
           const parentPresent = !row.reply_to_id || map.has(row.reply_to_id);
           map.set(row.id, keepNewerEdit(map.get(row.id), row, parentPresent));
@@ -6024,7 +6108,17 @@ export function MessengerShell({
       });
       setThreadHasMore(result.hasMore);
       setThreadMessagesLoadedFor(threadId);
-      const reactionIds = result.messages.map((message) => message.id);
+      const reactionIds = [
+        ...new Set([
+          ...result.messages.map((message) => message.id),
+          ...messagesRef.current
+            .filter(
+              (message) =>
+                message.thread_id === threadId && !message.id.startsWith("temp-"),
+            )
+            .map((message) => message.id),
+        ]),
+      ];
       if (reactionIds.length > 0) {
         const supabase = createClient();
         const { data: reactionRows } = await supabase
@@ -6032,16 +6126,29 @@ export function MessengerShell({
           .select("*")
           .in("message_id", reactionIds);
         if (!cancelled && reactionRows && activeChannelRef.current === channelId) {
+          const idSet = new Set(reactionIds);
           setReactions((prev) => {
-            let next = prev;
+            let next = prev.filter((row) => !idSet.has(row.message_id));
             for (const row of reactionRows) next = upsertReaction(next, row);
             return next;
           });
         }
       }
-      const pollIds = result.messages
-        .filter((message) => message.message_kind === "poll")
-        .map((message) => message.id);
+      const pollIds = [
+        ...new Set([
+          ...result.messages
+            .filter((message) => message.message_kind === "poll")
+            .map((message) => message.id),
+          ...messagesRef.current
+            .filter(
+              (message) =>
+                message.thread_id === threadId &&
+                message.message_kind === "poll" &&
+                !message.id.startsWith("temp-"),
+            )
+            .map((message) => message.id),
+        ]),
+      ];
       if (pollIds.length > 0) {
         const supabase = createClient();
         const { data: votes } = await supabase
@@ -6084,7 +6191,7 @@ export function MessengerShell({
           .eq("message_id", starter.id);
         if (!cancelled && starterReactions && activeChannelRef.current === channelId) {
           setReactions((prev) => {
-            let next = prev;
+            let next = prev.filter((row) => row.message_id !== starter.id);
             for (const row of starterReactions) next = upsertReaction(next, row);
             return next;
           });
@@ -6419,7 +6526,9 @@ export function MessengerShell({
       }
     }
     for (const message of source) {
+      // A loaded unpin must win over a stale pinnedExtra row after reconnect.
       if (message.pinned) map.set(message.id, message);
+      else map.delete(message.id);
     }
     const cutoff = enforceLiveHistoryWindow ? Date.now() - 60_000 : null;
     void historyWindowTick;
