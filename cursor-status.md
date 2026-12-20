@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: search grouping and stale reply quotes)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: presence boot, settings, and mini activity)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -62,6 +62,9 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-47** | Med | Ignored friends still appeared in the group-DM and invite pickers, ignored profiles still offered Favorite, reply composers kept a hidden author's name, and typed names still encoded blocked or ignored mentions | Those pickers hide blocked and ignored friends. Favorite stays off while ignored. Replies drop a hidden author, and mention encoding uses the same hide list |
 | **P30-48** | High | Timed-out members could still delete legacy `{uploader}/{file}` attachments still mentioned by channel messages. A non-storage URL also made the mention check return NULL | Legacy deletes now honor timeout when a channel message in that server still mentions the file. Mention matching returns false instead of NULL |
 | **P30-49** | Med | Search grouped unrelated hits as consecutive messages. A failed delete left child quotes stubbed, and a reconnect could revive a quote after the parent was gone | Search hits keep their own headers. A failed delete restores child quotes. A fresh channel page replaces a deleted quote and drops the stale parent |
+| **P30-50** | High | Opening `/messenger` could unmount presence while the voice stack loaded and heartbeat the user offline | `PresenceController` stays mounted for the whole app shell |
+| **P30-51** | Med | Server Settings member presence stayed frozen, then flipped Offline after two minutes | Settings watches the presence feed and shows live status |
+| **P30-52** | Med | Mini messenger and the host page both wrote activity, so friends could see the wrong place | The site tracker yields while the mini panel is open |
 
 ### Intentionally left alone
 

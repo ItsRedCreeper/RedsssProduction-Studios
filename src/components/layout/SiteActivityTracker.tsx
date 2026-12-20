@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
+import { useOptionalMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
 import {
   requestActivityRepublish,
   setUserActivity,
@@ -26,12 +27,14 @@ function activityForPath(pathname: string): {
 /** Tracks non-messenger page activity (Home, Games, Reports, Funding). */
 export function SiteActivityTracker() {
   const pathname = usePathname();
+  const mini = useOptionalMiniMessenger();
+  const miniOpen = !!mini?.open && !!mini?.allowed;
   const lastKey = useRef("");
 
   useEffect(() => {
     const next = activityForPath(pathname);
-    if (!next) {
-      // Entering messenger — drop local lock and ask messenger tracker to win.
+    if (!next || miniOpen) {
+      // Messenger page or mini panel owns activity while it is open.
       lastKey.current = "";
       requestActivityRepublish();
       return;
@@ -64,7 +67,7 @@ export function SiteActivityTracker() {
       const again = activityForPath(
         typeof window !== "undefined" ? window.location.pathname : pathname,
       );
-      if (!again || again.type !== key) return;
+      if (!again || again.type !== key || miniOpen) return;
       lastKey.current = "";
       void setUserActivity({
         type: again.type,
@@ -81,7 +84,7 @@ export function SiteActivityTracker() {
       document.removeEventListener("visibilitychange", onVisible);
       if (wrote) requestActivityRepublish();
     };
-  }, [pathname]);
+  }, [pathname, miniOpen]);
 
   return null;
 }

@@ -148,7 +148,6 @@ function AppShellInner({ children }: { children: ReactNode }) {
   const chrome = (
     <AppShellFrame lockViewport={lockViewport}>
       <AccountSessionGuard />
-      <PresenceController />
       <Suspense
         fallback={
           <header className="z-30 h-14 shrink-0 border-b border-[var(--ms-border,#1e1f22)] bg-[var(--ms-rail,#1a1b1e)]/95 backdrop-blur-md" />
@@ -200,6 +199,9 @@ function AppShellInner({ children }: { children: ReactNode }) {
 export function AppShell({ children }: { children: ReactNode }) {
   return (
     <MiniMessengerProvider>
+      {/* Stay mounted across messenger boot and route changes. Unmounting
+          writes Offline for the signed-in user. */}
+      <PresenceController />
       <AppShellInner>{children}</AppShellInner>
     </MiniMessengerProvider>
   );

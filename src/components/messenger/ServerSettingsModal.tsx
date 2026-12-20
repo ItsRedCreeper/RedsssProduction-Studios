@@ -33,6 +33,7 @@ import {
   statusLabel,
 } from "@/components/messenger/data";
 import { resolveDisplayStatus } from "@/lib/presence";
+import { useOptionalPresenceFeed } from "@/components/presence/PresenceFeed";
 import {
   CATEGORY_NAME_MAX,
   CATEGORY_NAME_MIN,
@@ -174,11 +175,18 @@ export function ServerSettingsModal({
 }: ServerSettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [presenceTick, setPresenceTick] = useState(0);
+  const presenceFeed = useOptionalPresenceFeed();
+  const memberIdsKey = members.map((member) => member.user_id).join(",");
   useEffect(() => {
     const timer = window.setInterval(() => setPresenceTick(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
+  useEffect(() => {
+    if (!open || !memberIdsKey) return;
+    presenceFeed?.watchMany(memberIdsKey.split(","));
+  }, [open, memberIdsKey, presenceFeed]);
   void presenceTick;
+  void presenceFeed?.version;
   const [name, setName] = useState(server.name);
   const [description, setDescription] = useState(server.description ?? "");
   const [isPublic, setIsPublic] = useState(server.is_public);
@@ -2525,8 +2533,10 @@ export function ServerSettingsModal({
                           <p className="truncate text-xs text-muted">
                             {statusLabel(
                               resolveDisplayStatus(
-                                member.status,
-                                member.last_seen_at,
+                                presenceFeed?.get(member.user_id)?.status ??
+                                  member.status,
+                                presenceFeed?.get(member.user_id)?.lastSeenAt ??
+                                  member.last_seen_at,
                               ),
                             )}
                           </p>
