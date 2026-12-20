@@ -1,13 +1,13 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: CDN-Host, OAuth cookies, reserved username)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: presence redaction and voice occupancy)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
 
 ## Pass 30
 
-Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, `20261220053000_pass30_preview_reactions`, `20261220054000_pass30_channel_message_followup`, `20261220055000_pass30_uncategorized_synced_move`, `20261220056000_pass30_signup_session_profile_urls`, and `20261220057000_pass30_reserved_username_length`.
+Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, `20261220053000_pass30_preview_reactions`, `20261220054000_pass30_channel_message_followup`, `20261220055000_pass30_uncategorized_synced_move`, `20261220056000_pass30_signup_session_profile_urls`, `20261220057000_pass30_reserved_username_length`, and `20261220058000_pass30_presence_voice_privacy`.
 
 ### Issues found and fixed
 
@@ -93,11 +93,15 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-78** | Med | A reserved-name profile insert stored a 37-character username after the length check | The reserved-name rewrite stays within 3–32 characters and avoids a taken fallback |
 | **P30-79** | Med | OAuth callback kept session cookies when `getUser()` failed after a successful code exchange | That path signs out before redirecting to login |
 | **P30-80** | Low | `next=/login#…` skipped the auth-chrome guard and sent the user back to login after sign-in | The guard checks the pathname, so a login hash falls back to `/` |
+| **P30-81** | High | `voice_channel_blocked_for_me` told any signed-in user whether a blocked person was in a voice channel, including preview channel ids | The check answers only when the caller can view that channel |
+| **P30-82** | Med | Public preview members and message authors could show Invisible or stale Online because those RPCs trusted raw `profiles.status` | Preview presence uses the same Invisible, stale, block, and relationship redaction as `get_profile_presence` |
+| **P30-83** | Med | Discover and invite online counts treated Invisible users as online if `status` was still online | Those counts ignore `manual_status = offline` |
+| **P30-84** | Med | `heartbeat_presence` could keep an Invisible user marked online when the client sent `online` | Heartbeat stores offline while the effective manual status is Invisible |
 
 ### Intentionally left alone
 
 - Pause invites still only stops invite-link joins. Discover public join while paused stays available.
-- Discover preview still forces member presence offline.
+- Discover preview still forces guest presence offline. Members now see the same redacted presence as `get_profile_presence`.
 - Ignore still does not hide voice occupancy or presence.
 - Group calls stay joinable across a block and are muted on the client.
 - Members who can view a channel can still read `permission_overrides`.
@@ -105,7 +109,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - Shared realtime topics remain, except typing, which now uses RLS-protected rows.
 - A seated member can still mark their own `voice_states.speaking` flag.
 - A signed attachment URL copied by a member remains usable until its TTL.
-- Honest Invisible clients heartbeat `status=offline`.
+- Honest Invisible clients heartbeat `status=offline`. The heartbeat RPC now also forces offline while Invisible, so a modified client cannot stay marked online.
 - Closing a DM keeps history.
 - Private-server custom emoji still cannot render for a DM recipient who is not a member. Opening those files would expose private-server assets.
 - Deleting a message still leaves the storage object. Unmentioned leftovers are no longer readable through a planted path.
@@ -120,6 +124,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - Case-insensitive username uniqueness was already enforced by P30-8. Live schema has `profiles_username_lower_key`.
 - A true `already_in_use` claim still clears the browser key. That seat belongs to another device.
 - Taken derived usernames were already handled by P30-74. The callback still retries a missing profile with a user-id fallback if that insert fails.
+- `get_mutual_friends` already redacts Invisible, stale, blocked, and relationship-hidden presence. That leak was closed by P30-61.
 
 ### Remaining limitations
 
