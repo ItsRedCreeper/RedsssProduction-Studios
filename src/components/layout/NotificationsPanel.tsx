@@ -28,6 +28,7 @@ import {
   messengerDmPath,
 } from "@/lib/messenger-routes";
 import { avatarLetter } from "@/lib/avatar";
+import { createClient } from "@/lib/supabase/client";
 import { toColonEmojiText } from "@/lib/emoji";
 import { redactSpoilers } from "@/lib/mentions";
 
@@ -139,6 +140,16 @@ export function NotificationsPanel({
       return;
     }
     router.push(href);
+  }
+
+  async function unhideDm(conversationId: string) {
+    if (!userId) return;
+    const supabase = createClient();
+    await supabase
+      .from("dm_participants")
+      .update({ hidden: false })
+      .eq("user_id", userId)
+      .eq("conversation_id", conversationId);
   }
 
   // Keep Navbar badge in sync when provider updates.
@@ -256,6 +267,7 @@ export function NotificationsPanel({
     }
     if (entry.kind === "dm") {
       onClose();
+      await unhideDm(entry.conversationId);
       openMessengerHref(messengerDmPath(entry.conversationId));
       return;
     }
@@ -267,6 +279,11 @@ export function NotificationsPanel({
       return;
     }
     const href = notificationHref(entry.item);
+    const conversationId =
+      typeof entry.item.meta?.conversation_id === "string"
+        ? entry.item.meta.conversation_id
+        : null;
+    if (conversationId) await unhideDm(conversationId);
     if (href) openMessengerHref(href);
   }
 

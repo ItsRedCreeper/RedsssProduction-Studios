@@ -117,9 +117,53 @@ async function recheckMentionVisibility(
   // Keep the inbox if the visibility check itself failed.
   if (channelRows.error || dmRows.error) return items;
 
+  const visibleDmIds = new Set((dmRows.data ?? []).map((row) => row.id));
+  if (visibleDmIds.size > 0) {
+    const conversationIds = [
+      ...new Set(
+        items
+          .filter((item) => {
+            const meta = item.meta ?? {};
+            return (
+              typeof meta.message_id === "string" &&
+              visibleDmIds.has(meta.message_id) &&
+              typeof meta.conversation_id === "string"
+            );
+          })
+          .map((item) => String(item.meta?.conversation_id)),
+      ),
+    ];
+    if (conversationIds.length > 0) {
+      const { data: auth } = await supabase.auth.getUser();
+      const viewerId = auth.user?.id;
+      if (!viewerId) return items;
+      const { data: parts, error: partsError } = await supabase
+        .from("dm_participants")
+        .select("conversation_id, hidden")
+        .eq("user_id", viewerId)
+        .in("conversation_id", conversationIds);
+      if (partsError) return items;
+      const openIds = new Set(
+        (parts ?? [])
+          .filter((row) => row.hidden !== true)
+          .map((row) => row.conversation_id),
+      );
+      for (const item of items) {
+        const meta = item.meta ?? {};
+        if (
+          typeof meta.message_id === "string" &&
+          visibleDmIds.has(meta.message_id) &&
+          typeof meta.conversation_id === "string" &&
+          !openIds.has(meta.conversation_id)
+        ) {
+          visibleDmIds.delete(meta.message_id);
+        }
+      }
+    }
+  }
   const visible = new Set<string>([
     ...((channelRows.data ?? []).map((row) => row.id)),
-    ...((dmRows.data ?? []).map((row) => row.id)),
+    ...visibleDmIds,
   ]);
   const staleIds: string[] = [];
   const kept = items.filter((item) => {
