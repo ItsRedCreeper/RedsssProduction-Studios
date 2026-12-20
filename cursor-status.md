@@ -68,6 +68,8 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-53** | High | Archived thread replies could still be deleted, and reactions could still be removed | Message delete and reaction delete honor the archived-thread write lock |
 | **P32-54** | Med | Opening an old thread injected its starter into the main timeline and skipped a history gap | The open thread keeps its starter in separate state, and main-channel paging ignores that injected row |
 | **P32-55** | High | Thread replies to the starter message were rejected as a different thread | Replies may target the same thread or that thread’s starter |
+| **P32-56** | High | Manage Channels could create or move a channel into a category they cannot fully view, leaking that private category’s name and overwrite map | Channel insert and category moves now require the same full-view rule as category UPDATE; empty categories stay allowed |
+| **P32-57** | Med | Server Settings still showed Permissions, Rename, and Match category from server-level roles after a channel overwrite denied them | Those controls now use channel-level Manage Permissions and Manage Channel, matching Edit Channel |
 
 ## Pass 31
 

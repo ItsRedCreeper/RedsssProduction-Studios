@@ -248,7 +248,11 @@ export function EditChannelModal({
           updateError?.message ?? "",
         )
           ? "A channel with that name already exists."
-          : (updateError?.message ?? "Could not save channel."),
+          : /cannot place a channel in a category/i.test(
+                updateError?.message ?? "",
+              )
+            ? "You cannot place a channel in a category you cannot fully view."
+            : (updateError?.message ?? "Could not save channel."),
       );
       return;
     }

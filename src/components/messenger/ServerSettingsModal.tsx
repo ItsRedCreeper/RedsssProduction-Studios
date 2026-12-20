@@ -263,6 +263,28 @@ export function ServerSettingsModal({
   const creatingInvite = useRef(false);
 
   const canEditOverview = isOwner || canManageServer;
+  const actorPerms = isOwner
+    ? (Object.fromEntries(
+        Object.values(PERMISSIONS).map((key) => [key, true]),
+      ) as PermissionMap)
+    : mergeRolePermissions(
+        roles
+          .filter((role) => actorRoleIds.includes(role.id))
+          .map((role) => role.permissions),
+      );
+
+  function canManageChannelPerm(
+    channel: Channel,
+    permission: typeof PERMISSIONS.MANAGE_CHANNELS | typeof PERMISSIONS.MANAGE_ROLES,
+  ) {
+    if (isOwner) return true;
+    return can(actorPerms, permission, {
+      isOwner,
+      overrides: effectiveChannelOverrides(channel, categories),
+      roleIds: actorRoleIds,
+      userId,
+    });
+  }
   const visibleTabs = TABS.filter((item) => {
     switch (item.id) {
       case "overview":
@@ -1309,6 +1331,10 @@ export function ServerSettingsModal({
 
   async function syncChannelToCategory(channel: Channel) {
     if (!channel.category_id) return;
+    if (!canManageChannelPerm(channel, PERMISSIONS.MANAGE_CHANNELS)) {
+      setError("You don't have permission to manage this channel.");
+      return;
+    }
     const category = categories.find((item) => item.id === channel.category_id);
     if (!category) return;
     setSaving(true);
@@ -1510,7 +1536,11 @@ export function ServerSettingsModal({
           insertError?.message ?? "",
         )
           ? "A channel with that name already exists."
-          : (insertError?.message ?? "Could not create channel."),
+          : /cannot place a channel in a category/i.test(
+                insertError?.message ?? "",
+              )
+            ? "You cannot place a channel in a category you cannot fully view."
+            : (insertError?.message ?? "Could not create channel."),
       );
       return;
     }
@@ -1602,7 +1632,7 @@ export function ServerSettingsModal({
     channel: Channel,
     nextOverrides: ReturnType<typeof setChannelPrivate>,
   ) {
-    if (!canManageRoles && !isOwner) {
+    if (!canManageChannelPerm(channel, PERMISSIONS.MANAGE_ROLES)) {
       setError("You don't have permission to manage channel permissions.");
       return;
     }
@@ -1631,6 +1661,11 @@ export function ServerSettingsModal({
   }
 
   async function renameChannel(channelId: string) {
+    const channel = channels.find((item) => item.id === channelId);
+    if (!channel || !canManageChannelPerm(channel, PERMISSIONS.MANAGE_CHANNELS)) {
+      setError("You don't have permission to manage this channel.");
+      return;
+    }
     const trimmed = editChannelName.trim().toLowerCase().replace(/\s+/g, "-");
     if (trimmed.length < CHANNEL_NAME_MIN) {
       setError(`Channel name must be at least ${CHANNEL_NAME_MIN} characters.`);
@@ -3349,7 +3384,16 @@ export function ServerSettingsModal({
                       effectiveChannelOverrides(channel, categories),
                     );
                     const privateChannel = isPrivateChannel(channelOverrides);
-                    const permsOpen = permsChannelId === channel.id;
+                    const canEditChannelPerms = canManageChannelPerm(
+                      channel,
+                      PERMISSIONS.MANAGE_ROLES,
+                    );
+                    const canEditChannelSettings = canManageChannelPerm(
+                      channel,
+                      PERMISSIONS.MANAGE_CHANNELS,
+                    );
+                    const permsOpen =
+                      permsChannelId === channel.id && canEditChannelPerms;
                     const grantableRoles = roles
                       .filter((role) => !role.is_default)
                       .sort(compareRolePositionDesc);
@@ -3377,7 +3421,8 @@ export function ServerSettingsModal({
                               aria-label="Private"
                             />
                           ) : null}
-                          {editingChannelId === channel.id ? (
+                          {editingChannelId === channel.id &&
+                          canEditChannelSettings ? (
                             <>
                               <input
                                 value={editChannelName}
@@ -3416,7 +3461,7 @@ export function ServerSettingsModal({
                                     "Category"
                                   : "No category"}
                               </span>
-                              {(canManageRoles || isOwner) && (
+                              {canEditChannelPerms && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -3431,7 +3476,7 @@ export function ServerSettingsModal({
                                 Permissions
                               </button>
                               )}
-                              {channel.category_id ? (
+                              {channel.category_id && canEditChannelSettings ? (
                                 <button
                                   type="button"
                                   disabled={saving}
@@ -3446,6 +3491,7 @@ export function ServerSettingsModal({
                                     : "Match category"}
                                 </button>
                               ) : null}
+                              {canEditChannelSettings ? (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -3458,6 +3504,7 @@ export function ServerSettingsModal({
                               >
                                 Rename
                               </button>
+                              ) : null}
                               {confirmChannelId === channel.id ? (
                                 <>
                                   <button
