@@ -745,6 +745,9 @@ export function MessengerShell({
     },
     [isBlocked, isIgnored, inboundBlockedIds, user?.id, dmBlockedByThem, dmOtherId],
   );
+  useEffect(() => {
+    if (replyTo && isMessageHidden(replyTo.user_id)) setReplyTo(null);
+  }, [replyTo, isMessageHidden]);
   const textMode = pane === "server" && activeChannel?.type === "text";
   const voiceMode = pane === "server" && activeChannel?.type === "voice";
   const dmMode = pane === "home" && !!activeConversationId;
@@ -5706,9 +5709,9 @@ export function MessengerShell({
     if (dmMode && activeThread) {
       const peerIds = activeThread.isGroup
         ? (activeThread.participantIds ?? []).filter(
-            (id) => id !== user?.id && !isBlocked(id),
+            (id) => id !== user?.id && !isMessageHidden(id),
           )
-        : activeThread.otherUserId && !isBlocked(activeThread.otherUserId)
+        : activeThread.otherUserId && !isMessageHidden(activeThread.otherUserId)
           ? [activeThread.otherUserId]
           : [];
       const users = peerIds.map((id) => {
@@ -5733,11 +5736,13 @@ export function MessengerShell({
       });
       return users;
     }
-    const users = visibleMembers.map((member) => ({
-      id: member.user_id,
-      label: member.nickname?.trim() || member.username,
-      kind: "user" as const,
-    }));
+    const users = visibleMembers
+      .filter((member) => !isMessageHidden(member.user_id))
+      .map((member) => ({
+        id: member.user_id,
+        label: member.nickname?.trim() || member.username,
+        kind: "user" as const,
+      }));
     const roles = mentionableRoles.map((role) => ({
       id: role.id,
       label: role.name,
@@ -5756,6 +5761,7 @@ export function MessengerShell({
     activeThread,
     user?.id,
     isBlocked,
+    isMessageHidden,
     threads,
     reactorNamesById,
     visibleMembers,
@@ -7423,10 +7429,12 @@ export function MessengerShell({
       : "";
     const encoded = withEmojis
       ? encodeMentions(withEmojis, {
-          users: members.map((member) => ({
-            id: member.user_id,
-            username: member.nickname?.trim() || member.username,
-          })),
+          users: members
+            .filter((member) => !isMessageHidden(member.user_id))
+            .map((member) => ({
+              id: member.user_id,
+              username: member.nickname?.trim() || member.username,
+            })),
           roles: mentionableRoles.map((role) => ({
             id: role.id,
             name: role.name,
@@ -7442,7 +7450,9 @@ export function MessengerShell({
       ? encoded
       : stripUnauthorizedEveryoneMentions(encoded);
     const tempId = `temp-${crypto.randomUUID()}`;
-    const replySnapshot = replyTo;
+    const replySnapshot =
+      replyTo && !isMessageHidden(replyTo.user_id) ? replyTo : null;
+    if (replyTo && !replySnapshot) setReplyTo(null);
     const pingReply = replyPing;
     const sendScope = scopeRef.current;
     const restoreComposer = () => {
@@ -7839,7 +7849,9 @@ export function MessengerShell({
       : "";
     sendingRef.current = true;
     const tempId = `temp-${crypto.randomUUID()}`;
-    const replySnapshot = replyTo;
+    const replySnapshot =
+      replyTo && !isMessageHidden(replyTo.user_id) ? replyTo : null;
+    if (replyTo && !replySnapshot) setReplyTo(null);
     const restoreComposer = () => {
       if (scopeRef.current !== sendScope) return;
       setDraft((cur) => (composerDraftHasContent(cur) ? cur : content));
@@ -8151,10 +8163,12 @@ export function MessengerShell({
       activeServer?.id,
     );
     const encoded = encodeMentions(withEmojis, {
-      users: members.map((member) => ({
-        id: member.user_id,
-        username: member.nickname?.trim() || member.username,
-      })),
+      users: members
+        .filter((member) => !isMessageHidden(member.user_id))
+        .map((member) => ({
+          id: member.user_id,
+          username: member.nickname?.trim() || member.username,
+        })),
       roles: mentionableRoles.map((role) => ({
         id: role.id,
         name: role.name,
@@ -9409,8 +9423,15 @@ export function MessengerShell({
               void (async () => {
                 const { edges } = await loadFriendEdges(user.id);
                 const { friends } = splitFriendEdges(user.id, edges);
+                const hidden = new Set([
+                  ...blockedIdsRef.current,
+                  ...ignoredIdsRef.current,
+                  ...inboundBlockedIdsRef.current,
+                ]);
                 setFriendsForGroup(
-                  friends.map((edge) => ({
+                  friends
+                    .filter((edge) => !hidden.has(edge.other.id))
+                    .map((edge) => ({
                     id: edge.other.id,
                     username: edge.other.username,
                     avatar_url: edge.other.avatar_url,
@@ -10222,7 +10243,9 @@ export function MessengerShell({
                     : textMode && !canSendMessages
                       ? "You don't have permission to send messages"
                       : replyTo
-                        ? `Reply to @${replyTo.profiles?.username ?? "user"}`
+                        ? isMessageHidden(replyTo.user_id)
+                          ? "Reply to a hidden message"
+                          : `Reply to @${replyTo.profiles?.username ?? "user"}`
                         : dmMode
                           ? `Message @${activeThread?.username ?? "user"}`
                           : `Message #${visibleActiveChannel?.name ?? "channel"}`
@@ -10441,7 +10464,9 @@ export function MessengerShell({
                     : !canSendMessages
                       ? "You don't have permission to send messages"
                       : replyTo
-                        ? `Reply to @${replyTo.profiles?.username ?? "user"}`
+                        ? isMessageHidden(replyTo.user_id)
+                          ? "Reply to a hidden message"
+                          : `Reply to @${replyTo.profiles?.username ?? "user"}`
                         : `Message ${visibleActiveChannel?.name ?? "voice"}`
                 }
                 draft={composerDraft}

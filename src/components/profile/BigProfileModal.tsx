@@ -617,7 +617,7 @@ export function BigProfileModal({
                   initialEdgeId={ready.friendEdgeId}
                   initialBlockedByThem={restricted}
                 />
-                {isFriend && (
+                {isFriend && !isIgnored && (
                   <button
                     type="button"
                     disabled={favoriteBusy}

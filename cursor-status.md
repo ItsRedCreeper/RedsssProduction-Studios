@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: message jumps, search, and forward destinations)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: ignore leftovers in pickers, replies, and mentions)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -59,6 +59,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-44** | Med | Copied `?msg=` links could snap back to the latest message, voice-channel links could not highlight, and a thread pin jump failed before the thread loaded | Deep links hold the jump until highlight. Voice links open chat. Thread pin jumps wait for the thread page |
 | **P30-45** | Med | In-channel search missed older history, visible nicknames, mention display names, and poll options | Search matches the on-screen text and pages older history while there is no loaded match |
 | **P30-46** | Med | Forward hid destinations past the first 40 channels or 20 DMs, and the fallback list ignored send permission | The destination list shows every match. The fallback only includes channels the viewer can send in |
+| **P30-47** | Med | Ignored friends still appeared in the group-DM and invite pickers, ignored profiles still offered Favorite, reply composers kept a hidden author's name, and typed names still encoded blocked or ignored mentions | Those pickers hide blocked and ignored friends. Favorite stays off while ignored. Replies drop a hidden author, and mention encoding uses the same hide list |
 
 ### Intentionally left alone
 

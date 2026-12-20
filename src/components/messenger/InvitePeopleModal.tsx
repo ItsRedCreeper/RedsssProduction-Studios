@@ -10,6 +10,8 @@ import {
   makeInviteCode,
 } from "@/components/messenger/data";
 import { LiveStatusDot } from "@/components/presence/LiveStatusDot";
+import { loadBlockedIds } from "@/lib/blocking";
+import { loadIgnoredIds } from "@/lib/ignoring";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import type { Server } from "@/components/messenger/types";
 
@@ -107,7 +109,22 @@ export function InvitePeopleModal({
         const otherIds = (friendRows ?? []).map((row) =>
           row.user_id === userId ? row.friend_id : row.user_id,
         );
-        const profiles = await loadProfiles(otherIds);
+        const [blocked, ignored, inbound] = await Promise.all([
+          loadBlockedIds(),
+          loadIgnoredIds(),
+          supabase
+            .from("blocked_users")
+            .select("blocker_id")
+            .eq("blocked_id", userId),
+        ]);
+        const hidden = new Set([
+          ...blocked.ids,
+          ...ignored.ids,
+          ...(inbound.data ?? []).map((row) => row.blocker_id),
+        ]);
+        const profiles = await loadProfiles(
+          otherIds.filter((id) => !hidden.has(id)),
+        );
 
         const { data: sent } = await supabase
           .from("server_friend_invites")
