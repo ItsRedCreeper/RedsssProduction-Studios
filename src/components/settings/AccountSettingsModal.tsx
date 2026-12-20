@@ -394,7 +394,7 @@ export function AccountSettingsModal({
   const actionBusy = busy || googleBusy || resetBusy || identitiesLoading;
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[96] flex items-center justify-center p-4">
       <button
         type="button"
         className="absolute inset-0 bg-black/75 disabled:cursor-wait"

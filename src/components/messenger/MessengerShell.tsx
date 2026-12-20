@@ -8913,7 +8913,8 @@ export function MessengerShell({
     />
   ) : call.connection ? (
     <VoiceConnectionBar
-      direct
+      direct={!call.connection.isGroup}
+      group={!!call.connection.isGroup}
       channelName={call.connection.label}
       serverName={null}
       muted={call.muted}
@@ -8945,7 +8946,7 @@ export function MessengerShell({
     >
     <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {call.connection || call.incoming || call.outgoing ? (
-        <CallOverlay />
+        <CallOverlay contained={isMini} searchOpen={searchOpen} />
       ) : null}
       <ServerRail
         servers={servers}

@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: composer send, drafts, and archived threads)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: call overlay stacking and group-call labels)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -44,6 +44,9 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-29** | Med | DM sends could drop files added during the block check, slash commands stayed raw, and an aborted upload left a stuck optimistic bubble | Files are snapshotted around the check. DM slash commands expand. Aborted DM uploads restore the composer |
 | **P30-30** | Med | `/poll` wiped the draft before a poll existed, the modal closed before insert finished, and opening an archived thread left a composer that could not post | `/poll` keeps the draft until the poll posts. The modal stays open on failure. Archived threads open with the composer locked unless the viewer can manage messages |
 | **P30-31** | Low | Attachment picks could exceed the cap, Arrow-up edit followed search results, chip-only drafts did not publish typing, a successful send after a scope switch reset slowmode, and emoji suggestions could desync chips | Picks are serialized against the live cap. Edit uses the unfiltered timeline. Typing, slowmode, and suggestion slots stay aligned |
+| **P30-32** | Med | Expanded calls covered navbar panels, opening mini messenger during a call hid the mini UI, and the minimized bar covered search | Navbar panels sit above the call stage. Mini messenger keeps the call inside the panel. The minimized bar sits below search |
+| **P30-33** | Med | The phone channel sheet covered the site navbar, and mini messenger could be dragged over navbar controls | The sheet starts below the navbar. Mini bounds stay under the navbar |
+| **P30-34** | Low | Group DM calls were labeled as direct or DM calls | Connection bar and voice menu use the call's group flag |
 
 ### Intentionally left alone
 
@@ -60,7 +63,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - Closing a DM keeps history.
 - Private-server custom emoji still cannot render for a DM recipient who is not a member. Opening those files would expose private-server assets.
 - Deleting a message still leaves the storage object. Unmentioned leftovers are no longer readable through a planted path.
-- Overlay stacking was left as a lower-impact UI gap. Expanded call stage still paints above the navbar voice menu.
+- Whole-page screen share still covers the viewport, including the navbar, until page view is closed.
 - GoTrue password and email changes while a Google link is pending cannot be gated without an Auth hook.
 - The single-session seat is client session UI, not a data-plane authorization boundary.
 

@@ -613,11 +613,11 @@ export function FriendsPanel({
       <button
         type="button"
         aria-label="Close friends panel"
-        className="fixed inset-0 z-[86] bg-black/60 backdrop-blur-[2px]"
+        className="fixed inset-0 z-[92] bg-black/60 backdrop-blur-[2px]"
         onClick={onClose}
       />
       <aside
-        className="messenger-shell fixed right-0 top-0 z-[87] flex h-full max-w-[100vw] flex-col overflow-hidden border-l border-[var(--ms-border)] bg-[var(--ms-sidebar)] shadow-2xl shadow-black/50"
+        className="messenger-shell fixed right-0 top-0 z-[93] flex h-full max-w-[100vw] flex-col overflow-hidden border-l border-[var(--ms-border)] bg-[var(--ms-sidebar)] shadow-2xl shadow-black/50"
         style={{ width }}
         role="dialog"
         aria-modal="true"

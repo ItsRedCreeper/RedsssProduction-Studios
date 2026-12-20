@@ -116,7 +116,11 @@ export function ResizableSidebar({
       </div>
       {mobileOpen ? (
         <div
-          className={`${contained ? "absolute" : "fixed"} inset-0 z-40 sm:hidden`}
+          className={`${
+            contained
+              ? "absolute inset-0"
+              : "fixed inset-x-0 bottom-0 top-14"
+          } z-40 sm:hidden`}
         >
           <button
             type="button"

@@ -409,7 +409,7 @@ export function NotificationsPanel({
   }
 
   return (
-    <div className="fixed inset-0 z-[88]" role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-[96]" role="dialog" aria-modal="true">
       <button
         type="button"
         className="absolute inset-0 bg-black/40"

@@ -64,10 +64,12 @@ export function NavVoiceMenu({
 
   const label = inCall
     ? call?.connection?.label?.trim()
-      ? call.connection.label.startsWith("Group")
-        ? call.connection.label
+      ? call.connection.isGroup
+        ? `Group call · ${call.connection.label}`
         : `DM Call · ${call.connection.label}`
-      : "Direct Call"
+      : call?.connection?.isGroup
+        ? "Group call"
+        : "Direct Call"
     : voice?.connection
       ? `${voice.connection.channelName}${
           voice.connection.serverName

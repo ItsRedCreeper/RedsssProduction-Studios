@@ -41,7 +41,7 @@ export function clampMiniBounds(
   const w = Math.min(Math.max(bounds.w, MINI_MIN_SIZE.w), Math.max(MINI_MIN_SIZE.w, viewportW - 16));
   const h = Math.min(Math.max(bounds.h, MINI_MIN_SIZE.h), Math.max(MINI_MIN_SIZE.h, viewportH - 16));
   const x = Math.min(Math.max(bounds.x, 0), Math.max(0, viewportW - w));
-  const y = Math.min(Math.max(bounds.y, 0), Math.max(0, viewportH - h));
+  const y = Math.min(Math.max(bounds.y, 56), Math.max(56, viewportH - h));
   return { x, y, w, h };
 }
 

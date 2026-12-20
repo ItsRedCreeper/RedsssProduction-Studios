@@ -46,6 +46,8 @@ type VoiceConnectionBarProps = {
   onScreenQualityChange?: (quality: ScreenQualityId) => void;
   /** DM call: one line, `Direct call · {label}`. */
   direct?: boolean;
+  /** Group DM call: one line, `Group call · {label}`. */
+  group?: boolean;
 };
 
 export function VoiceConnectionBar({
@@ -80,24 +82,28 @@ export function VoiceConnectionBar({
   onCameraQualityChange,
   onScreenQualityChange,
   direct = false,
+  group = false,
 }: VoiceConnectionBarProps) {
-  const directLabel = `Direct call · ${channelName}`;
+  const callLabel = group
+    ? `Group call · ${channelName}`
+    : `Direct call · ${channelName}`;
+  const dmCall = direct || group;
   return (
     <div className="m-2 shrink-0 rounded-xl border border-white/[0.06] bg-[var(--ms-elevated)] px-2.5 py-2">
       <div className="mb-1 px-1">
         <HoverTip
-          label={micError || (direct ? directLabel : "Voice Connected")}
+          label={micError || (dmCall ? callLabel : "Voice Connected")}
           delayMs={40}
           className="block max-w-full"
         >
           <p className={`truncate text-xs font-semibold ${quality.colorClass}`}>
-            {direct ? directLabel : "Voice Connected"}
+            {dmCall ? callLabel : "Voice Connected"}
             {micError ? (
               <span className="font-normal text-[#f0b232]"> · Mic issue</span>
             ) : null}
           </p>
         </HoverTip>
-        {direct ? null : onOpenChannel ? (
+        {dmCall ? null : onOpenChannel ? (
           <HoverTip
             label={serverName ? `${channelName} / ${serverName}` : channelName}
             onlyIfTruncated
