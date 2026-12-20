@@ -1,13 +1,13 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: Discover preview leftovers)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: channel message leftovers)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
 
 ## Pass 30
 
-Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, and `20261220053000_pass30_preview_reactions`.
+Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, `20261220053000_pass30_preview_reactions`, and `20261220054000_pass30_channel_message_followup`.
 
 ### Issues found and fixed
 
@@ -80,6 +80,10 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-65** | Med | Discover preview never loaded reactions, because guests cannot read `message_reactions` | Preview loads public reaction rows for the visible messages |
 | **P30-66** | Med | Preview attachment URLs expired after 60 seconds, so images and video broke while the preview stayed open | Preview signatures last one hour, matching member re-sign |
 | **P30-67** | Med | A leftover voice-chat overlay could open a preview composer and write actions | Preview voice chat is read-only and shows the join notice |
+| **P30-68** | Med | A manager who blocked or ignored an author could not pin or delete that author's messages, because SELECT hid the row | Managers can read those channel messages and moderate them |
+| **P30-69** | Med | Channel attachment reads used storage upload time, so a file posted after a minute could be visible in chat and unreadable | Mentioned channel files follow the message history window |
+| **P30-70** | Low | Poll question and option length were client-only | Poll shape rejects a question over 300 characters or an option over 100 |
+| **P30-71** | Low | A failed channel-message RPC fell back to the table and painted no reactions | The fallback loads reactions for the fetched message ids |
 
 ### Intentionally left alone
 

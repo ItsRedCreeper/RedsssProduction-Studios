@@ -760,17 +760,27 @@ export function MessengerShell({
   const [dmIgnoredByThem, setDmIgnoredByThem] = useState<boolean | null>(null);
   const dmOtherId =
     activeThread && !activeThread.isGroup ? activeThread.otherUserId : null;
+  const [moderationReveal, setModerationReveal] = useState(false);
   /** Block, ignore, or (DM) blocked-by-them — hide messages / typing content. */
   const isMessageHidden = useCallback(
     (userId: string | null | undefined) => {
       if (!userId) return false;
+      // Managers still need the row so pin and delete are not blocked by a hide.
+      if (moderationReveal) return false;
       if (isBlocked(userId) || isIgnored(userId)) return true;
       if (inboundBlockedIds.includes(userId)) return true;
       if (!dmOtherId || userId !== dmOtherId) return false;
       // While the blocked-by check is in flight, treat peer content as hidden.
       return dmBlockedByThem !== false;
     },
-    [isBlocked, isIgnored, inboundBlockedIds, dmBlockedByThem, dmOtherId],
+    [
+      moderationReveal,
+      isBlocked,
+      isIgnored,
+      inboundBlockedIds,
+      dmBlockedByThem,
+      dmOtherId,
+    ],
   );
   useEffect(() => {
     if (replyTo && isMessageHidden(replyTo.user_id)) setReplyTo(null);
@@ -3850,9 +3860,21 @@ export function MessengerShell({
         setLoadingChannelMessages(false);
         return;
       }
+      let reactionRows = result.reactions ?? [];
+      if ("reactionsLoaded" in result && result.reactionsLoaded === false) {
+        const ids = result.messages.map((message) => message.id);
+        if (ids.length > 0) {
+          const { data } = await supabase
+            .from("message_reactions")
+            .select("*")
+            .in("message_id", ids);
+          if (!stillCurrent()) return;
+          reactionRows = data ?? [];
+        }
+      }
       await applyMessages(
         result.messages,
-        result.reactions ?? [],
+        reactionRows,
         result.hasMore,
         !("reactionsLoaded" in result) || result.reactionsLoaded !== false,
       );
@@ -5152,6 +5174,21 @@ export function MessengerShell({
     roleIds: myRoleIds,
     userId: user?.id,
   });
+  useEffect(() => {
+    setModerationReveal(
+      pane === "server" &&
+        !previewMode &&
+        !viewAsRoleId &&
+        (isServerOwner || canManageMessages || !!myPerms.ADMINISTRATOR),
+    );
+  }, [
+    pane,
+    previewMode,
+    viewAsRoleId,
+    isServerOwner,
+    canManageMessages,
+    myPerms.ADMINISTRATOR,
+  ]);
   // Slowmode bypass follows this channel's overrides, matching the send trigger.
   const canBypassSlowmode =
     isServerOwner ||
@@ -6188,10 +6225,26 @@ export function MessengerShell({
       const older = result.messages.filter((message) => !seen.has(message.id));
       return [...older, ...prev];
     });
-    if (result.reactions?.length) {
+    let olderReactions = result.reactions ?? [];
+    if ("reactionsLoaded" in result && result.reactionsLoaded === false) {
+      const ids = result.messages.map((message) => message.id);
+      if (ids.length > 0) {
+        const supabase = createClient();
+        const { data } = await supabase
+          .from("message_reactions")
+          .select("*")
+          .in("message_id", ids);
+        if (!stillHere()) {
+          setLoadingOlderMessages(false);
+          return;
+        }
+        olderReactions = data ?? [];
+      }
+    }
+    if (olderReactions.length) {
       setReactions((prev) => {
         let next = prev;
-        for (const row of result.reactions) {
+        for (const row of olderReactions) {
           next = upsertReaction(next, row);
         }
         return next;
