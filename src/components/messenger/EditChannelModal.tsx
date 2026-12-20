@@ -316,17 +316,28 @@ export function EditChannelModal({
       .select("id, position")
       .eq("server_id", channel.server_id)
       .gte("position", insertPosition);
-    const { data: siblings } =
+    const { data: siblings, error: siblingsError } =
       categoryFilter === null
         ? await siblingsQuery.is("category_id", null)
         : await siblingsQuery.eq("category_id", categoryFilter);
+    if (siblingsError) {
+      setSaving(false);
+      setError(siblingsError.message ?? "Could not duplicate channel.");
+      return;
+    }
     for (const sibling of [...(siblings ?? [])].sort(
       (a, b) => b.position - a.position,
     )) {
-      await supabase
+      const { data: shifted, error: shiftError } = await supabase
         .from("channels")
         .update({ position: sibling.position + 1 })
-        .eq("id", sibling.id);
+        .eq("id", sibling.id)
+        .select("id");
+      if (shiftError || !shifted?.length) {
+        setSaving(false);
+        setError(shiftError?.message ?? "Could not duplicate channel.");
+        return;
+      }
     }
     const baseName = `${channel.name}-copy`;
     let copyName = baseName.slice(0, CHANNEL_NAME_MAX);
@@ -349,11 +360,18 @@ export function EditChannelModal({
         category_id: categoryFilter,
         topic: topic.trim() || channel.topic,
         position: insertPosition,
-        // Use current (possibly edited) overrides so duplicate matches the form.
-        permission_overrides: overrides,
+        // Unsynced overwrite copies need Manage Permissions. Otherwise inherit.
+        permission_overrides: canEditPermissions
+          ? overrides
+          : categoryFilter
+            ? asChannelOverrides(
+                categories.find((item) => item.id === categoryFilter)
+                  ?.permission_overrides,
+              )
+            : {},
         slowmode_seconds: slowmode,
         nsfw,
-        permissions_synced: false,
+        permissions_synced: canEditPermissions ? false : Boolean(categoryFilter),
       })
       .select("*")
       .single();
@@ -364,7 +382,9 @@ export function EditChannelModal({
           insertError?.message ?? "",
         )
           ? "A channel with that name already exists."
-          : (insertError?.message ?? "Could not duplicate channel."),
+          : /Manage Permissions/i.test(insertError?.message ?? "")
+            ? "You need Manage Permissions to copy channel overwrites."
+            : (insertError?.message ?? "Could not duplicate channel."),
       );
       return;
     }

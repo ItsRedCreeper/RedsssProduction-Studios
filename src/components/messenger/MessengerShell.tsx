@@ -8529,7 +8529,10 @@ export function MessengerShell({
       setError("You don't have permission to attach files.");
       return;
     }
-    const automodHit = findAutomodHit(content, automodRules);
+    const automodHit = findAutomodHit(
+      [content, ...filesSnapshot.map((item) => item.file.name)].join(" "),
+      automodRules,
+    );
     if (automodHit && !isServerOwner && !myPerms.ADMINISTRATOR) {
       setError(`Message blocked by AutoMod (matched “${automodHit}”).`);
       return;
@@ -12040,6 +12043,7 @@ export function MessengerShell({
                 Boolean((r.permissions as Record<string, unknown> | null)?.ADMINISTRATOR),
             )
           }
+          canManagePermissions={canManageRoles}
           initialType={createChannelType}
           initialCategoryId={createChannelCategoryId}
           onClose={() => setCreateChannelOpen(false)}

@@ -5,18 +5,23 @@ export type AutomodRule = {
   action: string;
 };
 
+/** NFKC + strip format chars so zero-width inserts cannot hide a keyword. */
+export function normalizeAutomodText(value: string): string {
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").toLowerCase();
+}
+
 /** Returns matching keyword if content should be blocked. */
 export function findAutomodHit(
   content: string,
   rules: AutomodRule[],
 ): string | null {
-  const lower = content.toLowerCase();
+  const haystack = normalizeAutomodText(content);
   for (const rule of rules) {
     if (!rule.enabled || rule.action !== "block") continue;
     for (const raw of rule.keywords) {
-      const keyword = raw.trim().toLowerCase();
+      const keyword = normalizeAutomodText(raw.trim());
       if (!keyword) continue;
-      if (lower.includes(keyword)) return keyword;
+      if (haystack.includes(keyword)) return raw.trim().toLowerCase();
     }
   }
   return null;

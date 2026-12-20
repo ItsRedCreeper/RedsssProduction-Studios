@@ -73,6 +73,10 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-58** | Med | Server Settings kept showing live presence after an either-side block, and a failed presence poll could leave that snapshot stuck | Members tab treats either-side blocks as Offline, and the presence feed refetches watched users when `blocked_users` changes |
 | **P32-59** | Med | Friends Add search kept a one-shot inbound-block check, so a later block could leave live Online/Idle/DND on the result row | Search rows follow the live inbound block list and hide presence until that list is ready |
 | **P32-60** | Med | Opening an already-blocked profile immediately closed the card, so the blocked-card Unblock UI never stayed up | Cards close only when a block is applied while that card is already open |
+| **P32-61** | High | Manage Channels could write channel permission overwrites on create or duplicate | Insert now requires Manage Permissions unless the map is empty or an exact synced category copy; Private Channel is hidden without that permission |
+| **P32-62** | High | AutoMod ignored attachment names, including later attachment-only edits | AutoMod scans attachment names and runs on attachment updates; the composer checks filenames before send |
+| **P32-63** | Med | AutoMod keyword match was bypassed by zero-width and other format characters | Client and database NFKC-normalize and strip format characters before matching |
+| **P32-64** | Med | Duplicate Channel treated failed sibling position updates as success | Every sibling shift must return a row, and the copy is inserted only after those shifts succeed |
 
 ## Pass 31
 

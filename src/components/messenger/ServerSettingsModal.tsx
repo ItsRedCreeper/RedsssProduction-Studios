@@ -1496,6 +1496,11 @@ export function ServerSettingsModal({
     const categoryForChannel = channelCategoryId
       ? categories.find((item) => item.id === channelCategoryId)
       : null;
+    if (newChannelPrivate && !canManageRoles && !isOwner) {
+      setSaving(false);
+      setError("You need Manage Permissions to create a private channel.");
+      return;
+    }
     let overrides = newChannelPrivate
       ? setChannelPrivate(
           categoryForChannel?.permission_overrides ?? {},
@@ -3371,6 +3376,7 @@ export function ServerSettingsModal({
                       Create channel
                     </button>
                   </div>
+                  {canManageRoles || isOwner ? (
                   <label className="flex cursor-pointer items-center gap-2 text-sm text-[var(--ms-text)]">
                     <input
                       type="checkbox"
@@ -3382,6 +3388,7 @@ export function ServerSettingsModal({
                     />
                     Private Channel
                   </label>
+                  ) : null}
                 </form>
 
                 <ul className="space-y-2 border-t border-black/30 pt-4">

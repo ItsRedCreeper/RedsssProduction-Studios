@@ -28,6 +28,8 @@ type CreateChannelModalProps = {
   creatorUserId?: string;
   /** True when the creator is the server owner or has ADMINISTRATOR (already bypasses VIEW). */
   creatorIsAdmin?: boolean;
+  /** Private Channel writes overwrites and needs Manage Permissions. */
+  canManagePermissions?: boolean;
   initialType?: "text" | "voice";
   /** `null` means Uncategorized. `undefined` picks a default category. */
   initialCategoryId?: string | null;
@@ -44,6 +46,7 @@ export function CreateChannelModal({
   creatorRoleIds = [],
   creatorUserId,
   creatorIsAdmin = false,
+  canManagePermissions = false,
   initialType = "text",
   initialCategoryId,
   onClose,
@@ -113,6 +116,11 @@ export function CreateChannelModal({
     const categoryForChannel = nextCategoryId
       ? nextCategories.find((item) => item.id === nextCategoryId)
       : null;
+    if (isPrivate && !canManagePermissions && !creatorIsAdmin) {
+      setSaving(false);
+      setError("You need Manage Permissions to create a private channel.");
+      return;
+    }
     let overrides = isPrivate
       ? setChannelPrivate(categoryForChannel?.permission_overrides ?? {}, true)
       : categoryForChannel
@@ -143,7 +151,9 @@ export function CreateChannelModal({
           insertError?.message ?? "",
         )
           ? "A channel with that name already exists."
-          : (insertError?.message ?? "Could not create channel."),
+          : /Manage Permissions/i.test(insertError?.message ?? "")
+            ? "You need Manage Permissions to create a private channel."
+            : (insertError?.message ?? "Could not create channel."),
       );
       return;
     }
@@ -248,6 +258,7 @@ export function CreateChannelModal({
             </select>
           </label>
 
+          {canManagePermissions || creatorIsAdmin ? (
           <label className="flex cursor-pointer items-start gap-2 rounded-md bg-[var(--ms-sidebar)] px-3 py-2.5">
             <input
               type="checkbox"
@@ -264,6 +275,7 @@ export function CreateChannelModal({
               </span>
             </span>
           </label>
+          ) : null}
 
           {error && (
             <p className="rounded-md border border-accent/40 bg-accent-muted px-3 py-2 text-sm text-accent">
