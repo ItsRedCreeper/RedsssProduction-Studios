@@ -240,6 +240,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const sessionGenRef = useRef(0);
   const cameraOnRef = useRef(false);
   const screenSharingRef = useRef(false);
+  const cameraQualityPendingRef = useRef(false);
   const persistMediaFlagsRef = useRef<
     ((camera: boolean, screen: boolean) => Promise<void>) | null
   >(null);
@@ -555,6 +556,16 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!connection) return;
+    sessionRef.current?.setOutputVolume(devices.outputVolume);
+  }, [devices.outputVolume, connection]);
+
+  useEffect(() => {
+    if (!connection) return;
+    sessionRef.current?.setInputVolume(devices.inputVolume);
+  }, [devices.inputVolume, connection]);
+
+  useEffect(() => {
+    if (!connection) return;
     function unlock() {
       sessionRef.current?.unlockRemoteAudio();
     }
@@ -687,6 +698,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         },
         onLocalStreams: ({ camera, screen }) => {
           if (gen !== sessionGenRef.current) return;
+          const wasCamera = cameraOnRef.current;
           const wasScreen = screenSharingRef.current;
           setLocalVideoStream(camera);
           setLocalScreenStream(screen);
@@ -694,8 +706,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           setScreenSharing(!!screen);
           cameraOnRef.current = !!camera;
           screenSharingRef.current = !!screen;
-          if (wasScreen && !screen && connectionRef.current) {
-            void persistMediaFlagsRef.current?.(!!camera, false);
+          if (!connectionRef.current) return;
+          if (
+            (wasScreen && !screen) ||
+            (wasCamera && !camera && !cameraQualityPendingRef.current)
+          ) {
+            void persistMediaFlagsRef.current?.(!!camera, !!screen);
           }
         },
         onMicLevel: (level) => {
@@ -751,6 +767,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       session.setDeafened(deafenedRef.current);
       session.setOutputDeviceId(devices.outputDeviceId);
       session.setOutputVolume(devices.outputVolume);
+      session.setInputVolume(devices.inputVolume);
       session.setMediaQualityPrefs(mediaQualityRef.current);
       sessionRef.current = session;
       applyEffectiveCallMutes();
@@ -811,6 +828,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         if (devices.inputDeviceId) {
           void session.setInputDeviceId(devices.inputDeviceId);
         }
+        session.setInputVolume(devices.inputVolume);
         if (args.withVideo) {
           await session.setCameraEnabled(true);
         }
@@ -936,6 +954,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       clearRingTimer,
       deafened,
       devices.inputDeviceId,
+      devices.inputVolume,
       devices.outputDeviceId,
       devices.outputVolume,
       ensureLeftOtherSessions,
@@ -1606,8 +1625,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       if (!session) return;
       session.setMediaQualityPrefs({ cameraQuality: quality });
       if (!cameraOnRef.current) return;
-      const stream = await session.applyCameraQuality(quality);
-      if (!stream) setMicError("Couldn't apply camera quality.");
+      cameraQualityPendingRef.current = true;
+      try {
+        const stream = await session.applyCameraQuality(quality);
+        if (sessionRef.current !== session || !connectionRef.current) {
+          await session.setCameraEnabled(false);
+          return;
+        }
+        if (!stream) setMicError("Couldn't apply camera quality.");
+      } finally {
+        cameraQualityPendingRef.current = false;
+      }
     },
     [mediaQuality],
   );
@@ -2810,6 +2838,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       screenQuality: mediaQuality.prefs.screenQuality,
       setCameraQuality,
       setScreenQuality,
+      inputDeviceId: devices.inputDeviceId,
+      outputDeviceId: devices.outputDeviceId,
+      inputVolume: devices.inputVolume,
+      outputVolume: devices.outputVolume,
+      inputs: devices.inputs,
+      outputs: devices.outputs,
+      setInputDeviceId: devices.setInputDeviceId,
+      setOutputDeviceId: devices.setOutputDeviceId,
+      setInputVolume: devices.setInputVolume,
+      setOutputVolume: devices.setOutputVolume,
+      refreshDevices: () => void devices.refresh(),
     }),
     [
       connection,
@@ -2845,6 +2884,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       mediaQuality.prefs.screenQuality,
       setCameraQuality,
       setScreenQuality,
+      devices.inputDeviceId,
+      devices.outputDeviceId,
+      devices.inputVolume,
+      devices.outputVolume,
+      devices.inputs,
+      devices.outputs,
+      devices.setInputDeviceId,
+      devices.setOutputDeviceId,
+      devices.setInputVolume,
+      devices.setOutputVolume,
+      devices.refresh,
     ],
   );
 

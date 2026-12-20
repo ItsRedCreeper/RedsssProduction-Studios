@@ -1,12 +1,16 @@
 "use client";
 
 import type {
+  AudioProcessorOptions,
+  LocalAudioTrack,
   LocalTrack,
   Participant,
   RemoteParticipant,
   RemoteTrack,
   RemoteTrackPublication,
   Room,
+  Track,
+  TrackProcessor,
   TrackPublication,
 } from "livekit-client";
 import {
@@ -135,9 +139,103 @@ function installDisplayMediaSingleFlightGuard() {
 /** Soft-cancel only — user dismissed the picker. System denials stay errors. */
 function isUserPickerCancel(error: unknown): boolean {
   if (!(error instanceof Error) || error.name !== "NotAllowedError") return false;
-  return !/system|denied by system|not allowed by the user agent or the platform/i.test(
-    error.message,
-  );
+  // Firefox cancel uses the generic "user agent or the platform" text.
+  // Only an explicit OS/system denial should surface as an error.
+  return !/denied by system/i.test(error.message);
+}
+
+function isSafariBrowser() {
+  if (typeof navigator === "undefined") return false;
+  return /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
+}
+
+function isSafari17Browser() {
+  return isSafariBrowser() && /Version\/17\./.test(navigator.userAgent);
+}
+
+function screenCaptureConstraints(
+  resolution: { width: number; height: number; frameRate?: number },
+): MediaStreamConstraints {
+  // Safari 17 getDisplayMedia rejects some resolution constraints.
+  if (isSafari17Browser()) return { video: true, audio: false };
+  const frameRate = resolution.frameRate ?? 30;
+  if (isSafariBrowser()) {
+    return {
+      audio: false,
+      video: {
+        width: { max: resolution.width },
+        height: { max: resolution.height },
+        frameRate,
+      },
+    };
+  }
+  return {
+    audio: false,
+    video: {
+      width: { ideal: resolution.width },
+      height: { ideal: resolution.height },
+      frameRate,
+    },
+  };
+}
+
+class InputGainProcessor
+  implements TrackProcessor<Track.Kind.Audio, AudioProcessorOptions>
+{
+  name = "rps-input-gain";
+  processedTrack?: MediaStreamTrack;
+  private gainValue: number;
+  private source: MediaStreamAudioSourceNode | null = null;
+  private gain: GainNode | null = null;
+  private dest: MediaStreamAudioDestinationNode | null = null;
+
+  constructor(gainValue: number) {
+    this.gainValue = gainValue;
+  }
+
+  setGain(value: number) {
+    this.gainValue = value;
+    if (this.gain) this.gain.gain.value = value;
+  }
+
+  async init(opts: AudioProcessorOptions) {
+    this.source = opts.audioContext.createMediaStreamSource(
+      new MediaStream([opts.track]),
+    );
+    this.gain = opts.audioContext.createGain();
+    this.gain.gain.value = this.gainValue;
+    this.dest = opts.audioContext.createMediaStreamDestination();
+    this.source.connect(this.gain);
+    this.gain.connect(this.dest);
+    this.processedTrack = this.dest.stream.getAudioTracks()[0];
+  }
+
+  async restart(opts: AudioProcessorOptions) {
+    await this.destroy();
+    await this.init(opts);
+  }
+
+  async destroy() {
+    try {
+      this.source?.disconnect();
+    } catch {
+      /* ignore */
+    }
+    try {
+      this.gain?.disconnect();
+    } catch {
+      /* ignore */
+    }
+    try {
+      this.processedTrack?.stop();
+    } catch {
+      /* ignore */
+    }
+    this.source = null;
+    this.gain = null;
+    this.dest = null;
+    this.processedTrack = undefined;
+  }
 }
 
 type LevelProbe = {
@@ -159,6 +257,8 @@ export class LiveKitMediaSession {
   private muted = false;
   private deafened = false;
   private outputVolume = 1;
+  private inputVolume = 1;
+  private inputGainProcessor: InputGainProcessor | null = null;
   private outputDeviceId = "";
   private blockedPeerIds = new Set<string>();
   private audioEls = new Map<string, HTMLAudioElement>();
@@ -296,6 +396,8 @@ export class LiveKitMediaSession {
           );
           if (pub?.track) await pub.mute();
           else await room.localParticipant.setMicrophoneEnabled(false);
+        } else {
+          await this.ensureInputGain();
         }
       }
     } catch (error) {
@@ -322,6 +424,7 @@ export class LiveKitMediaSession {
     this.clearAllSpeaking();
     this.disposeProbe(this.localProbe);
     this.localProbe = null;
+    this.inputGainProcessor = null;
     for (const probe of this.remoteProbes.values()) {
       this.disposeProbe(probe);
     }
@@ -388,6 +491,7 @@ export class LiveKitMediaSession {
         if (pub?.track) {
           if (this.muted) await pub.mute();
           else await pub.unmute();
+          await this.ensureInputGain();
           this.ensureLocalMicProbe();
           return;
         }
@@ -404,6 +508,7 @@ export class LiveKitMediaSession {
           if (created?.track) await created.mute();
           else await room.localParticipant.setMicrophoneEnabled(false);
         } else {
+          await this.ensureInputGain();
           this.ensureLocalMicProbe();
         }
       } catch (error) {
@@ -425,6 +530,12 @@ export class LiveKitMediaSession {
   setOutputVolume(volume: number) {
     this.outputVolume = Math.min(1, Math.max(0, volume));
     this.applyRemoteAudio();
+  }
+
+  setInputVolume(volume: number) {
+    this.inputVolume = Math.min(1, Math.max(0, volume));
+    this.inputGainProcessor?.setGain(this.inputVolume);
+    void this.ensureInputGain();
   }
 
   setOutputDeviceId(deviceId: string) {
@@ -454,6 +565,7 @@ export class LiveKitMediaSession {
       await room.switchActiveDevice("audioinput", deviceId);
       // Re-assert mute state after device switch.
       this.setMuted(this.muted);
+      await this.ensureInputGain();
     } catch (error) {
       console.warn("[livekit] switch mic failed", error);
       this.opts.onError?.(
@@ -796,7 +908,8 @@ export class LiveKitMediaSession {
       return null;
     }
 
-    const constraints = { video: true as const };
+    const preset = screenPreset(this.screenQuality);
+    const constraints = screenCaptureConstraints(preset.resolution);
     console.info(
       `[screenshare] before getDisplayMedia constraints=${JSON.stringify(constraints)}`,
     );
@@ -811,7 +924,19 @@ export class LiveKitMediaSession {
       console.warn(
         `[screenshare] getDisplayMedia threw name=${name} message=${message} constraints=${JSON.stringify(constraints)}`,
       );
-      throw error;
+      if (
+        error instanceof Error &&
+        (error.name === "OverconstrainedError" ||
+          /constraint|overconstrained/i.test(error.message))
+      ) {
+        console.info("[screenshare] retrying getDisplayMedia without resolution caps");
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: true,
+          audio: false,
+        });
+      } else {
+        throw error;
+      }
     }
 
     console.info(
@@ -921,12 +1046,19 @@ export class LiveKitMediaSession {
     room.on(lk.RoomEvent.TrackMuted, (_publication, participant) => {
       if (this.isRemote(participant)) {
         this.publishPeerMedia(participant.identity);
+        return;
       }
+      this.emitLocalStreams();
+      this.ensureLocalMicProbe();
     });
     room.on(lk.RoomEvent.TrackUnmuted, (_publication, participant) => {
       if (this.isRemote(participant)) {
         this.publishPeerMedia(participant.identity);
+        return;
       }
+      this.emitLocalStreams();
+      void this.ensureInputGain();
+      this.ensureLocalMicProbe();
     });
     room.on(lk.RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
       // Kept for optional consumers; outline uses client RMS (more sensitive).
@@ -975,12 +1107,34 @@ export class LiveKitMediaSession {
     });
     room.on(lk.RoomEvent.LocalTrackPublished, () => {
       this.emitLocalStreams();
+      void this.ensureInputGain();
       this.ensureLocalMicProbe();
     });
     room.on(lk.RoomEvent.LocalTrackUnpublished, () => {
       this.emitLocalStreams();
       this.ensureLocalMicProbe();
     });
+  }
+
+  private async ensureInputGain() {
+    const room = this.room;
+    if (!room || !this.TrackSource || this.closed) return;
+    const pub = room.localParticipant.getTrackPublication(
+      this.TrackSource.Microphone as never,
+    );
+    const track = pub?.track as LocalAudioTrack | undefined;
+    if (!track || typeof track.setProcessor !== "function") return;
+    if (!this.inputGainProcessor) {
+      this.inputGainProcessor = new InputGainProcessor(this.inputVolume);
+    } else {
+      this.inputGainProcessor.setGain(this.inputVolume);
+    }
+    if (track.getProcessor() === this.inputGainProcessor) return;
+    try {
+      await track.setProcessor(this.inputGainProcessor);
+    } catch (error) {
+      console.warn("[livekit] input gain processor failed", error);
+    }
   }
 
   private isRemote(participant: Participant): boolean {

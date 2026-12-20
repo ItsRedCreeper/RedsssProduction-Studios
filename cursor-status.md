@@ -20,6 +20,12 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-5** | Med | Preview reconnect and the 8-second poll replaced the timeline with only the latest public page | Preview recover merges the latest page, keeps older paged rows, and refreshes `channelHasMore` |
 | **P32-6** | Med | Pin reload on reconnect resurrected extras that had been unpinned while offline | Reload replaces `pinnedExtra` with the fetched pin set, keeping a previous extra only if it was pinned during the request |
 | **P32-7** | Med | Channel-thread catalog reloads had no generation guard, so an older snapshot could restore a deleted thread or drop a new one | Catalog writes ignore stale requests, keep the previous list on RPC error, and create-thread writes bump the same generation |
+| **P32-8** | High | Losing Speak during a camera or screen quality restart could leave the new publish up, because the restart was not treated as in-flight | Quality restarts set a pending flag, Speak lock stops that publish, and a finished restart turns camera/screen off if Speak is gone |
+| **P32-9** | Med | A dead or unplugged camera left `camera_on` true, so the button and roster icon stayed on | Local mute/unmute now refreshes camera/screen streams, and a dropped camera persists `camera_on: false` |
+| **P32-10** | Med | Screen quality presets never constrained capture, so 1080p and 4K shared the same picker defaults | Screen capture asks for the active preset resolution and frame rate, with a Safari 17 unconstrained fallback |
+| **P32-11** | Med | DM calls had no device pickers, and output volume only applied at join | Calls expose the same device lists, setters, and live output volume as server voice |
+| **P32-12** | Med | Input Volume never changed mic gain, and the voice meter applied the slider twice | A gain processor scales the published mic, and the meter uses that level once |
+| **P32-13** | Low | Firefox treated a dismissed screen picker as a system denial | Ordinary `NotAllowedError` stays a silent cancel; only an explicit system denial surfaces as an error |
 
 ## Pass 31
 

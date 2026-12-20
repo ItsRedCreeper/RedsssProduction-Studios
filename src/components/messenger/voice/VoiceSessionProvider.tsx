@@ -124,6 +124,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const userIdRef = useRef<string | null>(user?.id ?? null);
   const cameraOnRef = useRef(false);
   const screenSharingRef = useRef(false);
+  const cameraQualityPendingRef = useRef(false);
+  const screenQualityPendingRef = useRef(false);
   const broadcastRef = useRef<ReturnType<ReturnType<typeof createClient>["channel"]> | null>(
     null,
   );
@@ -347,6 +349,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         },
         onLocalStreams: ({ camera, screen }) => {
           if (gen !== sessionGenRef.current) return;
+          const wasCamera = cameraOnRef.current;
           const wasScreen = screenSharingRef.current;
           setLocalVideoStream(camera);
           setLocalScreenStream(screen);
@@ -354,13 +357,13 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           setScreenSharing(!!screen);
           cameraOnRef.current = !!camera;
           screenSharingRef.current = !!screen;
-          // Browser "Stop sharing" bypasses our toggle — persist screen_on off.
+          if (connectionRef.current?.channelId !== channelId) return;
+          // Browser stop / dead camera bypasses our toggle — persist flags off.
           if (
-            wasScreen &&
-            !screen &&
-            connectionRef.current?.channelId === channelId
+            (wasScreen && !screen) ||
+            (wasCamera && !camera && !cameraQualityPendingRef.current)
           ) {
-            void persistMediaFlagsRef.current?.(!!camera, false);
+            void persistMediaFlagsRef.current?.(!!camera, !!screen);
           }
         },
         onMicLevel: (level) => {
@@ -369,7 +372,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             setMicLevel(0);
             return;
           }
-          setMicLevel(level * devices.inputVolume);
+          setMicLevel(level);
         },
         onAudioPlaybackBlocked: (blocked) => {
           if (gen !== sessionGenRef.current) return;
@@ -505,6 +508,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         if (devices.inputDeviceId) {
           void session.setInputDeviceId(devices.inputDeviceId);
         }
+        session.setInputVolume(devices.inputVolume);
         return true;
       } catch (error) {
         if (gen === sessionGenRef.current) {
@@ -1071,10 +1075,21 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       session.setMediaQualityPrefs({ cameraQuality: quality });
       if (speakLockedRef.current) return;
       if (!cameraOnRef.current) return;
-      const stream = await session.applyCameraQuality(quality);
-      if (!stream) setMicError("Couldn't apply camera quality.");
+      cameraQualityPendingRef.current = true;
+      try {
+        const stream = await session.applyCameraQuality(quality);
+        if (speakLockedRef.current || !connectionRef.current) {
+          await session.setCameraEnabled(false);
+          cameraOnRef.current = false;
+          await persistMediaFlags(false, screenSharingRef.current);
+          return;
+        }
+        if (!stream) setMicError("Couldn't apply camera quality.");
+      } finally {
+        cameraQualityPendingRef.current = false;
+      }
     },
-    [mediaQuality],
+    [mediaQuality, persistMediaFlags],
   );
 
   const lockSpeakPublish = useCallback(async () => {
@@ -1088,8 +1103,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     }
     const session = sessionRef.current;
     if (!session || !connectionRef.current) return;
-    const hadCamera = cameraOnRef.current;
-    const hadScreen = screenSharingRef.current || screenSharePendingRef.current;
+    const hadCamera =
+      cameraOnRef.current || cameraQualityPendingRef.current;
+    const hadScreen =
+      screenSharingRef.current ||
+      screenSharePendingRef.current ||
+      screenQualityPendingRef.current;
     cameraOnRef.current = false;
     screenSharingRef.current = false;
     if (hadCamera) {
@@ -1110,13 +1129,24 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       session.setMediaQualityPrefs({ screenQuality: quality });
       if (speakLockedRef.current) return;
       if (!screenSharingRef.current) return;
-      const stream = await session.applyScreenShareSettings({ quality });
-      if (stream) {
-        playSound("screenshare-start");
-        setMicError(null);
-        await persistMediaFlags(cameraOnRef.current, true);
-      } else {
-        await persistMediaFlags(cameraOnRef.current, false);
+      screenQualityPendingRef.current = true;
+      try {
+        const stream = await session.applyScreenShareSettings({ quality });
+        if (speakLockedRef.current || !connectionRef.current) {
+          await session.setScreenShareEnabled(false);
+          screenSharingRef.current = false;
+          await persistMediaFlags(cameraOnRef.current, false);
+          return;
+        }
+        if (stream) {
+          playSound("screenshare-start");
+          setMicError(null);
+          await persistMediaFlags(cameraOnRef.current, true);
+        } else {
+          await persistMediaFlags(cameraOnRef.current, false);
+        }
+      } finally {
+        screenQualityPendingRef.current = false;
       }
     },
     [mediaQuality, persistMediaFlags],
@@ -1535,7 +1565,14 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         }
         // Stop camera / screen — SPEAK revoke must not leave video publishing.
         const session = sessionRef.current;
-        if (session && (cameraOnRef.current || screenSharingRef.current)) {
+        if (
+          session &&
+          (cameraOnRef.current ||
+            screenSharingRef.current ||
+            cameraQualityPendingRef.current ||
+            screenSharePendingRef.current ||
+            screenQualityPendingRef.current)
+        ) {
           void (async () => {
             if (
               !connectionRef.current ||
@@ -1543,8 +1580,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             ) {
               return;
             }
-            const hadCamera = cameraOnRef.current;
-            const hadScreen = screenSharingRef.current;
+            const hadCamera =
+              cameraOnRef.current || cameraQualityPendingRef.current;
+            const hadScreen =
+              screenSharingRef.current ||
+              screenSharePendingRef.current ||
+              screenQualityPendingRef.current;
             cameraOnRef.current = false;
             screenSharingRef.current = false;
             if (hadCamera) {
@@ -1704,6 +1745,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       void sessionRef.current?.setInputDeviceId(devices.inputDeviceId);
     }
   }, [connection, devices.inputDeviceId]);
+
+  useEffect(() => {
+    if (!connection) return;
+    sessionRef.current?.setInputVolume(devices.inputVolume);
+  }, [connection, devices.inputVolume]);
 
   useEffect(() => {
     sessionRef.current?.setOutputDeviceId(devices.outputDeviceId);

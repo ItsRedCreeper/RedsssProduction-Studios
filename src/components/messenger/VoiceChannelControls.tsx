@@ -597,7 +597,7 @@ export function VoiceChannelControls({
                 <span
                   className="block h-full origin-left rounded-full bg-[var(--ms-connected)] transition-[transform] duration-75"
                   style={{
-                    transform: `scaleX(${Math.min(1, Math.max(0.04, micLevel * inputVolume))})`,
+                    transform: `scaleX(${Math.min(1, Math.max(0.04, micLevel))})`,
                   }}
                 />
               </span>

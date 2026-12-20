@@ -10455,6 +10455,17 @@ export function MessengerShell({
       screenQuality={call.screenQuality}
       onCameraQualityChange={(quality) => void call.setCameraQuality(quality)}
       onScreenQualityChange={(quality) => void call.setScreenQuality(quality)}
+      inputDeviceId={call.inputDeviceId}
+      outputDeviceId={call.outputDeviceId}
+      inputs={call.inputs}
+      outputs={call.outputs}
+      onInputDeviceChange={call.setInputDeviceId}
+      onOutputDeviceChange={call.setOutputDeviceId}
+      inputVolume={call.inputVolume}
+      outputVolume={call.outputVolume}
+      onInputVolumeChange={call.setInputVolume}
+      onOutputVolumeChange={call.setOutputVolume}
+      onOpenDeviceMenus={call.refreshDevices}
     />
   ) : null;
 

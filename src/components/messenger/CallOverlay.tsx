@@ -484,6 +484,17 @@ export function CallOverlay({
             onScreenQualityChange={(quality) =>
               void call.setScreenQuality(quality)
             }
+            inputDeviceId={call.inputDeviceId}
+            outputDeviceId={call.outputDeviceId}
+            inputs={call.inputs}
+            outputs={call.outputs}
+            onInputDeviceChange={call.setInputDeviceId}
+            onOutputDeviceChange={call.setOutputDeviceId}
+            inputVolume={call.inputVolume}
+            outputVolume={call.outputVolume}
+            onInputVolumeChange={call.setInputVolume}
+            onOutputVolumeChange={call.setOutputVolume}
+            onOpenDeviceMenus={call.refreshDevices}
           />
         </div>
       </div>
@@ -597,6 +608,17 @@ export function CallOverlay({
         onScreenQualityChange={(quality) =>
           void call.setScreenQuality(quality)
         }
+        inputDeviceId={call.inputDeviceId}
+        outputDeviceId={call.outputDeviceId}
+        inputs={call.inputs}
+        outputs={call.outputs}
+        onInputDeviceChange={call.setInputDeviceId}
+        onOutputDeviceChange={call.setOutputDeviceId}
+        inputVolume={call.inputVolume}
+        outputVolume={call.outputVolume}
+        onInputVolumeChange={call.setInputVolume}
+        onOutputVolumeChange={call.setOutputVolume}
+        onOpenDeviceMenus={call.refreshDevices}
       />
       <button
         type="button"

@@ -94,6 +94,17 @@ export type CallSessionContextValue = {
   screenQuality: ScreenQualityId;
   setCameraQuality: (quality: CameraQualityId) => Promise<void>;
   setScreenQuality: (quality: ScreenQualityId) => Promise<void>;
+  inputDeviceId: string;
+  outputDeviceId: string;
+  inputVolume: number;
+  outputVolume: number;
+  inputs: { deviceId: string; label: string }[];
+  outputs: { deviceId: string; label: string }[];
+  setInputDeviceId: (deviceId: string) => void;
+  setOutputDeviceId: (deviceId: string) => void;
+  setInputVolume: (value: number) => void;
+  setOutputVolume: (value: number) => void;
+  refreshDevices: () => void;
 };
 
 export const CallSessionContext =
