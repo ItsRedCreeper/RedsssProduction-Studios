@@ -483,7 +483,22 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
           table: "user_channel_reads",
           filter: `user_id=eq.${user.id}`,
         },
-        () => scheduleRefresh(),
+        (payload) => {
+          const row = payload.new as {
+            channel_id?: string;
+            last_read_at?: string;
+          } | null;
+          // Another device marked unread: drop the local read watermark so
+          // refresh does not hide the restored summary row.
+          if (row?.channel_id && row.last_read_at) {
+            const pending = pendingChannelReadsRef.current.get(row.channel_id);
+            if (pending && Date.parse(row.last_read_at) < Date.parse(pending)) {
+              pendingChannelReadsRef.current.delete(row.channel_id);
+              pendingChannelNotifCutoffRef.current.delete(row.channel_id);
+            }
+          }
+          scheduleRefresh();
+        },
       )
       .on(
         "postgres_changes",
@@ -493,7 +508,23 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
           table: "user_dm_reads",
           filter: `user_id=eq.${user.id}`,
         },
-        () => scheduleRefresh(),
+        (payload) => {
+          const row = payload.new as {
+            conversation_id?: string;
+            last_read_at?: string;
+          } | null;
+          if (row?.conversation_id && row.last_read_at) {
+            const pending = pendingDmReadsRef.current.get(row.conversation_id);
+            if (
+              pending &&
+              Date.parse(row.last_read_at) < Date.parse(pending)
+            ) {
+              pendingDmReadsRef.current.delete(row.conversation_id);
+              pendingDmNotifCutoffRef.current.delete(row.conversation_id);
+            }
+          }
+          scheduleRefresh();
+        },
       )
       .on(
         "postgres_changes",
@@ -562,6 +593,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
           if (now - lastFeedResubscribeAt.current < 5_000) return;
           lastFeedResubscribeAt.current = now;
           setFeedEpoch((n) => n + 1);
+          void refresh();
         }
       });
     return () => {

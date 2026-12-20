@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: live pins and open-thread reconnect)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: unread dots, read cursors, inbox reconnect)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -52,6 +52,10 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-37** | Med | Ignore mid-call left the ignored user connected until the 25s heartbeat, and an inbound ignore did not clear an incoming ring | The live-call rescan and incoming ring poll `are_users_ignored` and hang up or dismiss |
 | **P30-38** | Med | An open pins panel missed a remote pin of a message outside the loaded timeline, and a reconnect unpin could stay listed from a stale extra row | Live pin updates hydrate the missing row while the panel is open. A loaded unpin drops the stale extra entry |
 | **P30-39** | Med | Reconnecting with a thread open kept deleted replies and reactions or votes removed while offline | The open thread reload prunes missing replies in the fetched window and replaces reactions and poll votes for the loaded thread rows |
+| **P30-40** | Med | A dead unread feed remounted without refetching, and a mark-unread from another device stayed hidden behind the local read watermark | Feed errors refetch the summary. A backdated read cursor drops the pending watermark |
+| **P30-41** | Med | Last-message reloads wiped dots on query failure, eight pin notices could hide an older message, and a slow fetch could rewind a live timestamp | Failed channels keep the previous timestamp. The scan pages past system and hidden rows, and a live insert during the fetch is kept |
+| **P30-42** | Med | Own sends and history-window expiry left false channel unread dots, and unread realtime channels did not remount after a lone subscription error | Dots ignore own sends and expire with the 60s history window. Inbox, read-cursor, activity, and catalog channels remount on error |
+| **P30-43** | Med | A DM inbox refresh could overwrite a newer live preview that arrived during the fetch | A preview patched during the fetch is kept when it is newer than the RPC snapshot |
 
 ### Intentionally left alone
 

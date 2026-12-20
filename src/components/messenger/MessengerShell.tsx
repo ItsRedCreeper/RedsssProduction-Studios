@@ -1489,6 +1489,7 @@ export function MessengerShell({
       return;
     }
     const requestId = ++threadsRequest.current;
+    const fetchStartedAt = Date.now();
     const silent = opts?.silent === true;
     // Only flash "Loading…" on the first/empty load — never when updating previews.
     if (!silent) setLoadingThreads(true);
@@ -1650,6 +1651,22 @@ export function MessengerShell({
             sameParticipants
           ) {
             return old;
+          }
+          // A live insert during this fetch must not snap back to the older RPC preview.
+          if (
+            old?.previewAt &&
+            Date.parse(old.previewAt) >= fetchStartedAt - 1000 &&
+            (!thread.previewAt ||
+              Date.parse(old.previewAt) > Date.parse(thread.previewAt))
+          ) {
+            return {
+              ...thread,
+              preview: old.preview,
+              previewAt: old.previewAt,
+              status: old.status,
+              last_seen_at: old.last_seen_at,
+              status_text: old.status_text,
+            };
           }
           // Group: blocked/ignored last author — keep the prior visible preview.
           if (
@@ -1823,7 +1840,11 @@ export function MessengerShell({
           void refreshThreads({ silent: true });
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          bumpReconnect({ resubscribe: true });
+        }
+      });
     const unsubLocal = subscribeDmInboxChanged(() => {
       void refreshThreads({ silent: true });
     });
@@ -2177,7 +2198,11 @@ export function MessengerShell({
           }
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          bumpReconnect({ resubscribe: true });
+        }
+      });
 
     return () => {
       window.removeEventListener(READ_SYNC_EVENT, onWindowSync);
@@ -2698,17 +2723,36 @@ export function MessengerShell({
         if (row.type === "text") textIds.push(row.id);
       }
       setChannelServerMap((prev) => ({ ...prev, ...map }));
-      const lastMap = await fetchLastMessageMap(textIds, [
+      const fetchStartedAt = Date.now();
+      const excludeIds = [
         ...blockedIdsRef.current,
         ...ignoredIdsRef.current,
         ...inboundBlockedIdsRef.current,
-      ]);
+        ...(userIdRef.current ? [userIdRef.current] : []),
+      ];
+      const { map: lastMap, failedIds } = await fetchLastMessageMap(
+        textIds,
+        excludeIds,
+      );
       if (!cancelled) {
         setLastMessageAt((prev) => {
           const next = { ...prev };
           for (const id of textIds) {
-            if (lastMap[id]) next[id] = lastMap[id];
-            else delete next[id];
+            if (failedIds.has(id)) continue;
+            const fetched = lastMap[id];
+            const local = prev[id];
+            const localDuringFetch =
+              !!local && Date.parse(local) >= fetchStartedAt - 1000;
+            if (!fetched) {
+              if (localDuringFetch) continue;
+              delete next[id];
+              continue;
+            }
+            if (localDuringFetch && Date.parse(local) > Date.parse(fetched)) {
+              next[id] = local;
+              continue;
+            }
+            next[id] = fetched;
           }
           return next;
         });
@@ -2733,7 +2777,11 @@ export function MessengerShell({
           setChannelCatalogTick((n) => n + 1);
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          bumpReconnect({ resubscribe: true });
+        }
+      });
     return () => {
       void supabase.removeChannel(channel);
     };
@@ -2754,14 +2802,16 @@ export function MessengerShell({
     if (!user) return;
     const supabase = createClient();
     async function recomputeLastMessage(channelId: string) {
-      const lastMap = await fetchLastMessageMap(
+      const { map: lastMap, failedIds } = await fetchLastMessageMap(
         [channelId],
         [
           ...blockedIdsRef.current,
           ...ignoredIdsRef.current,
           ...inboundBlockedIdsRef.current,
+          ...(userIdRef.current ? [userIdRef.current] : []),
         ],
       );
+      if (failedIds.has(channelId)) return;
       setLastMessageAt((prev) => {
         const nextAt = lastMap[channelId];
         if (!nextAt) {
@@ -2796,11 +2846,14 @@ export function MessengerShell({
           ) {
             return;
           }
-          setLastMessageAt((prev) =>
-            prev[row.channel_id] === row.created_at
-              ? prev
-              : { ...prev, [row.channel_id]: row.created_at },
-          );
+          // Own sends are not unread. Keep the last other-author timestamp.
+          if (row.user_id !== user.id) {
+            setLastMessageAt((prev) =>
+              prev[row.channel_id] === row.created_at
+                ? prev
+                : { ...prev, [row.channel_id]: row.created_at },
+            );
+          }
           // Skip the channel currently being viewed — mark-read handles it.
           if (
             row.user_id !== user.id &&
@@ -2871,7 +2924,11 @@ export function MessengerShell({
           void recomputeLastMessage(row.channel_id);
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          bumpReconnect({ resubscribe: true });
+        }
+      });
     return () => {
       void supabase.removeChannel(channel);
     };
@@ -3613,12 +3670,45 @@ export function MessengerShell({
       setChannelHasMore(hasMore);
       const newest = [...nextMessages]
         .reverse()
-        .find((message) => !message.is_system && !message.thread_id)?.created_at;
+        .find(
+          (message) =>
+            !message.is_system &&
+            !message.thread_id &&
+            message.user_id !== user?.id,
+        )?.created_at;
       if (newest) {
         setLastMessageAt((prev) => {
           const cur = prev[channelId];
-          if (cur && Date.parse(cur) >= Date.parse(newest)) return prev;
+          if (!cur || Date.parse(newest) >= Date.parse(cur)) {
+            return cur === newest ? prev : { ...prev, [channelId]: newest };
+          }
+          // Drop a stale own-send timestamp, but keep a live other-author
+          // insert that landed while this page was loading.
+          const liveOther = messagesRef.current.some(
+            (message) =>
+              message.channel_id === channelId &&
+              !message.thread_id &&
+              !message.is_system &&
+              message.user_id !== user?.id &&
+              Date.parse(message.created_at) > Date.parse(newest),
+          );
+          if (liveOther) return prev;
           return { ...prev, [channelId]: newest };
+        });
+      } else if (!hasMore) {
+        setLastMessageAt((prev) => {
+          if (!(channelId in prev)) return prev;
+          const liveOther = messagesRef.current.some(
+            (message) =>
+              message.channel_id === channelId &&
+              !message.thread_id &&
+              !message.is_system &&
+              message.user_id !== user?.id,
+          );
+          if (liveOther) return prev;
+          const next = { ...prev };
+          delete next[channelId];
+          return next;
         });
       }
       setLoadingChannelMessages(false);
@@ -3819,7 +3909,8 @@ export function MessengerShell({
             !nextMessage.is_system &&
             !blockedIdsRef.current.includes(nextMessage.user_id) &&
             !ignoredIdsRef.current.includes(nextMessage.user_id) &&
-            !inboundBlockedIdsRef.current.includes(nextMessage.user_id)
+            !inboundBlockedIdsRef.current.includes(nextMessage.user_id) &&
+            nextMessage.user_id !== userIdRef.current
           ) {
             setLastMessageAt((prev) => ({
               ...prev,
@@ -3968,9 +4059,10 @@ export function MessengerShell({
               ...blockedIdsRef.current,
               ...ignoredIdsRef.current,
               ...inboundBlockedIdsRef.current,
+              ...(userIdRef.current ? [userIdRef.current] : []),
             ],
-          ).then((lastMap) => {
-            if (!stillCurrent()) return;
+          ).then(({ map: lastMap, failedIds }) => {
+            if (!stillCurrent() || failedIds.has(channelId)) return;
             setLastMessageAt((prev) => {
               const nextAt = lastMap[channelId];
               if (!nextAt) {
@@ -6316,18 +6408,61 @@ export function MessengerShell({
     void supabase.from("typing_states").delete().eq("user_id", userId);
   }, [user?.id]);
 
+  const [unreadDotTick, setUnreadDotTick] = useState(0);
+  useEffect(() => {
+    if (pane !== "server") return;
+    const timer = window.setInterval(() => {
+      setUnreadDotTick((tick) => tick + 1);
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [pane]);
+
   const unreadChannelIds = useMemo(() => {
     const unread = new Set<string>();
+    void unreadDotTick;
+    const historyReady =
+      pane !== "server" ||
+      previewMode ||
+      (!!activeServerId && loadedServerId === activeServerId);
     for (const channel of visibleChannels) {
       if (channel.type !== "text") continue;
       if (pane === "server" && channel.id === activeChannelId) continue;
       const last = lastMessageAt[channel.id];
       if (!last) continue;
+      // Without READ_MESSAGE_HISTORY, rows older than a minute are not readable
+      // and get_unread_summary drops them. The sidebar dot must expire too.
+      if (historyReady && pane === "server" && !previewMode) {
+        const canHistory = can(viewAsPerms ?? myPerms, PERMISSIONS.READ_MESSAGE_HISTORY, {
+          isOwner: viewAsRoleId ? false : isServerOwner,
+          overrides: overridesFor(channel),
+          roleIds: viewAsRoleIds ?? myRoleIds,
+          userId: viewAsRoleId ? null : user?.id,
+        });
+        if (!canHistory && Date.now() - Date.parse(last) > 60_000) continue;
+      }
       const read = readAt[channel.id];
       if (!read || Date.parse(last) > Date.parse(read)) unread.add(channel.id);
     }
     return unread;
-  }, [visibleChannels, pane, activeChannelId, lastMessageAt, readAt]);
+  }, [
+    visibleChannels,
+    pane,
+    activeChannelId,
+    lastMessageAt,
+    readAt,
+    unreadDotTick,
+    previewMode,
+    activeServerId,
+    loadedServerId,
+    viewAsPerms,
+    myPerms,
+    viewAsRoleId,
+    isServerOwner,
+    overridesFor,
+    viewAsRoleIds,
+    myRoleIds,
+    user?.id,
+  ]);
 
   const unreadServerIds = useMemo(() => {
     const unread = new Set<string>();
@@ -7450,9 +7585,7 @@ export function MessengerShell({
       if (withoutTemp.some((message) => message.id === saved.id)) return withoutTemp;
       return [...withoutTemp, saved];
     });
-    if (!saved.thread_id) {
-      setLastMessageAt((prev) => ({ ...prev, [channelId]: saved.created_at }));
-    }
+    // Own sends do not create channel unread dots.
     lastChannelSendAt.current[channelId] = Date.now();
     playSound("message-send");
     // Notify from the stored body (`text` / notifyContent), not the raw draft —

@@ -1068,24 +1068,40 @@ export async function fetchLastMessageMap(
   excludeUserIds?: Iterable<string>,
 ) {
   const map: Record<string, string> = {};
-  if (channelIds.length === 0) return map;
+  const failedIds = new Set<string>();
+  if (channelIds.length === 0) return { map, failedIds };
   const exclude = new Set(excludeUserIds ?? []);
   const supabase = createClient();
+  const pageSize = 40;
   await Promise.all(
     channelIds.map(async (channelId) => {
-      const { data } = await supabase
-        .from("messages")
-        .select("created_at, user_id, thread_id, is_system")
-        .eq("channel_id", channelId)
-        .is("thread_id", null)
-        .order("created_at", { ascending: false })
-        .limit(exclude.size > 0 ? 25 : 8);
-      const hit = (data ?? []).find(
-        (row) =>
-          !row.is_system && (!row.user_id || !exclude.has(row.user_id)),
-      );
-      if (hit?.created_at) map[channelId] = hit.created_at;
+      // System rows and hidden authors are skipped in JS, so a short page of
+      // pin notices must not hide an older real message.
+      for (let page = 0; page < 4; page += 1) {
+        const from = page * pageSize;
+        const { data, error } = await supabase
+          .from("messages")
+          .select("created_at, user_id, thread_id, is_system")
+          .eq("channel_id", channelId)
+          .is("thread_id", null)
+          .order("created_at", { ascending: false })
+          .range(from, from + pageSize - 1);
+        if (error) {
+          failedIds.add(channelId);
+          return;
+        }
+        const rows = data ?? [];
+        const hit = rows.find(
+          (row) =>
+            !row.is_system && (!row.user_id || !exclude.has(row.user_id)),
+        );
+        if (hit?.created_at) {
+          map[channelId] = hit.created_at;
+          return;
+        }
+        if (rows.length < pageSize) return;
+      }
     }),
   );
-  return map;
+  return { map, failedIds };
 }
