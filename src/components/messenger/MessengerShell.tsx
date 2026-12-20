@@ -167,6 +167,7 @@ import {
   loadPublicPollVotes,
   loadPublicServerPreview,
   loadSingleMessage,
+  enqueueChannelReadWrite,
   saveChannelRead,
   uploadAttachment,
   upsertReaction,
@@ -4977,7 +4978,11 @@ export function MessengerShell({
           await feed?.markChannelRead(channelId, at);
           if (!suppressAutoMarkRef.current[channelId] || !user) return;
           const unreadAt = readAtRef.current[channelId];
-          if (unreadAt) await saveChannelRead(user.id, channelId, unreadAt);
+          if (unreadAt) {
+            await enqueueChannelReadWrite(channelId, () =>
+              saveChannelRead(user.id, channelId, unreadAt, { rewind: true }),
+            );
+          }
         })();
       }
     }, 1600);
@@ -5027,7 +5032,12 @@ export function MessengerShell({
       return;
     }
     const stamped = row?.updated_at ? Date.parse(row.updated_at) : Date.now();
-    if (!Number.isNaN(stamped) && Date.now() - stamped > 10_000) return;
+    if (
+      !Number.isNaN(stamped) &&
+      (Date.now() - stamped > 10_000 || stamped - Date.now() > 2_000)
+    ) {
+      return;
+    }
     const hydrateStarted = Date.now();
     const profiles = await loadProfiles([userId]);
     if (typingApplyGenRef.current !== typingGen) return;
@@ -5226,7 +5236,12 @@ export function MessengerShell({
             return;
           }
           const stamped = row.updated_at ? Date.parse(row.updated_at) : Date.now();
-          if (!Number.isNaN(stamped) && Date.now() - stamped > 10_000) return;
+          if (
+            !Number.isNaN(stamped) &&
+            (Date.now() - stamped > 10_000 || stamped - Date.now() > 2_000)
+          ) {
+            return;
+          }
           setInboxTypingUsers((prev) => ({
             ...prev,
             [conversationId]: {
@@ -9484,10 +9499,13 @@ export function MessengerShell({
     const at = new Date(Date.parse(message.created_at) - 1).toISOString();
     suppressAutoMarkRef.current[activeChannelId] = true;
     unreadFeedRef.current?.cancelChannelRead(activeChannelId);
+    readAtRef.current = { ...readAtRef.current, [activeChannelId]: at };
     setReadAt((prev) => ({ ...prev, [activeChannelId]: at }));
     setDividerFloor({ key: `channel:${activeChannelId}`, at });
     setShowUnreadDivider(true);
-    await saveChannelRead(user.id, activeChannelId, at);
+    await enqueueChannelReadWrite(activeChannelId, () =>
+      saveChannelRead(user.id, activeChannelId, at, { rewind: true }),
+    );
     // Do not call markChannelRead / type:"channel" — those wipe bell rows.
     // channel-unread backdates cursors on other tabs without clearing notifs.
     publishReadSync({

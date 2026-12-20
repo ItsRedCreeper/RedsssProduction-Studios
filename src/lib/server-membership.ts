@@ -99,23 +99,12 @@ export async function joinServerWithDefaultRole(
   // Optional verify; ignore failures — trigger owns default role assignment.
   await assignDefaultRoleToMember(supabase, serverId, userId);
 
-  // Seed read cursors so joining does not paint all history as unread.
-  if (!duplicate) {
-    const { data: channelRows } = await supabase
-      .from("channels")
-      .select("id")
-      .eq("server_id", serverId);
-    const now = new Date().toISOString();
-    const rows = (channelRows ?? []).map((channel) => ({
-      user_id: userId,
-      channel_id: channel.id,
-      last_read_at: now,
-    }));
-    if (rows.length > 0) {
-      await supabase
-        .from("user_channel_reads")
-        .upsert(rows, { onConflict: "user_id,channel_id" });
-    }
+  // Seed every server channel, including ones the new member cannot view yet.
+  const { error: seedError } = await supabase.rpc("seed_missing_channel_reads", {
+    p_server_id: serverId,
+  });
+  if (seedError) {
+    return { error: seedError.message, alreadyMember: duplicate };
   }
 
   return { error: null as string | null, alreadyMember: duplicate };

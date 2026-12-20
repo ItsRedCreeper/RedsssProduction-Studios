@@ -1034,12 +1034,39 @@ export async function resolveAttachmentUrl(url: string) {
   }
 }
 
+const channelReadWriteChains = new Map<string, Promise<unknown>>();
+
+export function enqueueChannelReadWrite<T>(
+  channelId: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  const previous = channelReadWriteChains.get(channelId) ?? Promise.resolve();
+  const next = previous.then(work, work);
+  channelReadWriteChains.set(channelId, next);
+  return next;
+}
+
 export async function saveChannelRead(
   userId: string,
   channelId: string,
   at: string,
+  opts?: { rewind?: boolean },
 ) {
   const supabase = createClient();
+  if (!opts?.rewind) {
+    const { data: existing } = await supabase
+      .from("user_channel_reads")
+      .select("last_read_at")
+      .eq("user_id", userId)
+      .eq("channel_id", channelId)
+      .maybeSingle();
+    if (
+      existing?.last_read_at &&
+      Date.parse(existing.last_read_at) >= Date.parse(at)
+    ) {
+      return null;
+    }
+  }
   const row = { user_id: userId, channel_id: channelId, last_read_at: at };
   const upserted = await supabase
     .from("user_channel_reads")

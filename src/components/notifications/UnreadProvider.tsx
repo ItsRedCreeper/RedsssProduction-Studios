@@ -21,7 +21,10 @@ import {
   type UnreadDmRow,
   type UnreadSummary,
 } from "@/lib/unread";
-import { saveChannelRead } from "@/components/messenger/data";
+import {
+  enqueueChannelReadWrite,
+  saveChannelRead,
+} from "@/components/messenger/data";
 import {
   publishReadSync,
   READ_SYNC_CHANNEL,
@@ -741,7 +744,11 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
           return meta.channel_id !== channelId && !item.link?.includes(channelId);
         }),
       );
-      const saveError = await saveChannelRead(user.id, channelId, when);
+      if ((channelReadGenRef.current.get(channelId) ?? 0) !== gen) return;
+      const saveError = await enqueueChannelReadWrite(channelId, () =>
+        saveChannelRead(user.id, channelId, when),
+      );
+      if ((channelReadGenRef.current.get(channelId) ?? 0) !== gen) return;
       if (saveError) {
         pendingChannelReadsRef.current.delete(channelId);
         pendingChannelNotifCutoffRef.current.delete(channelId);

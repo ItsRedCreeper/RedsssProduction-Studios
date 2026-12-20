@@ -849,6 +849,10 @@ export type Database = {
         Args: { p_user_id: string }
         Returns: undefined
       }
+      seed_missing_channel_reads: {
+        Args: { p_server_id: string }
+        Returns: undefined
+      }
       list_recent_funding_contributions: {
         Args: { lim?: number }
         Returns: {
