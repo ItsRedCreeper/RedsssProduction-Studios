@@ -16,7 +16,7 @@ type HomeSidebarProps = {
   threads: DmThread[];
   activeThreadId: string | null;
   loadingThreads: boolean;
-  /** Users currently typing in the open DM (status badge → animated dots). */
+  /** Conversation ids that currently have someone typing. */
   typingUserIds?: Set<string>;
   /** Forces re-render when typing membership changes. */
   typingUserIdsKey?: string;
@@ -132,7 +132,7 @@ export function HomeSidebar({
               const typing = thread.isGroup
                 ? false
                 : !hidePresence &&
-                  (typingUserIds?.has(thread.otherUserId) ?? false);
+                  (typingUserIds?.has(thread.id) ?? false);
               return (
                 <li key={thread.id} className="group/thread relative">
                   <button

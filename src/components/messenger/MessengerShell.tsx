@@ -363,10 +363,10 @@ function mergeIncoming(prev: ChatMessage[], incoming: ChatMessage): ChatMessage[
 function compareDmThreads(
   a: DmThread,
   b: DmThread,
-  typingUserIds?: Set<string>,
+  typingConversationIds?: Set<string>,
 ): number {
-  const aTyping = typingUserIds?.has(a.otherUserId) ? 1 : 0;
-  const bTyping = typingUserIds?.has(b.otherUserId) ? 1 : 0;
+  const aTyping = typingConversationIds?.has(a.id) ? 1 : 0;
+  const bTyping = typingConversationIds?.has(b.id) ? 1 : 0;
   if (aTyping !== bTyping) return bTyping - aTyping;
   const left = a.previewAt ? Date.parse(a.previewAt) : 0;
   const right = b.previewAt ? Date.parse(b.previewAt) : 0;
@@ -512,9 +512,9 @@ export function MessengerShell({
   const [typingUsers, setTypingUsers] = useState<
     Record<string, { until: number; username: string; avatarUrl: string | null }>
   >({});
-  /** Typing across all DM threads for the sidebar (even when that DM isn't open). */
+  /** Typing across all DM threads for the sidebar, keyed by conversation then user. */
   const [inboxTypingUsers, setInboxTypingUsers] = useState<
-    Record<string, { until: number; username: string; avatarUrl: string | null }>
+    Record<string, Record<string, number>>
   >({});
   /** Discord shows your own typing dots on the server member list. */
   const [selfTyping, setSelfTyping] = useState(false);
@@ -4488,9 +4488,13 @@ export function MessengerShell({
               return next;
             });
             setInboxTypingUsers((prev) => {
-              if (!prev[clearId]) return prev;
+              const current = prev[conversationId];
+              if (!current?.[clearId]) return prev;
+              const nextUsers = { ...current };
+              delete nextUsers[clearId];
               const next = { ...prev };
-              delete next[clearId];
+              if (Object.keys(nextUsers).length === 0) delete next[conversationId];
+              else next[conversationId] = nextUsers;
               return next;
             });
           }
@@ -4835,14 +4839,6 @@ export function MessengerShell({
             setTypingUsers,
             payload.eventType === "DELETE",
           );
-          if (pane === "home") {
-            void applyTypingRow(
-              row,
-              selfId,
-              setInboxTypingUsers,
-              payload.eventType === "DELETE",
-            );
-          }
         },
       )
       .subscribe();
@@ -4921,6 +4917,7 @@ export function MessengerShell({
     }
     const selfId = user.id;
     const supabase = createClient();
+    let cancelled = false;
     const ids = dmThreadWatchKey.split(",").filter(Boolean);
     // Skip the open DM — already covered by the active typing channel above
     // (avoids double-subscribe on the same Realtime topic).
@@ -4940,12 +4937,38 @@ export function MessengerShell({
             updated_at?: string;
           };
           if (!row.conversation_id || !watchSet.has(row.conversation_id)) return;
-          void applyTypingRow(
-            row,
-            selfId,
-            setInboxTypingUsers,
-            payload.eventType === "DELETE",
-          );
+          const userId = row.user_id;
+          if (!userId || userId === selfId) return;
+          if (
+            blockedIdsRef.current.includes(userId) ||
+            ignoredIdsRef.current.includes(userId) ||
+            inboundBlockedIdsRef.current.includes(userId)
+          ) {
+            return;
+          }
+          const conversationId = row.conversation_id;
+          if (payload.eventType === "DELETE") {
+            setInboxTypingUsers((prev) => {
+              const current = prev[conversationId];
+              if (!current?.[userId]) return prev;
+              const nextUsers = { ...current };
+              delete nextUsers[userId];
+              const next = { ...prev };
+              if (Object.keys(nextUsers).length === 0) delete next[conversationId];
+              else next[conversationId] = nextUsers;
+              return next;
+            });
+            return;
+          }
+          const stamped = row.updated_at ? Date.parse(row.updated_at) : Date.now();
+          if (!Number.isNaN(stamped) && Date.now() - stamped > 10_000) return;
+          setInboxTypingUsers((prev) => ({
+            ...prev,
+            [conversationId]: {
+              ...(prev[conversationId] ?? {}),
+              [userId]: Date.now() + 10_000,
+            },
+          }));
         },
       )
       .subscribe();
@@ -4956,8 +4979,25 @@ export function MessengerShell({
         .select("user_id, conversation_id, updated_at")
         .in("conversation_id", watchIds)
         .gt("updated_at", new Date(Date.now() - 10_000).toISOString());
+      if (cancelled) return;
       for (const row of data ?? []) {
-        void applyTypingRow(row, selfId, setInboxTypingUsers, false);
+        const userId = row.user_id;
+        const conversationId = row.conversation_id;
+        if (!userId || !conversationId || userId === selfId) continue;
+        if (
+          blockedIdsRef.current.includes(userId) ||
+          ignoredIdsRef.current.includes(userId) ||
+          inboundBlockedIdsRef.current.includes(userId)
+        ) {
+          continue;
+        }
+        setInboxTypingUsers((prev) => ({
+          ...prev,
+          [conversationId]: {
+            ...(prev[conversationId] ?? {}),
+            [userId]: Date.now() + 10_000,
+          },
+        }));
       }
     })();
     const tick = window.setInterval(() => {
@@ -4965,14 +5005,20 @@ export function MessengerShell({
       setInboxTypingUsers((prev) => {
         const next: typeof prev = {};
         let changed = false;
-        for (const [id, info] of Object.entries(prev)) {
-          if (info.until > now) next[id] = info;
+        for (const [conversationId, users] of Object.entries(prev)) {
+          const kept: Record<string, number> = {};
+          for (const [userId, until] of Object.entries(users)) {
+            if (until > now) kept[userId] = until;
+            else changed = true;
+          }
+          if (Object.keys(kept).length > 0) next[conversationId] = kept;
           else changed = true;
         }
         return changed ? next : prev;
       });
     }, 400);
     return () => {
+      cancelled = true;
       window.clearInterval(tick);
       void supabase.removeChannel(channel);
     };
@@ -5986,20 +6032,28 @@ export function MessengerShell({
     activeChannel?.type,
   ]);
 
-  /** DM sidebar: anyone typing in any watched conversation. */
+  /** DM sidebar: conversations that currently have someone typing. */
   const dmSidebarTypingIds = useMemo(() => {
     const now = Date.now();
-    const ids = new Set(
-      Object.entries(inboxTypingUsers)
-        .filter(([userId, info]) => info.until > now && !isMessageHidden(userId))
-        .map(([userId]) => userId),
-    );
-    // Also include the open DM's typers from the active subscription.
-    if (pane === "home") {
-      for (const id of typingUserIds) ids.add(id);
+    const ids = new Set<string>();
+    for (const [conversationId, users] of Object.entries(inboxTypingUsers)) {
+      const active = Object.entries(users).some(
+        ([userId, until]) => until > now && !isMessageHidden(userId),
+      );
+      if (active) ids.add(conversationId);
+    }
+    // The open DM is watched separately, so fold its typers into that row only.
+    if (pane === "home" && activeConversationId && typingUserIds.size > 0) {
+      ids.add(activeConversationId);
     }
     return ids;
-  }, [inboxTypingUsers, isMessageHidden, pane, typingUserIds]);
+  }, [
+    inboxTypingUsers,
+    isMessageHidden,
+    pane,
+    typingUserIds,
+    activeConversationId,
+  ]);
 
   // Newest message first; friends who are typing jump to the top while active.
   // Hide 1:1 threads for blocked/ignored peers (groups stay — other members remain).

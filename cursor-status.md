@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: uncategorized channel move)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: inbox typing conversation key)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -85,6 +85,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-70** | Low | Poll question and option length were client-only | Poll shape rejects a question over 300 characters or an option over 100 |
 | **P30-71** | Low | A failed channel-message RPC fell back to the table and painted no reactions | The fallback loads reactions for the fetched message ids |
 | **P30-72** | High | Moving an uncategorized private channel into a category dropped its overrides and let ordinary members view it | The move keeps the channel overrides unless they already match the destination category |
+| **P30-73** | Med | DM inbox typing was keyed only by user id, so typing in one DM lit and floated a different 1:1 with the same person | Sidebar typing is keyed by conversation. A message clears typing only in the conversation it arrived in |
 
 ### Intentionally left alone
 
@@ -107,6 +108,8 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - Editing a message older than two minutes still stores new mention text without sending a notification. The replay window blocks delayed mention inserts on old rows.
 - Incoming 1:1 rings do not auto-decline when the block check errors. A false decline would drop a real call; later RLS and LiveKit checks still gate the call.
 - Discover still lists a public server to a banned user. Preview and join fail closed, and the banned user cannot read ban rows.
+- Typing spoof via a client `userId` is already closed by P30-14. Inbox and open-DM typing both read `typing_states` rows bound to `auth.uid()`.
+- Group rows still hide typing dots. That is existing Home sidebar behavior. The conversation key still lets a group float while someone in it is typing.
 
 ### Remaining limitations
 
