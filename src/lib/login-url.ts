@@ -21,11 +21,12 @@ export function safeNextPath(
     const safe = `${parsed.pathname}${parsed.search}${parsed.hash}`;
     if (!safe.startsWith("/") || safe.startsWith("//")) return fallback;
     // Never send people back into the auth chrome after sign-in.
+    // Check the pathname so `/login#…` cannot slip past the `/login` guards.
     if (
-      safe === "/login" ||
-      safe.startsWith("/login?") ||
-      safe.startsWith("/login/") ||
-      safe.startsWith("/auth/")
+      parsed.pathname === "/login" ||
+      parsed.pathname.startsWith("/login/") ||
+      parsed.pathname === "/auth" ||
+      parsed.pathname.startsWith("/auth/")
     ) {
       return fallback;
     }

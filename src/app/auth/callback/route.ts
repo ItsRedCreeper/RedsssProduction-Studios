@@ -167,7 +167,9 @@ export async function GET(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) {
-    // Session exchange can succeed without a readable user — never skip claim.
+    // Exchange can write session cookies even when the user cannot be read.
+    // Sign out so the login redirect does not leave the browser signed in.
+    await supabase.auth.signOut({ scope: "local" });
     backToLogin.searchParams.set("error", AUTH_ERROR.callback);
     return applyCookies(
       NextResponse.redirect(backToLogin),
@@ -177,10 +179,21 @@ export async function GET(request: NextRequest) {
   }
 
   const seed = profileSeedFromUser(user);
-  await supabase.from("profiles").upsert(seed, {
+  const { error: profileError } = await supabase.from("profiles").upsert(seed, {
     onConflict: "id",
     ignoreDuplicates: true,
   });
+  if (profileError) {
+    // A taken display name must not leave a signed-in user without a profile.
+    await supabase.from("profiles").upsert(
+      {
+        id: user.id,
+        username: `user_${user.id.slice(0, 8)}`,
+        avatar_url: seed.avatar_url,
+      },
+      { onConflict: "id", ignoreDuplicates: true },
+    );
+  }
 
   // Account Settings "Connect Google" — confirm only when this callback carries
   // the nonce minted for that linkIdentity round-trip. A leftover intent from a
