@@ -20,6 +20,7 @@ import { useIgnoredUsers } from "@/hooks/useIgnoredUsers";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
 import { loadIsBlockedBy } from "@/lib/blocking";
 import { registerLeaveDmCall } from "@/lib/dm-call-leave";
+import { closeVoiceMenu } from "@/components/messenger/voice/voiceMenuStore";
 import { encodeMissedCallMessage } from "@/lib/missed-call";
 import {
   playSound,
@@ -2201,6 +2202,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       stopIncomingAlerts();
       return;
     }
+    closeVoiceMenu();
     startIncomingAlerts(incoming.fromUsername);
     return () => {
       stopIncomingAlerts();
@@ -2956,7 +2958,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     <CallSessionContext.Provider value={value}>
       {children}
       {incoming && !connection ? (
-        <div className="fixed inset-0 z-[115] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[140] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
           <div className="w-full max-w-sm rounded-lg border border-[var(--ms-border)] bg-[var(--ms-chat)] p-6 shadow-2xl">
             <div className="flex flex-col items-center text-center">
               <div className="relative mb-4 flex h-16 w-16 items-center justify-center">

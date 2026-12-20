@@ -2174,11 +2174,41 @@ export function MessengerShell({
     [user, refreshThreads, isBlocked, isIgnored],
   );
 
+  const unhideOwnDm = useCallback(
+    async (conversationId: string) => {
+      if (!user) return;
+      const supabase = createClient();
+      const { data: mine } = await supabase
+        .from("dm_participants")
+        .select("hidden")
+        .eq("user_id", user.id)
+        .eq("conversation_id", conversationId)
+        .maybeSingle();
+      if (!mine) return;
+      if (mine.hidden) {
+        await supabase
+          .from("dm_participants")
+          .update({ hidden: false })
+          .eq("user_id", user.id)
+          .eq("conversation_id", conversationId);
+      }
+      await refreshThreads();
+    },
+    [user, refreshThreads],
+  );
+
   useEffect(() => {
     if (!user || pane !== "home" || !activeConversationId) return;
     let cancelled = false;
     void (async () => {
       const supabase = createClient();
+      const { data: mine } = await supabase
+        .from("dm_participants")
+        .select("conversation_id")
+        .eq("user_id", user.id)
+        .eq("conversation_id", activeConversationId)
+        .maybeSingle();
+      if (cancelled || !mine) return;
       const { data: peers } = await supabase
         .from("dm_participants")
         .select("user_id")
@@ -2195,7 +2225,9 @@ export function MessengerShell({
         if (convo && !convo.is_group) {
           setError("This conversation is unavailable.");
           navigate(messengerHomePath(), "replace");
+          return;
         }
+        if (convo?.is_group) await unhideOwnDm(activeConversationId);
         return;
       }
       const otherId = peers[0]?.user_id;
@@ -2214,7 +2246,9 @@ export function MessengerShell({
       if (blockedByThem) {
         setError("This user has blocked you.");
         navigate(messengerHomePath(), "replace");
+        return;
       }
+      await unhideOwnDm(activeConversationId);
     })();
     return () => {
       cancelled = true;
@@ -2226,6 +2260,8 @@ export function MessengerShell({
     isBlocked,
     isIgnored,
     navigate,
+    refreshThreads,
+    unhideOwnDm,
   ]);
 
   useEffect(() => {
@@ -2281,6 +2317,8 @@ export function MessengerShell({
           }
         }
         if (cancelled) return;
+        await unhideOwnDm(asConvo.conversation_id);
+        if (cancelled) return;
         navigate(messengerDmPath(asConvo.conversation_id), "replace");
         return;
       }
@@ -2290,7 +2328,7 @@ export function MessengerShell({
     return () => {
       cancelled = true;
     };
-  }, [user, dmParam, pane, openDm, navigate, isBlocked, isIgnored]);
+  }, [user, dmParam, pane, openDm, navigate, isBlocked, isIgnored, unhideOwnDm]);
 
   useEffect(() => {
     if (!user) return;

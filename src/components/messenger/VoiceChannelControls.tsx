@@ -24,6 +24,7 @@ import {
   messengerPortalRoot,
 } from "@/lib/messenger-portal";
 import { useEffect, useId, useRef } from "react";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
 import {
   useVoiceMenu,
@@ -171,21 +172,17 @@ function DevicePickerPanel({
   onSelect: (deviceId: string) => void;
   onClose: () => void;
 }) {
+  useEscapeToClose(open, onClose);
   useEffect(() => {
     if (!open) return;
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
     function onPointer(event: MouseEvent) {
       const target = event.target as HTMLElement | null;
       if (target?.closest("[data-voice-device-menu]")) return;
       if (target?.closest("[data-voice-device-trigger]")) return;
       onClose();
     }
-    window.addEventListener("keydown", onKey);
     window.addEventListener("mousedown", onPointer);
     return () => {
-      window.removeEventListener("keydown", onKey);
       window.removeEventListener("mousedown", onPointer);
     };
   }, [open, onClose]);
@@ -258,21 +255,17 @@ function SettingsPanel({
   onVolumeChange: (value: number) => void;
   onClose: () => void;
 }) {
+  useEscapeToClose(open, onClose);
   useEffect(() => {
     if (!open) return;
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
     function onPointer(event: MouseEvent) {
       const target = event.target as HTMLElement | null;
       if (target?.closest("[data-voice-device-menu]")) return;
       if (target?.closest("[data-voice-device-trigger]")) return;
       onClose();
     }
-    window.addEventListener("keydown", onKey);
     window.addEventListener("mousedown", onPointer);
     return () => {
-      window.removeEventListener("keydown", onKey);
       window.removeEventListener("mousedown", onPointer);
     };
   }, [open, onClose]);
@@ -357,21 +350,17 @@ function CameraSettingsPanel({
   onCameraQualityChange: (quality: CameraQualityId) => void;
   onClose: () => void;
 }) {
+  useEscapeToClose(open, onClose);
   useEffect(() => {
     if (!open) return;
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
     function onPointer(event: MouseEvent) {
       const target = event.target as HTMLElement | null;
       if (target?.closest("[data-voice-device-menu]")) return;
       if (target?.closest("[data-voice-device-trigger]")) return;
       onClose();
     }
-    window.addEventListener("keydown", onKey);
     window.addEventListener("mousedown", onPointer);
     return () => {
-      window.removeEventListener("keydown", onKey);
       window.removeEventListener("mousedown", onPointer);
     };
   }, [open, onClose]);
@@ -420,21 +409,17 @@ function ScreenSettingsPanel({
   onScreenQualityChange: (quality: ScreenQualityId) => void;
   onClose: () => void;
 }) {
+  useEscapeToClose(open, onClose);
   useEffect(() => {
     if (!open) return;
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
     function onPointer(event: MouseEvent) {
       const target = event.target as HTMLElement | null;
       if (target?.closest("[data-voice-device-menu]")) return;
       if (target?.closest("[data-voice-device-trigger]")) return;
       onClose();
     }
-    window.addEventListener("keydown", onKey);
     window.addEventListener("mousedown", onPointer);
     return () => {
-      window.removeEventListener("keydown", onKey);
       window.removeEventListener("mousedown", onPointer);
     };
   }, [open, onClose]);

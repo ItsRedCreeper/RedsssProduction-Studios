@@ -37,6 +37,8 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-22** | High | A missing-seat heartbeat rewrite could restore a timed-out, kicked, or blocked occupant, or leave LiveKit up after a failed rewrite | Rewrite rechecks View, Connect, timeout, and block, and leaves if the rewrite fails or the seat is still missing |
 | **P32-23** | High | Speak revoke could still republish camera or screen after a quality restart | Publish stays locked until Speak returns, quality restarts refuse to start tracks while locked, and Speak deny uses the full lock path |
 | **P32-24** | Med | The main voice roster load replaced the whole seat list and could drop a join or revive a leave | Roster loads merge by `updated_at`, honor leave tombstones, and keep rows that arrived after the fetch started |
+| **P32-25** | High | Opening a closed DM from a notification or conversation URL showed Unavailable because the inbox hides `hidden` threads | Landing on a home DM unhides the participant row after the same block/ignore checks as `openDm`, then reloads threads |
+| **P32-26** | Med | Voice device menus could cover an incoming call and ignored the overlay Escape stack | A ring closes the menus, the incoming overlay sits above them, and Escape uses the shared overlay stack |
 
 ## Pass 31
 
