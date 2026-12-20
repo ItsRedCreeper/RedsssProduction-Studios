@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-19 (Pass 29 follow-up: DM forwards must name a readable source message)
+**Last updated:** 2026-12-19 (Pass 29 follow-up: reconnect and channel catalog refill unread maps)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 (after redirect). Unauthenticated `/api/oembed`, `/api/media-search`, `POST /api/livekit/token`, and `POST /api/livekit/disconnect` return 401; invalid `/api/preview-attachment` returns 400. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -48,6 +48,7 @@ Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default
 | **P29-33** | High | In the mini messenger, the phone channel sheet was viewport-fixed and covered the host page, voice chat used the desktop side panel inside the narrow overlay, and voice page-share sat under the floating panel | The mini sheet stays inside the panel. Mini voice chat stays an overlay with Close. Voice page-share uses the same stacking level as call page-share |
 | **P29-34** | Med | Leaving `/messenger` dropped `?msg=`, `?thread=`, and `?dm=` from the mini path. A session expiry in mini always returned login to `/messenger`. Mutual-server jump always left the host page | Mini keeps the messenger query string. Mini sign-out returns to the host page. Mutual-server jump opens mini when the panel is allowed |
 | **P29-35** | High | Every DM insert was treated as a forward, so a sender could attach a channel, other-DM, or legacy file they could read and the recipient could then open it | DM rows now store `forwarded_from`. Cross-scope and legacy re-shares require a source message the sender can view. Storage reads of those forwarded files require the same marker |
+| **P29-36** | Med | After a realtime gap the DM inbox kept stale previews and unread, because remounting `dm-inbox` does not replay missed inserts. A channel created on another server, or a View Channel grant, also left last-message and unread maps without that channel until reconnect | Reconnect and resubscribe refetch the DM inbox. Channel catalog changes rebuild the last-message map. Friend search now follows live presence instead of the one-shot search snapshot |
 
 ### Intentionally left alone
 
@@ -77,6 +78,7 @@ Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default
 - Shared realtime topics cannot hide one blocked publisher from one subscriber without per-recipient channels.
 - Sidebar speaking rings now follow the seat row, so they update with postgres changes instead of the old speaking broadcast. Joined clients still use LiveKit.
 - Profile `last_seen_at` values were stuck because heartbeat updates failed the replica-identity check. Writes succeed again, but the signed-in heartbeat path was not re-run in the browser, so existing rows stay stale until the next successful heartbeat.
+- Presence heartbeats stay unpublished on `profiles` realtime. Live presence comes from `get_profile_presence` polling and the presence feed, not from profile UPDATE payloads.
 - GoTrue password and email changes while a Google link is pending, the hosted Auth dashboard password/reauth settings, and signed-in Account Settings were not exercised in the browser.
 
 ## Pass 28

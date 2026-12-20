@@ -127,6 +127,7 @@ export function FriendsPanel({
     return () => window.clearInterval(timer);
   }, [open]);
   void presenceTick;
+  void presenceFeed?.version;
   const [favoriteBusyId, setFavoriteBusyId] = useState<string | null>(null);
   const [edges, setEdges] = useState<FriendEdge[]>([]);
   const [loading, setLoading] = useState(false);
@@ -400,6 +401,11 @@ export function FriendsPanel({
     if (!open) return;
     presenceFeed?.watchMany(friends.map((edge) => edge.other.id));
   }, [open, friends, presenceFeed]);
+
+  useEffect(() => {
+    if (!open || tab !== "add") return;
+    presenceFeed?.watchMany(results.map((person) => person.id));
+  }, [open, tab, results, presenceFeed]);
 
   async function handleToggleFavorite(friendId: string) {
     setFavoriteBusyId(friendId);
@@ -1027,8 +1033,10 @@ export function FriendsPanel({
                                   ? "Blocked you"
                                   : statusLabel(
                                       resolveDisplayStatus(
-                                        person.status,
-                                        person.last_seen_at,
+                                        presenceFeed?.get(person.id)?.status ??
+                                          person.status,
+                                        presenceFeed?.get(person.id)
+                                          ?.lastSeenAt ?? person.last_seen_at,
                                       ),
                                     )}
                           </span>

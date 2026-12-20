@@ -509,6 +509,8 @@ export function MessengerShell({
   const [lastMessageAt, setLastMessageAt] = useState<Record<string, string>>({});
   const unreadFeed = useOptionalUnread();
   const [channelServerMap, setChannelServerMap] = useState<Record<string, string>>({});
+  /** Bumped when the visible channel catalog changes so last-message maps refill. */
+  const [channelCatalogTick, setChannelCatalogTick] = useState(0);
   const [pinnedExtra, setPinnedExtra] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
@@ -1623,6 +1625,14 @@ export function MessengerShell({
     void refreshThreads();
   }, [user, refreshThreads, blockedIds, ignoredIds, inboundBlockedIds]);
 
+  // Realtime gaps drop inbox inserts. Remounting the subscription does not
+  // replay them, so refill previews and unread after reconnect or resubscribe.
+  useEffect(() => {
+    if (!user) return;
+    if (reconnectTick === 0 && realtimeEpoch === 0) return;
+    void refreshThreads({ silent: true });
+  }, [user, refreshThreads, reconnectTick, realtimeEpoch]);
+
   // Keep the DM list live without remounting people on every message.
   useEffect(() => {
     if (!user) return;
@@ -2207,6 +2217,7 @@ export function MessengerShell({
         for (const channel of preview.channels) next[channel.id] = serverId;
         return next;
       });
+      setChannelCatalogTick((n) => n + 1);
       setLoadedServerId(serverId);
       setThreadsReadyFor(serverId);
       setLoadingChannels(false);
@@ -2278,6 +2289,7 @@ export function MessengerShell({
           for (const channel of nextChannels) next[channel.id] = serverId;
           return next;
         });
+        setChannelCatalogTick((n) => n + 1);
       }
       if (categoryResult.error) {
         if (!sameServer) setCategories([]);
@@ -2616,7 +2628,27 @@ export function MessengerShell({
     return () => {
       cancelled = true;
     };
-  }, [servers, reconnectTick, blockedIds, ignoredIds, inboundBlockedIds]);
+  }, [servers, reconnectTick, blockedIds, ignoredIds, inboundBlockedIds, channelCatalogTick]);
+
+  // Channel creates on other servers, and View Channel grants, do not change
+  // `servers`. Without this, last-message and unread maps miss those rows.
+  useEffect(() => {
+    if (!user) return;
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`channel-catalog:${user.id}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "channels" },
+        () => {
+          setChannelCatalogTick((n) => n + 1);
+        },
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [user, realtimeEpoch]);
 
   // Live last-message + unread badges for every known text channel (all servers).
   // Keep a single subscription; read maps/ids from refs to avoid resubscribe churn.
@@ -3010,6 +3042,7 @@ export function MessengerShell({
             for (const row of nextChannels) next[row.id] = serverId;
             return next;
           });
+          setChannelCatalogTick((n) => n + 1);
         }
         if (
           channelApplyId === channelApplySeqRef.current &&
@@ -3034,6 +3067,7 @@ export function MessengerShell({
           for (const row of nextChannels) next[row.id] = serverId;
           return next;
         });
+        setChannelCatalogTick((n) => n + 1);
       }
       if (
         channelApplyId === channelApplySeqRef.current &&
@@ -3122,6 +3156,7 @@ export function MessengerShell({
           for (const row of nextChannels) next[row.id] = serverId;
           return next;
         });
+        setChannelCatalogTick((n) => n + 1);
       }
       if (categoryResult.data && !categoryResult.error) {
         setCategories(categoryResult.data as Category[]);
