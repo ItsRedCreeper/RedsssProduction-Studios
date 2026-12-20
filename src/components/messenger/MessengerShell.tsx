@@ -5757,6 +5757,12 @@ export function MessengerShell({
       });
       return users;
     }
+    const broadcasts = canMentionEveryone
+      ? [
+          { id: "everyone", label: "everyone", kind: "role" as const },
+          { id: "here", label: "here", kind: "role" as const },
+        ]
+      : [];
     const users = visibleMembers
       .filter((member) => !isMessageHidden(member.user_id))
       .map((member) => ({
@@ -5776,7 +5782,7 @@ export function MessengerShell({
         label: channel.name,
         kind: "channel" as const,
       }));
-    return [...users, ...roles, ...channelItems];
+    return [...broadcasts, ...users, ...roles, ...channelItems];
   }, [
     dmMode,
     activeThread,
@@ -5788,6 +5794,7 @@ export function MessengerShell({
     visibleMembers,
     mentionableRoles,
     visibleChannels,
+    canMentionEveryone,
   ]);
 
   const mentionMaps = useMemo<MentionMaps>(() => {

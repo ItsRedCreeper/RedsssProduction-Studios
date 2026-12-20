@@ -26,17 +26,29 @@ function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Temporarily mask URLs so @/# mention encoding cannot rewrite fragments inside them. */
-function withProtectedUrls(content: string, transform: (masked: string) => string): string {
-  const urls: string[] = [];
-  const masked = content.replace(/https?:\/\/[^\s<>]+/gi, (match) => {
-    const index = urls.length;
-    urls.push(match);
-    return `\0URL${index}\0`;
-  });
+function isBroadcastMentionName(name: string) {
+  const cleaned = name.trim().toLowerCase();
+  return cleaned === "everyone" || cleaned === "here";
+}
+
+/** Mask code and URLs so mention encoding cannot rewrite text inside them. */
+function withProtectedMarkup(
+  content: string,
+  transform: (masked: string) => string,
+): string {
+  const held: string[] = [];
+  const hold = (match: string) => {
+    const index = held.length;
+    held.push(match);
+    return `\0HOLD${index}\0`;
+  };
+  const masked = content
+    .replace(/```[\s\S]*?```/g, hold)
+    .replace(/`[^`]+`/g, hold)
+    .replace(/https?:\/\/[^\s<>]+/gi, hold);
   const transformed = transform(masked);
-  return transformed.replace(/\0URL(\d+)\0/g, (_match, index: string) => {
-    return urls[Number(index)] ?? "";
+  return transformed.replace(/\0HOLD(\d+)\0/g, (_match, index: string) => {
+    return held[Number(index)] ?? "";
   });
 }
 
@@ -49,7 +61,7 @@ export function encodeMentions(
     channels: MentionChannel[];
   },
 ): string {
-  return withProtectedUrls(content, (masked) => {
+  return withProtectedMarkup(content, (masked) => {
     let next = masked;
 
     const channels = [...opts.channels].sort((a, b) => b.name.length - a.name.length);
@@ -64,7 +76,7 @@ export function encodeMentions(
 
     const roles = [...opts.roles].sort((a, b) => b.name.length - a.name.length);
     for (const role of roles) {
-      if (!role.name) continue;
+      if (!role.name || isBroadcastMentionName(role.name)) continue;
       const re = new RegExp(
         `@${escapeRegExp(role.name)}(?=$|[\\s.,!?;:])`,
         "gi",
@@ -76,7 +88,7 @@ export function encodeMentions(
       (a, b) => b.username.length - a.username.length,
     );
     for (const user of users) {
-      if (!user.username) continue;
+      if (!user.username || isBroadcastMentionName(user.username)) continue;
       const re = new RegExp(
         `@${escapeRegExp(user.username)}(?=$|[\\s.,!?;:])`,
         "gi",
@@ -106,9 +118,11 @@ export function extractMentionRoleIds(content: string): string[] {
 
 /** Strip @everyone / @here and role mention tokens when the author lacks permission. */
 export function stripUnauthorizedEveryoneMentions(content: string): string {
-  return content
-    .replace(/<@&[0-9a-f-]{36}>/gi, "")
-    .replace(/(^|[\s])@(everyone|here)\b/gi, "$1");
+  return withProtectedMarkup(content, (masked) =>
+    masked
+      .replace(/<@&[0-9a-f-]{36}>/gi, "")
+      .replace(/(^|[\s])@(everyone|here)\b/gi, "$1"),
+  );
 }
 
 export function contentHasMentionSignal(content: string): boolean {

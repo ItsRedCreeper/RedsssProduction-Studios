@@ -26,7 +26,7 @@ type FormatOpts = {
 
 type NamedPattern = {
   re: RegExp;
-  kind: "user" | "role" | "channel";
+  kind: "user" | "role" | "channel" | "everyone";
   id?: string;
   label: string;
 };
@@ -156,12 +156,24 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
       ? channels.map((c) => c.name)
       : (opts.channelNames ?? []);
 
-  const namedPatterns: NamedPattern[] = [];
+  const namedPatterns: NamedPattern[] = [
+    {
+      re: /@everyone(?=$|[\s.,!?;:])/i,
+      kind: "everyone",
+      label: "everyone",
+    },
+    {
+      re: /@here(?=$|[\s.,!?;:])/i,
+      kind: "everyone",
+      label: "here",
+    },
+  ];
 
   for (const user of [...users].sort(
     (a, b) => b.username.length - a.username.length,
   )) {
     if (!user.username) continue;
+    if (/^(everyone|here)$/i.test(user.username)) continue;
     namedPatterns.push({
       re: new RegExp(`@${escapeRegExp(user.username)}(?=$|[\\s.,!?;:])`, "i"),
       kind: "user",
@@ -170,7 +182,7 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
     });
   }
   for (const role of [...roles].sort((a, b) => b.name.length - a.name.length)) {
-    if (!role.name) continue;
+    if (!role.name || /^(everyone|here)$/i.test(role.name)) continue;
     namedPatterns.push({
       re: new RegExp(`@${escapeRegExp(role.name)}(?=$|[\\s.,!?;:])`, "i"),
       kind: "role",
@@ -332,7 +344,7 @@ function parseInline(
 
     let namedHit: {
       length: number;
-      kind: "user" | "role" | "channel";
+      kind: "user" | "role" | "channel" | "everyone";
       label: string;
       id?: string;
     } | null = null;
@@ -363,7 +375,8 @@ function parseInline(
           Boolean(
             isSelf ||
               namedHit.kind === "role" ||
-              namedHit.kind === "channel",
+              namedHit.kind === "channel" ||
+              namedHit.kind === "everyone",
           ),
           namedHit.kind,
         ),
@@ -596,7 +609,7 @@ function mentionChip(
   key: number,
   text: string,
   highlight: boolean,
-  _kind: "user" | "role" | "channel",
+  _kind: "user" | "role" | "channel" | "everyone",
 ) {
   return (
     <span

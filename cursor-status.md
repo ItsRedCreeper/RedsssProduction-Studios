@@ -1,13 +1,13 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: open profile restriction and member tags)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: mention code spans and @everyone)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
 
 ## Pass 30
 
-Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, and `20261220040000_pass30_legacy_attachment_timeout`.
+Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, and `20261220051000_pass30_mention_code_span_grants`.
 
 ### Issues found and fixed
 
@@ -69,6 +69,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-54** | Med | Failed voice joins were silent on the preview, reload restore could delete or abandon a seat after a transport error, and a sleeping tab could lose its seat while LiveKit stayed up | The preview shows the join error. Restore retries transport failures and drops a missing channel. Wake and reconnect heartbeat immediately |
 | **P30-55** | Med | An open profile stayed unrestricted after they blocked you, a block from another tab left mutuals on screen, and a block-check error painted the blocked-you profile | Open cards follow inbound blocks. A block from another tab closes the card. A failed block check does not open a restricted profile |
 | **P30-56** | Low | Member-list reward tags stayed stale, mutual friends ignored nicknames, nickname Clear ignored a failed save, and a restricted small card still offered Ignore | Live profile updates refresh tags. Mutual friends use nicknames. Clear stays open on failure. Restricted small cards hide Ignore |
+| **P30-57** | Med | `@everyone` and `@here` rendered as plain text, a member or role named everyone or here stole the broadcast token, and mentions inside markdown code still notified | Broadcast mentions highlight and stay reserved. Code spans are left alone on encode, strip, and notify |
 
 ### Intentionally left alone
 
@@ -88,6 +89,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - Whole-page screen share still covers the viewport, including the navbar, until page view is closed.
 - GoTrue password and email changes while a Google link is pending cannot be gated without an Auth hook.
 - The single-session seat is client session UI, not a data-plane authorization boundary.
+- Editing a message older than two minutes still stores new mention text without sending a notification. The replay window blocks delayed mention inserts on old rows.
 
 ### Remaining limitations
 
