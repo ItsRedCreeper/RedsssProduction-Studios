@@ -410,8 +410,8 @@ export type Database = {
         Relationships: []
       }
       server_friend_invites: {
-        Row: { id: string; server_id: string; inviter_id: string; invitee_id: string; created_at: string }
-        Insert: { id?: string; server_id: string; inviter_id: string; invitee_id: string; created_at?: string }
+        Row: { id: string; server_id: string; inviter_id: string; invitee_id: string; created_at: string; delivered_at: string | null }
+        Insert: { id?: string; server_id: string; inviter_id: string; invitee_id: string; created_at?: string; delivered_at?: string | null }
         Update: Partial<Database["public"]["Tables"]["server_friend_invites"]["Insert"]>
         Relationships: []
       }

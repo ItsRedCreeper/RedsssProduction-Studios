@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 31 in progress: member list waits for block lists)
+**Last updated:** 2026-12-20 (Pass 31 in progress: friend invite delivery tracking)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -56,7 +56,7 @@ Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default
 | **P31-41** | High | Preview and member history could quote a thread-only parent on the main timeline | Reply parents must share the same thread, and public/member history joins only matching parents |
 | **P31-42** | High | Invite rejoin restored old mention and reply notifications | Join deletes leftover mention/reply rows, and visibility requires the message to be newer than `joined_at` |
 | **P31-43** | Med | Public join seeded read cursors only for currently visible channels | Membership insert seeds every channel on the server |
-| **P31-44** | Med | Friend invites stayed Invited after a failed DM or after the friend left | Failed delivery deletes the invite row, leave clears leftover rows, and a non-member is not shown as Invited |
+| **P31-44** | Med | Friend invites stayed Invited after a failed DM or after the friend left | Failed delivery deletes the invite row, leave clears leftover rows, and Invited is shown only after `delivered_at` is set |
 | **P31-45** | High | A new friend request deleted every recent request notification for the recipient | The wipe is limited to the same actor |
 | **P31-46** | High | Notification owners could rewrite `type` and keep mention bodies after access loss | The UPDATE policy is gone, and visibility keys off `message_id` when present |
 | **P31-47** | Med | `@here` pinged Invisible or stale members | `@here` uses the same 2-minute presence and Invisible rules as the rest of the app |

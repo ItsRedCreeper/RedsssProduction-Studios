@@ -132,12 +132,16 @@ export function InvitePeopleModal({
 
         const { data: sent } = await supabase
           .from("server_friend_invites")
-          .select("invitee_id")
+          .select("invitee_id, delivered_at")
           .eq("server_id", server.id)
           .eq("inviter_id", userId);
 
         if (cancelled) return;
-        const invited = new Set((sent ?? []).map((row) => row.invitee_id));
+        const invited = new Set(
+          (sent ?? [])
+            .filter((row) => !!row.delivered_at)
+            .map((row) => row.invitee_id),
+        );
         setFriends(
           profiles
             .map((profile) => ({
@@ -147,7 +151,7 @@ export function InvitePeopleModal({
               status: profile.status || "offline",
               alreadyMember: memberIds.has(profile.id),
               alreadyInvited:
-                invited.has(profile.id) && memberIds.has(profile.id),
+                invited.has(profile.id) && !memberIds.has(profile.id),
             }))
             .sort((a, b) => a.username.localeCompare(b.username)),
         );
@@ -262,6 +266,13 @@ export function InvitePeopleModal({
         content: `You're invited to join ${server.name}: ${inviteUrl(inviteCode)}`,
       });
       if (dmError) throw new Error(dmError.message);
+      const { error: deliveredError } = await supabase
+        .from("server_friend_invites")
+        .update({ delivered_at: new Date().toISOString() })
+        .eq("server_id", server.id)
+        .eq("inviter_id", userId)
+        .eq("invitee_id", friend.id);
+      if (deliveredError) throw new Error(deliveredError.message);
     } catch (deliveryError) {
       await supabase
         .from("server_friend_invites")
