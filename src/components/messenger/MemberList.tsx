@@ -30,6 +30,8 @@ type MemberListProps = {
   onMessage: (userId: string) => void;
   /** Discover preview: keep the RPC's offline presence, do not overlay live status. */
   hideLivePresence?: boolean;
+  /** True while block/ignore lists are still loading. */
+  loading?: boolean;
   className?: string;
 };
 
@@ -125,6 +127,7 @@ export function MemberList({
   typingUserIdsKey = "",
   onMessage: _onMessage,
   hideLivePresence = false,
+  loading = false,
   className = "",
 }: MemberListProps) {
   void typingUserIdsKey;
@@ -274,7 +277,9 @@ export function MemberList({
         Members
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
-        {members.length === 0 ? (
+        {loading ? (
+          <p className="px-2 text-xs text-[var(--ms-text-faint)]">Loading members…</p>
+        ) : members.length === 0 ? (
           <p className="px-2 text-xs text-[var(--ms-text-faint)]">No members yet.</p>
         ) : (
           groups.map(renderGroup)

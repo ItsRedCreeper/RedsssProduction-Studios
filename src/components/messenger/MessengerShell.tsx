@@ -11357,6 +11357,7 @@ export function MessengerShell({
             typingUserIdsKey={typingUserIdsKey}
             onMessage={startDm}
             hideLivePresence={previewMode}
+            loading={!relationListsReady}
             className="absolute inset-y-0 right-0 z-20 flex shadow-2xl shadow-black/40 lg:static lg:shadow-none"
           />
         ) : null}
