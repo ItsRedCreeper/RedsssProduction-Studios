@@ -5691,11 +5691,18 @@ export function MessengerShell({
               .maybeSingle()
               .then(({ data }) => {
                 if (!data) return;
+                const incoming = data as VoiceState;
+                const incomingTs = Date.parse(incoming.updated_at || "") || 0;
                 setVoiceStates((prev) => {
                   const idx = prev.findIndex((row) => row.user_id === userId);
-                  if (idx === -1) return [...prev, data as VoiceState];
+                  if (idx === -1) return [...prev, incoming];
+                  const currentTs =
+                    Date.parse(prev[idx]?.updated_at || "") || 0;
+                  if (incomingTs && currentTs && incomingTs < currentTs) {
+                    return prev;
+                  }
                   const next = prev.slice();
-                  next[idx] = data as VoiceState;
+                  next[idx] = incoming;
                   return next;
                 });
               });
@@ -9478,12 +9485,26 @@ export function MessengerShell({
     const occupants = new Set(visibleVoiceStates.map((state) => state.user_id));
     const next = new Set<string>();
     for (const state of visibleVoiceStates) {
-      if (state.speaking && occupants.has(state.user_id)) next.add(state.user_id);
+      if (state.speaking && !state.muted && occupants.has(state.user_id)) {
+        next.add(state.user_id);
+      }
     }
+    const mutedOccupants = new Set(
+      visibleVoiceStates
+        .filter((state) => state.muted)
+        .map((state) => state.user_id),
+    );
     for (const id of voice.speakingUserIds) {
-      if (occupants.has(id)) next.add(id);
+      if (occupants.has(id) && !mutedOccupants.has(id)) next.add(id);
     }
-    if (user && voice.selfSpeaking && occupants.has(user.id)) next.add(user.id);
+    if (
+      user &&
+      voice.selfSpeaking &&
+      occupants.has(user.id) &&
+      !mutedOccupants.has(user.id)
+    ) {
+      next.add(user.id);
+    }
     return next;
   }, [
     visibleVoiceStates,

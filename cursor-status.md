@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: channel create and category sync)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: voice roster moves)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -115,6 +115,9 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-100** | High | Creating or moving a channel into a private category could succeed and then fail the read-back, leaving the channel saved and the UI on an error | If the manager would lose View Channel, the row keeps a personal view allow and unsyncs |
 | **P30-101** | Med | Duplicate-name checks only saw channels the manager could view, and names were not unique in the database | A trigger rejects a same-type name already used on the server, including hidden channels |
 | **P30-102** | Low | Duplicate Channel could exceed the 40-character name limit or reuse an existing copy name | The copy name is trimmed and numbered until it is free |
+| **P30-103** | High | Moving into a voice channel the old viewers cannot see updated the seat without a remove on the old roster, so they kept listing the occupant for up to about 60 seconds | After the new seat is saved, the previous channel roster gets a leave event |
+| **P30-104** | Med | A roster refetch could write an older voice row over a newer mute, speaking, or occupancy update | Roster upserts ignore a row whose timestamp is older than the one on screen |
+| **P30-105** | Med | A late speaking write could leave a muted seat flagged speaking, and sidebar rings still lit muted speakers | Speaking writes wait behind mute writes, and rings ignore muted seats |
 
 ### Intentionally left alone
 
@@ -125,7 +128,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - Members who can view a channel can still read `permission_overrides`.
 - LiveKit SPEAK changes mid-call still wait for a new token. An already-issued JWT can reconnect until it expires.
 - Shared realtime topics remain, except typing, which now uses RLS-protected rows.
-- A seated member can still mark their own `voice_states.speaking` flag.
+- A seated member can still mark their own `voice_states.speaking` flag. Listeners ignore that flag when the seat is muted.
 - A signed attachment URL copied by a member remains usable until its TTL.
 - Honest Invisible clients heartbeat `status=offline`. The heartbeat RPC now also forces offline while Invisible, so a modified client cannot stay marked online.
 - Closing a DM keeps history.
@@ -153,6 +156,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - Category private toggle already keeps the manager's View Channel allow. That lockout was closed by P30-86. Category permission saves now copy the returned category map onto synced channels.
 - A text channel and a voice channel may share a name. Starter servers already have both named `general`. Name uniqueness is enforced per channel type.
 - Destination override copy on a synced category move still holds. Overview save does not send overwrites, so the sync trigger can copy the destination map.
+- Voice roster topics stay readable to server members so an occupant moving into a hidden channel can tell the previous roster they left. The leave payload does not include the destination channel.
 
 ### Remaining limitations
 

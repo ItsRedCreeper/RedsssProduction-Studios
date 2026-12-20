@@ -163,15 +163,26 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     const userId = userIdRef.current;
     const channelId = connectionRef.current?.channelId;
     if (!userId || !channelId) return;
-    // Own-row write. Broadcast payloads are not bound to the sender.
-    void createClient()
-      .from("voice_states")
-      .update({
-        speaking,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("user_id", userId)
-      .eq("channel_id", channelId);
+    // Serialize with mute writes so a late speaking:true cannot land after mute.
+    const write = muteWriteRef.current.then(async () => {
+      const live = connectionRef.current;
+      if (!live || live.channelId !== channelId) return;
+      const nextSpeaking =
+        speaking && !mutedRef.current && speakingLocalRef.current;
+      const supabase = createClient();
+      await supabase
+        .from("voice_states")
+        .update({
+          speaking: nextSpeaking,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("user_id", userId)
+        .eq("channel_id", channelId);
+    });
+    muteWriteRef.current = write.then(
+      () => undefined,
+      () => undefined,
+    );
   }, []);
 
   const setLocalSpeaking = useCallback(
@@ -714,6 +725,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         connectionRef.current?.channelId === args.channelId &&
         connectionRef.current?.serverId === args.serverId;
       if (already) return;
+      const previous = connectionRef.current;
 
       const supabase = createClient();
       const { data: timeouts, error: timeoutError } = await supabase.rpc(
@@ -780,6 +792,23 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         updated_at: new Date().toISOString(),
       };
       const voiceError = await saveVoiceState(row);
+      if (
+        !voiceError &&
+        previous &&
+        (previous.channelId !== args.channelId ||
+          previous.serverId !== args.serverId)
+      ) {
+        // Viewers of the previous channel may not see the new seat. Announce
+        // the leave as soon as the seat moves, including when this join is
+        // later superseded or LiveKit fails. A remove refetch keeps anyone
+        // who is still seated and readable.
+        void publishVoiceRoster(previous.serverId, {
+          type: "remove",
+          user_id: userId,
+          server_id: previous.serverId,
+          channel_id: previous.channelId,
+        });
+      }
       if (op !== voiceOpRef.current) {
         const live = connectionRef.current;
         if (!live) {
