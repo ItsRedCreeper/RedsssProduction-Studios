@@ -3865,6 +3865,7 @@ export function MessengerShell({
     async function load(silent = false) {
       // Avoid competing with critical boot REST unless we're reconciling.
       if (!silent && loadingServersRef.current) return;
+      const fetchStarted = Date.now();
       const { data, error: voiceError } = await supabase
         .from("voice_states")
         .select("*")
@@ -3874,14 +3875,33 @@ export function MessengerShell({
         if (!silent) setError(voiceError.message);
         return;
       }
-      setVoiceStates(
-        (data ?? []).filter((row) => {
-          const tomb = leftTombstones.get(row.user_id);
-          if (tomb == null) return true;
+      const snapshot = (data ?? []).filter((row) => {
+        const tomb = leftTombstones.get(row.user_id);
+        if (tomb == null) return true;
+        const ts = Date.parse(row.updated_at || "") || 0;
+        return ts > tomb;
+      });
+      setVoiceStates((prev) => {
+        const remaining = new Map(
+          prev
+            .filter((row) => row.server_id === serverId)
+            .map((row) => [row.user_id, row]),
+        );
+        const next: VoiceState[] = [];
+        for (const row of snapshot) {
+          const current = remaining.get(row.user_id);
+          remaining.delete(row.user_id);
+          const rowTs = Date.parse(row.updated_at || "") || 0;
+          const curTs = current ? Date.parse(current.updated_at || "") || 0 : 0;
+          if (current && curTs && rowTs && curTs > rowTs) next.push(current);
+          else next.push(row);
+        }
+        for (const row of remaining.values()) {
           const ts = Date.parse(row.updated_at || "") || 0;
-          return ts > tomb;
-        }),
-      );
+          if (ts >= fetchStarted) next.push(row);
+        }
+        return next;
+      });
     }
 
     // Initial snapshot — short yield so servers/messages keep pool priority.

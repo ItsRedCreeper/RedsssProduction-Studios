@@ -481,6 +481,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       session.setOutputDeviceId(devices.outputDeviceId);
       session.setOutputVolume(devices.outputVolume);
       session.setMediaQualityPrefs(mediaQualityRef.current);
+      session.setPublishLocked(speakLockedRef.current);
       sessionRef.current = session;
       applyEffectiveVoiceMutes();
 
@@ -1095,6 +1096,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const lockSpeakPublish = useCallback(async () => {
     speakLockedRef.current = true;
     setSpeakLocked(true);
+    sessionRef.current?.setPublishLocked(true);
     if (!mutedRef.current) {
       setMuted(true);
       mutedRef.current = true;
@@ -1367,6 +1369,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       seatReadyRef.current = true;
       speakLockedRef.current = true;
       setSpeakLocked(true);
+      sessionRef.current?.setPublishLocked(true);
       setConnection(next);
       connectionRef.current = next;
       attachBroadcast(data.channel_id);
@@ -1459,22 +1462,80 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (seatError) return;
       if (!seat) {
         // A throttled background tab can miss the stale window while LiveKit
-        // is still up. Rewrite the seat instead of dropping a live session.
-        if (sessionRef.current?.connected) {
-          await saveVoiceState({
-            user_id: userId,
-            channel_id: channelId,
-            server_id: connectionRef.current.serverId,
-            muted: mutedRef.current,
-            deafened: deafenedRef.current,
-            camera_on: cameraOnRef.current,
-            screen_on: screenSharingRef.current,
-            speaking: speakingLocalRef.current,
-            updated_at: new Date().toISOString(),
-          });
+        // is still up. Rewrite only when the session is still authorized.
+        if (!sessionRef.current?.connected) {
+          void leaveVoice();
           return;
         }
-        void leaveVoice();
+        const [viewRes, connectRes, blockedRes] = await Promise.all([
+          supabase.rpc("user_has_channel_permission", {
+            p_channel_id: channelId,
+            p_permission: "VIEW_CHANNEL",
+          }),
+          supabase.rpc("user_has_channel_permission", {
+            p_channel_id: channelId,
+            p_permission: "CONNECT",
+          }),
+          supabase.rpc("voice_channel_blocked_for_me", {
+            p_channel_id: channelId,
+          }),
+        ]);
+        if (
+          !connectionRef.current ||
+          connectionRef.current.channelId !== channelId
+        ) {
+          return;
+        }
+        if (
+          viewRes.error ||
+          connectRes.error ||
+          blockedRes.error ||
+          viewRes.data !== true ||
+          connectRes.data !== true ||
+          blockedRes.data === true
+        ) {
+          void leaveVoice();
+          return;
+        }
+        const { data: timeouts, error: membershipError } = await supabase.rpc(
+          "get_server_member_timeouts",
+          { p_server_id: connectionRef.current.serverId },
+        );
+        if (membershipError) {
+          void leaveVoice();
+          return;
+        }
+        const ownTimeout = (timeouts ?? []).find(
+          (row) => row.user_id === userId,
+        )?.timed_out_until;
+        if (ownTimeout && Date.parse(ownTimeout) > Date.now()) {
+          void leaveVoice();
+          return;
+        }
+        const saveError = await saveVoiceState({
+          user_id: userId,
+          channel_id: channelId,
+          server_id: connectionRef.current.serverId,
+          muted: mutedRef.current,
+          deafened: deafenedRef.current,
+          camera_on: cameraOnRef.current,
+          screen_on: screenSharingRef.current,
+          speaking: speakingLocalRef.current,
+          updated_at: new Date().toISOString(),
+        });
+        if (saveError) {
+          void leaveVoice();
+          return;
+        }
+        const { data: rewritten, error: rewriteError } = await supabase
+          .from("voice_states")
+          .select("user_id")
+          .eq("user_id", userId)
+          .eq("channel_id", channelId)
+          .maybeSingle();
+        if (rewriteError || !rewritten) {
+          void leaveVoice();
+        }
       }
     }
 
@@ -1555,58 +1616,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       }
 
       if (canSpeak !== true) {
-        speakLockedRef.current = true;
-        setSpeakLocked(true);
-        if (!mutedRef.current) {
-          setMuted(true);
-          mutedRef.current = true;
-          sessionRef.current?.setMuted(true);
-          void persistFlags(true, deafenedRef.current);
-        }
-        // Stop camera / screen — SPEAK revoke must not leave video publishing.
-        const session = sessionRef.current;
-        if (
-          session &&
-          (cameraOnRef.current ||
-            screenSharingRef.current ||
-            cameraQualityPendingRef.current ||
-            screenSharePendingRef.current ||
-            screenQualityPendingRef.current)
-        ) {
-          void (async () => {
-            if (
-              !connectionRef.current ||
-              connectionRef.current.channelId !== channelId
-            ) {
-              return;
-            }
-            const hadCamera =
-              cameraOnRef.current || cameraQualityPendingRef.current;
-            const hadScreen =
-              screenSharingRef.current ||
-              screenSharePendingRef.current ||
-              screenQualityPendingRef.current;
-            cameraOnRef.current = false;
-            screenSharingRef.current = false;
-            if (hadCamera) {
-              await session.setCameraEnabled(false);
-            }
-            if (hadScreen) {
-              playSound("screenshare-stop");
-              await session.setScreenShareEnabled(false);
-            }
-            if (
-              !connectionRef.current ||
-              connectionRef.current.channelId !== channelId
-            ) {
-              return;
-            }
-            await persistMediaFlags(false, false);
-          })();
-        }
+        void lockSpeakPublish();
       } else if (speakLockedRef.current) {
         speakLockedRef.current = false;
         setSpeakLocked(false);
+        sessionRef.current?.setPublishLocked(false);
       }
     }
 
@@ -1632,7 +1646,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("online", onWake);
       window.removeEventListener("focus", onWake);
     };
-  }, [connection, user, leaveVoice, persistFlags, persistMediaFlags]);
+  }, [connection, user, leaveVoice, persistFlags, persistMediaFlags, lockSpeakPublish]);
 
   // Leave when blocked with a seated LiveKit peer (outgoing or inbound).
   useEffect(() => {

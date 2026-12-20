@@ -255,6 +255,7 @@ export class LiveKitMediaSession {
   private room: Room | null = null;
   private closed = false;
   private muted = false;
+  private publishLocked = false;
   private deafened = false;
   private outputVolume = 1;
   private inputVolume = 1;
@@ -527,6 +528,10 @@ export class LiveKitMediaSession {
     this.applyRemoteAudio();
   }
 
+  setPublishLocked(locked: boolean) {
+    this.publishLocked = locked;
+  }
+
   setOutputVolume(volume: number) {
     this.outputVolume = Math.min(1, Math.max(0, volume));
     this.applyRemoteAudio();
@@ -590,6 +595,7 @@ export class LiveKitMediaSession {
   ): Promise<MediaStream | null> {
     const room = this.room;
     if (!room) return null;
+    if (enabled && this.publishLocked) return null;
     if (options?.quality) this.cameraQuality = options.quality;
     const preset = cameraPreset(this.cameraQuality);
     try {
@@ -651,6 +657,7 @@ export class LiveKitMediaSession {
    */
   async applyCameraQuality(quality: CameraQualityId): Promise<MediaStream | null> {
     this.cameraQuality = quality;
+    if (this.publishLocked) return null;
     const room = this.room;
     if (!room || !this.TrackSource) return this.localStreamForSource("camera");
     const pub = room.localParticipant.getTrackPublication(
@@ -669,7 +676,12 @@ export class LiveKitMediaSession {
         await track.restartTrack({ resolution: preset.resolution });
       } else {
         await this.setCameraEnabled(false);
+        if (this.publishLocked) return null;
         return this.setCameraEnabled(true, { quality });
+      }
+      if (this.publishLocked) {
+        await this.setCameraEnabled(false);
+        return null;
       }
       this.emitLocalStreams();
       return this.localStreamForSource("camera");
@@ -678,6 +690,7 @@ export class LiveKitMediaSession {
       // Fall back to stop/start.
       try {
         await this.setCameraEnabled(false);
+        if (this.publishLocked) return null;
         const stream = await this.setCameraEnabled(true, { quality });
         if (!stream) {
           this.opts.onError?.(
@@ -714,6 +727,7 @@ export class LiveKitMediaSession {
       });
       return null;
     }
+    if (enabled && this.publishLocked) return null;
     if (options?.quality) this.screenQuality = options.quality;
     const preset = screenPreset(this.screenQuality);
 
@@ -771,7 +785,12 @@ export class LiveKitMediaSession {
       }
 
       const { videoTrack, displayStream } = display;
-      if (this.closed || this.screenShareGen !== shareGen || this.room !== room) {
+      if (
+        this.closed ||
+        this.publishLocked ||
+        this.screenShareGen !== shareGen ||
+        this.room !== room
+      ) {
         for (const t of displayStream.getTracks()) {
           try {
             t.stop();
@@ -986,6 +1005,7 @@ export class LiveKitMediaSession {
   /** Restart screen share with a new quality while staying in the call. */
   async applyScreenShareSettings(options: ScreenSharePublishOptions): Promise<MediaStream | null> {
     if (options.quality) this.screenQuality = options.quality;
+    if (this.publishLocked) return null;
     const room = this.room;
     if (!room || !this.TrackSource) return null;
     const pub = room.localParticipant.getTrackPublication(
@@ -993,6 +1013,7 @@ export class LiveKitMediaSession {
     );
     if (!pub?.track) return null;
     await this.setScreenShareEnabled(false);
+    if (this.publishLocked) return null;
     const stream = await this.setScreenShareEnabled(true, {
       quality: this.screenQuality,
     });

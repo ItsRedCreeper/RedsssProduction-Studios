@@ -33,6 +33,10 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-18** | High | A 1:1 DM composer could open and send before block and ignore lists loaded | The 1:1 composer stays on Checking conversation until those lists are ready, and `sendDm` refuses the send until then |
 | **P32-19** | Med | Friends → Call could fail while the voice stack was still loading, because the retry reused a stale null `call` from the click | Call start reads a live ref and waits until `startCall` exists or the load times out |
 | **P32-20** | High | Minimizing mini messenger left `shellMounted` true, so session expiry did not send the host page to login | `shellMounted` is true only while the mini shell is actually rendered |
+| **P32-21** | High | Any member could wipe live voice seats by calling `cleanup_stale_voice_states` with a zero or negative `max_age` | The function ignores the client window and always uses 180 seconds |
+| **P32-22** | High | A missing-seat heartbeat rewrite could restore a timed-out, kicked, or blocked occupant, or leave LiveKit up after a failed rewrite | Rewrite rechecks View, Connect, timeout, and block, and leaves if the rewrite fails or the seat is still missing |
+| **P32-23** | High | Speak revoke could still republish camera or screen after a quality restart | Publish stays locked until Speak returns, quality restarts refuse to start tracks while locked, and Speak deny uses the full lock path |
+| **P32-24** | Med | The main voice roster load replaced the whole seat list and could drop a join or revive a leave | Roster loads merge by `updated_at`, honor leave tombstones, and keep rows that arrived after the fetch started |
 
 ## Pass 31
 
