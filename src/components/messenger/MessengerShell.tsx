@@ -688,6 +688,7 @@ export function MessengerShell({
   const activeChannelRef = useRef(activeChannelId);
   const messagesRef = useRef(messages);
   const conversationRef = useRef(activeConversationId);
+  const voiceLeftTombstonesRef = useRef(new Map<string, number>());
   const userIdRef = useRef<string | null>(user?.id ?? null);
   const channelIdsRef = useRef<Set<string>>(new Set());
   const messageIdsRef = useRef<Set<string>>(new Set());
@@ -3709,7 +3710,8 @@ export function MessengerShell({
     let cancelled = false;
     let reconcileTimer: number | null = null;
 
-    const leftTombstones = new Map<string, number>();
+    voiceLeftTombstonesRef.current = new Map();
+    const leftTombstones = voiceLeftTombstonesRef.current;
 
     function upsertLocal(row: VoiceState) {
       if (!row?.user_id || row.server_id !== serverId) return;
@@ -4960,6 +4962,7 @@ export function MessengerShell({
     ) {
       return;
     }
+    if (typingApplyGenRef.current !== typingGen) return;
     if (removed) {
       typingDeletedAtRef.current[userId] = Date.now();
       setter((prev) => {
@@ -4970,7 +4973,6 @@ export function MessengerShell({
       });
       return;
     }
-    if (typingApplyGenRef.current !== typingGen) return;
     const stamped = row?.updated_at ? Date.parse(row.updated_at) : Date.now();
     if (!Number.isNaN(stamped) && Date.now() - stamped > 10_000) return;
     const hydrateStarted = Date.now();
@@ -5013,6 +5015,7 @@ export function MessengerShell({
     setSelfTyping(false);
     setTypingUsers({});
     const typingGen = ++typingApplyGenRef.current;
+    let cancelled = false;
     const supabase = createClient();
     const filter = scopeChannelId
       ? `channel_id=eq.${scopeChannelId}`
@@ -5028,6 +5031,7 @@ export function MessengerShell({
           filter,
         },
         (payload) => {
+          if (cancelled || typingApplyGenRef.current !== typingGen) return;
           const row = (payload.eventType === "DELETE"
             ? payload.old
             : payload.new) as { user_id?: string; updated_at?: string };
@@ -5055,7 +5059,7 @@ export function MessengerShell({
         ? query.eq("channel_id", scopeChannelId)
         : query.eq("conversation_id", scopeConversationId!);
       const { data } = await query;
-      if (typingApplyGenRef.current !== typingGen) return;
+      if (cancelled || typingApplyGenRef.current !== typingGen) return;
       for (const row of data ?? []) {
         void applyTypingRow(row, selfId, setTypingUsers, false, typingGen);
       }
@@ -5077,6 +5081,7 @@ export function MessengerShell({
       });
     }, 400);
     return () => {
+      cancelled = true;
       typingApplyGenRef.current += 1;
       window.clearInterval(tick);
       if (typingWantedRef.current && user?.id) {
@@ -5879,15 +5884,49 @@ export function MessengerShell({
   // VIEW_CHANNEL regain does not replay missed voice_states events.
   useEffect(() => {
     if (!activeServerId || previewMode) return;
+    const serverId = activeServerId;
+    const visibleIds = new Set(visibleVoiceChannelKey.split("|").filter(Boolean));
     let cancelled = false;
     const supabase = createClient();
+    const fetchStarted = Date.now();
     void supabase
       .from("voice_states")
       .select("*")
-      .eq("server_id", activeServerId)
+      .eq("server_id", serverId)
       .then(({ data, error }) => {
         if (cancelled || error) return;
-        setVoiceStates(data ?? []);
+        if (routeServerRef.current !== serverId) return;
+        const snapshot = (data ?? []).filter((row) => {
+          if (row.server_id !== serverId) return false;
+          if (!visibleIds.has(row.channel_id)) return false;
+          const tomb = voiceLeftTombstonesRef.current.get(row.user_id);
+          if (tomb == null) return true;
+          const ts = Date.parse(row.updated_at || "") || 0;
+          return ts > tomb;
+        });
+        setVoiceStates((prev) => {
+          const remaining = new Map(
+            prev
+              .filter((row) => row.server_id === serverId)
+              .map((row) => [row.user_id, row]),
+          );
+          const next: VoiceState[] = [];
+          for (const row of snapshot) {
+            const current = remaining.get(row.user_id);
+            remaining.delete(row.user_id);
+            const rowTs = Date.parse(row.updated_at || "") || 0;
+            const curTs = current ? Date.parse(current.updated_at || "") || 0 : 0;
+            if (current && curTs && rowTs && curTs > rowTs) next.push(current);
+            else next.push(row);
+          }
+          for (const row of remaining.values()) {
+            const ts = Date.parse(row.updated_at || "") || 0;
+            if (ts >= fetchStarted && visibleIds.has(row.channel_id)) {
+              next.push(row);
+            }
+          }
+          return next;
+        });
       });
     return () => {
       cancelled = true;
@@ -5907,6 +5946,7 @@ export function MessengerShell({
     if (!activeServerId || previewMode || !visibleVoiceChannelKey) return;
     const serverId = activeServerId;
     const supabase = createClient();
+    let cancelled = false;
     const channelIds = visibleVoiceChannelKey.split("|").filter(Boolean);
     const rosterChannels = channelIds.map((channelId) =>
       supabase
@@ -5926,9 +5966,13 @@ export function MessengerShell({
               .eq("server_id", serverId)
               .maybeSingle()
               .then(({ data }) => {
+                if (cancelled || routeServerRef.current !== serverId) return;
                 if (!data) return;
                 const incoming = data as VoiceState;
+                if (incoming.server_id !== serverId) return;
+                const tomb = voiceLeftTombstonesRef.current.get(userId);
                 const incomingTs = Date.parse(incoming.updated_at || "") || 0;
+                if (tomb != null && incomingTs <= tomb) return;
                 setVoiceStates((prev) => {
                   const idx = prev.findIndex((row) => row.user_id === userId);
                   if (idx === -1) return [...prev, incoming];
@@ -5953,6 +5997,7 @@ export function MessengerShell({
               .eq("user_id", msg.user_id)
               .maybeSingle()
               .then(({ data, error }) => {
+                if (cancelled || routeServerRef.current !== serverId) return;
                 if (error) return;
                 if (data && data.server_id === serverId) return;
                 setVoiceStates((prev) =>
@@ -5964,6 +6009,7 @@ export function MessengerShell({
         .subscribe(),
     );
     return () => {
+      cancelled = true;
       for (const roster of rosterChannels) void supabase.removeChannel(roster);
     };
   }, [activeServerId, previewMode, visibleVoiceChannelKey, realtimeEpoch]);
@@ -7199,9 +7245,15 @@ export function MessengerShell({
     const map = new Map<string, ChatMessage>();
     const source = dmMode ? unblockedDmMessages : unblockedMessages;
     for (const message of pinnedExtra) {
-      if (message.pinned && !isMessageHidden(message.user_id)) {
-        map.set(message.id, message);
+      if (!message.pinned || isMessageHidden(message.user_id)) continue;
+      if (dmMode) {
+        if (activeConversationId && message.channel_id !== activeConversationId) {
+          continue;
+        }
+      } else if (activeChannelId && message.channel_id !== activeChannelId) {
+        continue;
       }
+      map.set(message.id, message);
     }
     for (const message of source) {
       // A loaded unpin must win over a stale pinnedExtra row after reconnect.
@@ -7242,6 +7294,8 @@ export function MessengerShell({
     enforceLiveHistoryWindow,
     historyWindowTick,
     messages,
+    activeChannelId,
+    activeConversationId,
   ]);
 
   const searchNeedle =
@@ -9148,6 +9202,8 @@ export function MessengerShell({
     if (message.is_system) return;
     const next = !message.pinned;
     const isDm = pane === "home" || dmMode;
+    const pinScopeChannelId = activeChannelId;
+    const pinScopeConversationId = activeConversationId;
     // Discord: channel pins require Manage Messages (DM participants may pin).
     if (!isDm && !canManageMessages && !isServerOwner && !myPerms.ADMINISTRATOR) {
       setError("You don't have permission to pin messages.");
@@ -9156,7 +9212,9 @@ export function MessengerShell({
     if (next && pane === "server" && activeChannelId) {
       const pinnedCount = [
         ...messages.filter((item) => item.pinned && item.channel_id === activeChannelId),
-        ...pinnedExtra.filter((item) => item.pinned),
+        ...pinnedExtra.filter(
+          (item) => item.pinned && item.channel_id === activeChannelId,
+        ),
       ].filter(
         (item, index, list) =>
           list.findIndex((other) => other.id === item.id) === index,
@@ -9191,28 +9249,33 @@ export function MessengerShell({
       .eq("id", message.id)
       .select("id");
     if (updateError || !updatedRows?.length) {
-      if (isDm) {
-        setDmMessages((prev) =>
-          prev.map((item) =>
-            item.id === message.id ? { ...item, pinned: message.pinned } : item,
-          ),
-        );
-      } else {
-        setMessages((prev) =>
-          prev.map((item) =>
-            item.id === message.id ? { ...item, pinned: message.pinned } : item,
-          ),
-        );
-      }
-      setPinnedExtra((prev) => {
-        const updated = prev.map((item) =>
-          item.id === message.id ? { ...item, pinned: message.pinned } : item,
-        );
-        if (message.pinned && !updated.some((item) => item.id === message.id)) {
-          return [{ ...message, pinned: true }, ...updated];
+      const stillOnPinScope = isDm
+        ? conversationRef.current === pinScopeConversationId
+        : activeChannelRef.current === pinScopeChannelId;
+      if (stillOnPinScope) {
+        if (isDm) {
+          setDmMessages((prev) =>
+            prev.map((item) =>
+              item.id === message.id ? { ...item, pinned: message.pinned } : item,
+            ),
+          );
+        } else {
+          setMessages((prev) =>
+            prev.map((item) =>
+              item.id === message.id ? { ...item, pinned: message.pinned } : item,
+            ),
+          );
         }
-        return updated.filter((item) => item.pinned);
-      });
+        setPinnedExtra((prev) => {
+          const updated = prev.map((item) =>
+            item.id === message.id ? { ...item, pinned: message.pinned } : item,
+          );
+          if (message.pinned && !updated.some((item) => item.id === message.id)) {
+            return [{ ...message, pinned: true }, ...updated];
+          }
+          return updated.filter((item) => item.pinned);
+        });
+      }
       setError(updateError?.message ?? "Could not update that pin.");
       return;
     }

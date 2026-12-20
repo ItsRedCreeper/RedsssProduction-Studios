@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 31 in progress: category RLS and View Channel catalog refresh)
+**Last updated:** 2026-12-20 (Pass 31 in progress: roster, pin, and typing switch guards)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -15,6 +15,10 @@ Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default
 |---|---|---|---|
 | **P31-1** | High | Category RLS asked `channels` through the viewer's own SELECT, so hidden private channels disappeared and a Manage Channels member could read or change a category they cannot view | `private.category_has_channels` and `private.category_has_unviewable_channel` see every channel in the category. Empty-category manage access stays only when the helper reports zero rows |
 | **P31-2** | High | Losing View Channel through an overwrite often never reached the victim, because Realtime does not deliver an UPDATE they can no longer SELECT | The open server refetches viewable channels every 15s, and a View Channel history error reloads the catalog immediately |
+| **P31-3** | Med | Voice roster broadcasts could apply after a server switch, and a late remove could drop a seat that had already moved | Roster fetches ignore cancelled or stale-server results, and a remove drops the user only when they are no longer seated on that server |
+| **P31-4** | Med | The View Channel roster reload replaced the whole seat list and could resurrect someone who had just left | The reload merges by `updated_at`, honors leave tombstones, and keeps only seats in currently visible voice channels |
+| **P31-5** | Med | A failed pin or unpin could restore the previous channel’s pins after a switch | Rollback runs only if the original channel or DM is still open, and the pins list ignores extras from another scope |
+| **P31-6** | Med | Typing snapshots and late deletes could paint or clear typers on the newly opened channel or DM | Typing applies only while the same generation is current, including deletes and the initial snapshot |
 
 ## Pass 30
 
