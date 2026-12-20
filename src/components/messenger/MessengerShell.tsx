@@ -179,6 +179,7 @@ import {
 } from "@/lib/message-media";
 import {
   collectCustomEmojiIds,
+  composerDraftHasContent,
   resolveEmojiShortcodes,
   type ServerEmoji,
 } from "@/lib/emoji";
@@ -893,11 +894,30 @@ export function MessengerShell({
   const scopeRef = useRef(scope);
   const draftRef = useRef(draft);
   const draftsByScopeRef = useRef(new Map<string, string>());
+  const filesByScopeRef = useRef(new Map<string, PendingAttachment[]>());
+  const pendingFilesRef = useRef(pendingFiles);
+  pendingFilesRef.current = pendingFiles;
+  const expandedDraftRef = useRef("");
+  const draftSaveScopeRef = useRef(scope);
+  if (draftSaveScopeRef.current !== scope) {
+    const current = draftRef.current;
+    draftsByScopeRef.current.set(
+      draftSaveScopeRef.current,
+      current ? expandedDraftRef.current || current : "",
+    );
+    filesByScopeRef.current.set(
+      draftSaveScopeRef.current,
+      pendingFilesRef.current,
+    );
+    draftSaveScopeRef.current = scope;
+  }
   const scopeSettled = scopeRef.current === scope;
   const composerDraft = scopeSettled
     ? draft
     : (draftsByScopeRef.current.get(scope) ?? "");
-  const composerFiles = scopeSettled ? pendingFiles : [];
+  const composerFiles = scopeSettled
+    ? pendingFiles
+    : (filesByScopeRef.current.get(scope) ?? []);
   const composerReply = scopeSettled ? replyTo : null;
   draftRef.current = draft;
   /** Bumped on browser online / realtime drop so channel/DM effects refetch. */
@@ -905,6 +925,7 @@ export function MessengerShell({
   /** Remounts realtime subscriptions after CHANNEL_ERROR / TIMED_OUT. */
   const [realtimeEpoch, setRealtimeEpoch] = useState(0);
   const uploadAbortRef = useRef<AbortController | null>(null);
+  const chooseFilesChainRef = useRef(Promise.resolve());
   const [settingsServerId, setSettingsServerId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1245,7 +1266,16 @@ export function MessengerShell({
   useEffect(() => {
     const prevScope = scopeRef.current;
     if (prevScope === scope) return;
-    draftsByScopeRef.current.set(prevScope, draftRef.current);
+    if (!draftsByScopeRef.current.has(prevScope)) {
+      const current = draftRef.current;
+      draftsByScopeRef.current.set(
+        prevScope,
+        current ? expandedDraftRef.current || current : "",
+      );
+    }
+    if (!filesByScopeRef.current.has(prevScope)) {
+      filesByScopeRef.current.set(prevScope, pendingFilesRef.current);
+    }
     scopeRef.current = scope;
     sendRequest.current += 1;
     sendingRef.current = false;
@@ -1253,14 +1283,13 @@ export function MessengerShell({
     uploadAbortRef.current?.abort();
     uploadAbortRef.current = null;
     setDraft(draftsByScopeRef.current.get(scope) ?? "");
+    expandedDraftRef.current = draftsByScopeRef.current.get(scope) ?? "";
     setReplyTo(null);
     setReplyPing(true);
-    setPendingFiles((prev) => {
-      for (const item of prev) {
-        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-      }
-      return [];
-    });
+    const restoredFiles = filesByScopeRef.current.get(scope) ?? [];
+    filesByScopeRef.current.delete(scope);
+    pendingFilesRef.current = restoredFiles;
+    setPendingFiles(restoredFiles);
     setSearchQuery("");
     setSearchOpen(false);
     setPinsOpen(false);
@@ -2396,7 +2425,7 @@ export function MessengerShell({
         .rpc("list_channel_threads", { p_server_id: serverId })
         .then(({ data }) => {
           if (cancelled || routeServerRef.current !== serverId) return;
-          setChannelThreads((data ?? []).filter((thread) => !thread.archived));
+          setChannelThreads(data ?? []);
           setThreadsReadyFor(serverId);
         });
       void supabase
@@ -3291,7 +3320,7 @@ export function MessengerShell({
       .rpc("list_channel_threads", { p_server_id: serverId })
       .then(({ data }) => {
         if (routeServerRef.current !== serverId) return;
-        setChannelThreads((data ?? []).filter((thread) => !thread.archived));
+        setChannelThreads(data ?? []);
       });
     const channel = supabase
       .channel(`channel-threads:${serverId}`)
@@ -3309,7 +3338,7 @@ export function MessengerShell({
             .rpc("list_channel_threads", { p_server_id: serverId })
             .then(({ data }) => {
               if (routeServerRef.current !== serverId) return;
-              setChannelThreads((data ?? []).filter((thread) => !thread.archived));
+              setChannelThreads(data ?? []);
             });
         },
       )
@@ -6433,6 +6462,11 @@ export function MessengerShell({
   const activeThreadMeta = activeThreadId
     ? channelThreads.find((thread) => thread.id === activeThreadId) ?? null
     : null;
+  const canPostInActiveThread =
+    !activeThreadMeta?.archived ||
+    isServerOwner ||
+    !!myPerms.ADMINISTRATOR ||
+    canManageMessages;
   const threadIdByStarterMessageId = useMemo(() => {
     const map: Record<string, string> = {};
     for (const thread of channelThreads) {
@@ -6979,6 +7013,10 @@ export function MessengerShell({
       );
       return;
     }
+    if (!canPostInActiveThread) {
+      setError("This thread is archived.");
+      return;
+    }
     const slowmode = activeChannel.slowmode_seconds ?? 0;
     if (slowmode > 0 && !canBypassSlowmode) {
       const last = lastChannelSendAt.current[activeChannelId] ?? 0;
@@ -6992,14 +7030,13 @@ export function MessengerShell({
     }
     const channelId = activeChannelId;
     let content = (contentOverride ?? draft).trim();
-    if (/^\/poll(\s|$)/i.test(content.trimStart())) {
+    if (/^\/poll$/i.test(content)) {
       setPollOpen(true);
-      setDraft("");
       return;
     }
     const slashExpanded = content ? expandSlashCommand(content) : null;
     if (slashExpanded !== null) content = slashExpanded;
-    const filesSnapshot = pendingFiles;
+    const filesSnapshot = pendingFilesRef.current;
     if (!content && filesSnapshot.length === 0) return;
     if (content.length > MESSAGE_MAX) {
       setError(MESSAGE_MAX_REACHED);
@@ -7054,7 +7091,7 @@ export function MessengerShell({
     const restoreComposer = () => {
       // Don't dump a failed draft into a different channel/DM, or overwrite newly typed text.
       if (scopeRef.current !== sendScope) return;
-      setDraft((cur) => (cur.trim() ? cur : content));
+      setDraft((cur) => (composerDraftHasContent(cur) ? cur : content));
       setPendingFiles((cur) => (cur.length ? cur : filesSnapshot));
       if (replySnapshot) setReplyTo(replySnapshot);
       setReplyPing(pingReply);
@@ -7191,7 +7228,9 @@ export function MessengerShell({
       .single();
 
     if (!sendStillCurrent()) {
-      delete lastChannelSendAt.current[channelId];
+      if (insertError || !data) {
+        delete lastChannelSendAt.current[channelId];
+      }
       if (!insertError && data) {
         const saved: ChatMessage = {
           ...data,
@@ -7369,18 +7408,22 @@ export function MessengerShell({
       setError("Unignore them to message them.");
       return;
     }
+    const filesAtStart = pendingFilesRef.current;
     if (otherId) {
       sendingRef.current = true;
+      setSending(true);
       const { blockedByThem } = await loadIsBlockedBy(otherId);
       if (
         activeConversationId !== conversationId ||
         scopeRef.current !== sendScope
       ) {
         sendingRef.current = false;
+        setSending(false);
         return;
       }
       if (blockedByThem) {
         sendingRef.current = false;
+        setSending(false);
         setDmBlockedByThem(true);
         setError("This user has blocked you.");
         return;
@@ -7395,28 +7438,36 @@ export function MessengerShell({
         scopeRef.current !== sendScope
       ) {
         sendingRef.current = false;
+        setSending(false);
         return;
       }
       if (ignoreError || ignoredEither) {
         sendingRef.current = false;
+        setSending(false);
         setDmIgnoredByThem(true);
         setError("This conversation isn't accepting messages.");
         return;
       }
     }
-    const content = (contentOverride ?? draftSnapshot).trim();
-    const filesSnapshot = pendingFiles;
+    let content = (contentOverride ?? draftSnapshot).trim();
+    const slashExpanded = content ? expandSlashCommand(content) : null;
+    if (slashExpanded !== null) content = slashExpanded;
+    const filesSnapshot =
+      pendingFilesRef.current.length > 0 ? pendingFilesRef.current : filesAtStart;
     if (!content && filesSnapshot.length === 0) {
       sendingRef.current = false;
+      setSending(false);
       return;
     }
     if (content.length > MESSAGE_MAX) {
       sendingRef.current = false;
+      setSending(false);
       setError(MESSAGE_MAX_REACHED);
       return;
     }
     if (filesSnapshot.some((item) => item.file.size > MAX_ATTACHMENT_BYTES)) {
       sendingRef.current = false;
+      setSending(false);
       setError("One or more files are too large.");
       return;
     }
@@ -7425,6 +7476,7 @@ export function MessengerShell({
       scopeRef.current !== sendScope
     ) {
       sendingRef.current = false;
+      setSending(false);
       return;
     }
     const text = content
@@ -7435,7 +7487,7 @@ export function MessengerShell({
     const replySnapshot = replyTo;
     const restoreComposer = () => {
       if (scopeRef.current !== sendScope) return;
-      setDraft((cur) => (cur.trim() ? cur : content));
+      setDraft((cur) => (composerDraftHasContent(cur) ? cur : content));
       setPendingFiles((cur) => (cur.length ? cur : filesSnapshot));
       if (replySnapshot) setReplyTo(replySnapshot);
     };
@@ -7509,6 +7561,11 @@ export function MessengerShell({
       }
       if (uploaded.error || !uploaded.attachment) {
         if (uploaded.error === "aborted") {
+          setDmMessages((prev) => prev.filter((m) => m.id !== tempId));
+          if (content && scopeRef.current !== sendScope) {
+            draftsByScopeRef.current.set(sendScope, content);
+          }
+          restoreComposer();
           sendingRef.current = false;
           setSending(false);
           return;
@@ -7968,7 +8025,13 @@ export function MessengerShell({
 
   function editLastOwnMessage() {
     if (!user) return;
-    const list = dmMode ? visibleDmMessages : visibleMessages;
+    const list = dmMode
+      ? activeConversationId
+        ? unblockedDmMessages.filter(
+            (message) => message.channel_id === activeConversationId,
+          )
+        : unblockedDmMessages
+      : threadScopedMessages;
     for (let i = list.length - 1; i >= 0; i -= 1) {
       const message = list[i];
       if (
@@ -8231,7 +8294,7 @@ export function MessengerShell({
         (thread) => thread.starter_message_id === message.id,
       );
       if (archivedOrLive) {
-        setChannelThreads((existingAll ?? []).filter((thread) => !thread.archived));
+        setChannelThreads(existingAll ?? []);
         setActiveThreadId(archivedOrLive.id);
         return;
       }
@@ -8256,8 +8319,7 @@ export function MessengerShell({
         setError(listError.message);
         return;
       }
-      const rows = (data ?? []).filter((thread) => !thread.archived);
-      setChannelThreads(rows);
+      setChannelThreads(data ?? []);
       const created = (data ?? []).find(
         (thread) => thread.starter_message_id === message.id,
       );
@@ -8340,11 +8402,11 @@ export function MessengerShell({
     question: string;
     options: string[];
     allowMultiple: boolean;
-  }) {
-    if (!user || !activeChannelId || !canSendMessages || channelPending) return;
+  }): Promise<boolean> {
+    if (!user || !activeChannelId || !canSendMessages || channelPending) return false;
     if (viewAsRoleId) {
       setError("Exit role preview to send messages.");
-      return;
+      return false;
     }
     if (isTimedOut) {
       setError(
@@ -8352,7 +8414,11 @@ export function MessengerShell({
           ? `You are timed out until ${timedOutUntilLabel}.`
           : "You are timed out.",
       );
-      return;
+      return false;
+    }
+    if (!canPostInActiveThread) {
+      setError("This thread is archived.");
+      return false;
     }
     const slowmode = activeChannel?.slowmode_seconds ?? 0;
     if (slowmode > 0 && !canBypassSlowmode) {
@@ -8362,7 +8428,7 @@ export function MessengerShell({
         setError(
           `Slowmode is on — wait ${Math.ceil(waitMs / 1000)}s before sending again.`,
         );
-        return;
+        return false;
       }
     }
     const channelId = activeChannelId;
@@ -8385,9 +8451,10 @@ export function MessengerShell({
     if (insertError || !data) {
       delete lastChannelSendAt.current[channelId];
       setError(insertError?.message ?? "Could not create poll.");
-      return;
+      return false;
     }
     lastChannelSendAt.current[channelId] = Date.now();
+    if (/^\/poll$/i.test(draftRef.current.trim())) setDraft("");
     if (activeChannelRef.current === channelId) {
       setMessages((prev) =>
         prev.some((m) => m.id === data.id)
@@ -8405,6 +8472,7 @@ export function MessengerShell({
             ],
       );
     }
+    return true;
   }
 
   async function votePoll(messageId: string, optionIndex: number) {
@@ -8591,9 +8659,23 @@ export function MessengerShell({
 
   async function chooseFiles(files: File[]) {
     if (files.length === 0) return;
+    const run = chooseFilesChainRef.current.then(() => chooseFilesNow(files));
+    chooseFilesChainRef.current = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    await run;
+  }
+
+  async function chooseFilesNow(files: File[]) {
+    if (files.length === 0) return;
     const startScope = scopeRef.current;
     setError(null);
-    const remaining = MAX_ATTACHMENTS_PER_MESSAGE - pendingFiles.length;
+    const currentCount =
+      scopeRef.current === startScope
+        ? pendingFilesRef.current.length
+        : (filesByScopeRef.current.get(startScope)?.length ?? 0);
+    const remaining = MAX_ATTACHMENTS_PER_MESSAGE - currentCount;
     if (remaining <= 0) {
       setError(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files.`);
       return;
@@ -8630,15 +8712,29 @@ export function MessengerShell({
         spoiler: false,
       });
     }
+    if (next.length === 0) return;
     if (scopeRef.current !== startScope) {
-      for (const item of next) {
+      const stored = filesByScopeRef.current.get(startScope) ?? [];
+      const room = MAX_ATTACHMENTS_PER_MESSAGE - stored.length;
+      const keep = next.slice(0, Math.max(0, room));
+      for (const item of next.slice(keep.length)) {
         if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      }
+      if (keep.length > 0) {
+        filesByScopeRef.current.set(startScope, [...stored, ...keep]);
       }
       return;
     }
-    if (next.length > 0) {
-      setPendingFiles((prev) => [...prev, ...next]);
-    }
+    setPendingFiles((prev) => {
+      const room = MAX_ATTACHMENTS_PER_MESSAGE - prev.length;
+      const keep = next.slice(0, Math.max(0, room));
+      for (const item of next.slice(keep.length)) {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      }
+      const merged = keep.length ? [...prev, ...keep] : prev;
+      pendingFilesRef.current = merged;
+      return merged;
+    });
   }
 
   function removePendingFile(id: string) {
@@ -8660,7 +8756,7 @@ export function MessengerShell({
   async function pickGif(gif: GifResult) {
     const startScope = scopeRef.current;
     setError(null);
-    if (pendingFiles.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+    if (pendingFilesRef.current.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
       setError(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files.`);
       return;
     }
@@ -8687,7 +8783,7 @@ export function MessengerShell({
   async function pickSticker(sticker: { id: string; name: string; url: string }) {
     const startScope = scopeRef.current;
     setError(null);
-    if (pendingFiles.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+    if (pendingFilesRef.current.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
       setError(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files.`);
       return;
     }
@@ -9760,6 +9856,10 @@ export function MessengerShell({
                 You are timed out
                 {timedOutUntilLabel ? ` until ${timedOutUntilLabel}` : ""}.
               </div>
+            ) : textMode && !canPostInActiveThread ? (
+              <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
+                This thread is archived.
+              </div>
             ) : (
               <MessageComposer
                 key={`composer:${scope}`}
@@ -9832,6 +9932,10 @@ export function MessengerShell({
                 onTypingStop={publishTypingStop}
                 onLimitReached={setError}
                 onEditLastOwnMessage={editLastOwnMessage}
+                onPersistDraft={(expanded) => {
+                  draftsByScopeRef.current.set(scope, expanded);
+                  if (scopeRef.current === scope) expandedDraftRef.current = expanded;
+                }}
                 onSubmit={(content) => {
                   if (dmMode) void sendDm(content);
                   else void sendChannel(content);
@@ -9970,6 +10074,11 @@ export function MessengerShell({
                 requestEditMessageId={viewAsRoleId ? null : requestEditMessageId}
                 onRequestEditConsumed={() => setRequestEditMessageId(null)}
               />
+              {!canPostInActiveThread ? (
+                <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
+                  This thread is archived.
+                </div>
+              ) : (
               <MessageComposer
                 key={`composer:${scope}`}
                 placeholder={
@@ -10031,8 +10140,13 @@ export function MessengerShell({
                 onTypingStop={publishTypingStop}
                 onLimitReached={setError}
                 onEditLastOwnMessage={editLastOwnMessage}
+                onPersistDraft={(expanded) => {
+                  draftsByScopeRef.current.set(scope, expanded);
+                  if (scopeRef.current === scope) expandedDraftRef.current = expanded;
+                }}
                 onSubmit={(content) => void sendChannel(content)}
               />
+              )}
             </div>
           </aside>
         )}
@@ -10180,7 +10294,7 @@ export function MessengerShell({
       <CreatePollModal
         open={pollOpen}
         onClose={() => setPollOpen(false)}
-        onCreate={(poll) => void postPoll(poll)}
+        onCreate={(poll) => postPoll(poll)}
       />
 
       {user && activeServer && settingsOpen && settingsServerId === activeServer.id && (

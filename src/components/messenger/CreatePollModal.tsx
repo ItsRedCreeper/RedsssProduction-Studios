@@ -11,7 +11,7 @@ type CreatePollModalProps = {
     question: string;
     options: string[];
     allowMultiple: boolean;
-  }) => void;
+  }) => boolean | Promise<boolean>;
 };
 
 export function CreatePollModal({
@@ -22,6 +22,7 @@ export function CreatePollModal({
   const [question, setQuestion] = useState("");
   const [options, setOptions] = useState(["", ""]);
   const [allowMultiple, setAllowMultiple] = useState(false);
+  const [posting, setPosting] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
 
@@ -30,6 +31,7 @@ export function CreatePollModal({
     setQuestion("");
     setOptions(["", ""]);
     setAllowMultiple(false);
+    setPosting(false);
     setError(null);
   }, [open]);
 
@@ -37,8 +39,9 @@ export function CreatePollModal({
 
   if (!open) return null;
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
+    if (posting) return;
     const cleaned = options.map((item) => item.trim()).filter(Boolean);
     if (!question.trim() || cleaned.length < 2) return;
     const seen = new Set<string>();
@@ -54,12 +57,17 @@ export function CreatePollModal({
       return;
     }
     setError(null);
-    onCreate({
-      question: question.trim(),
-      options: unique.slice(0, 10),
-      allowMultiple,
-    });
-    onClose();
+    setPosting(true);
+    try {
+      const created = await onCreate({
+        question: question.trim(),
+        options: unique.slice(0, 10),
+        allowMultiple,
+      });
+      if (created) onClose();
+    } finally {
+      setPosting(false);
+    }
   }
 
   return (
@@ -165,12 +173,13 @@ export function CreatePollModal({
             <button
               type="submit"
               disabled={
+                posting ||
                 !question.trim() ||
                 options.map((o) => o.trim()).filter(Boolean).length < 2
               }
               className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
             >
-              Post Poll
+              {posting ? "Posting…" : "Post Poll"}
             </button>
           </div>
         </div>

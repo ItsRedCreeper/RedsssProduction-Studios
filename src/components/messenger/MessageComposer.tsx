@@ -122,6 +122,8 @@ type MessageComposerProps = {
   /** Empty composer + ↑ edits your last message when provided. */
   onEditLastOwnMessage?: () => void;
   onLimitReached?: (message: string) => void;
+  /** Expanded draft (emoji chips → tokens) so scope switches can restore chips. */
+  onPersistDraft?: (expanded: string) => void;
 };
 
 const TEXTAREA_MIN_PX = 24;
@@ -169,6 +171,7 @@ export function MessageComposer({
   onTypingStop,
   onEditLastOwnMessage,
   onLimitReached,
+  onPersistDraft,
 }: MessageComposerProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -280,6 +283,25 @@ export function MessageComposer({
     );
   }
 
+  const draftLiveRef = useRef(draft);
+  draftLiveRef.current = draft;
+  const expandForSendRef = useRef(expandForSend);
+  expandForSendRef.current = expandForSend;
+  const onPersistDraftRef = useRef(onPersistDraft);
+  onPersistDraftRef.current = onPersistDraft;
+
+  useLayoutEffect(() => {
+    onPersistDraftRef.current?.(expandForSendRef.current(draftLiveRef.current));
+  }, [draft, slotVersion, customEmojis, preferredServerId]);
+
+  useLayoutEffect(() => {
+    return () => {
+      onPersistDraftRef.current?.(
+        expandForSendRef.current(draftLiveRef.current),
+      );
+    };
+  }, []);
+
   /** Collapse completed `:name:` / pasted `<:name:id>` into emoji chips. */
   function collapseShortcodes(value: string, cursor: number) {
     if (!value.includes(":") && !value.includes("<")) {
@@ -376,6 +398,14 @@ export function MessageComposer({
       setSlotVersion((v) => v + 1);
     }
   }, [draft]);
+
+  // Restored drafts store Discord tokens. Rebuild chips after remount or a failed send.
+  useLayoutEffect(() => {
+    if (slotListRef.current.length > 0) return;
+    if (!/<(?:a)?:[a-zA-Z0-9_]{2,32}:[0-9a-f-]{36}>/i.test(draft)) return;
+    const collapsed = collapseShortcodes(draft, draft.length);
+    if (collapsed.changed && collapsed.value !== draft) onDraft(collapsed.value);
+  }, [draft, onDraft]);
 
   useLayoutEffect(() => {
     resizeTextarea(inputRef.current);
@@ -643,6 +673,7 @@ export function MessageComposer({
     const before = draft.slice(0, emojiQuery.start);
     const after = draft.slice(inputRef.current?.selectionStart ?? draft.length);
     const base = `${before}${after}`;
+    reconcileSlots(draft, base);
     const slot = insertEmojiSlot(emoji, base, before.length);
     const next = `${before}${slot}${after}`;
     onDraft(next.length > MESSAGE_MAX ? next.slice(0, MESSAGE_MAX) : next);
@@ -1051,7 +1082,7 @@ export function MessageComposer({
                 const raw = event.target.value;
                 const sel = el.selectionStart;
                 const { cursor, changed } = setDraftValue(raw, sel);
-                if (raw.trim()) bumpTyping();
+                if (composerDraftHasContent(raw)) bumpTyping();
                 else clearTypingSoon();
                 resizeTextarea(el);
                 // Only re-seat the caret when shortcodes collapsed into chips.

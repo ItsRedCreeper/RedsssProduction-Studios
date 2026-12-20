@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: voice restore and SPEAK publish lock)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: composer send, drafts, and archived threads)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -40,6 +40,10 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-25** | Low | Quote spoilers were visible, local deletes left child quotes, YouTube matching accepted lookalike hosts, and mention stripping collapsed whitespace | Quotes redact spoilers. Deletes stub children. YouTube requires a real host. Mention stripping leaves spacing alone |
 | **P30-26** | Med | Voice restore left `screen_on` true with no screen track, SPEAK loss waited up to 8s to stop camera/screen, and join could open the share picker before the SPEAK check | Restore clears camera and screen flags. SPEAK loss stops publish immediately. Join stays publish-locked until the first SPEAK check |
 | **P30-27** | Low | Screen-share system denials were treated as picker cancels, SPEAK-locked share was silent, and voice page-share Escape bypassed the overlay stack | System denials surface an error. Locked share/camera explains the refusal. Voice page share uses the overlay Escape stack |
+| **P30-28** | Med | Custom-emoji-only drafts vanished on send or failed restore, and switching channels dropped attached files and emoji chips | Drafts store expanded emoji tokens and rebuild chips. Pending files stay with their channel or DM. Failed restores keep chip-only text |
+| **P30-29** | Med | DM sends could drop files added during the block check, slash commands stayed raw, and an aborted upload left a stuck optimistic bubble | Files are snapshotted around the check. DM slash commands expand. Aborted DM uploads restore the composer |
+| **P30-30** | Med | `/poll` wiped the draft before a poll existed, the modal closed before insert finished, and opening an archived thread left a composer that could not post | `/poll` keeps the draft until the poll posts. The modal stays open on failure. Archived threads open with the composer locked unless the viewer can manage messages |
+| **P30-31** | Low | Attachment picks could exceed the cap, Arrow-up edit followed search results, chip-only drafts did not publish typing, a successful send after a scope switch reset slowmode, and emoji suggestions could desync chips | Picks are serialized against the live cap. Edit uses the unfiltered timeline. Typing, slowmode, and suggestion slots stay aligned |
 
 ### Intentionally left alone
 
@@ -56,7 +60,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - Closing a DM keeps history.
 - Private-server custom emoji still cannot render for a DM recipient who is not a member. Opening those files would expose private-server assets.
 - Deleting a message still leaves the storage object. Unmentioned leftovers are no longer readable through a planted path.
-- Overlay stacking, slash commands in DMs, and draft emoji-slot restore were left as lower-impact UI gaps. Expanded call stage still paints above the navbar voice menu.
+- Overlay stacking was left as a lower-impact UI gap. Expanded call stage still paints above the navbar voice menu.
 - GoTrue password and email changes while a Google link is pending cannot be gated without an Auth hook.
 - The single-session seat is client session UI, not a data-plane authorization boundary.
 
