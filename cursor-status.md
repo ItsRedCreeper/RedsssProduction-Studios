@@ -44,6 +44,11 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-29** | Med | Friends → Message still ran after the peer ignored you, then dumped the user on Home | Message uses the same ignore check as Call, and a failed DM open shows the error instead of routing Home |
 | **P32-30** | Med | Home’s online-friends count could include ignored friends while block/ignore lists were still loading | The strip stays on Checking who’s online until both lists have loaded |
 | **P32-31** | Med | Friend favorites did not reload after a direct account switch | Favorites clear and reload for the signed-in user, ignoring stale responses |
+| **P32-32** | High | Thread search could show hidden or history-gated messages that the timeline still hides | Extra thread hits use the same hide, channel, and live-history rules as the timeline |
+| **P32-33** | Med | Thread search missed on-screen mention names because it only matched stored tokens | Search also loads recent thread rows and matches decoded mention text, nicknames, and poll text |
+| **P32-34** | Med | Jumping from a search hit in a thread closed search first and then looked on the main timeline | Jump resolves the thread from extra hits before search closes, then opens that thread |
+| **P32-35** | High | Mention picker labels could still collide with another member’s nickname or username | Picker labels use the same uniqueness set as encode, and a fully colliding name inserts the `<@id>` token |
+| **P32-36** | High | The default `@everyone` role was still mentionable and could ping every member of that role | Default roles are excluded from mention suggestions and role encode; `@everyone` / `@here` stay the broadcast path |
 
 ## Pass 31
 

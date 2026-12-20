@@ -663,7 +663,8 @@ export function MessageComposer({
 
   function applyMention(item: MentionSuggestion) {
     if (!mentionQuery) return;
-    const prefix = item.kind === "channel" ? "#" : "@";
+    const token = item.label.startsWith("<@") || item.label.startsWith("<#");
+    const prefix = token ? "" : item.kind === "channel" ? "#" : "@";
     const before = draft.slice(0, mentionQuery.start);
     const after = draft.slice(inputRef.current?.selectionStart ?? draft.length);
     const next = `${before}${prefix}${item.label} ${after}`;

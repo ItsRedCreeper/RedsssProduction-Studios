@@ -13,6 +13,29 @@
 export type MentionUser = { id: string; username: string };
 
 /** Encode both a unique nickname and the username when they differ. */
+export function uniqueMentionPickerLabel(
+  member: { id: string; username: string; nickname?: string | null },
+  members: { id: string; username: string; nickname?: string | null }[],
+): string {
+  const counts = new Map<string, number>();
+  for (const row of members) {
+    const nick = row.nickname?.trim() ?? "";
+    if (nick) {
+      counts.set(nick.toLowerCase(), (counts.get(nick.toLowerCase()) ?? 0) + 1);
+    }
+    if (!nick || nick.toLowerCase() !== row.username.toLowerCase()) {
+      const key = row.username.trim().toLowerCase();
+      if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  const nick = member.nickname?.trim() ?? "";
+  if (nick && (counts.get(nick.toLowerCase()) ?? 0) === 1) return nick;
+  if ((counts.get(member.username.trim().toLowerCase()) ?? 0) === 1) {
+    return member.username;
+  }
+  return `<@${member.id}>`;
+}
+
 export function mentionUsersForEncode(
   members: { id: string; username: string; nickname?: string | null }[],
 ): MentionUser[] {
@@ -43,7 +66,12 @@ function escapeRegExp(value: string) {
 
 function isBroadcastMentionName(name: string) {
   const cleaned = name.trim().toLowerCase();
-  return cleaned === "everyone" || cleaned === "here";
+  return (
+    cleaned === "everyone" ||
+    cleaned === "here" ||
+    cleaned === "@everyone" ||
+    cleaned === "@here"
+  );
 }
 
 /** Mask code and URLs so mention encoding cannot rewrite text inside them. */

@@ -226,6 +226,7 @@ import {
   redactSpoilers,
   encodeMentions,
   mentionUsersForEncode,
+  uniqueMentionPickerLabel,
   stripUnauthorizedEveryoneMentions,
   type MentionMaps,
 } from "@/lib/mentions";
@@ -6468,7 +6469,7 @@ export function MessengerShell({
   const mentionableRoles = useMemo(() => {
     // MENTION_EVERYONE gates @everyone / @here / all role pings.
     if (!canMentionEveryone) return [];
-    return serverRoles;
+    return serverRoles.filter((role) => !role.is_default);
   }, [canMentionEveryone, serverRoles]);
 
   const mentionSuggestions = useMemo<MentionSuggestion[]>(() => {
@@ -6480,27 +6481,31 @@ export function MessengerShell({
         : activeThread.otherUserId && !isMessageHidden(activeThread.otherUserId)
           ? [activeThread.otherUserId]
           : [];
-      const users = peerIds.map((id) => {
+      const dmMembers = peerIds.map((id) => {
         const fromThread =
           !activeThread.isGroup && id === activeThread.otherUserId
-            ? profileUi?.nicknameFor(id)?.trim() || activeThread.username
+            ? activeThread.username
             : null;
         const fromMap = reactorNamesById[id];
-        let label = fromThread || fromMap || "User";
+        let username = fromThread || fromMap || "User";
         if (activeThread.isGroup && !fromThread) {
           const hit = threads.find(
             (thread) =>
               !thread.isGroup && thread.otherUserId === id,
           );
-          if (hit) label = hit.username;
+          if (hit) username = hit.username;
         }
         return {
           id,
-          label,
-          kind: "user" as const,
+          username,
+          nickname: profileUi?.nicknameFor(id) ?? null,
         };
       });
-      return users;
+      return dmMembers.map((member) => ({
+        id: member.id,
+        label: uniqueMentionPickerLabel(member, dmMembers),
+        kind: "user" as const,
+      }));
     }
     const broadcasts = canMentionEveryone
       ? [
@@ -6511,22 +6516,16 @@ export function MessengerShell({
     const mentionableMembers = visibleMembers.filter(
       (member) => !isMessageHidden(member.user_id),
     );
-    const mentionLabelCounts = new Map<string, number>();
-    for (const member of mentionableMembers) {
-      const label = (member.nickname?.trim() || member.username).toLowerCase();
-      mentionLabelCounts.set(label, (mentionLabelCounts.get(label) ?? 0) + 1);
-    }
-    const users = mentionableMembers.map((member) => {
-      const nick = member.nickname?.trim() || "";
-      const preferred = nick || member.username;
-      const collides =
-        (mentionLabelCounts.get(preferred.toLowerCase()) ?? 0) > 1;
-      return {
-        id: member.user_id,
-        label: collides ? member.username : preferred,
-        kind: "user" as const,
-      };
-    });
+    const mentionMembers = mentionableMembers.map((member) => ({
+      id: member.user_id,
+      username: member.username,
+      nickname: member.nickname,
+    }));
+    const users = mentionMembers.map((member) => ({
+      id: member.id,
+      label: uniqueMentionPickerLabel(member, mentionMembers),
+      kind: "user" as const,
+    }));
     const roles = mentionableRoles.map((role) => ({
       id: role.id,
       label: role.name,
@@ -7677,17 +7676,33 @@ export function MessengerShell({
     const channelId = activeChannelId;
     void (async () => {
       const supabase = createClient();
-      const { data, error } = await supabase
-        .from("messages")
-        .select("*")
-        .eq("channel_id", channelId)
-        .not("thread_id", "is", null)
-        .ilike("content", `%${searchNeedle.replace(/[%_]/g, "")}%`)
-        .order("created_at", { ascending: false })
-        .limit(40);
-      if (cancelled || error || !data) return;
-      const profiles = await loadProfiles(data.map((row) => row.user_id));
-      if (!cancelled) setSearchExtraHits(hydrateMessages(data, profiles));
+      const safeNeedle = searchNeedle.replace(/[%_]/g, "");
+      const [{ data: contentHits, error: contentError }, { data: recentHits, error: recentError }] =
+        await Promise.all([
+          supabase
+            .from("messages")
+            .select("*")
+            .eq("channel_id", channelId)
+            .not("thread_id", "is", null)
+            .ilike("content", `%${safeNeedle}%`)
+            .order("created_at", { ascending: false })
+            .limit(40),
+          supabase
+            .from("messages")
+            .select("*")
+            .eq("channel_id", channelId)
+            .not("thread_id", "is", null)
+            .order("created_at", { ascending: false })
+            .limit(80),
+        ]);
+      if (cancelled || (contentError && recentError)) return;
+      const merged = new Map<string, (typeof recentHits extends (infer R)[] | null ? R : never)>();
+      for (const row of [...(contentHits ?? []), ...(recentHits ?? [])]) {
+        merged.set(row.id, row);
+      }
+      const rows = [...merged.values()];
+      const profiles = await loadProfiles(rows.map((row) => row.user_id));
+      if (!cancelled) setSearchExtraHits(hydrateMessages(rows, profiles));
     })();
     return () => {
       cancelled = true;
@@ -7757,10 +7772,22 @@ export function MessengerShell({
         ? [
             ...threadScopedMessages,
             ...(!activeThreadId
-              ? searchExtraHits.filter(
-                  (message) =>
-                    !threadScopedMessages.some((row) => row.id === message.id),
-                )
+              ? searchExtraHits.filter((message) => {
+                  if (threadScopedMessages.some((row) => row.id === message.id)) {
+                    return false;
+                  }
+                  if (isMessageHidden(message.user_id)) return false;
+                  if (activeChannelId && message.channel_id !== activeChannelId) {
+                    return false;
+                  }
+                  if (
+                    enforceLiveHistoryWindow &&
+                    Date.parse(message.created_at) < Date.now() - 60_000
+                  ) {
+                    return false;
+                  }
+                  return true;
+                })
               : []),
           ].filter((message) => messageMatchesSearch(message, searchNeedle))
         : threadScopedMessages,
@@ -7775,6 +7802,10 @@ export function MessengerShell({
       profileUi,
       serverNickByUserId,
       mentionMaps,
+      isMessageHidden,
+      activeChannelId,
+      enforceLiveHistoryWindow,
+      historyWindowTick,
     ],
   );
   const visibleDmMessages = useMemo(() => {
@@ -8102,11 +8133,21 @@ export function MessengerShell({
 
   function jumpToMessage(messageId: string) {
     setShowUnreadDivider(false);
+    const pinned =
+      pinnedExtra.find((message) => message.id === messageId) ??
+      searchExtraHits.find((message) => message.id === messageId);
+    const loaded = messages.find((message) => message.id === messageId);
+    const threadId = pinned?.thread_id ?? loaded?.thread_id ?? null;
     if (searchOpen) {
       setSearchOpen(false);
       setSearchQuery("");
-      setJumpTarget({ id: messageId, pages: 0 });
       setPinsOpen(false);
+      if (threadId && threadId !== activeThreadId) {
+        setJumpTarget({ id: messageId, pages: 0 });
+        setActiveThreadId(threadId);
+        return;
+      }
+      setJumpTarget({ id: messageId, pages: 0 });
       return;
     }
     if (voiceMode && !voiceChatOpen) {
@@ -8115,11 +8156,6 @@ export function MessengerShell({
       setPinsOpen(false);
       return;
     }
-    const pinned =
-      pinnedExtra.find((message) => message.id === messageId) ??
-      searchExtraHits.find((message) => message.id === messageId);
-    const loaded = messages.find((message) => message.id === messageId);
-    const threadId = pinned?.thread_id ?? loaded?.thread_id ?? null;
     if (threadId && threadId !== activeThreadId) {
       setJumpTarget({ id: messageId, pages: 0 });
       setActiveThreadId(threadId);
