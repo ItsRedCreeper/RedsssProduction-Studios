@@ -62,6 +62,12 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-47** | High | The media lightbox could page into unrevealed spoiler images and videos | Unrevealed spoilers stay out of the lightbox until that item is revealed |
 | **P32-48** | High | Reply quotes from inbound blockers leaked until that list loaded | Messages and reply quotes stay hidden until the inbound block list is ready |
 | **P32-49** | Med | Overlapping pin and unpin requests could finish out of order | Pin toggles ignore stale responses and apply the latest server `pinned` value |
+| **P32-50** | High | Thread starter IDs were still readable through table SELECT and Realtime | Authenticated can no longer SELECT `starter_message_id`, and Realtime omits that column |
+| **P32-51** | Med | `list_channel_threads` hid starters that Manage Messages viewers could still read | Starter visibility uses the same author-read rule as message SELECT |
+| **P32-52** | High | Archived thread starters still accepted votes, reactions, and edits from the main channel | Archived starters are write-locked unless the actor is the owner or can manage messages |
+| **P32-53** | High | Archived thread replies could still be deleted, and reactions could still be removed | Message delete and reaction delete honor the archived-thread write lock |
+| **P32-54** | Med | Opening an old thread injected its starter into the main timeline and skipped a history gap | The open thread keeps its starter in separate state, and main-channel paging ignores that injected row |
+| **P32-55** | High | Thread replies to the starter message were rejected as a different thread | Replies may target the same thread or that thread’s starter |
 
 ## Pass 31
 

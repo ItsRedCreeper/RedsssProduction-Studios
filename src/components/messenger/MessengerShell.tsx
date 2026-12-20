@@ -644,6 +644,9 @@ export function MessengerShell({
   const [groupDmOpen, setGroupDmOpen] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [openThreadStarter, setOpenThreadStarter] = useState<ChatMessage | null>(
+    null,
+  );
   const [threadMessagesLoadedFor, setThreadMessagesLoadedFor] = useState<
     string | null
   >(null);
@@ -6790,7 +6793,11 @@ export function MessengerShell({
             (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
           )[0]?.created_at
       : messages
-          .filter((message) => !message.thread_id)
+          .filter(
+            (message) =>
+              !message.thread_id &&
+              message.id !== openThreadStarter?.id,
+          )
           .sort(
             (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
           )[0]?.created_at;
@@ -7073,6 +7080,7 @@ export function MessengerShell({
       !cancelled &&
       activeChannelRef.current === channelId &&
       activeThreadIdRef.current === threadId;
+    setOpenThreadStarter(null);
     setThreadMessagesLoadedFor(null);
     void (async () => {
       const fetchStartedAt = Date.now();
@@ -7201,11 +7209,10 @@ export function MessengerShell({
         const starter = await loadSingleMessage(starterId);
         if (!stillThread() || !starter) return;
         if (starter.channel_id !== channelId) return;
+        setOpenThreadStarter(starter);
         setMessages((prev) => {
           if (prev.some((row) => row.id === starter.id)) return prev;
-          return [...prev, starter].sort(
-            (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
-          );
+          return prev;
         });
         const supabase = createClient();
         const { data: starterReactions } = await supabase
@@ -7753,13 +7760,24 @@ export function MessengerShell({
   const threadScopedMessages = useMemo(
     () =>
       activeThreadId
-        ? unblockedMessages.filter(
-            (message) =>
-              (!activeChannelId || message.channel_id === activeChannelId) &&
-              (message.thread_id === activeThreadId ||
-                (!!activeThreadMeta?.starter_message_id &&
-                  message.id === activeThreadMeta.starter_message_id)),
-          )
+        ? (() => {
+            const rows = unblockedMessages.filter(
+              (message) =>
+                (!activeChannelId || message.channel_id === activeChannelId) &&
+                (message.thread_id === activeThreadId ||
+                  (!!activeThreadMeta?.starter_message_id &&
+                    message.id === activeThreadMeta.starter_message_id)),
+            );
+            if (
+              openThreadStarter &&
+              openThreadStarter.id === activeThreadMeta?.starter_message_id &&
+              !rows.some((row) => row.id === openThreadStarter.id) &&
+              !isMessageHidden(openThreadStarter.user_id)
+            ) {
+              return [openThreadStarter, ...rows];
+            }
+            return rows;
+          })()
         : unblockedMessages.filter(
             (message) =>
               !message.thread_id &&
@@ -7770,8 +7788,28 @@ export function MessengerShell({
       activeThreadId,
       activeThreadMeta?.starter_message_id,
       activeChannelId,
+      openThreadStarter,
+      isMessageHidden,
     ],
   );
+
+  const archivedStarterIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (isServerOwner || !!myPerms.ADMINISTRATOR || canManageMessages) {
+      return ids;
+    }
+    for (const thread of channelThreads) {
+      if (thread.archived && thread.starter_message_id) {
+        ids.add(thread.starter_message_id);
+      }
+    }
+    return ids;
+  }, [
+    channelThreads,
+    isServerOwner,
+    myPerms.ADMINISTRATOR,
+    canManageMessages,
+  ]);
   function messageMatchesSearch(message: ChatMessage, needle: string) {
     const nick = dmMode
       ? profileUi?.nicknameFor(message.user_id)
@@ -11443,6 +11481,7 @@ export function MessengerShell({
                     : (message) => void createThreadFromMessage(message)
                 }
                 threadIdByStarterMessageId={threadIdByStarterMessageId}
+                lockedMessageIds={archivedStarterIds}
                 onCopyLink={
                   previewMode || viewAsRoleId
                     ? undefined
@@ -11846,6 +11885,7 @@ export function MessengerShell({
                     : (message) => void markMessageUnread(message)
                 }
                 threadIdByStarterMessageId={threadIdByStarterMessageId}
+                lockedMessageIds={archivedStarterIds}
                 onCopyLink={
                   viewAsRoleId
                     ? undefined

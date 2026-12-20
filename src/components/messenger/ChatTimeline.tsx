@@ -43,6 +43,7 @@ type ChatTimelineProps = {
   /** Highest-role username colors for channel message authors. */
   roleColorByUserId?: Record<string, string>;
   readOnly?: boolean;
+  lockedMessageIds?: ReadonlySet<string>;
   revealHiddenAuthors?: boolean;
   /** When false, hide the Discord-style channel/DM start header (e.g. search). */
   showChannelStart?: boolean;
@@ -152,6 +153,7 @@ export function ChatTimeline({
   serverNickByUserId,
   roleColorByUserId,
   readOnly = false,
+  lockedMessageIds,
   revealHiddenAuthors = false,
   showChannelStart = true,
   disableGrouping = false,
@@ -544,7 +546,7 @@ export function ChatTimeline({
                     preferFriendNickname={preferFriendNickname}
                     serverNickByUserId={serverNickByUserId}
                     roleColorByUserId={roleColorByUserId}
-                    readOnly={readOnly}
+                    readOnly={readOnly || !!lockedMessageIds?.has(message.id)}
                     revealHiddenAuthors={revealHiddenAuthors}
                     reactions={reactionMap[message.id] ?? []}
                     customEmojis={customEmojis}
@@ -559,27 +561,37 @@ export function ChatTimeline({
                     requestEditMessageId={requestEditMessageId}
                     onRequestEditConsumed={onRequestEditConsumed}
                     onReact={
-                      readOnly || !onReact
+                      readOnly ||
+                      lockedMessageIds?.has(message.id) ||
+                      !onReact
                         ? undefined
                         : (emoji) => onReact(message.id, emoji)
                     }
                     onTogglePin={
-                      readOnly || !onTogglePin
+                      readOnly ||
+                      lockedMessageIds?.has(message.id) ||
+                      !onTogglePin
                         ? undefined
                         : () => onTogglePin(message)
                     }
                     onForward={
-                      readOnly || !onForward
+                      readOnly ||
+                      lockedMessageIds?.has(message.id) ||
+                      !onForward
                         ? undefined
                         : () => onForward(message)
                     }
                     onMarkUnread={
-                      readOnly || !onMarkUnread
+                      readOnly ||
+                      lockedMessageIds?.has(message.id) ||
+                      !onMarkUnread
                         ? undefined
                         : () => onMarkUnread(message)
                     }
                     onCreateThread={
-                      readOnly || !onCreateThread
+                      readOnly ||
+                      lockedMessageIds?.has(message.id) ||
+                      !onCreateThread
                         ? undefined
                         : () => onCreateThread(message)
                     }
@@ -592,7 +604,11 @@ export function ChatTimeline({
                         : () => onCopyLink(message)
                     }
                     pollVotes={pollVotesByMessage?.[message.id] ?? []}
-                    onPollVote={readOnly ? undefined : onPollVote}
+                    onPollVote={
+                      readOnly || lockedMessageIds?.has(message.id)
+                        ? undefined
+                        : onPollVote
+                    }
                     showLinkEmbeds={
                       allowLinkEmbeds ? allowLinkEmbeds(message.user_id) : true
                     }
