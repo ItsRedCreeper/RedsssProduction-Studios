@@ -45,6 +45,8 @@ type ChatTimelineProps = {
   readOnly?: boolean;
   /** When false, hide the Discord-style channel/DM start header (e.g. search). */
   showChannelStart?: boolean;
+  /** Search hits are not consecutive, so each match keeps its own header. */
+  disableGrouping?: boolean;
   /**
    * Id of the first unread message — inserts a red “New messages” divider
    * above it (replaces the date divider for that spot). Cleared only after
@@ -148,6 +150,7 @@ export function ChatTimeline({
   roleColorByUserId,
   readOnly = false,
   showChannelStart = true,
+  disableGrouping = false,
   firstUnreadMessageId = null,
   jumpPending = false,
   onUnreadDividerDismiss,
@@ -464,7 +467,9 @@ export function ChatTimeline({
                 localDayKey(previous.created_at) !==
                   localDayKey(message.created_at);
               const compact =
-                !dayChanged && shouldGroupWithPrevious(previous, message);
+                !disableGrouping &&
+                !dayChanged &&
+                shouldGroupWithPrevious(previous, message);
               const dayLabel = dayChanged
                 ? formatDayDivider(message.created_at, nowMs)
                 : index === 0

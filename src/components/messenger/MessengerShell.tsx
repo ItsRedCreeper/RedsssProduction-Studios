@@ -254,26 +254,15 @@ import type {
 } from "@/components/messenger/types";
 
 const EMPTY_BLOCKED_IDS: string[] = [];
-/** Set during MessengerShell render so history-window reloads cannot revive quotes. */
-let historyWindowActive = false;
 
 function keepNewerEdit(
   existing: ChatMessage | undefined,
   incoming: ChatMessage,
-  parentStillPresent = true,
 ): ChatMessage {
   if (!existing) return incoming;
-  // Keep a hydrated quote only while that parent is still on screen.
-  // A real delete must replace the quote with the deleted stub.
-  const keepReply =
-    parentStillPresent &&
-    !historyWindowActive &&
-    existing.reply_to &&
-    existing.reply_to.content !== "Original message was deleted." &&
-    incoming.reply_to?.id === existing.reply_to.id &&
-    incoming.reply_to.content === "Original message was deleted."
-      ? existing.reply_to
-      : incoming.reply_to;
+  // Loaders now hydrate live parents, including parents outside the page.
+  // A deleted stub from a fresh load must replace the cached quote.
+  const keepReply = incoming.reply_to;
   const existingEdit = existing.edited_at ? Date.parse(existing.edited_at) : 0;
   const incomingEdit = incoming.edited_at ? Date.parse(incoming.edited_at) : 0;
   if (existingEdit > incomingEdit) {
@@ -289,6 +278,38 @@ function keepNewerEdit(
     };
   }
   return keepReply === incoming.reply_to ? incoming : { ...incoming, reply_to: keepReply };
+}
+
+/** A fresh page that stubs a missing parent also drops a stale cached parent. */
+function dropDeletedReplyParents(
+  map: Map<string, ChatMessage>,
+  fetched: ChatMessage[],
+) {
+  const fetchedIds = new Set(fetched.map((row) => row.id));
+  const gone = new Set<string>();
+  for (const row of fetched) {
+    if (
+      row.reply_to_id &&
+      row.reply_to?.content === "Original message was deleted." &&
+      !fetchedIds.has(row.reply_to_id)
+    ) {
+      gone.add(row.reply_to_id);
+    }
+  }
+  if (gone.size === 0) return;
+  for (const id of gone) map.delete(id);
+  for (const [id, message] of map) {
+    if (!message.reply_to_id || !gone.has(message.reply_to_id) || !message.reply_to) {
+      continue;
+    }
+    map.set(id, {
+      ...message,
+      reply_to: {
+        ...message.reply_to,
+        content: "Original message was deleted.",
+      },
+    });
+  }
 }
 
 function mergeIncoming(prev: ChatMessage[], incoming: ChatMessage): ChatMessage[] {
@@ -1052,12 +1073,10 @@ export function MessengerShell({
             map.set(row.id, row);
           }
           for (const row of result.messages) {
-            const parentPresent =
-              !row.reply_to_id || map.has(row.reply_to_id);
-            map.set(
-              row.id,
-              keepNewerEdit(map.get(row.id), row, parentPresent),
-            );
+            map.set(row.id, keepNewerEdit(map.get(row.id), row));
+          }
+          if (!("reactionsLoaded" in result) || result.reactionsLoaded !== false) {
+            dropDeletedReplyParents(map, result.messages);
           }
           return [...map.values()].sort(
             (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
@@ -1142,12 +1161,7 @@ export function MessengerShell({
             map.set(row.id, row);
           }
           for (const row of hydrated) {
-            const parentPresent =
-              !row.reply_to_id || map.has(row.reply_to_id);
-            map.set(
-              row.id,
-              keepNewerEdit(map.get(row.id), row, parentPresent),
-            );
+            map.set(row.id, keepNewerEdit(map.get(row.id), row));
           }
           return [...map.values()].sort(
             (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
@@ -3652,15 +3666,16 @@ export function MessengerShell({
       nextMessages: ChatMessage[],
       reactionRows: Tables<"message_reactions">[] | null,
       hasMore: boolean,
+      parentsAuthoritative = true,
     ) {
       if (!stillCurrent()) return;
       // Merge by id so a realtime insert during the query is not wiped.
       setMessages((prev) => {
         const map = new Map(prev.map((row) => [row.id, row]));
         for (const row of nextMessages) {
-          const parentPresent = !row.reply_to_id || map.has(row.reply_to_id);
-          map.set(row.id, keepNewerEdit(map.get(row.id), row, parentPresent));
+          map.set(row.id, keepNewerEdit(map.get(row.id), row));
         }
+        if (parentsAuthoritative) dropDeletedReplyParents(map, nextMessages);
         return [...map.values()].sort(
           (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
         );
@@ -3779,6 +3794,7 @@ export function MessengerShell({
         result.messages,
         result.reactions ?? [],
         result.hasMore,
+        !("reactionsLoaded" in result) || result.reactionsLoaded !== false,
       );
       const pollIds = result.messages
         .filter((message) => message.message_kind === "poll")
@@ -4307,8 +4323,7 @@ export function MessengerShell({
       setDmMessages((prev) => {
         const map = new Map(prev.map((row) => [row.id, row]));
         for (const row of hydrated) {
-          const parentPresent = !row.reply_to_id || map.has(row.reply_to_id);
-          map.set(row.id, keepNewerEdit(map.get(row.id), row, parentPresent));
+          map.set(row.id, keepNewerEdit(map.get(row.id), row));
         }
         return [...map.values()].sort(
           (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
@@ -5152,7 +5167,6 @@ export function MessengerShell({
     loadedServerId === activeServerId &&
     !canReadMessageHistory;
   historyLimitedRef.current = enforceLiveHistoryWindow;
-  historyWindowActive = enforceLiveHistoryWindow;
 
   const canSpeakInConnectedChannel = useMemo(() => {
     if (!connection) return true;
@@ -6211,8 +6225,7 @@ export function MessengerShell({
           map.set(row.id, row);
         }
         for (const row of result.messages) {
-          const parentPresent = !row.reply_to_id || map.has(row.reply_to_id);
-          map.set(row.id, keepNewerEdit(map.get(row.id), row, parentPresent));
+          map.set(row.id, keepNewerEdit(map.get(row.id), row));
         }
         return [...map.values()].sort(
           (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
@@ -8309,6 +8322,9 @@ export function MessengerShell({
       return;
     }
     const snapshotRow = messages.find((message) => message.id === messageId);
+    const childQuotes = messages
+      .filter((message) => message.reply_to_id === messageId)
+      .map((message) => ({ id: message.id, reply_to: message.reply_to }));
     setReplyTo((prev) => (prev?.id === messageId ? null : prev));
     setMessages((prev) =>
       prev
@@ -8337,9 +8353,17 @@ export function MessengerShell({
       // Restore only if the row is still missing (avoid resurrecting after realtime DELETE).
       if (snapshotRow && messagesChannelRef.current === snapshotRow.channel_id) {
         setMessages((prev) => {
-          if (prev.some((message) => message.id === messageId)) return prev;
-          return [...prev, snapshotRow].sort(
-            (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+          const restored = prev.some((message) => message.id === messageId)
+            ? prev
+            : [...prev, snapshotRow].sort(
+                (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+              );
+          if (childQuotes.length === 0) return restored;
+          const quotes = new Map(childQuotes.map((row) => [row.id, row.reply_to]));
+          return restored.map((message) =>
+            quotes.has(message.id)
+              ? { ...message, reply_to: quotes.get(message.id) ?? message.reply_to }
+              : message,
           );
         });
       }
@@ -8353,6 +8377,9 @@ export function MessengerShell({
       return;
     }
     const snapshotRow = dmMessages.find((message) => message.id === messageId);
+    const childQuotes = dmMessages
+      .filter((message) => message.reply_to_id === messageId)
+      .map((message) => ({ id: message.id, reply_to: message.reply_to }));
     setReplyTo((prev) => (prev?.id === messageId ? null : prev));
     setDmMessages((prev) =>
       prev
@@ -8383,9 +8410,17 @@ export function MessengerShell({
         conversationRef.current === (snapshotRow.channel_id || activeConversationId)
       ) {
         setDmMessages((prev) => {
-          if (prev.some((message) => message.id === messageId)) return prev;
-          return [...prev, snapshotRow].sort(
-            (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+          const restored = prev.some((message) => message.id === messageId)
+            ? prev
+            : [...prev, snapshotRow].sort(
+                (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+              );
+          if (childQuotes.length === 0) return restored;
+          const quotes = new Map(childQuotes.map((row) => [row.id, row.reply_to]));
+          return restored.map((message) =>
+            quotes.has(message.id)
+              ? { ...message, reply_to: quotes.get(message.id) ?? message.reply_to }
+              : message,
           );
         });
       }
@@ -9945,6 +9980,7 @@ export function MessengerShell({
               onLoadOlder={() => void loadOlderDm()}
               preferFriendNickname
               showChannelStart={!searchNeedle}
+              disableGrouping={!!searchNeedle}
               firstUnreadMessageId={
                 searchNeedle ? null : firstUnreadMessageId
               }
@@ -10037,6 +10073,7 @@ export function MessengerShell({
                 onLoadOlder={() => void loadOlderChannel()}
                 readOnly={previewMode || !!viewAsRoleId}
                 showChannelStart={!searchNeedle && !activeThreadId}
+                disableGrouping={!!searchNeedle}
                 firstUnreadMessageId={
                   searchNeedle || previewMode ? null : firstUnreadMessageId
                 }
@@ -10410,6 +10447,7 @@ export function MessengerShell({
                 loadingOlder={loadingOlderMessages}
                 onLoadOlder={() => void loadOlderChannel()}
                 jumpPending={!!jumpTarget || deepLinkJumpPending}
+                disableGrouping={!!searchNeedle}
                 readOnly={!!viewAsRoleId}
                 onReply={setReplyTo}
                 onEdit={editChannel}
