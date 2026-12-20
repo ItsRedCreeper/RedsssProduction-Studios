@@ -34,7 +34,7 @@ type AuthFormProps = {
   nextPath?: string;
 };
 
-function friendlyAuthError(message: string) {
+function friendlyAuthError(message: string, signup = false) {
   const lower = message.toLowerCase();
   if (lower.includes("email not confirmed")) {
     return "This account still needs email confirmation.";
@@ -48,9 +48,13 @@ function friendlyAuthError(message: string) {
   if (
     lower.includes("duplicate") ||
     lower.includes("unique") ||
-    lower.includes("profiles_username")
+    lower.includes("profiles_username") ||
+    lower.includes("already taken")
   ) {
     return "That username is already taken.";
+  }
+  if (signup && lower.includes("database error saving new user")) {
+    return "Could not create your account. That username may already be taken.";
   }
   if (
     lower.includes("provider is not enabled") ||
@@ -310,7 +314,7 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
         });
 
         if (signUpError) {
-          setError(friendlyAuthError(signUpError.message));
+          setError(friendlyAuthError(signUpError.message, true));
           return;
         }
 

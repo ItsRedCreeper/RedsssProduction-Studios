@@ -126,9 +126,9 @@ export async function claimOrRejectAccountSession(): Promise<string | null> {
   });
   if (error) {
     // Transport / RPC failure is not a seat conflict — do not mislabel it.
+    // Keep the browser key: the claim may have committed before the response
+    // was lost, and a new key would look like a second device for 90 seconds.
     await supabase.auth.signOut({ scope: "local" });
-    // Drop the key so a retry mints a fresh claim instead of fighting a stale one.
-    clearAccountSessionKey();
     return "Could not start your session. Check your connection and try again.";
   }
   const result = parseClaim(data);

@@ -1,13 +1,13 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: inbox typing conversation key)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: signup, session claim, profile URLs)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
 
 ## Pass 30
 
-Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, `20261220053000_pass30_preview_reactions`, `20261220054000_pass30_channel_message_followup`, and `20261220055000_pass30_uncategorized_synced_move`.
+Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, `20261220053000_pass30_preview_reactions`, `20261220054000_pass30_channel_message_followup`, `20261220055000_pass30_uncategorized_synced_move`, and `20261220056000_pass30_signup_session_profile_urls`.
 
 ### Issues found and fixed
 
@@ -86,6 +86,9 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-71** | Low | A failed channel-message RPC fell back to the table and painted no reactions | The fallback loads reactions for the fetched message ids |
 | **P30-72** | High | Moving an uncategorized private channel into a category dropped its overrides and let ordinary members view it | The move keeps the channel overrides unless they already match the destination category |
 | **P30-73** | Med | DM inbox typing was keyed only by user id, so typing in one DM lit and floated a different 1:1 with the same person | Sidebar typing is keyed by conversation. A message clears typing only in the conversation it arrived in |
+| **P30-74** | High | A taken Google name or email local-part aborted signup, because the profile insert only ignored an id conflict | Derived usernames get a numeric suffix. An explicit signup username that is taken still fails, and the form maps the database error |
+| **P30-75** | Med | A failed session claim dropped the browser key, so a claim that committed before the response was lost locked that browser out for 90 seconds | A transport failure keeps the key so the same browser can reclaim its seat |
+| **P30-76** | Low | Avatar and banner URLs could point at another user's public `profile-assets` object | Profile image URLs must use the owner's folder. Google avatar URLs stay allowed |
 
 ### Intentionally left alone
 
@@ -110,6 +113,8 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - Discover still lists a public server to a banned user. Preview and join fail closed, and the banned user cannot read ban rows.
 - Typing spoof via a client `userId` is already closed by P30-14. Inbox and open-DM typing both read `typing_states` rows bound to `auth.uid()`.
 - Group rows still hide typing dots. That is existing Home sidebar behavior. The conversation key still lets a group float while someone in it is typing.
+- Case-insensitive username uniqueness was already enforced by P30-8. Live schema has `profiles_username_lower_key`.
+- A true `already_in_use` claim still clears the browser key. That seat belongs to another device.
 
 ### Remaining limitations
 
