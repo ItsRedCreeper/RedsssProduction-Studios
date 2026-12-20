@@ -1,13 +1,13 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: channel message leftovers)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: uncategorized channel move)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
 
 ## Pass 30
 
-Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, `20261220053000_pass30_preview_reactions`, and `20261220054000_pass30_channel_message_followup`.
+Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, `20261220053000_pass30_preview_reactions`, `20261220054000_pass30_channel_message_followup`, and `20261220055000_pass30_uncategorized_synced_move`.
 
 ### Issues found and fixed
 
@@ -84,6 +84,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-69** | Med | Channel attachment reads used storage upload time, so a file posted after a minute could be visible in chat and unreadable | Mentioned channel files follow the message history window |
 | **P30-70** | Low | Poll question and option length were client-only | Poll shape rejects a question over 300 characters or an option over 100 |
 | **P30-71** | Low | A failed channel-message RPC fell back to the table and painted no reactions | The fallback loads reactions for the fetched message ids |
+| **P30-72** | High | Moving an uncategorized private channel into a category dropped its overrides and let ordinary members view it | The move keeps the channel overrides unless they already match the destination category |
 
 ### Intentionally left alone
 
