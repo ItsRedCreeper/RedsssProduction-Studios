@@ -1,13 +1,29 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 31 in progress: DM mention encode and scoped file picks)
+**Last updated:** 2026-12-20 (Pass 32 in progress)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
 
+## Pass 32
+
+Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default model only. Hunt is in progress.
+
+### Issues found and fixed
+
+| ID | Severity | Issue | Fix |
+|---|---|---|---|
+| **P32-1** | Med | An open-thread load could rewrite the timeline after a thread switch or catalog refresh, because the write used the effect closure instead of the live thread ref | Thread loads abort unless the same channel and thread are still open, including after the parent stub await |
+| **P32-2** | Med | An older thread page could still write messages, `threadHasMore`, and the loading flag after a switch | Older-page writes recheck the live channel and thread after every await, and switching chats clears the loading flag |
+| **P32-3** | Med | A DM history load could apply the previous conversation’s reactions, `hasMore`, and loading state after a switch | Those writes run only while the same conversation request is still current |
+| **P32-4** | Med | Reconnect recover could paint a stale timeline over newer thread replies or live rows that arrived during the parent stub | Recover rechecks the live channel or DM, then re-merges temps, thread replies, and rows newer than the fetch |
+| **P32-5** | Med | Preview reconnect and the 8-second poll replaced the timeline with only the latest public page | Preview recover merges the latest page, keeps older paged rows, and refreshes `channelHasMore` |
+| **P32-6** | Med | Pin reload on reconnect resurrected extras that had been unpinned while offline | Reload replaces `pinnedExtra` with the fetched pin set, keeping a previous extra only if it was pinned during the request |
+| **P32-7** | Med | Channel-thread catalog reloads had no generation guard, so an older snapshot could restore a deleted thread or drop a new one | Catalog writes ignore stale requests, keep the previous list on RPC error, and create-thread writes bump the same generation |
+
 ## Pass 31
 
-Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default model only. Hunt is still in progress.
+Pass 31 closed at `2b3c68b` with 61 fixes, 20 commits, and 15 migrations. Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default model only.
 
 ### Issues found and fixed
 
