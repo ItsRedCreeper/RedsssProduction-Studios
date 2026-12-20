@@ -1300,6 +1300,21 @@ export function MessengerShell({
     setMobileListOpen(false);
   }, [pathname, activeChannelId, activeConversationId]);
 
+  // History navigation keeps this shell mounted. Close sheets and modals that
+  // would otherwise cover the next channel or submit against the new target.
+  useEffect(() => {
+    setInviteOpen(false);
+    setCreateChannelOpen(false);
+    setCreateCategoryOpen(false);
+    setPollOpen(false);
+    setEditChannelId(null);
+    setSettingsOpen(false);
+    setLeaveOpen(false);
+    if (window.matchMedia("(min-width: 1024px)").matches) return;
+    setMembersOpen(false);
+    setVoiceChatOpen(false);
+  }, [pathname, activeServerId, activeChannelId, activeConversationId]);
+
   useEffect(() => {
     if (!authLoading) {
       setAuthTimedOut(false);

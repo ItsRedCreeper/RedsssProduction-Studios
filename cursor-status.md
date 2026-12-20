@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: invite rejoin and friend invites)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: mobile sheets and modals)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -133,6 +133,8 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-118** | Med | A paused invite modal kept a stale friend list or said there were no friends while the link still said it was creating | Pause clears the list and link and says invites are paused |
 | **P30-119** | Med | A friend invite could show Invited when the direct message never sent | Invited is set only after the invite message is delivered, and a retry resends that message |
 | **P30-120** | Med | Invite People could offer Invite for current members before the member list loaded | Invite waits for membership and treats anyone on the live member list as already joined |
+| **P30-121** | Med | The phone member sheet stayed open after switching server or channel and covered the next chat | Mobile member and voice-chat sheets close when the route changes |
+| **P30-122** | Med | Invite, Create Channel, Create Category, Poll, Edit Channel, and Server Settings stayed open after Back and could submit against the new target | Those overlays close when the server, channel, or conversation changes |
 
 ### Intentionally left alone
 
@@ -179,6 +181,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - Closing or minimizing mini messenger still hides the call stage. The navbar voice menu can mute and disconnect, and reopening mini restores the stage.
 - Whole-page screen share still portals over the viewport until page view is closed.
 - Invite People already hides ignored, blocked, and inbound-blocked friends. That picker gap was closed by P30-47.
+- Expanded calls, navbar panels, the minimized call bar, and mini Close during a call were already fixed by P30-32. The call stage stays at `z-[90]`, and notifications, friends, account settings, and the open mobile nav sit above it. Mini calls stay inside the panel.
 
 ### Remaining limitations
 
