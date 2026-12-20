@@ -55,6 +55,17 @@ export {
 
 /** Discord-style: ~30s ring, then missed-call notice. Decline ends earlier with no chat message. */
 const RING_TIMEOUT_MS = 30_000;
+const CALL_SEAT_FRESH_MS = 50_000;
+
+function callSeatIsFresh(
+  row:
+    | { updated_at?: string | null; joined_at?: string | null }
+    | null
+    | undefined,
+) {
+  const stamped = Date.parse(row?.updated_at || row?.joined_at || "");
+  return !Number.isNaN(stamped) && stamped >= Date.now() - CALL_SEAT_FRESH_MS;
+}
 
 type RemoteMedia = CallRemoteMedia;
 
@@ -1464,6 +1475,21 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
       return;
     }
+    const { data: callerSeat, error: callerSeatError } = await createClient()
+      .from("dm_call_participants")
+      .select("user_id, updated_at, joined_at")
+      .eq("conversation_id", invite.conversationId)
+      .eq("user_id", invite.fromUserId)
+      .maybeSingle();
+    if (callerSeatError) {
+      setMicError("Could not answer. Try again.");
+      return;
+    }
+    if (!callSeatIsFresh(callerSeat)) {
+      stopIncomingAlerts();
+      setIncoming(null);
+      return;
+    }
     stopIncomingAlerts();
     setIncoming(null);
     clearRingTimer();
@@ -1476,6 +1502,18 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       peerNames: { [invite.fromUserId]: invite.fromUsername },
       createSession: false,
     });
+    if (joined) {
+      const joinGen = sessionGenRef.current;
+      window.setTimeout(() => {
+        if (joinGen !== sessionGenRef.current) return;
+        if (
+          connectionRef.current?.conversationId === invite.conversationId &&
+          !callJoinedPeersRef.current.has(invite.fromUserId)
+        ) {
+          void leaveCallRef.current();
+        }
+      }, 8_000);
+    }
     if (!joined) {
       void recoverMissedInvites();
     }
@@ -1869,6 +1907,18 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               return;
             }
             if (!stillLive) {
+              if (pendingIncomingRef.current === msg.conversationId) {
+                pendingIncomingRef.current = null;
+              }
+              return;
+            }
+            const { data: callerSeat } = await supabase
+              .from("dm_call_participants")
+              .select("user_id, updated_at, joined_at")
+              .eq("conversation_id", msg.conversationId)
+              .eq("user_id", msg.from)
+              .maybeSingle();
+            if (!callSeatIsFresh(callerSeat)) {
               if (pendingIncomingRef.current === msg.conversationId) {
                 pendingIncomingRef.current = null;
               }
@@ -2323,12 +2373,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       if (peerId && !outgoingRef.current) {
         const { data: peerSeat, error: peerError } = await supabase
           .from("dm_call_participants")
-          .select("user_id")
+          .select("user_id, updated_at, joined_at")
           .eq("conversation_id", convId)
           .eq("user_id", peerId)
           .maybeSingle();
         if (connectionRef.current?.conversationId !== convId) return;
-        if (!peerError && !peerSeat) {
+        if (!peerError && (!peerSeat || !callSeatIsFresh(peerSeat))) {
           void leaveCallRef.current();
         }
       }
@@ -2362,8 +2412,14 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           .select("conversation_id")
           .eq("conversation_id", convId)
           .maybeSingle();
+        const { data: callerSeat } = await createClient()
+          .from("dm_call_participants")
+          .select("user_id, updated_at, joined_at")
+          .eq("conversation_id", convId)
+          .eq("user_id", peerId)
+          .maybeSingle();
         if (incomingRef.current?.conversationId !== convId) return;
-        if (!session || (!error && ignoredEither)) {
+        if (!session || !callSeatIsFresh(callerSeat) || (!error && ignoredEither)) {
           stopIncomingAlerts();
           if (userIdRef.current) {
             const declinePayload: CtrlPayload = {
@@ -2527,7 +2583,15 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         !stillRinging ||
         (!Number.isNaN(stamped) &&
           stamped < Date.now() - (RING_TIMEOUT_MS + 8_000));
-      if (expired) {
+      const { data: callerSeat } = stillRinging
+        ? await supabase
+            .from("dm_call_participants")
+            .select("user_id, updated_at, joined_at")
+            .eq("conversation_id", existing.conversationId)
+            .eq("user_id", existing.fromUserId)
+            .maybeSingle()
+        : { data: null };
+      if (expired || !callSeatIsFresh(callerSeat)) {
         stopIncomingAlerts();
         setIncoming(null);
         return;

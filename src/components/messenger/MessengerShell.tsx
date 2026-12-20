@@ -8151,10 +8151,12 @@ export function MessengerShell({
   async function closeThread(threadId: string) {
     if (!user) return;
     // Closing the DM must drop LiveKit / ring — token mint already refuses hidden.
+    if (call.incoming?.conversationId === threadId) {
+      call.declineCall();
+    }
     if (
       call.connection?.conversationId === threadId ||
-      call.outgoing?.conversationId === threadId ||
-      call.incoming?.conversationId === threadId
+      call.outgoing?.conversationId === threadId
     ) {
       await call.leaveCall();
     }

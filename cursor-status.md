@@ -77,6 +77,9 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-62** | High | AutoMod ignored attachment names, including later attachment-only edits | AutoMod scans attachment names and runs on attachment updates; the composer checks filenames before send |
 | **P32-63** | Med | AutoMod keyword match was bypassed by zero-width and other format characters | Client and database NFKC-normalize and strip format characters before matching |
 | **P32-64** | Med | Duplicate Channel treated failed sibling position updates as success | Every sibling shift must return a row, and the copy is inserted only after those shifts succeed |
+| **P32-65** | High | A leftover 1:1 session kept the crashed caller as starter, so a reverse Start Call never rang through | `ensure_dm_call_session` reclaims a stale 1:1 session, resets `started_by` and `created_at`, and drops the stale peer seat |
+| **P32-66** | High | Accept and the live ring still treated a crashed caller’s leftover session as live | Ring, poll, recover, and Accept require a caller seat heartbeating within 50s; Accept leaves after 8s if the caller never joins LiveKit |
+| **P32-67** | Med | Closing a DM during an incoming ring cleared the local modal without declining the caller | Close declines the incoming ring first, then hides the conversation |
 
 ## Pass 31
 
