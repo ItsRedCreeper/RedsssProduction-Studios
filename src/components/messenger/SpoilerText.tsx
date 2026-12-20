@@ -59,7 +59,7 @@ export function SpoilerText({ children, embedUrls = [] }: SpoilerTextProps) {
         */}
         <span
           aria-hidden
-          className="pointer-events-none select-none text-transparent [text-shadow:none] [&_*]:!text-transparent [&_*]:!no-underline [&_*]:![text-decoration:none] [&_a]:!text-transparent [&_a]:!decoration-transparent"
+          className="pointer-events-none select-none opacity-0 text-transparent [text-shadow:none] [&_*]:!text-transparent [&_*]:!no-underline [&_*]:![text-decoration:none] [&_a]:!text-transparent [&_a]:!decoration-transparent [&_img]:invisible [&_img]:opacity-0"
         >
           {children}
         </span>

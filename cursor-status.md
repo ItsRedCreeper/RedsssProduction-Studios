@@ -57,6 +57,11 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-42** | Med | Optimistic DM unread rows painted a group as a 1:1 until the next refresh | `noteDmActivity` carries `is_group` and `group_name` onto the optimistic row |
 | **P32-43** | High | Logout could race a heartbeat and recreate the account seat, so the next login looked already in use | Sign-out is visible to every tab, heartbeat will not reclaim a seat while signing out, and `SIGNED_OUT` releases the seat |
 | **P32-44** | High | Owner password reset left the target signed in, and the client could reclaim the deleted seat with a still-valid JWT | Guard and proxy use `getUser()`, heartbeat auth failures count as lost, and a revoked session cannot reclaim the seat |
+| **P32-45** | Med | Unrevealed spoilers still showed custom emoji, color emoji, and mention chip shapes | Spoiler covers hide nested images and set inner content to opacity 0 while keeping layout width |
+| **P32-46** | Med | The Forward modal printed spoiler text in the clear | Forward previews run `redactSpoilers` after mention decoding |
+| **P32-47** | High | The media lightbox could page into unrevealed spoiler images and videos | Unrevealed spoilers stay out of the lightbox until that item is revealed |
+| **P32-48** | High | Reply quotes from inbound blockers leaked until that list loaded | Messages and reply quotes stay hidden until the inbound block list is ready |
+| **P32-49** | Med | Overlapping pin and unpin requests could finish out of order | Pin toggles ignore stale responses and apply the latest server `pinned` value |
 
 ## Pass 31
 

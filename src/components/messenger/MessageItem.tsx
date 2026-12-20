@@ -252,7 +252,7 @@ export function MessageItem({
   const emojiBtnRef = useRef<HTMLButtonElement | null>(null);
   const emojiMenuRef = useRef<HTMLDivElement | null>(null);
   const profileUi = useOptionalProfileUi();
-  const { inboundBlockedIds } = useInboundBlockedUsers();
+  const { inboundBlockedIds, inboundReady } = useInboundBlockedUsers();
   const authorBase = message.profiles?.username ?? "Unknown";
   const author = preferFriendNickname
     ? profileUi?.nicknameFor(message.user_id)?.trim() || authorBase
@@ -273,7 +273,7 @@ export function MessageItem({
   const replyIgnored =
     !!reply && (profileUi?.ignoredIds?.includes(reply.user_id) ?? false);
   const replyInboundBlocked =
-    !!reply && inboundBlockedIds.includes(reply.user_id);
+    !!reply && (!inboundReady || inboundBlockedIds.includes(reply.user_id));
   const replyHidden =
     !revealHiddenAuthors &&
     (replyBlocked || replyIgnored || replyInboundBlocked);

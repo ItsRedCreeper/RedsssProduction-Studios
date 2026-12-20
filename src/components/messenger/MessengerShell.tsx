@@ -745,6 +745,7 @@ export function MessengerShell({
   const threadsRequest = useRef(0);
   const channelThreadsRequest = useRef(0);
   const pinMutatedAtRef = useRef(new Map<string, number>());
+  const pinToggleGenRef = useRef(new Map<string, number>());
   const rolesReloadRequest = useRef(0);
   const channelApplySeqRef = useRef(0);
   const catalogReloadRef = useRef<(() => void) | null>(null);
@@ -870,6 +871,7 @@ export function MessengerShell({
       // Managers still need the row so pin and delete are not blocked by a hide.
       if (moderationReveal) return false;
       if (isBlocked(userId) || isIgnored(userId)) return true;
+      if (!inboundReady && userId !== user?.id) return true;
       if (inboundBlockedIds.includes(userId)) return true;
       if (!dmOtherId || userId !== dmOtherId) return false;
       // While the blocked-by check is in flight, treat peer content as hidden.
@@ -880,6 +882,8 @@ export function MessengerShell({
       isBlocked,
       isIgnored,
       inboundBlockedIds,
+      inboundReady,
+      user?.id,
       dmBlockedByThem,
       dmOtherId,
     ],
@@ -9751,6 +9755,8 @@ export function MessengerShell({
       }
     }
     pinMutatedAtRef.current.set(message.id, Date.now());
+    const pinGen = (pinToggleGenRef.current.get(message.id) ?? 0) + 1;
+    pinToggleGenRef.current.set(message.id, pinGen);
     if (isDm) {
       setDmMessages((prev) =>
         prev.map((item) => (item.id === message.id ? { ...item, pinned: next } : item)),
@@ -9774,7 +9780,8 @@ export function MessengerShell({
       .from(isDm ? "dm_messages" : "messages")
       .update({ pinned: next })
       .eq("id", message.id)
-      .select("id");
+      .select("id, pinned");
+    if (pinToggleGenRef.current.get(message.id) !== pinGen) return;
     if (updateError || !updatedRows?.length) {
       const stillOnPinScope = isDm
         ? conversationRef.current === pinScopeConversationId
@@ -9806,6 +9813,22 @@ export function MessengerShell({
       }
       setError(updateError?.message ?? "Could not update that pin.");
       return;
+    }
+    const serverPinned = updatedRows[0]?.pinned;
+    if (typeof serverPinned === "boolean" && serverPinned !== next) {
+      if (isDm) {
+        setDmMessages((prev) =>
+          prev.map((item) =>
+            item.id === message.id ? { ...item, pinned: serverPinned } : item,
+          ),
+        );
+      } else {
+        setMessages((prev) =>
+          prev.map((item) =>
+            item.id === message.id ? { ...item, pinned: serverPinned } : item,
+          ),
+        );
+      }
     }
     // Discord: system notice when pinning (not itself pinnable).
     if (next && pane === "server" && activeChannelId && user) {
@@ -12060,7 +12083,9 @@ export function MessengerShell({
         open={!!forwardMessage && (dmMode || canViewActiveChannel)}
         preview={
           forwardMessage?.content
-            ? displayUserFacingText(forwardMessage.content, mentionMaps)
+            ? redactSpoilers(
+                displayUserFacingText(forwardMessage.content, mentionMaps),
+              )
             : ""
         }
         servers={servers}

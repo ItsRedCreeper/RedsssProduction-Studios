@@ -7,6 +7,7 @@ type SpoilerMediaProps = {
   children: ReactNode;
   label?: string;
   className?: string;
+  onReveal?: () => void;
 };
 
 /**
@@ -17,6 +18,7 @@ export function SpoilerMedia({
   children,
   label = "SPOILER",
   className = "",
+  onReveal,
 }: SpoilerMediaProps) {
   const [revealed, setRevealed] = useState(false);
 
@@ -24,6 +26,7 @@ export function SpoilerMedia({
 
   function reveal() {
     setRevealed(true);
+    onReveal?.();
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {

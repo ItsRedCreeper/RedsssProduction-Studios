@@ -41,6 +41,9 @@ export function MessageMedia({ message }: MessageMediaProps) {
   // a copied token must not be requested from the browser before re-sign.
   const [items, setItems] = useState<MessageAttachment[]>([]);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [revealedSpoilers, setRevealedSpoilers] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [downloadingUrl, setDownloadingUrl] = useState<string | null>(null);
   const inlineVideoRefs = useRef<Map<number, HTMLVideoElement>>(new Map());
 
@@ -74,9 +77,23 @@ export function MessageMedia({ message }: MessageMediaProps) {
 
   if (items.length === 0) return null;
 
-  const mediaItems = items.filter(
-    (item) => isImageMime(item.type, item.url) || isVideoMime(item.type, item.url),
-  );
+  const mediaItems = items.filter((item, itemIndex) => {
+    if (!isImageMime(item.type, item.url) && !isVideoMime(item.type, item.url)) {
+      return false;
+    }
+    if (item.spoiler && !revealedSpoilers.has(`${item.url}:${itemIndex}`)) {
+      return false;
+    }
+    return true;
+  });
+
+  function revealSpoiler(item: MessageAttachment, itemIndex: number) {
+    setRevealedSpoilers((prev) => {
+      const next = new Set(prev);
+      next.add(`${item.url}:${itemIndex}`);
+      return next;
+    });
+  }
 
   function openLightboxAt(mediaIndex: number) {
     if (mediaIndex >= 0 && mediaIndex < mediaItems.length) {
@@ -137,7 +154,12 @@ export function MessageMedia({ message }: MessageMediaProps) {
               </button>
             );
             return spoiler ? (
-              <SpoilerMedia key={`${item.url}:${itemIndex}`}>{body}</SpoilerMedia>
+              <SpoilerMedia
+                key={`${item.url}:${itemIndex}`}
+                onReveal={() => revealSpoiler(item, itemIndex)}
+              >
+                {body}
+              </SpoilerMedia>
             ) : (
               <div key={`${item.url}:${itemIndex}`}>{body}</div>
             );
@@ -168,7 +190,12 @@ export function MessageMedia({ message }: MessageMediaProps) {
               </div>
             );
             return spoiler ? (
-              <SpoilerMedia key={`${item.url}:${itemIndex}`}>{body}</SpoilerMedia>
+              <SpoilerMedia
+                key={`${item.url}:${itemIndex}`}
+                onReveal={() => revealSpoiler(item, itemIndex)}
+              >
+                {body}
+              </SpoilerMedia>
             ) : (
               <div key={`${item.url}:${itemIndex}`}>{body}</div>
             );
