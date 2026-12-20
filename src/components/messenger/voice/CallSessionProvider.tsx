@@ -979,6 +979,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             return;
           }
           if (blockedByThem) return;
+          const { data: ignoredEither, error: ignoreErr } = await createClient().rpc(
+            "are_users_ignored",
+            { a: user.id, b: peerId },
+          );
+          if (opGen !== sessionGenRef.current) return;
+          if (ignoreErr || ignoredEither) return;
         }
       }
 
@@ -1257,6 +1263,15 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             return;
           }
           if (blockedByThem) return;
+          const uid = userIdRef.current;
+          if (uid) {
+            const { data: ignoredEither, error: ignoreErr } = await createClient().rpc(
+              "are_users_ignored",
+              { a: uid, b: peerId },
+            );
+            if (opGen !== sessionGenRef.current) return;
+            if (ignoreErr || ignoredEither) return;
+          }
         }
       }
       const supabase = createClient();
@@ -1382,6 +1397,18 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (blockedByThem) {
+      declineHidden();
+      return;
+    }
+    const { data: ignoredEither, error: ignoreError } = await createClient().rpc(
+      "are_users_ignored",
+      { a: user.id, b: invite.fromUserId },
+    );
+    if (ignoreError) {
+      setMicError("Could not verify ignore status. Try again.");
+      return;
+    }
+    if (ignoredEither) {
       declineHidden();
       return;
     }

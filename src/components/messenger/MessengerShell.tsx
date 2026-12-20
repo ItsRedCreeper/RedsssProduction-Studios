@@ -11008,17 +11008,17 @@ export function MessengerShell({
                 onDelete={deleteChannel}
                 onJumpToReply={jumpToMessage}
                 onReact={
-                  previewMode || viewAsRoleId || !canAddReactions
+                  previewMode || viewAsRoleId || !canAddReactions || isTimedOut
                     ? undefined
                     : (messageId, emoji) => void toggleReaction(messageId, emoji)
                 }
                 onTogglePin={
-                  previewMode || viewAsRoleId || !canManageMessages
+                  previewMode || viewAsRoleId || !canManageMessages || isTimedOut
                     ? undefined
                     : (message) => void togglePin(message)
                 }
                 onForward={
-                  previewMode || viewAsRoleId
+                  previewMode || viewAsRoleId || isTimedOut
                     ? undefined
                     : (message) => setForwardMessage(message)
                 }
@@ -11028,7 +11028,7 @@ export function MessengerShell({
                     : (message) => void markMessageUnread(message)
                 }
                 onCreateThread={
-                  previewMode || viewAsRoleId || activeThreadId
+                  previewMode || viewAsRoleId || activeThreadId || isTimedOut
                     ? undefined
                     : (message) => void createThreadFromMessage(message)
                 }
@@ -11402,17 +11402,20 @@ export function MessengerShell({
                 onDelete={deleteChannel}
                 onJumpToReply={jumpToMessage}
                 onReact={
-                  !viewAsRoleId && canAddReactions && canPostInActiveThread
+                  !viewAsRoleId &&
+                  canAddReactions &&
+                  canPostInActiveThread &&
+                  !isTimedOut
                     ? (messageId, emoji) => void toggleReaction(messageId, emoji)
                     : undefined
                 }
                 onTogglePin={
-                  !viewAsRoleId && canManageMessages
+                  !viewAsRoleId && canManageMessages && !isTimedOut
                     ? (message) => void togglePin(message)
                     : undefined
                 }
                 onForward={
-                  viewAsRoleId
+                  viewAsRoleId || isTimedOut
                     ? undefined
                     : (message) => setForwardMessage(message)
                 }
