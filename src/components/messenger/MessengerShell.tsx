@@ -9439,6 +9439,10 @@ export function MessengerShell({
         (thread) => thread.starter_message_id === message.id,
       );
       if (created) setActiveThreadId(created.id);
+      else if (insertError?.code === "23505") {
+        setError("Could not open that thread.");
+        return;
+      }
       if (!insertError) setToast(`Thread “${name}” created`);
     } finally {
       creatingThreadRef.current = false;

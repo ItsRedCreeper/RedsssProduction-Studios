@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 31 in progress: login next, Google-link errors, and session seats)
+**Last updated:** 2026-12-20 (Pass 31 in progress: history-gated reply authors and DM scope)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -37,6 +37,8 @@ Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default
 | **P31-22** | High | Duplicate `next` values crashed `/login`, and signed-in Google-link errors were dropped when proxy bounced the user off login | `next` is coerced to one safe path, and a signed-in `/login?error=` stay shows the error |
 | **P31-23** | High | Logout could race a heartbeat and recreate the seat, and a stale seat mismatch signed the current browser out | Sign-out sets the flag first. Heartbeat no longer inserts a missing seat, stale mismatches follow the 90-second claim rule, and Guard tries claim before signing out |
 | **P31-24** | High | A pending Google-link API 403 dropped refreshed session cookies | The 403 copies the refreshed session cookies onto the response |
+| **P31-25** | High | History-gated replies still returned hidden parent author ids, `hidden_reply_authors` ignored the history window, and `list_channel_threads` returned unreadable starter ids | History is applied before the hidden-author stub, hidden authors stay hidden outside the window, and unreadable starters return a null id |
+| **P31-26** | High | `dm_conversation_peer_blocked_or_ignored` answered for conversations the caller is not in | The helper fails closed unless the caller is a visible participant |
 
 ## Pass 30
 
