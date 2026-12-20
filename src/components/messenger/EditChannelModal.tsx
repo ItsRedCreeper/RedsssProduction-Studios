@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Hash, Volume2, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { DirtySaveButton } from "@/components/ui/DirtySaveButton";
@@ -13,6 +13,7 @@ import {
   asChannelOverrides,
   CHANNEL_PERMISSION_OPTIONS,
   EVERYONE_OVERRIDE_KEY,
+  effectiveChannelOverrides,
   getOverrideState,
   isPrivateChannel,
   setChannelPrivate,
@@ -127,6 +128,11 @@ export function EditChannelModal({
   const [target, setTarget] = useState<string>(EVERYONE_OVERRIDE_KEY);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const loadedPermsRef = useRef("");
+
+  function liveOverrides(nextChannel: Channel): ChannelOverrides {
+    return asChannelOverrides(effectiveChannelOverrides(nextChannel, categories));
+  }
 
   useEffect(() => {
     if (!open || !channel) return;
@@ -136,18 +142,27 @@ export function EditChannelModal({
     setSlowmode(channel.slowmode_seconds ?? 0);
     setNsfw(Boolean(channel.nsfw));
     setCategoryId(channel.category_id ?? "");
-    setOverrides(
-      (channel.permission_overrides &&
-      typeof channel.permission_overrides === "object" &&
-      !Array.isArray(channel.permission_overrides)
-        ? (channel.permission_overrides as ChannelOverrides)
-        : {}) ?? {},
-    );
+    const live = liveOverrides(channel);
+    setOverrides(live);
+    loadedPermsRef.current = JSON.stringify(live);
     setTarget(EVERYONE_OVERRIDE_KEY);
     setError(null);
     // Reset only when opening or switching channel — not on every refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, channel?.id]);
+
+  useEffect(() => {
+    if (!open || !channel) return;
+    const live = liveOverrides(channel);
+    const liveJson = JSON.stringify(live);
+    if (
+      JSON.stringify(overrides) === loadedPermsRef.current &&
+      liveJson !== loadedPermsRef.current
+    ) {
+      setOverrides(live);
+      loadedPermsRef.current = liveJson;
+    }
+  }, [open, channel, categories, overrides]);
 
   const sortedRoles = useMemo(
     () => [...roles].sort(compareRolePositionDesc),
@@ -167,8 +182,7 @@ export function EditChannelModal({
 
   const permsDirty = Boolean(
     channel &&
-      JSON.stringify(overrides) !==
-        JSON.stringify(channel.permission_overrides ?? {}),
+      JSON.stringify(overrides) !== JSON.stringify(liveOverrides(channel)),
   );
 
   function requestClose() {
@@ -229,7 +243,13 @@ export function EditChannelModal({
       .single();
     setSaving(false);
     if (updateError || !data) {
-      setError(updateError?.message ?? "Could not save channel.");
+      setError(
+        /already exists|duplicate key|channels_server_type_lower_name_uidx/i.test(
+          updateError?.message ?? "",
+        )
+          ? "A channel with that name already exists."
+          : (updateError?.message ?? "Could not save channel."),
+      );
       return;
     }
     // Resync local form state with normalized server row so modal isn't stuck dirty.
@@ -244,6 +264,18 @@ export function EditChannelModal({
 
   async function savePermissions() {
     if (!channel || !canEditPermissions) return;
+    const live = liveOverrides(channel);
+    if (
+      channel.permissions_synced &&
+      JSON.stringify(overrides) ===
+        JSON.stringify(asChannelOverrides(channel.permission_overrides)) &&
+      JSON.stringify(overrides) !== JSON.stringify(live)
+    ) {
+      setOverrides(live);
+      loadedPermsRef.current = JSON.stringify(live);
+      setError("This channel's permissions changed. Review them and save again.");
+      return;
+    }
     setSaving(true);
     setError(null);
     const supabase = createClient();
@@ -261,7 +293,9 @@ export function EditChannelModal({
       setError(updateError?.message ?? "Could not save permissions.");
       return;
     }
-    setOverrides(asChannelOverrides(data.permission_overrides));
+    const saved = asChannelOverrides(data.permission_overrides);
+    setOverrides(saved);
+    loadedPermsRef.current = JSON.stringify(saved);
     onSaved(data);
   }
 
@@ -321,7 +355,13 @@ export function EditChannelModal({
       .single();
     setSaving(false);
     if (insertError || !data) {
-      setError(insertError?.message ?? "Could not duplicate channel.");
+      setError(
+        /already exists|duplicate key|channels_server_type_lower_name_uidx/i.test(
+          insertError?.message ?? "",
+        )
+          ? "A channel with that name already exists."
+          : (insertError?.message ?? "Could not duplicate channel."),
+      );
       return;
     }
     onDuplicated(data);

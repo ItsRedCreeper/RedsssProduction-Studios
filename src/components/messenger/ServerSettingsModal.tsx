@@ -1486,7 +1486,13 @@ export function ServerSettingsModal({
       .single();
     setSaving(false);
     if (insertError || !data) {
-      setError(insertError?.message ?? "Could not create channel.");
+      setError(
+        /already exists|duplicate key|channels_server_type_lower_name_uidx/i.test(
+          insertError?.message ?? "",
+        )
+          ? "A channel with that name already exists."
+          : (insertError?.message ?? "Could not create channel."),
+      );
       return;
     }
     onChannelsChanged([...channels, data].sort(byPosition), categories);
@@ -1520,7 +1526,7 @@ export function ServerSettingsModal({
     );
     let nextChannels = channels;
     if (synced.length > 0) {
-      const { error: syncError } = await supabase
+      const { data: syncedRows, error: syncError } = await supabase
         .from("channels")
         .update({
           permission_overrides: data.permission_overrides ?? nextOverrides,
@@ -1529,10 +1535,27 @@ export function ServerSettingsModal({
         .in(
           "id",
           synced.map((channel) => channel.id),
-        );
-      if (syncError) {
+        )
+        .select("id");
+      if (syncError || (syncedRows?.length ?? 0) !== synced.length) {
+        const [channelResult, categoryResult] = await Promise.all([
+          supabase.from("channels").select("*").eq("server_id", server.id),
+          supabase
+            .from("channel_categories")
+            .select("*")
+            .eq("server_id", server.id),
+        ]);
+        if (channelResult.data && categoryResult.data) {
+          onChannelsChanged(
+            channelResult.data as Channel[],
+            (categoryResult.data as Category[]).sort(byPosition),
+          );
+        }
         setSaving(false);
-        setError(syncError.message);
+        setError(
+          syncError?.message ??
+            "Could not sync every channel with that category.",
+        );
         return;
       }
       nextChannels = channels.map((channel) =>
@@ -1599,7 +1622,13 @@ export function ServerSettingsModal({
       .select("*")
       .single();
     if (updateError || !data) {
-      setError(updateError?.message ?? "Could not rename channel.");
+      setError(
+        /already exists|duplicate key|channels_server_type_lower_name_uidx/i.test(
+          updateError?.message ?? "",
+        )
+          ? "A channel with that name already exists."
+          : (updateError?.message ?? "Could not rename channel."),
+      );
       return;
     }
     onChannelsChanged(
@@ -3277,9 +3306,10 @@ export function ServerSettingsModal({
                     <li className="text-sm text-muted">No channels yet.</li>
                   )}
                   {sortedChannels.map((channel) => {
-                    const privateChannel = isPrivateChannel(
-                      channel.permission_overrides,
+                    const channelOverrides = asChannelOverrides(
+                      effectiveChannelOverrides(channel, categories),
                     );
+                    const privateChannel = isPrivateChannel(channelOverrides);
                     const permsOpen = permsChannelId === channel.id;
                     const grantableRoles = roles
                       .filter((role) => !role.is_default)
@@ -3429,7 +3459,7 @@ export function ServerSettingsModal({
                                 disabled={saving}
                                 onChange={(event) => {
                                   let next = setChannelPrivate(
-                                    channel.permission_overrides,
+                                    channelOverrides,
                                     event.target.checked,
                                   );
                                   if (event.target.checked && userId) {
@@ -3474,7 +3504,7 @@ export function ServerSettingsModal({
                                   <ul className="space-y-1">
                                     {grantableRoles.map((role) => {
                                       const allowed = roleCanViewChannel(
-                                        channel.permission_overrides,
+                                        channelOverrides,
                                         role.id,
                                       );
                                       return (
@@ -3488,7 +3518,7 @@ export function ServerSettingsModal({
                                                 void saveChannelOverrides(
                                                   channel,
                                                   setRoleChannelView(
-                                                    channel.permission_overrides,
+                                                    channelOverrides,
                                                     role.id,
                                                     event.target.checked,
                                                   ),

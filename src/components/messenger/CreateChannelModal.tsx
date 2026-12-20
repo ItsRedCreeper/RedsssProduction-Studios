@@ -138,7 +138,13 @@ export function CreateChannelModal({
 
     setSaving(false);
     if (insertError || !data) {
-      setError(insertError?.message ?? "Could not create channel.");
+      setError(
+        /already exists|duplicate key|channels_server_type_lower_name_uidx/i.test(
+          insertError?.message ?? "",
+        )
+          ? "A channel with that name already exists."
+          : (insertError?.message ?? "Could not create channel."),
+      );
       return;
     }
     onCreated(data, nextCategories);

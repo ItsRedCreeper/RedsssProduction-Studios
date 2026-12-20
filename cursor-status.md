@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 31 in progress: voice chat close and deep-link jumps)
+**Last updated:** 2026-12-20 (Pass 31 in progress: synced channel permissions and unique names)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -21,6 +21,9 @@ Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default
 | **P31-6** | Med | Typing snapshots and late deletes could paint or clear typers on the newly opened channel or DM | Typing applies only while the same generation is current, including deletes and the initial snapshot |
 | **P31-7** | Med | Closing voice chat reopened it while `?msg=` stayed in the URL | The deep link opens voice chat only while that jump is still unhandled |
 | **P31-8** | Med | Preview voice chat had no desktop Close control, because the header chat toggle is hidden in preview | Preview keeps a visible Close button on the voice chat sidebar |
+| **P31-9** | High | Edit Channel and Server Settings could save a stale stored overwrite map and unsync a now-private synced channel | Those editors read the live category map for synced channels, and Edit Channel reloads unless the user is mid-edit |
+| **P31-10** | High | Category permission sync was a second client write, so a failed or 0-row channel update left stale stored maps | A category trigger copies the new map onto synced channels, and the client fails unless every synced id is returned |
+| **P31-11** | Med | Same-type channel names were not unique under concurrent inserts, and a type change skipped the name check | A unique index covers server, type, and lowercase name, and the name trigger also runs on type changes |
 
 ## Pass 30
 
