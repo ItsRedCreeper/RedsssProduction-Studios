@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 31 in progress: settings timeouts, nicknames, and category permissions)
+**Last updated:** 2026-12-20 (Pass 31 in progress: login next, Google-link errors, and session seats)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -34,6 +34,9 @@ Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default
 | **P31-19** | Med | Timeout, clear-timeout, and nickname saves treated a 0-row update as success | Those writes require a returned row before the settings UI updates |
 | **P31-20** | High | Category permission overwrites could be rewritten with Manage Channels alone | Category overwrite changes require Manage Permissions, and Settings hides those controls without it |
 | **P31-21** | Med | Timing out an Administrator stored a timeout that enforcement ignored, and the 1-week option could fail on clock skew | Administrator timeouts are rejected, and a timeout longer than 7 days is clamped instead of rejected |
+| **P31-22** | High | Duplicate `next` values crashed `/login`, and signed-in Google-link errors were dropped when proxy bounced the user off login | `next` is coerced to one safe path, and a signed-in `/login?error=` stay shows the error |
+| **P31-23** | High | Logout could race a heartbeat and recreate the seat, and a stale seat mismatch signed the current browser out | Sign-out sets the flag first. Heartbeat no longer inserts a missing seat, stale mismatches follow the 90-second claim rule, and Guard tries claim before signing out |
+| **P31-24** | High | A pending Google-link API 403 dropped refreshed session cookies | The 403 copies the refreshed session cookies onto the response |
 
 ## Pass 30
 

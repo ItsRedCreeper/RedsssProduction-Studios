@@ -5,11 +5,12 @@
 
 /** Normalize post-auth destinations; block loops and open redirects. */
 export function safeNextPath(
-  next: string | null | undefined,
+  next: string | string[] | null | undefined,
   fallback = "/",
 ): string {
-  if (!next) return fallback;
-  const trimmed = next.trim();
+  const raw = Array.isArray(next) ? next[0] : next;
+  if (!raw || typeof raw !== "string") return fallback;
+  const trimmed = raw.trim();
   if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return fallback;
   // Backslash is treated as `/` by URL parsers (`/\evil.com` → https://evil.com/).
   if (trimmed.includes("\\") || /[\u0000-\u001f\u007f]/.test(trimmed)) {

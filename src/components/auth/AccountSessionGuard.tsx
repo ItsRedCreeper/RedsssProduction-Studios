@@ -37,6 +37,11 @@ export function AccountSessionGuard() {
         data: { session },
       } = await supabase.auth.getSession();
       if (cancelled || !session) return;
+      try {
+        if (sessionStorage.getItem("redsss-signout")) return;
+      } catch {
+        /* ignore */
+      }
       // Cookie from /auth/callback is the source of truth after Google sign-in.
       getOrCreateAccountSessionKey();
       const status = await heartbeatAccountSession();

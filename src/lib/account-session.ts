@@ -150,7 +150,7 @@ export async function heartbeatAccountSession(): Promise<"ok" | "lost"> {
   });
   if (error) return "ok";
   const result = parseClaim(data);
-  if (!result.ok && result.error === "already_in_use") {
+  if (!result.ok && (result.error === "already_in_use" || result.error === "no_seat")) {
     // One retry after forcing cookie adoption (handles race right after OAuth).
     const adopted = adoptAccountSessionKeyFromCookie();
     if (adopted && adopted !== sessionKey) {
@@ -160,6 +160,11 @@ export async function heartbeatAccountSession(): Promise<"ok" | "lost"> {
       const retryResult = parseClaim(retry.data);
       if (retryResult.ok) return "ok";
     }
+    const claimKey = adopted ?? sessionKey;
+    const claimed = await supabase.rpc("claim_account_session", {
+      p_session_key: claimKey,
+    });
+    if (parseClaim(claimed.data).ok) return "ok";
     return "lost";
   }
   return "ok";

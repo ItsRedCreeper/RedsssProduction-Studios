@@ -85,9 +85,12 @@ export async function updateSession(request: NextRequest) {
         "pending_google_email_link",
       );
       if (pendingError || pendingLink === true) {
-        return NextResponse.json(
-          { error: "Confirm Google account link first" },
-          { status: 403 },
+        return withSessionCookies(
+          supabaseResponse,
+          NextResponse.json(
+            { error: "Confirm Google account link first" },
+            { status: 403 },
+          ),
         );
       }
     }
@@ -149,7 +152,8 @@ export async function updateSession(request: NextRequest) {
     user &&
     isAuthRoute &&
     !path.startsWith("/auth/callback") &&
-    !pendingGoogleLink
+    !pendingGoogleLink &&
+    !request.nextUrl.searchParams.get("error")
   ) {
     const safeNext = safeNextPath(
       request.nextUrl.searchParams.get("next"),

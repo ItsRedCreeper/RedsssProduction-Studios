@@ -238,6 +238,11 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
         return;
       }
       clearPendingGoogleLinkCookie();
+      try {
+        sessionStorage.setItem("redsss-signout", "1");
+      } catch {
+        /* ignore */
+      }
       await releaseAccountSession();
       clearAccountSessionKey();
       // Local-only sign-out so canceling doesn't revoke active sessions on other devices.

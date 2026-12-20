@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 };
 
 type LoginFormSlotProps = {
-  searchParams: Promise<{ next?: string }>;
+  searchParams: Promise<{ next?: string | string[] }>;
 };
 
 async function LoginFormSlot({ searchParams }: LoginFormSlotProps) {
@@ -22,7 +22,7 @@ async function LoginFormSlot({ searchParams }: LoginFormSlotProps) {
 export default function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string }>;
+  searchParams: Promise<{ next?: string | string[] }>;
 }) {
   return (
     <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 py-16">
