@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { useOptionalMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import {
   Bell,
@@ -126,7 +127,18 @@ export function NotificationsPanel({
   onOpenFriends,
 }: NotificationsPanelProps) {
   const router = useRouter();
+  const mini = useOptionalMiniMessenger();
   const unread = useOptionalUnread();
+
+  function openMessengerHref(href: string) {
+    // Stay on the host page when the floating messenger is available.
+    if (mini?.allowed) {
+      mini.setPath(href);
+      mini.openPanel();
+      return;
+    }
+    router.push(href);
+  }
 
   // Keep Navbar badge in sync when provider updates.
   const bellCount = unread?.bellCount ?? 0;
@@ -238,12 +250,12 @@ export function NotificationsPanel({
     // Aggregates: navigate only — auto-mark-on-view clears badges after the divider is seen.
     if (entry.kind === "server") {
       onClose();
-      router.push(messengerChannelPath(entry.serverId, entry.channelId));
+      openMessengerHref(messengerChannelPath(entry.serverId, entry.channelId));
       return;
     }
     if (entry.kind === "dm") {
       onClose();
-      router.push(messengerDmPath(entry.conversationId));
+      openMessengerHref(messengerDmPath(entry.conversationId));
       return;
     }
     await unread?.markNotificationRead(entry.item.id, true);
@@ -254,7 +266,7 @@ export function NotificationsPanel({
       return;
     }
     const href = notificationHref(entry.item);
-    if (href) router.push(href);
+    if (href) openMessengerHref(href);
   }
 
   async function dismissItem(

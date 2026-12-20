@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
 import { FloatingMessengerPanel } from "@/components/messenger/mini/FloatingMessengerPanel";
 import { useOptionalVoiceSession } from "@/components/messenger/voice/voiceSessionContext";
@@ -48,6 +48,18 @@ export function MiniMessengerHost() {
   const mini = useMiniMessenger();
   const voice = useOptionalVoiceSession();
   const call = useOptionalCallSession();
+  const wasOnMessenger = useRef(!mini.allowed);
+
+  // Leaving full messenger during a call or voice session should keep the
+  // stage available. An explicit close on the host page stays closed.
+  useEffect(() => {
+    const leftMessenger = wasOnMessenger.current && mini.allowed;
+    wasOnMessenger.current = !mini.allowed;
+    if (!leftMessenger) return;
+    if (call?.connection || call?.outgoing || voice?.connection) {
+      mini.openPanel();
+    }
+  }, [mini, call?.connection, call?.outgoing, voice?.connection]);
 
   const title = useMemo(() => {
     if (call?.connection) {

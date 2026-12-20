@@ -58,6 +58,8 @@ export function FloatingMessengerPanel({
     origin: MiniMessengerBounds;
     edge: ResizeEdge | "move" | null;
   } | null>(null);
+  const setBoundsRef = useRef(mini.setBounds);
+  setBoundsRef.current = mini.setBounds;
   const [isMobile, setIsMobile] = useState(false);
 
   useEffect(() => {
@@ -104,9 +106,9 @@ export function FloatingMessengerPanel({
           next.h = MINI_MIN_SIZE.h;
         }
       }
-      mini.setBounds(clampMiniBounds(next));
+      setBoundsRef.current(clampMiniBounds(next));
     },
-    [mini],
+    [],
   );
 
   const endDrag = useCallback((event: PointerEvent) => {
@@ -199,7 +201,7 @@ export function FloatingMessengerPanel({
       role="dialog"
       aria-label="Messenger"
       className="fixed z-[85] flex flex-col overflow-hidden rounded-xl border border-[var(--ms-border)] bg-[var(--ms-chat)] shadow-2xl shadow-black/60"
-      style={style}
+      style={{ ...style, transform: "translateZ(0)" }}
     >
       {!isMobile ? (
         <>

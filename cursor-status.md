@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: profile names and preview tags)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: mini messenger chrome)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -123,6 +123,12 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-108** | Med | Profile cards ignored server nicknames, so a member listed under a server nick opened under their username | Cards use a friend nickname, then the active server nickname, then the username |
 | **P30-109** | Low | Discover preview member lists dropped Pioneer and Funder badges even though those profile tags are readable | Preview hydrates `profile_tags` for the roster |
 | **P30-110** | Low | A failed profile hydration left member names blank because the stub username was an empty string | Blank names fall through to Unknown |
+| **P30-111** | High | Mini messenger drag and resize stopped after the first move because each bounds update rebuilt the pointer handlers and dropped the window listeners | Drag handlers stay stable across bounds updates |
+| **P30-112** | High | Mini messenger modals, delete confirms, and the media lightbox stayed viewport-fixed and covered the host page | The floating panel is a containing block, so those overlays stay inside it |
+| **P30-113** | High | Leaving `/messenger` during a call or voice session closed mini messenger and unmounted the call stage | Leaving full messenger during a live call or voice session reopens mini |
+| **P30-114** | Med | Notification clicks from Home, Games, and other host pages left the page for full messenger | Those clicks open mini when the panel is allowed |
+| **P30-115** | Med | Opening full messenger through `/messenger` dropped saved `?msg=`, `?thread=`, and `?dm=` links | Last-path storage keeps the messenger query string |
+| **P30-116** | Low | Session expiry on a host page returned to login only while the mini shell was mounted | The account session guard returns login to the current host URL when the shell is unmounted |
 
 ### Intentionally left alone
 
@@ -166,6 +172,8 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - Discover preview still omits roles and role colors. Role rows are members-only, and preview is a guest view.
 - Preview member lists already return the full public roster. The old 40-member cap was closed by P30-22.
 - Open profile restriction, block-check errors, ignored Message buttons, live member tags, nickname Clear, mutual-friend nicknames, and restricted Ignore were already closed by P30-17, P30-55, and P30-56.
+- Closing or minimizing mini messenger still hides the call stage. The navbar voice menu can mute and disconnect, and reopening mini restores the stage.
+- Whole-page screen share still portals over the viewport until page view is closed.
 
 ### Remaining limitations
 

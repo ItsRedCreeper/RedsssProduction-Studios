@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { useOptionalMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
 import {
   clearAccountSessionKey,
   getOrCreateAccountSessionKey,
@@ -20,6 +21,12 @@ const HEARTBEAT_MS = 20_000;
  */
 export function AccountSessionGuard() {
   const router = useRouter();
+  const pathname = usePathname();
+  const mini = useOptionalMiniMessenger();
+  const messengerShellMounted =
+    pathname === "/messenger" ||
+    pathname.startsWith("/messenger/") ||
+    (!!mini?.allowed && !!mini.open && !mini.minimized);
 
   useEffect(() => {
     let cancelled = false;
@@ -39,6 +46,11 @@ export function AccountSessionGuard() {
         await releaseAccountSession();
         clearAccountSessionKey();
         // Local-only sign-out so we do not revoke the browser that now holds the seat.
+        try {
+          sessionStorage.setItem("redsss-signout", "1");
+        } catch {
+          /* ignore */
+        }
         await supabase.auth.signOut({ scope: "local" });
         router.replace(loginPath("/"));
       }
@@ -46,6 +58,23 @@ export function AccountSessionGuard() {
 
     void tick();
     const timer = window.setInterval(() => void tick(), HEARTBEAT_MS);
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event !== "SIGNED_OUT" || messengerShellMounted) return;
+      try {
+        if (sessionStorage.getItem("redsss-signout")) {
+          sessionStorage.removeItem("redsss-signout");
+          return;
+        }
+      } catch {
+        /* ignore */
+      }
+      // Closed or minimized mini unmounts the messenger shell, so the host
+      // page still needs a login return that keeps the current URL.
+      const next = `${window.location.pathname}${window.location.search}`;
+      router.replace(loginPath(next));
+    });
 
     // Do not release on pagehide/refresh — that opens a race where a second
     // login can steal the seat during reload. Stale timeout (90s) frees the
@@ -54,8 +83,9 @@ export function AccountSessionGuard() {
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      subscription.unsubscribe();
     };
-  }, [router]);
+  }, [router, messengerShellMounted]);
 
   return null;
 }

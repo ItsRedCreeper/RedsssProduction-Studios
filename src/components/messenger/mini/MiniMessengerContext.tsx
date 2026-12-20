@@ -75,7 +75,7 @@ export function MiniMessengerProvider({ children }: { children: ReactNode }) {
       const isPreview = searchParams.get("preview") === "1";
       if (!isPreview) {
         const query = searchParams.toString();
-        rememberMessengerPath(pathname);
+        rememberMessengerPath(query ? `${pathname}?${query}` : pathname);
         setPathState(query ? `${pathname}?${query}` : pathname);
       }
       // Full messenger owns the experience — hide floating shell to avoid
@@ -125,7 +125,7 @@ export function MiniMessengerProvider({ children }: { children: ReactNode }) {
     setPathState(normalized);
     const [base, query] = normalized.split("?");
     if (query && new URLSearchParams(query).get("preview") === "1") return;
-    rememberMessengerPath(base ?? normalized);
+    rememberMessengerPath(normalized);
   }, []);
 
   const value = useMemo<MiniMessengerContextValue>(

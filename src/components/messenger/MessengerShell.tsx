@@ -1026,12 +1026,17 @@ export function MessengerShell({
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event) => {
       if (event !== "SIGNED_OUT") return;
+      try {
+        if (sessionStorage.getItem("redsss-signout")) return;
+      } catch {
+        /* ignore */
+      }
       setError(SESSION_EXPIRED_MESSAGE);
       setToast("Session expired — sign in again");
       void voice.leaveVoice();
       void call.leaveCall();
       const next =
-        isMini && typeof window !== "undefined"
+        typeof window !== "undefined"
           ? `${window.location.pathname}${window.location.search}`
           : "/messenger";
       router.replace(loginPath(next));
@@ -1287,8 +1292,9 @@ export function MessengerShell({
 
   useEffect(() => {
     if (wantsPreview || previewMode) return;
-    rememberMessengerPath(pathname);
-  }, [pathname, wantsPreview, previewMode]);
+    const query = searchParams.toString();
+    rememberMessengerPath(query ? `${pathname}?${query}` : pathname);
+  }, [pathname, searchParams, wantsPreview, previewMode]);
 
   useEffect(() => {
     setMobileListOpen(false);
@@ -5818,7 +5824,8 @@ export function MessengerShell({
         if (current?.type === "text") {
           rememberServerChannel(routeServerId, routeChannelId);
         }
-        rememberMessengerPath(pathname);
+        const query = searchParams.toString();
+        rememberMessengerPath(query ? `${pathname}?${query}` : pathname);
       }
       return;
     }

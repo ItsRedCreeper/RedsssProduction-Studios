@@ -198,6 +198,11 @@ export function Navbar() {
     await releaseAccountSession();
     clearAccountSessionKey();
     const supabase = createClient();
+    try {
+      sessionStorage.setItem("redsss-signout", "1");
+    } catch {
+      /* ignore */
+    }
     await supabase.auth.signOut();
     router.push(loginPath("/"));
     router.refresh();

@@ -41,14 +41,19 @@ export function messengerDiscoverPath() {
 
 export function rememberMessengerPath(path: string) {
   try {
+    const [pathname, query] = path.split("?");
     // Never persist bare entry or guest preview — recall would open as a member route.
     if (
-      path.startsWith("/messenger") &&
-      path !== "/messenger" &&
-      path !== "/messenger/" &&
+      !!pathname &&
+      pathname.startsWith("/messenger") &&
+      pathname !== "/messenger" &&
+      pathname !== "/messenger/" &&
       !path.includes("preview=1")
     ) {
-      localStorage.setItem(MESSENGER_LAST_PATH_KEY, path);
+      localStorage.setItem(
+        MESSENGER_LAST_PATH_KEY,
+        query ? `${pathname}?${query}` : pathname,
+      );
     }
   } catch {
     /* ignore */
