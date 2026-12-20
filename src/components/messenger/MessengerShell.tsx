@@ -4738,6 +4738,17 @@ export function MessengerShell({
     roleIds: myRoleIds,
     userId: user?.id,
   });
+  // Slowmode bypass follows this channel's overrides, matching the send trigger.
+  const canBypassSlowmode =
+    isServerOwner ||
+    !!myPerms.ADMINISTRATOR ||
+    canManageMessages ||
+    can(myPerms, PERMISSIONS.MANAGE_CHANNELS, {
+      isOwner: isServerOwner,
+      overrides: activeOverrides,
+      roleIds: myRoleIds,
+      userId: user?.id,
+    });
   const canConnectVoice = can(myPerms, PERMISSIONS.CONNECT, {
     isOwner: isServerOwner,
     overrides: activeOverrides,
@@ -6733,13 +6744,7 @@ export function MessengerShell({
       return;
     }
     const slowmode = activeChannel.slowmode_seconds ?? 0;
-    if (
-      slowmode > 0 &&
-      !isServerOwner &&
-      !myPerms.ADMINISTRATOR &&
-      !canManageChannels &&
-      !canManageMessages
-    ) {
+    if (slowmode > 0 && !canBypassSlowmode) {
       const last = lastChannelSendAt.current[activeChannelId] ?? 0;
       const waitMs = slowmode * 1000 - (Date.now() - last);
       if (waitMs > 0) {
@@ -6779,13 +6784,7 @@ export function MessengerShell({
     }
     // Lock send + start slowmode clock before any await (prevents double Enter).
     sendingRef.current = true;
-    if (
-      slowmode > 0 &&
-      !isServerOwner &&
-      !myPerms.ADMINISTRATOR &&
-      !canManageChannels &&
-      !canManageMessages
-    ) {
+    if (slowmode > 0 && !canBypassSlowmode) {
       lastChannelSendAt.current[channelId] = Date.now();
     }
     // Discord-style: resolve :name: → <:name:id>, then store <@id> mention tokens.
@@ -8060,13 +8059,7 @@ export function MessengerShell({
       return;
     }
     const slowmode = activeChannel?.slowmode_seconds ?? 0;
-    if (
-      slowmode > 0 &&
-      !isServerOwner &&
-      !myPerms.ADMINISTRATOR &&
-      !canManageChannels &&
-      !canManageMessages
-    ) {
+    if (slowmode > 0 && !canBypassSlowmode) {
       const last = lastChannelSendAt.current[activeChannelId] ?? 0;
       const waitMs = slowmode * 1000 - (Date.now() - last);
       if (waitMs > 0) {
@@ -8078,13 +8071,7 @@ export function MessengerShell({
     }
     const channelId = activeChannelId;
     const supabase = createClient();
-    if (
-      slowmode > 0 &&
-      !isServerOwner &&
-      !myPerms.ADMINISTRATOR &&
-      !canManageChannels &&
-      !canManageMessages
-    ) {
+    if (slowmode > 0 && !canBypassSlowmode) {
       lastChannelSendAt.current[channelId] = Date.now();
     }
     const { data, error: insertError } = await supabase
