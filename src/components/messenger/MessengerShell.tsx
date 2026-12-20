@@ -4885,8 +4885,19 @@ export function MessengerShell({
     }
   }, [dividerFloor, showUnreadDivider, readAt, dmReadAt]);
 
+  const [previewPollTick, setPreviewPollTick] = useState(0);
   useEffect(() => {
-    if (!previewMode || !activeChannelId || reconnectTick === 0) return;
+    if (!previewMode || !activeChannelId) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      setPreviewPollTick((tick) => tick + 1);
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [previewMode, activeChannelId]);
+
+  useEffect(() => {
+    if (!previewMode || !activeChannelId) return;
+    if (reconnectTick === 0 && previewPollTick === 0) return;
     let cancelled = false;
     void (async () => {
       const result = await loadPublicChannelMessages(activeChannelId);
@@ -4910,7 +4921,7 @@ export function MessengerShell({
     return () => {
       cancelled = true;
     };
-  }, [previewMode, activeChannelId, reconnectTick]);
+  }, [previewMode, activeChannelId, reconnectTick, previewPollTick]);
 
   // Auto-mark channel as read after a short delay. Divider stays until scroll.
   // Skip while a thread pane is focused — thread viewing must not clear

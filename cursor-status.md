@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 31 in progress: password-reset session revoke fail-closed)
+**Last updated:** 2026-12-20 (Pass 31 in progress: guest preview poll refresh)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -52,7 +52,7 @@ Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default
 | **P31-37** | High | Attachment URLs accepted any host as long as the path contained `/message-attachments/` | Only the project storage host, a relative storage path, or a bare object path is accepted |
 | **P31-38** | High | A group owner could delete a group after blocking the other members, because RLS hid those participants and messages | Owner delete uses a definer emptiness check, so leftover members or history block the wipe |
 | **P31-39** | High | Discover preview auto-marked channels read and could write `user_channel_reads` for non-members | Preview skips auto-mark, and read-cursor writes require membership plus View Channel |
-| **P31-40** | Med | Guest preview stayed on the first snapshot after reconnect | Reconnect reloads the open preview channel, reactions, and poll votes |
+| **P31-40** | Med | Guest preview stayed on the first snapshot after reconnect | Reconnect and an 8-second visible-tab poll reload the open preview channel, reactions, and poll votes |
 | **P31-41** | High | Preview and member history could quote a thread-only parent on the main timeline | Reply parents must share the same thread, and public/member history joins only matching parents |
 | **P31-42** | High | Invite rejoin restored old mention and reply notifications | Join deletes leftover mention/reply rows, and visibility requires the message to be newer than `joined_at` |
 | **P31-43** | Med | Public join seeded read cursors only for currently visible channels | Membership insert seeds every channel on the server |
