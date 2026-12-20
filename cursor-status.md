@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: Google link intent)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: profile names and preview tags)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -120,6 +120,9 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-105** | Med | A late speaking write could leave a muted seat flagged speaking, and sidebar rings still lit muted speakers | Speaking writes wait behind mute writes, and rings ignore muted seats |
 | **P30-106** | High | Account Settings could not start Google linking because `begin_google_link_intent` called `gen_random_bytes` outside its `public` search path | The nonce function calls `extensions.gen_random_bytes` |
 | **P30-107** | High | A Google auto-link within 5 seconds of email signup skipped confirm/cancel, so proxy, APIs, session claim, and LiveKit opened with no prompt | Any Google identity created after the email identity stays pending until confirm |
+| **P30-108** | Med | Profile cards ignored server nicknames, so a member listed under a server nick opened under their username | Cards use a friend nickname, then the active server nickname, then the username |
+| **P30-109** | Low | Discover preview member lists dropped Pioneer and Funder badges even though those profile tags are readable | Preview hydrates `profile_tags` for the roster |
+| **P30-110** | Low | A failed profile hydration left member names blank because the stub username was an empty string | Blank names fall through to Unknown |
 
 ### Intentionally left alone
 
@@ -160,6 +163,9 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - Destination override copy on a synced category move still holds. Overview save does not send overwrites, so the sync trigger can copy the destination map.
 - Voice roster topics stay readable to server members so an occupant moving into a hidden channel can tell the previous roster they left. The leave payload does not include the destination channel.
 - Google-first accounts still skip the email-owner confirm prompt. Live Google signups have no email identity, and an email identity added later is newer than the Google identity.
+- Discover preview still omits roles and role colors. Role rows are members-only, and preview is a guest view.
+- Preview member lists already return the full public roster. The old 40-member cap was closed by P30-22.
+- Open profile restriction, block-check errors, ignored Message buttons, live member tags, nickname Clear, mutual-friend nicknames, and restricted Ignore were already closed by P30-17, P30-55, and P30-56.
 
 ### Remaining limitations
 

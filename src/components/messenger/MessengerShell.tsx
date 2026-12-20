@@ -2399,6 +2399,21 @@ export function MessengerShell({
           roleIds: [] as string[],
         })),
       );
+      const tagProfiles = await loadProfiles(
+        preview.members.map((row) => row.user_id),
+      );
+      if (cancelled || routeServerRef.current !== serverId) return;
+      if (tagProfiles.length > 0) {
+        const tagsById = new Map(
+          tagProfiles.map((profile) => [profile.id, profile.profile_tags]),
+        );
+        setMembers((prev) =>
+          prev.map((member) => ({
+            ...member,
+            profile_tags: tagsById.get(member.user_id) ?? member.profile_tags,
+          })),
+        );
+      }
       setChannelServerMap((prev) => {
         const next = { ...prev };
         for (const channel of preview.channels) next[channel.id] = serverId;
@@ -2619,7 +2634,8 @@ export function MessengerShell({
               joined_at: live.joined_at,
               timed_out_until: live.timed_out_until ?? null,
               roleIds: live.roleIds.length > 0 ? live.roleIds : row.roleIds,
-              username: memberProfile?.username ?? live.username ?? "Unknown",
+              username:
+                memberProfile?.username || live.username || "Unknown",
               avatar_url: memberProfile?.avatar_url ?? live.avatar_url ?? null,
               status: memberProfile?.status ?? live.status ?? "offline",
               status_text: memberProfile?.status_text ?? live.status_text ?? null,
@@ -3495,18 +3511,23 @@ export function MessengerShell({
   const setServerMemberRoles = profileUi?.setServerMemberRoles;
   useEffect(() => {
     if (!setServerMemberRoles) return;
-    if (pane !== "server" || !activeServerId || previewMode) {
+    if (pane !== "server" || !activeServerId) {
       setServerMemberRoles(null);
       return;
     }
     const roleIdsByUserId: Record<string, string[]> = {};
+    const nicknamesByUserId: Record<string, string> = {};
     for (const member of members) {
-      roleIdsByUserId[member.user_id] = member.roleIds;
+      // Preview guests cannot read roles. Nicknames still come from the roster.
+      if (!previewMode) roleIdsByUserId[member.user_id] = member.roleIds;
+      const nick = member.nickname?.trim();
+      if (nick) nicknamesByUserId[member.user_id] = nick;
     }
     setServerMemberRoles({
       serverId: activeServerId,
-      roles: serverRoles,
+      roles: previewMode ? [] : serverRoles,
       roleIdsByUserId,
+      nicknamesByUserId,
     });
   }, [
     setServerMemberRoles,

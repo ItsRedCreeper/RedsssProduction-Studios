@@ -23,7 +23,7 @@ import {
   friendlyBlockDmMessage,
   loadIsBlockedBy,
 } from "@/lib/blocking";
-import type { NicknameMap } from "@/lib/nicknames";
+import { displayNameFor, type NicknameMap } from "@/lib/nicknames";
 import {
   ensureDmConversation,
   loadFriendsSince,
@@ -89,6 +89,8 @@ export type ServerMemberRolesContext = {
   roles: Role[];
   /** userId → role ids in that server */
   roleIdsByUserId: Record<string, string[]>;
+  /** userId → server nickname. Preview can supply names without roles. */
+  nicknamesByUserId: Record<string, string>;
 };
 
 type Anchor = { top: number; left: number };
@@ -235,6 +237,16 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   const [messageNotice, setMessageNotice] = useState<string | null>(null);
   const [serverMemberRoles, setServerMemberRoles] =
     useState<ServerMemberRolesContext | null>(null);
+  const profileDisplayName = useCallback(
+    (userId: string, username: string) =>
+      displayNameFor(userId, username, {
+        allowFriendNickname: true,
+        nicknames,
+        serverNickname:
+          serverMemberRoles?.nicknamesByUserId?.[userId] ?? null,
+      }),
+    [nicknames, serverMemberRoles],
+  );
 
   // Close overlays when leaving messenger ↔ site pages (not every channel switch).
   const routeSection = pathname.startsWith("/messenger")
@@ -1010,9 +1022,10 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
             }
             onUnblock={() => void unblockUserFn(small.profile.id)}
             isIgnored={isIgnored(small.profile.id)}
-            displayName={
-              nicknameFor(small.profile.id) || small.profile.username
-            }
+            displayName={profileDisplayName(
+              small.profile.id,
+              small.profile.username,
+            )}
             nicknameFor={nicknameFor}
             nameColor={smallNameColor}
             roles={smallRoles}
@@ -1031,7 +1044,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           isSelf={!!user && big.profile.id === user.id}
           isBlocked={isBlocked(big.profile.id)}
           isIgnored={isIgnored(big.profile.id)}
-          displayName={nicknameFor(big.profile.id) || big.profile.username}
+          displayName={profileDisplayName(big.profile.id, big.profile.username)}
           nickname={nicknameFor(big.profile.id)}
           nicknameFor={nicknameFor}
           nameColor={bigNameColor}
