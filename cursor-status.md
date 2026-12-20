@@ -26,6 +26,11 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-11** | Med | DM calls had no device pickers, and output volume only applied at join | Calls expose the same device lists, setters, and live output volume as server voice |
 | **P32-12** | Med | Input Volume never changed mic gain, and the voice meter applied the slider twice | A gain processor scales the published mic, and the meter uses that level once |
 | **P32-13** | Low | Firefox treated a dismissed screen picker as a system denial | Ordinary `NotAllowedError` stays a silent cancel; only an explicit system denial surfaces as an error |
+| **P32-14** | High | A send that finished after a chat switch cleared the sending lock, so the newly opened chat could start a second overlapping send | Each send owns a lock generation, and only that generation may clear `sending` |
+| **P32-15** | Med | Switching chats while a GIF or sticker downloaded dropped the pick | The download still attaches to the original chat through `chooseFiles(..., startScope)` |
+| **P32-16** | Med | Files added by paste or drop during a send were kept on failure and the original attachments were discarded | Attach, paste, drop, GIF, and sticker picks are ignored while a send is in flight, and restore merges the original snapshot back in |
+| **P32-17** | Med | Message length was checked before emoji and mention expansion, so a legal draft could fail insert as too long | Slash, shortcode, and mention encoding run first, then `MESSAGE_MAX` is enforced on the stored text |
+| **P32-18** | High | A 1:1 DM composer could open and send before block and ignore lists loaded | The 1:1 composer stays on Checking conversation until those lists are ready, and `sendDm` refuses the send until then |
 
 ## Pass 31
 

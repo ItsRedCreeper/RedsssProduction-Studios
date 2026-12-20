@@ -744,6 +744,7 @@ export function MessengerShell({
   const channelApplySeqRef = useRef(0);
   const catalogReloadRef = useRef<(() => void) | null>(null);
   const sendRequest = useRef(0);
+  const sendLock = useRef(0);
   const sendingRef = useRef(false);
   const messagesChannelRef = useRef<string | null>(null);
   const typingChannelRef = useRef<ReturnType<
@@ -1493,6 +1494,7 @@ export function MessengerShell({
     }
     scopeRef.current = scope;
     sendRequest.current += 1;
+    sendLock.current += 1;
     sendingRef.current = false;
     setSending(false);
     uploadAbortRef.current?.abort();
@@ -8364,10 +8366,6 @@ export function MessengerShell({
     if (slashExpanded !== null) content = slashExpanded;
     const filesSnapshot = pendingFilesRef.current;
     if (!content && filesSnapshot.length === 0) return;
-    if (content.length > MESSAGE_MAX) {
-      setError(MESSAGE_MAX_REACHED);
-      return;
-    }
     if (filesSnapshot.length > 0 && !canAttachFiles) {
       setError("You don't have permission to attach files.");
       return;
@@ -8380,11 +8378,6 @@ export function MessengerShell({
     if (filesSnapshot.some((item) => item.file.size > MAX_ATTACHMENT_BYTES)) {
       setError("One or more files are too large.");
       return;
-    }
-    // Lock send + start slowmode clock before any await (prevents double Enter).
-    sendingRef.current = true;
-    if (slowmode > 0 && !canBypassSlowmode) {
-      lastChannelSendAt.current[channelId] = Date.now();
     }
     // Discord-style: resolve :name: → <:name:id>, then store <@id> mention tokens.
     const withEmojis = content
@@ -8415,6 +8408,21 @@ export function MessengerShell({
     const text = canMentionEveryone
       ? encoded
       : stripUnauthorizedEveryoneMentions(encoded);
+    if (text.length > MESSAGE_MAX) {
+      setError(MESSAGE_MAX_REACHED);
+      return;
+    }
+    // Lock send + start slowmode clock before any await (prevents double Enter).
+    const lockId = ++sendLock.current;
+    sendingRef.current = true;
+    const releaseSendLock = () => {
+      if (sendLock.current !== lockId) return;
+      sendingRef.current = false;
+      setSending(false);
+    };
+    if (slowmode > 0 && !canBypassSlowmode) {
+      lastChannelSendAt.current[channelId] = Date.now();
+    }
     const tempId = `temp-${crypto.randomUUID()}`;
     const replySnapshot =
       replyTo && !isMessageHidden(replyTo.user_id) ? replyTo : null;
@@ -8428,7 +8436,17 @@ export function MessengerShell({
         return;
       }
       setDraft((cur) => (composerDraftHasContent(cur) ? cur : content));
-      setPendingFiles((cur) => (cur.length ? cur : filesSnapshot));
+      setPendingFiles((cur) => {
+        if (cur.length === 0) {
+          pendingFilesRef.current = filesSnapshot;
+          return filesSnapshot;
+        }
+        const seen = new Set(cur.map((item) => item.id));
+        const restored = filesSnapshot.filter((item) => !seen.has(item.id));
+        const merged = restored.length ? [...restored, ...cur] : cur;
+        pendingFilesRef.current = merged;
+        return merged;
+      });
       if (replySnapshot) setReplyTo(replySnapshot);
       setReplyPing(pingReply);
     };
@@ -8494,16 +8512,14 @@ export function MessengerShell({
           draftsByScopeRef.current.set(sendScope, content);
         }
         restoreComposer();
-        sendingRef.current = false;
-        setSending(false);
+        releaseSendLock();
         return;
       }
       if (uploaded.error || !uploaded.attachment) {
         if (uploaded.error === "aborted") {
           delete lastChannelSendAt.current[channelId];
           restoreComposer();
-          sendingRef.current = false;
-          setSending(false);
+          releaseSendLock();
           return;
         }
         setMessages((prev) => {
@@ -8520,8 +8536,7 @@ export function MessengerShell({
         playSound("error");
         delete lastChannelSendAt.current[channelId];
         restoreComposer();
-        sendingRef.current = false;
-        setSending(false);
+        releaseSendLock();
         return;
       }
       uploadedAttachments.push({
@@ -8537,8 +8552,7 @@ export function MessengerShell({
         draftsByScopeRef.current.set(sendScope, content);
       }
       restoreComposer();
-      sendingRef.current = false;
-      setSending(false);
+      releaseSendLock();
       return;
     }
 
@@ -8622,8 +8636,7 @@ export function MessengerShell({
         if (content) draftsByScopeRef.current.set(sendScope, content);
         restoreComposer();
       }
-      sendingRef.current = false;
-      setSending(false);
+      releaseSendLock();
       return;
     }
 
@@ -8645,8 +8658,7 @@ export function MessengerShell({
       playSound("error");
       delete lastChannelSendAt.current[channelId];
       restoreComposer();
-      sendingRef.current = false;
-      setSending(false);
+      releaseSendLock();
       return;
     }
 
@@ -8717,9 +8729,7 @@ export function MessengerShell({
         console.warn("notify_message_reply", replyNotifyError.message);
       }
     }
-    sendingRef.current = false;
-    sendingRef.current = false;
-    setSending(false);
+    releaseSendLock();
   }
 
   async function sendDm(contentOverride?: string) {
@@ -8738,6 +8748,10 @@ export function MessengerShell({
       setError("This conversation is unavailable.");
       return;
     }
+    if (!isGroup && (!relationListsReady || !inboundReady)) {
+      setError("Checking conversation…");
+      return;
+    }
     if (otherId && isBlocked(otherId)) {
       setError("You blocked this user. Unblock them to send messages.");
       return;
@@ -8746,7 +8760,14 @@ export function MessengerShell({
       setError("Unignore them to message them.");
       return;
     }
+    let lockId = 0;
+    const releaseSendLock = () => {
+      if (!lockId || sendLock.current !== lockId) return;
+      sendingRef.current = false;
+      setSending(false);
+    };
     if (otherId) {
+      lockId = ++sendLock.current;
       sendingRef.current = true;
       setSending(true);
       const { blockedByThem } = await loadIsBlockedBy(otherId);
@@ -8754,13 +8775,11 @@ export function MessengerShell({
         activeConversationId !== conversationId ||
         scopeRef.current !== sendScope
       ) {
-        sendingRef.current = false;
-        setSending(false);
+        releaseSendLock();
         return;
       }
       if (blockedByThem) {
-        sendingRef.current = false;
-        setSending(false);
+        releaseSendLock();
         setDmBlockedByThem(true);
         setError("This user has blocked you.");
         return;
@@ -8774,13 +8793,11 @@ export function MessengerShell({
         activeConversationId !== conversationId ||
         scopeRef.current !== sendScope
       ) {
-        sendingRef.current = false;
-        setSending(false);
+        releaseSendLock();
         return;
       }
       if (ignoreError || ignoredEither) {
-        sendingRef.current = false;
-        setSending(false);
+        releaseSendLock();
         setDmIgnoredByThem(true);
         setError("This conversation isn't accepting messages.");
         return;
@@ -8791,19 +8808,11 @@ export function MessengerShell({
     if (slashExpanded !== null) content = slashExpanded;
     const filesSnapshot = pendingFilesRef.current;
     if (!content && filesSnapshot.length === 0) {
-      sendingRef.current = false;
-      setSending(false);
-      return;
-    }
-    if (content.length > MESSAGE_MAX) {
-      sendingRef.current = false;
-      setSending(false);
-      setError(MESSAGE_MAX_REACHED);
+      releaseSendLock();
       return;
     }
     if (filesSnapshot.some((item) => item.file.size > MAX_ATTACHMENT_BYTES)) {
-      sendingRef.current = false;
-      setSending(false);
+      releaseSendLock();
       setError("One or more files are too large.");
       return;
     }
@@ -8811,8 +8820,7 @@ export function MessengerShell({
       activeConversationId !== conversationId ||
       scopeRef.current !== sendScope
     ) {
-      sendingRef.current = false;
-      setSending(false);
+      releaseSendLock();
       return;
     }
     const dmMentionUsers = mentionUsersForEncode(
@@ -8838,6 +8846,14 @@ export function MessengerShell({
           channels: [],
         })
       : "";
+    if (text.length > MESSAGE_MAX) {
+      releaseSendLock();
+      setError(MESSAGE_MAX_REACHED);
+      return;
+    }
+    if (!lockId) {
+      lockId = ++sendLock.current;
+    }
     sendingRef.current = true;
     const tempId = `temp-${crypto.randomUUID()}`;
     const replySnapshot =
@@ -8849,7 +8865,17 @@ export function MessengerShell({
         return;
       }
       setDraft((cur) => (composerDraftHasContent(cur) ? cur : content));
-      setPendingFiles((cur) => (cur.length ? cur : filesSnapshot));
+      setPendingFiles((cur) => {
+        if (cur.length === 0) {
+          pendingFilesRef.current = filesSnapshot;
+          return filesSnapshot;
+        }
+        const seen = new Set(cur.map((item) => item.id));
+        const restored = filesSnapshot.filter((item) => !seen.has(item.id));
+        const merged = restored.length ? [...restored, ...cur] : cur;
+        pendingFilesRef.current = merged;
+        return merged;
+      });
       if (replySnapshot) setReplyTo(replySnapshot);
     };
     const optimistic: ChatMessage = {
@@ -8916,8 +8942,7 @@ export function MessengerShell({
           draftsByScopeRef.current.set(sendScope, content);
         }
         restoreComposer();
-        sendingRef.current = false;
-        setSending(false);
+        releaseSendLock();
         return;
       }
       if (uploaded.error || !uploaded.attachment) {
@@ -8927,8 +8952,7 @@ export function MessengerShell({
             draftsByScopeRef.current.set(sendScope, content);
           }
           restoreComposer();
-          sendingRef.current = false;
-          setSending(false);
+          releaseSendLock();
           return;
         }
         setDmMessages((prev) => {
@@ -8942,8 +8966,7 @@ export function MessengerShell({
         setError(userFacingActionError(uploaded.error, "Upload failed"));
         playSound("error");
         restoreComposer();
-        sendingRef.current = false;
-        setSending(false);
+        releaseSendLock();
         return;
       }
       uploadedAttachments.push({
@@ -8958,8 +8981,7 @@ export function MessengerShell({
         draftsByScopeRef.current.set(sendScope, content);
       }
       restoreComposer();
-      sendingRef.current = false;
-      setSending(false);
+      releaseSendLock();
       return;
     }
 
@@ -9034,8 +9056,7 @@ export function MessengerShell({
         }
         restoreComposer();
       }
-      sendingRef.current = false;
-      setSending(false);
+      releaseSendLock();
       return;
     }
 
@@ -9059,9 +9080,7 @@ export function MessengerShell({
       );
       playSound("error");
       restoreComposer();
-      sendingRef.current = false;
-    sendingRef.current = false;
-    setSending(false);
+      releaseSendLock();
       return;
     }
 
@@ -9135,9 +9154,7 @@ export function MessengerShell({
         console.warn("notify_message_reply(dm)", dmReplyNotifyError.message);
       }
     }
-    sendingRef.current = false;
-    sendingRef.current = false;
-    setSending(false);
+    releaseSendLock();
   }
 
   async function editChannel(messageId: string, content: string) {
@@ -10164,6 +10181,7 @@ export function MessengerShell({
 
   async function chooseFiles(files: File[], scope = scopeRef.current) {
     if (files.length === 0) return;
+    if (sendingRef.current && scope === scopeRef.current) return;
     const run = chooseFilesChainRef.current.then(() =>
       chooseFilesNow(files, scope),
     );
@@ -10261,6 +10279,7 @@ export function MessengerShell({
 
   async function pickGif(gif: GifResult) {
     const startScope = scopeRef.current;
+    if (sendingRef.current) return;
     setError(null);
     if (pendingFilesRef.current.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
       setError(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files.`);
@@ -10269,10 +10288,8 @@ export function MessengerShell({
     try {
       // gif.url is already a first-party /api/m/:id proxy (no giphy host in browser).
       const res = await fetch(gif.url, { credentials: "same-origin" });
-      if (scopeRef.current !== startScope) return;
       if (!res.ok) throw new Error("Could not download GIF");
       const blob = await res.blob();
-      if (scopeRef.current !== startScope) return;
       const safeTitle = (gif.title || "gif")
         .replace(/[^\w\-]+/g, "_")
         .slice(0, 40);
@@ -10283,12 +10300,13 @@ export function MessengerShell({
       });
       await chooseFiles([file], startScope);
     } catch {
-      setError("Could not add that GIF.");
+      if (scopeRef.current === startScope) setError("Could not add that GIF.");
     }
   }
 
   async function pickSticker(sticker: { id: string; name: string; url: string }) {
     const startScope = scopeRef.current;
+    if (sendingRef.current) return;
     setError(null);
     if (pendingFilesRef.current.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
       setError(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files.`);
@@ -10296,10 +10314,8 @@ export function MessengerShell({
     }
     try {
       const res = await fetch(serverAssetSrc(sticker.url));
-      if (scopeRef.current !== startScope) return;
       if (!res.ok) throw new Error("Could not download sticker");
       const blob = await res.blob();
-      if (scopeRef.current !== startScope) return;
       const mime = blob.type.startsWith("image/") ? blob.type : "image/png";
       const ext = mime.includes("gif")
         ? "gif"
@@ -10311,7 +10327,9 @@ export function MessengerShell({
       });
       await chooseFiles([file], startScope);
     } catch {
-      setError("Could not add that sticker.");
+      if (scopeRef.current === startScope) {
+        setError("Could not add that sticker.");
+      }
     }
   }
 
@@ -11443,7 +11461,11 @@ export function MessengerShell({
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
                 This user has blocked you. You can&apos;t send them messages.
               </div>
-            ) : dmMode && (dmBlockedByThem === null || dmIgnoredByThem === null) ? (
+            ) : dmMode &&
+              ((!activeThread?.isGroup &&
+                (!relationListsReady || !inboundReady)) ||
+                dmBlockedByThem === null ||
+                dmIgnoredByThem === null) ? (
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
                 Checking conversation…
               </div>

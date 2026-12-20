@@ -572,12 +572,12 @@ export function MessageComposer({
   }
 
   function takeFiles(list: FileList | File[] | null) {
-    if (!list || !allowAttach) return;
+    if (!list || !allowAttach || sending) return;
     onFiles(Array.from(list));
   }
 
   function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
-    if (!allowAttach) return;
+    if (!allowAttach || sending) return;
     const items = event.clipboardData?.items;
     if (!items?.length) return;
     const files: File[] = [];
@@ -718,12 +718,12 @@ export function MessageComposer({
     <div
       className="min-w-0 shrink-0 px-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1 sm:px-4 sm:pb-4"
       onDragEnter={(event) => {
-        if (!allowAttach) return;
+        if (!allowAttach || sending) return;
         event.preventDefault();
         setDragging(true);
       }}
       onDragOver={(event) => {
-        if (!allowAttach) return;
+        if (!allowAttach || sending) return;
         event.preventDefault();
         setDragging(true);
       }}
@@ -732,7 +732,7 @@ export function MessageComposer({
         setDragging(false);
       }}
       onDrop={(event) => {
-        if (!allowAttach) return;
+        if (!allowAttach || sending) return;
         event.preventDefault();
         setDragging(false);
         takeFiles(event.dataTransfer.files);
