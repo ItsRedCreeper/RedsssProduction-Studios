@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 31 in progress: friend invite delivery tracking)
+**Last updated:** 2026-12-20 (Pass 31 in progress: DM mention encode and scoped file picks)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -66,6 +66,7 @@ Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default
 | **P31-51** | High | Ignored 1:1 DMs could still be edited | DM edits use the same block/ignore gate as sends |
 | **P31-52** | Med | GIF/sticker picks, failed sends, and DM file removals could attach or restore the wrong files | Scope is rechecked after download, failed sends stash files on the original scope, and DM send uses the current file list |
 | **P31-53** | Med | DM mention autocomplete was empty, and multiline fences rendered as plain lines | DMs get mention suggestions, and fences/spoilers can span lines |
+| **P31-61** | Med | GIF/sticker picks could still attach after a chat switch, and DM sends stored raw @names | File picks keep the original chat scope, and DM send/edit encode mentions with the conversation participants |
 | **P31-54** | Med | Home, member list, typing, and the 1:1 composer failed open while block/ignore lists loaded | Those surfaces wait or hide until the lists and inbound-ignore check resolve, and the member list shows a loading state instead of an empty roster |
 | **P31-55** | Med | Sign Out could leave the browser signed in, Google-link cancel could unlink on a failed pending check, and Account Settings treated accounts as passwordless while flags loaded | Sign-out falls back to a local clear, cancel requires a confirmed pending link, and password UI waits for live flags |
 | **P31-56** | Med | Timed-out members still saw reaction, pin, thread, and forward controls | Those actions refuse while timed out |

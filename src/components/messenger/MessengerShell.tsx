@@ -8657,8 +8657,28 @@ export function MessengerShell({
       setSending(false);
       return;
     }
+    const dmMentionUsers = mentionUsersForEncode(
+      (thread?.isGroup
+        ? (thread.participantIds ?? [])
+        : thread?.otherUserId
+          ? [thread.otherUserId, user.id]
+          : [user.id]
+      ).map((id) => ({
+        id,
+        username:
+          id === user.id
+            ? (profile?.username ?? "You")
+            : reactorNamesById[id] ||
+              (id === thread?.otherUserId ? thread.username : "User"),
+        nickname: profileUi?.nicknameFor(id) ?? null,
+      })),
+    );
     const text = content
-      ? resolveEmojiShortcodes(content, customEmojis, null)
+      ? encodeMentions(resolveEmojiShortcodes(content, customEmojis, null), {
+          users: dmMentionUsers,
+          roles: [],
+          channels: [],
+        })
       : "";
     sendingRef.current = true;
     const tempId = `temp-${crypto.randomUUID()}`;
@@ -9094,7 +9114,33 @@ export function MessengerShell({
     const previousQuotes = dmMessages
       .filter((message) => message.reply_to_id === messageId)
       .map((message) => ({ id: message.id, reply_to: message.reply_to }));
-    const nextContent = resolveEmojiShortcodes(content, customEmojis, null);
+    const nextContent = encodeMentions(
+      resolveEmojiShortcodes(content, customEmojis, null),
+      {
+        users: mentionUsersForEncode(
+          (activeThread?.isGroup
+            ? (activeThread.participantIds ?? [])
+            : activeThread?.otherUserId
+              ? [activeThread.otherUserId, user?.id ?? ""]
+              : [user?.id ?? ""]
+          )
+            .filter(Boolean)
+            .map((id) => ({
+              id,
+              username:
+                id === user?.id
+                  ? (profile?.username ?? "You")
+                  : reactorNamesById[id] ||
+                    (id === activeThread?.otherUserId
+                      ? activeThread.username
+                      : "User"),
+              nickname: profileUi?.nicknameFor(id) ?? null,
+            })),
+        ),
+        roles: [],
+        channels: [],
+      },
+    );
     const editedAt = new Date().toISOString();
     setDmMessages((prev) =>
       prev.map((message) => {
@@ -9954,9 +10000,11 @@ export function MessengerShell({
     }
   }, [activeServerId, settingsOpen, settingsServerId]);
 
-  async function chooseFiles(files: File[]) {
+  async function chooseFiles(files: File[], scope = scopeRef.current) {
     if (files.length === 0) return;
-    const run = chooseFilesChainRef.current.then(() => chooseFilesNow(files));
+    const run = chooseFilesChainRef.current.then(() =>
+      chooseFilesNow(files, scope),
+    );
     chooseFilesChainRef.current = run.then(
       () => undefined,
       () => undefined,
@@ -9964,9 +10012,8 @@ export function MessengerShell({
     await run;
   }
 
-  async function chooseFilesNow(files: File[]) {
+  async function chooseFilesNow(files: File[], startScope = scopeRef.current) {
     if (files.length === 0) return;
-    const startScope = scopeRef.current;
     setError(null);
     const currentCount =
       scopeRef.current === startScope
@@ -10072,7 +10119,7 @@ export function MessengerShell({
       const file = new File([blob], `${safeTitle || "gif"}.${ext}`, {
         type: mime,
       });
-      await chooseFiles([file]);
+      await chooseFiles([file], startScope);
     } catch {
       setError("Could not add that GIF.");
     }
@@ -10100,7 +10147,7 @@ export function MessengerShell({
       const file = new File([blob], `${sticker.name || "sticker"}.${ext}`, {
         type: mime,
       });
-      await chooseFiles([file]);
+      await chooseFiles([file], startScope);
     } catch {
       setError("Could not add that sticker.");
     }
@@ -10919,6 +10966,7 @@ export function MessengerShell({
               }
               scrollKey={activeConversationId ?? ""}
               currentUserId={user?.id ?? null}
+              currentUsername={profile?.username ?? null}
               reactionMap={reactionMap}
               customEmojis={customEmojis}
               emojiCatalog={emojiCatalog}
