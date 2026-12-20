@@ -78,6 +78,7 @@ type BigProfileModalProps = {
   isIgnored?: boolean;
   displayName?: string;
   nickname?: string | null;
+  nicknameFor?: (userId: string | null | undefined) => string | null;
   /** Highest role color when viewing inside a server. */
   nameColor?: string | null;
   /** Server roles for the viewed member (highest first). */
@@ -102,6 +103,7 @@ export function BigProfileModal({
   isIgnored = false,
   displayName,
   nickname = null,
+  nicknameFor,
   nameColor = null,
   roles = [],
   focusSection = null,
@@ -745,10 +747,17 @@ export function BigProfileModal({
                         type="button"
                         disabled={nickBusy}
                         onClick={() => {
+                          setNickBusy(true);
+                          setNickError(null);
                           setNickDraft("");
-                          void onSaveNickname("").then(() =>
-                            setEditingNick(false),
-                          );
+                          void onSaveNickname("").then(({ error }) => {
+                            setNickBusy(false);
+                            if (error) {
+                              setNickError(error);
+                              return;
+                            }
+                            setEditingNick(false);
+                          });
                         }}
                         className="rounded-md bg-[#3f4147] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#4e5058] disabled:opacity-50"
                       >
@@ -916,7 +925,7 @@ export function BigProfileModal({
             </div>
             )}
 
-            {!isSelf && !restricted && (
+            {!isSelf && !isBlocked && !restricted && (
               <>
                 <div
                   ref={friendsSectionRef}
@@ -936,7 +945,10 @@ export function BigProfileModal({
                   ) : (
                     <>
                       <ul className="mt-2 space-y-1">
-                        {visibleFriends.map((friend) => (
+                        {visibleFriends.map((friend) => {
+                          const friendName =
+                            nicknameFor?.(friend.id) || friend.username;
+                          return (
                           <li key={friend.id}>
                             <button
                               type="button"
@@ -945,7 +957,7 @@ export function BigProfileModal({
                             >
                               <span className="relative shrink-0">
                                 <UserAvatar
-                                  username={friend.username}
+                                  username={friendName}
                                   avatarUrl={friend.avatar_url}
                                   size="sm"
                                   className="!h-8 !w-8"
@@ -958,18 +970,19 @@ export function BigProfileModal({
                                 />
                               </span>
                               <HoverTip
-                                label={friend.username}
+                                label={friendName}
                                 onlyIfTruncated
                                 delayMs={40}
                                 className="min-w-0 flex-1"
                               >
                                 <span className="block truncate text-sm text-[#dbdee1]">
-                                  {friend.username}
+                                  {friendName}
                                 </span>
                               </HoverTip>
                             </button>
                           </li>
-                        ))}
+                          );
+                        })}
                       </ul>
                       {mutualFriends.length > VISIBLE_LIMIT && (
                         <button

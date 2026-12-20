@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: voice join, restore, and heartbeat)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: open profile restriction and member tags)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -67,6 +67,8 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-52** | Med | Mini messenger and the host page both wrote activity, so friends could see the wrong place | The site tracker yields while the mini panel is open |
 | **P30-53** | High | A rejoin could start while leave was still tearing down media, and a slower join could stop the newer LiveKit session | Join waits for leave. A superseded connect does not stop the newer session |
 | **P30-54** | Med | Failed voice joins were silent on the preview, reload restore could delete or abandon a seat after a transport error, and a sleeping tab could lose its seat while LiveKit stayed up | The preview shows the join error. Restore retries transport failures and drops a missing channel. Wake and reconnect heartbeat immediately |
+| **P30-55** | Med | An open profile stayed unrestricted after they blocked you, a block from another tab left mutuals on screen, and a block-check error painted the blocked-you profile | Open cards follow inbound blocks. A block from another tab closes the card. A failed block check does not open a restricted profile |
+| **P30-56** | Low | Member-list reward tags stayed stale, mutual friends ignored nicknames, nickname Clear ignored a failed save, and a restricted small card still offered Ignore | Live profile updates refresh tags. Mutual friends use nicknames. Clear stays open on failure. Restricted small cards hide Ignore |
 
 ### Intentionally left alone
 

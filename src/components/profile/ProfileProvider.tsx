@@ -15,6 +15,7 @@ import { useOptionalMiniMessenger } from "@/components/messenger/mini/MiniMessen
 import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { useBlockedUsers } from "@/hooks/useBlockedUsers";
+import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
 import { useIgnoredUsers } from "@/hooks/useIgnoredUsers";
 import { useFriendNicknames } from "@/hooks/useFriendNicknames";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
@@ -143,6 +144,12 @@ function clampCardPosition(anchor?: DOMRect | null): Anchor {
   return { top, left };
 }
 
+async function loadProfileBlockedBy(userId: string) {
+  let result = await loadIsBlockedBy(userId);
+  if (result.error) result = await loadIsBlockedBy(userId);
+  return result;
+}
+
 async function fetchProfile(userId: string): Promise<FriendProfile | null> {
   const supabase = createClient();
   const { data } = await supabase
@@ -195,6 +202,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     nicknameFor,
     setNickname,
   } = useFriendNicknames();
+  const { inboundBlockedIds, hidesPresence } = useInboundBlockedUsers();
   const [friendsOpen, setFriendsOpen] = useState(false);
   const [friendsTab, setFriendsTab] = useState<FriendsTab>("friends");
   const [small, setSmall] = useState<{
@@ -324,6 +332,144 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       void supabase.removeChannel(channel);
     };
   }, [user, openSmallFriendId, openBigFriendId]);
+
+  // A block from another tab should close the open card, same as a local block.
+  useEffect(() => {
+    if (!user) return;
+    if (small && small.profile.id !== user.id && isBlocked(small.profile.id)) {
+      openReqRef.current += 1;
+      setSmall(null);
+    }
+    if (big && big.profile.id !== user.id && isBlocked(big.profile.id)) {
+      openReqRef.current += 1;
+      setBig(null);
+      setBigFocus(null);
+    }
+  }, [user, small, big, isBlocked, blockedIds]);
+
+  // If they block or unblock you while the card is open, refresh restriction.
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+
+    async function syncOpenRestriction(
+      profileId: string,
+      currentlyRestricted: boolean,
+      kind: "small" | "big",
+    ) {
+      const inbound = hidesPresence(profileId);
+      if (inbound === currentlyRestricted) return;
+      if (inbound) {
+        if (kind === "small") {
+          setSmall((prev) => {
+            if (!prev || prev.profile.id !== profileId || prev.ready.restricted) {
+              return prev;
+            }
+            return {
+              ...prev,
+              ready: {
+                ...prev.ready,
+                restricted: true,
+                mutualFriends: [],
+                mutualServers: [],
+                friendStatus: "none",
+                friendEdgeId: null,
+              },
+            };
+          });
+          return;
+        }
+        setBig((prev) => {
+          if (!prev || prev.profile.id !== profileId || prev.ready.restricted) {
+            return prev;
+          }
+          return {
+            ...prev,
+            ready: {
+              ...prev.ready,
+              restricted: true,
+              mutualFriends: [],
+              mutualServers: [],
+              friendsSince: null,
+              friendStatus: "none",
+              friendEdgeId: null,
+            },
+          };
+        });
+        return;
+      }
+
+      const blockedByResult = await loadProfileBlockedBy(profileId);
+      if (cancelled || blockedByResult.error || blockedByResult.blockedByThem) {
+        return;
+      }
+      const [friendsResult, serversResult, friendship, sinceResult] =
+        await Promise.all([
+          loadMutualFriends(profileId),
+          loadMutualServers(profileId),
+          loadFriendshipWith(profileId),
+          kind === "big"
+            ? loadFriendsSince(profileId)
+            : Promise.resolve({ friendsSince: null as string | null }),
+        ]);
+      if (cancelled) return;
+      if (kind === "small") {
+        setSmall((prev) => {
+          if (!prev || prev.profile.id !== profileId) return prev;
+          return {
+            ...prev,
+            ready: {
+              ...prev.ready,
+              restricted: false,
+              mutualFriends: friendsResult.friends,
+              mutualServers: serversResult.servers,
+              friendStatus: friendship.status,
+              friendEdgeId: friendship.edgeId,
+            },
+          };
+        });
+        return;
+      }
+      setBig((prev) => {
+        if (!prev || prev.profile.id !== profileId) return prev;
+        return {
+          ...prev,
+          ready: {
+            ...prev.ready,
+            restricted: false,
+            mutualFriends: friendsResult.friends,
+            mutualServers: serversResult.servers,
+            friendsSince: sinceResult.friendsSince,
+            friendStatus: friendship.status,
+            friendEdgeId: friendship.edgeId,
+          },
+        };
+      });
+    }
+
+    if (small && small.profile.id !== user.id && !isBlocked(small.profile.id)) {
+      void syncOpenRestriction(
+        small.profile.id,
+        small.ready.restricted,
+        "small",
+      );
+    }
+    if (big && big.profile.id !== user.id && !isBlocked(big.profile.id)) {
+      void syncOpenRestriction(big.profile.id, big.ready.restricted, "big");
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    user,
+    small,
+    big,
+    hidesPresence,
+    inboundBlockedIds,
+    isBlocked,
+    blockedIds,
+  ]);
 
   // Refresh open profile cards when that user edits avatar/banner/bio/username.
   useEffect(() => {
@@ -553,10 +699,12 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       const [profile, blockedByResult] = await Promise.all([
         fetchProfile(userId),
         isSelf
-          ? Promise.resolve({ blockedByThem: false })
-          : loadIsBlockedBy(userId),
+          ? Promise.resolve({ blockedByThem: false, error: null as string | null })
+          : loadProfileBlockedBy(userId),
       ]);
       if (!profile) return;
+      // A transport error is not a block. Leave the previous card closed.
+      if (!isSelf && blockedByResult.error) return;
 
       const restricted = blockedByResult.blockedByThem;
       const emptyFriends = { friends: [] as MutualFriend[] };
@@ -600,10 +748,12 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     const [profile, blockedByResult] = await Promise.all([
       fetchProfile(userId),
       isSelf
-        ? Promise.resolve({ blockedByThem: false })
-        : loadIsBlockedBy(userId),
+        ? Promise.resolve({ blockedByThem: false, error: null as string | null })
+        : loadProfileBlockedBy(userId),
     ]);
     if (!profile || reqId !== openReqRef.current) return;
+    // A transport error is not a block. Do not paint the blocked-you profile.
+    if (!isSelf && blockedByResult.error) return;
 
     const restricted = blockedByResult.blockedByThem;
     const emptyFriends = { friends: [] as MutualFriend[] };
@@ -853,6 +1003,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
             displayName={
               nicknameFor(small.profile.id) || small.profile.username
             }
+            nicknameFor={nicknameFor}
             nameColor={smallNameColor}
             roles={smallRoles}
             onIgnore={() =>
@@ -872,6 +1023,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           isIgnored={isIgnored(big.profile.id)}
           displayName={nicknameFor(big.profile.id) || big.profile.username}
           nickname={nicknameFor(big.profile.id)}
+          nicknameFor={nicknameFor}
           nameColor={bigNameColor}
           roles={bigRoles}
           focusSection={bigFocus}

@@ -41,6 +41,7 @@ type SmallProfileCardProps = {
   isBlocked?: boolean;
   isIgnored?: boolean;
   displayName?: string;
+  nicknameFor?: (userId: string | null | undefined) => string | null;
   /** Highest role color when viewing inside a server. */
   nameColor?: string | null;
   /** Server roles for the viewed member (highest first). */
@@ -65,6 +66,7 @@ export function SmallProfileCard({
   isBlocked = false,
   isIgnored = false,
   displayName,
+  nicknameFor,
   nameColor = null,
   roles = [],
   ready,
@@ -262,6 +264,7 @@ export function SmallProfileCard({
         )}
 
         {!isSelf &&
+          !isBlocked &&
           !restricted &&
           (mutualServers.length > 0 || mutualFriends.length > 0) && (
           <div className="mt-3 space-y-2">
@@ -307,23 +310,27 @@ export function SmallProfileCard({
                 aria-label={`${mutualFriends.length} mutual friends`}
               >
                 <span className="flex -space-x-1.5">
-                  {previewFriends.map((friend) => (
+                  {previewFriends.map((friend) => {
+                    const friendName =
+                      nicknameFor?.(friend.id) || friend.username;
+                    return (
                     <HoverTip
                       key={friend.id}
-                      label={friend.username}
+                      label={friendName}
                       delayMs={40}
                       className="rounded-full ring-2 ring-[#111214]"
                     >
                       <span className="block">
                         <UserAvatar
-                          username={friend.username}
+                          username={friendName}
                           avatarUrl={friend.avatar_url}
                           size="xs"
                           className="!h-6 !w-6"
                         />
                       </span>
                     </HoverTip>
-                  ))}
+                    );
+                  })}
                 </span>
                 <span className="text-xs font-medium text-[#b5bac1] hover:underline">
                   {mutualFriends.length} Mutual Friend
@@ -387,6 +394,7 @@ export function SmallProfileCard({
                 </button>
               )}
               {!isBlocked &&
+                !restricted &&
                 (isIgnored ? (
                   <button
                     type="button"

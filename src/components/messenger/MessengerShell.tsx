@@ -239,6 +239,7 @@ import {
   splitFriendEdges,
   subscribeDmInboxChanged,
 } from "@/lib/friends";
+import { normalizeProfileTags } from "@/lib/profile-tags";
 import type { Tables } from "@/lib/supabase/database.types";
 import type {
   Category,
@@ -2616,6 +2617,7 @@ export function MessengerShell({
       last_seen_at?: string | null;
       avatar_url?: string | null;
       username?: string;
+      profile_tags?: unknown;
     }) => {
       if (!row?.id) return;
       setMembers((prev) => {
@@ -2636,6 +2638,10 @@ export function MessengerShell({
                 avatar_url:
                   row.avatar_url !== undefined ? row.avatar_url : m.avatar_url,
                 username: row.username ?? m.username,
+                profile_tags:
+                  row.profile_tags !== undefined
+                    ? normalizeProfileTags(row.profile_tags)
+                    : m.profile_tags,
               }
             : m,
         );
@@ -2708,6 +2714,7 @@ export function MessengerShell({
               last_seen_at?: string | null;
               avatar_url?: string | null;
               username?: string;
+              profile_tags?: unknown;
             },
           );
         },
