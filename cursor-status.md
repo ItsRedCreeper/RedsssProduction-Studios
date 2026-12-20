@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 31 in progress: inbound-ignore calls and timeout timeline actions)
+**Last updated:** 2026-12-20 (Pass 31 in progress: Google-link verify and account flag loading)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -70,6 +70,7 @@ Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default
 | **P31-55** | Med | Sign Out could leave the browser signed in, Google-link cancel could unlink on a failed pending check, and Account Settings treated accounts as passwordless while flags loaded | Sign-out falls back to a local clear, cancel requires a confirmed pending link, and password UI waits for live flags |
 | **P31-56** | Med | Timed-out members still saw reaction, pin, thread, and forward controls | Those actions refuse while timed out |
 | **P31-57** | Med | Start Call, Join Call, and Accept still proceeded when the peer had ignored you | Those call actions now refuse when either side has an ignore, matching Friends Call |
+| **P31-58** | Med | A failed Google pending-link check still opened the unlink dialog, and a failed Account Settings flag load could look passwordless | Unverified Google linking now offers retry or local sign-out only, and Account Settings waits for a successful live flag load |
 
 ## Pass 30
 

@@ -82,6 +82,7 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleLinkPrompt, setGoogleLinkPrompt] = useState(false);
+  const [googleLinkUnverified, setGoogleLinkUnverified] = useState(false);
   const [googleLinkBusy, setGoogleLinkBusy] = useState(false);
 
   useEffect(() => {
@@ -110,7 +111,8 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
           return;
         }
         setError("Couldn't verify Google linking. Try again.");
-        setGoogleLinkPrompt(true);
+        setGoogleLinkPrompt(false);
+        setGoogleLinkUnverified(true);
         return;
       }
       if (needsConfirm !== true) {
@@ -121,6 +123,7 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
         router.replace(qs ? `/login?${qs}` : loginPath(nextPath));
         return;
       }
+      setGoogleLinkUnverified(false);
       setGoogleLinkPrompt(true);
     })();
     return () => {
@@ -173,6 +176,15 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
     setError(null);
     try {
       const supabase = createClient();
+      const { data: pendingLink, error: pendingError } = await supabase.rpc(
+        "pending_google_email_link",
+      );
+      if (pendingError || pendingLink !== true) {
+        setGoogleLinkPrompt(false);
+        setGoogleLinkUnverified(true);
+        setError("Couldn't verify Google linking. Try again.");
+        return;
+      }
       // Mark this Google identity as confirmed so later logins skip the prompt.
       // Server table — clients cannot self-confirm via user_metadata.
       const { error: confirmError } = await supabase.rpc(
@@ -203,14 +215,50 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
     const { data: needsConfirm, error: pendingError } = await supabase.rpc(
       "pending_google_email_link",
     );
-    if (pendingError || needsConfirm === true) {
+    if (pendingError) {
+      setGoogleLinkPrompt(false);
+      setGoogleLinkUnverified(true);
+      setError("Couldn't verify Google linking. Try again.");
+      return true;
+    }
+    if (needsConfirm === true) {
+      setGoogleLinkUnverified(false);
       setGoogleLinkPrompt(true);
-      if (pendingError) {
-        setError("Couldn't verify Google linking. Try again.");
-      }
       return true;
     }
     return false;
+  }
+
+  async function retryGoogleLinkCheck() {
+    setGoogleLinkBusy(true);
+    setError(null);
+    try {
+      const pending = await holdForPendingGoogleLink();
+      if (!pending) {
+        setGoogleLinkUnverified(false);
+        const blocked = await claimOrRejectAccountSession();
+        if (blocked) {
+          setError(blocked);
+          return;
+        }
+        goAfterAuth();
+      }
+    } finally {
+      setGoogleLinkBusy(false);
+    }
+  }
+
+  async function leaveUnverifiedGoogleLink() {
+    setGoogleLinkBusy(true);
+    try {
+      const supabase = createClient();
+      await supabase.auth.signOut({ scope: "local" });
+      setGoogleLinkUnverified(false);
+      setGoogleLinkPrompt(false);
+      router.replace(loginPath(nextPath));
+    } finally {
+      setGoogleLinkBusy(false);
+    }
   }
 
   async function cancelGoogleLink() {
@@ -221,7 +269,14 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
       const { data: pendingLink, error: pendingError } = await supabase.rpc(
         "pending_google_email_link",
       );
-      if (pendingError || pendingLink !== true) {
+      if (pendingError) {
+        setGoogleLinkPrompt(false);
+        setGoogleLinkUnverified(true);
+        setError("Couldn't verify Google linking. Try again.");
+        return;
+      }
+      if (pendingLink !== true) {
+        setGoogleLinkPrompt(false);
         setError("Couldn't verify Google linking. Try again.");
         return;
       }
@@ -607,8 +662,38 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
       </form>
     </div>
 
+    {googleLinkUnverified ? (
+      <div className="fixed inset-0 z-[110] flex items-center justify-center p-4" role="dialog" aria-modal="true">
+        <div className="absolute inset-0 bg-black/70" />
+        <div className="relative w-full max-w-md rounded-lg border border-border bg-[#111214] p-5 shadow-2xl shadow-black/50">
+          <h2 className="text-base font-semibold text-white">Couldn’t verify Google linking</h2>
+          <p className="mt-2 text-sm text-[#b5bac1]">
+            The pending-link check failed, so Google will stay connected until that check succeeds.
+          </p>
+          <div className="mt-5 flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={googleLinkBusy}
+              onClick={() => void leaveUnverifiedGoogleLink()}
+              className="rounded-md border border-[#3f4147] px-3 py-2 text-sm text-white hover:bg-white/5 disabled:opacity-60"
+            >
+              Sign out
+            </button>
+            <button
+              type="button"
+              disabled={googleLinkBusy}
+              onClick={() => void retryGoogleLinkCheck()}
+              className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-60"
+            >
+              Try again
+            </button>
+          </div>
+        </div>
+      </div>
+    ) : null}
+
     <ConfirmModal
-      open={googleLinkPrompt}
+      open={googleLinkPrompt && !googleLinkUnverified}
       title="Link Google to this account?"
       description="An account with this email already exists. Link Google to that account so you can sign in with either method?"
       confirmLabel="Link Google"

@@ -88,12 +88,14 @@ export function AccountSettingsModal({
     flagsFromUser(user),
   );
   const [identitiesLoading, setIdentitiesLoading] = useState(false);
+  const [authFlagsReady, setAuthFlagsReady] = useState(false);
 
   const canChangePassword = identityFlags.hasPassword;
-  const passwordFlagsReady = !identitiesLoading;
+  const passwordFlagsReady = authFlagsReady && !identitiesLoading;
   const googleConnected = identityFlags.hasGoogle;
   // No password ⇒ hide Disconnect (they have no other sign-in method).
-  const googleOnly = identityFlags.hasGoogle && !identityFlags.hasPassword;
+  const googleOnly =
+    passwordFlagsReady && identityFlags.hasGoogle && !identityFlags.hasPassword;
   const isOwner = useMemo(
     () => isSiteOwnerUserId(accountUser?.id ?? user?.id),
     [accountUser?.id, user?.id],
@@ -118,9 +120,11 @@ export function AccountSettingsModal({
       const { flags, error: identityError } = await loadLiveAuthFlags();
       if (identityError) {
         setError(identityError);
+        setAuthFlagsReady(false);
         return;
       }
       setIdentityFlags(flags);
+      setAuthFlagsReady(true);
     } finally {
       setIdentitiesLoading(false);
     }
@@ -131,6 +135,7 @@ export function AccountSettingsModal({
     setAccountUser(user);
     setIdentityFlags(flagsFromUser(user));
     setIdentitiesLoading(true);
+    setAuthFlagsReady(false);
     setCurrentPassword("");
     setNewPassword("");
     setConfirmPassword("");
@@ -486,7 +491,7 @@ export function AccountSettingsModal({
               <div>
                 <h3 className="text-sm font-semibold text-white">Google</h3>
                 <p className="mt-1 text-xs text-[var(--ms-text-muted)]">
-                  {identitiesLoading
+                  {!passwordFlagsReady
                     ? "Checking Google connection…"
                     : googleConnected
                       ? googleOnly
@@ -501,7 +506,7 @@ export function AccountSettingsModal({
                     Connected
                   </p>
                   {/* Google-only accounts have no other sign-in method — hide disconnect. */}
-                  {!googleOnly ? (
+                  {passwordFlagsReady && !googleOnly ? (
                     <button
                       type="button"
                       disabled={actionBusy}
@@ -534,9 +539,11 @@ export function AccountSettingsModal({
                   Forgot password?
                 </h3>
                 <p className="mt-1 text-xs text-[var(--ms-text-muted)]">
-                  {canChangePassword
-                    ? "Ask the site owner for a temporary password if you can’t sign in the usual way."
-                    : "Request a temporary password so you can also sign in with email — useful if you only use Google today."}
+                  {!passwordFlagsReady
+                    ? "Checking sign-in methods…"
+                    : canChangePassword
+                      ? "Ask the site owner for a temporary password if you can’t sign in the usual way."
+                      : "Request a temporary password so you can also sign in with email — useful if you only use Google today."}
                 </p>
               </div>
               {resetSent ? (
@@ -573,9 +580,22 @@ export function AccountSettingsModal({
               </div>
 
               {!passwordFlagsReady ? (
-                <p className="rounded-md border border-white/10 bg-[var(--ms-border)] px-3 py-3 text-sm text-[#b5bac1]">
-                  Checking whether this account has a password…
-                </p>
+                <div className="space-y-2">
+                  <p className="rounded-md border border-white/10 bg-[var(--ms-border)] px-3 py-3 text-sm text-[#b5bac1]">
+                    {identitiesLoading
+                      ? "Checking whether this account has a password…"
+                      : "Could not verify sign-in methods."}
+                  </p>
+                  {!identitiesLoading ? (
+                    <button
+                      type="button"
+                      onClick={() => void refreshIdentities()}
+                      className="rounded-md border border-[#3f4147] bg-[var(--ms-border)] px-3 py-2 text-sm font-semibold text-white hover:bg-[var(--ms-sidebar)]"
+                    >
+                      Try again
+                    </button>
+                  ) : null}
+                </div>
               ) : canChangePassword ? (
                 <form
                   onSubmit={(event) => void handlePasswordSubmit(event)}
