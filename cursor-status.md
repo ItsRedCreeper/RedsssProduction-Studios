@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: unread dots, read cursors, inbox reconnect)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: message jumps, search, and forward destinations)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -56,6 +56,9 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-41** | Med | Last-message reloads wiped dots on query failure, eight pin notices could hide an older message, and a slow fetch could rewind a live timestamp | Failed channels keep the previous timestamp. The scan pages past system and hidden rows, and a live insert during the fetch is kept |
 | **P30-42** | Med | Own sends and history-window expiry left false channel unread dots, and unread realtime channels did not remount after a lone subscription error | Dots ignore own sends and expire with the 60s history window. Inbox, read-cursor, activity, and catalog channels remount on error |
 | **P30-43** | Med | A DM inbox refresh could overwrite a newer live preview that arrived during the fetch | A preview patched during the fetch is kept when it is newer than the RPC snapshot |
+| **P30-44** | Med | Copied `?msg=` links could snap back to the latest message, voice-channel links could not highlight, and a thread pin jump failed before the thread loaded | Deep links hold the jump until highlight. Voice links open chat. Thread pin jumps wait for the thread page |
+| **P30-45** | Med | In-channel search missed older history, visible nicknames, mention display names, and poll options | Search matches the on-screen text and pages older history while there is no loaded match |
+| **P30-46** | Med | Forward hid destinations past the first 40 channels or 20 DMs, and the fallback list ignored send permission | The destination list shows every match. The fallback only includes channels the viewer can send in |
 
 ### Intentionally left alone
 

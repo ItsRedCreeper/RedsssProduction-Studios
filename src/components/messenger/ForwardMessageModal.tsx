@@ -46,16 +46,14 @@ export function ForwardMessageModal({
         out.push({ id: channel.id, label, serverId: server.id });
       }
     }
-    return out.slice(0, 40);
+    return out;
   }, [servers, channelsByServer, q]);
 
   const dmOptions = useMemo(() => {
-    return threads
-      .filter((thread) => {
-        if (!q) return true;
-        return thread.username.toLowerCase().includes(q);
-      })
-      .slice(0, 20);
+    return threads.filter((thread) => {
+      if (!q) return true;
+      return thread.username.toLowerCase().includes(q);
+    });
   }, [threads, q]);
 
   if (!open) return null;

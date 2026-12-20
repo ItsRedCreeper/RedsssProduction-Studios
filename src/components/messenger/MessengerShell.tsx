@@ -5404,12 +5404,26 @@ export function MessengerShell({
   const channelsByServerForForward = useMemo(() => {
     const map: Record<string, Channel[]> = {};
     if (activeServerId && visibleChannels.length) {
-      map[activeServerId] = visibleChannels.filter(
-        (channel) => channel.type === "text",
-      );
+      map[activeServerId] = visibleChannels.filter((channel) => {
+        if (channel.type !== "text") return false;
+        return can(myPerms, PERMISSIONS.SEND_MESSAGES, {
+          isOwner: isServerOwner,
+          overrides: overridesFor(channel),
+          roleIds: myRoleIds,
+          userId: user?.id,
+        });
+      });
     }
     return map;
-  }, [activeServerId, visibleChannels]);
+  }, [
+    activeServerId,
+    visibleChannels,
+    myPerms,
+    isServerOwner,
+    overridesFor,
+    myRoleIds,
+    user?.id,
+  ]);
 
   const canViewActiveChannel = useMemo(() => {
     if (!activeChannelId) return true;
@@ -6740,16 +6754,44 @@ export function MessengerShell({
       activeChannelId,
     ],
   );
+  function messageMatchesSearch(message: ChatMessage, needle: string) {
+    const nick = dmMode
+      ? profileUi?.nicknameFor(message.user_id)
+      : serverNickByUserId[message.user_id];
+    const name = nick || message.profiles?.username || "";
+    const shown = displayUserFacingText(message.content, mentionMaps);
+    const poll =
+      message.poll && typeof message.poll === "object" && !Array.isArray(message.poll)
+        ? (message.poll as { question?: unknown; options?: unknown })
+        : null;
+    const pollText = poll
+      ? `${typeof poll.question === "string" ? poll.question : ""} ${
+          Array.isArray(poll.options)
+            ? poll.options.filter((option) => typeof option === "string").join(" ")
+            : ""
+        }`
+      : "";
+    return `${shown} ${message.content} ${name} ${pollText}`
+      .toLowerCase()
+      .includes(needle);
+  }
   const visibleMessages = useMemo(
     () =>
       searchNeedle
         ? threadScopedMessages.filter((message) =>
-            `${message.content} ${message.profiles?.username ?? ""}`
-              .toLowerCase()
-              .includes(searchNeedle),
+            messageMatchesSearch(message, searchNeedle),
           )
         : threadScopedMessages,
-    [threadScopedMessages, searchNeedle],
+    // messageMatchesSearch closes over display names and mention maps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      threadScopedMessages,
+      searchNeedle,
+      dmMode,
+      profileUi,
+      serverNickByUserId,
+      mentionMaps,
+    ],
   );
   const visibleDmMessages = useMemo(() => {
     const scoped = activeConversationId
@@ -6759,13 +6801,60 @@ export function MessengerShell({
         )
       : unblockedDmMessages;
     return searchNeedle
-      ? scoped.filter((message) =>
-          `${message.content} ${message.profiles?.username ?? ""}`
-            .toLowerCase()
-            .includes(searchNeedle),
-        )
+      ? scoped.filter((message) => messageMatchesSearch(message, searchNeedle))
       : scoped;
-  }, [unblockedDmMessages, searchNeedle, activeConversationId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    unblockedDmMessages,
+    searchNeedle,
+    activeConversationId,
+    dmMode,
+    profileUi,
+    serverNickByUserId,
+    mentionMaps,
+  ]);
+
+  // Search only sees loaded rows. Page older history while the query has no
+  // match yet, so an older hit is not reported as missing.
+  const searchPageRef = useRef({ key: "", count: 0 });
+  useEffect(() => {
+    if (!searchNeedle) {
+      searchPageRef.current = { key: "", count: 0 };
+      return;
+    }
+    const matchCount = dmMode
+      ? visibleDmMessages.length
+      : visibleMessages.length;
+    if (matchCount > 0 || loadingOlderMessages) return;
+    const canPage = dmMode
+      ? dmHasMore
+      : activeThreadId
+        ? threadHasMore
+        : channelHasMore;
+    if (!canPage) return;
+    const key = `${activeChannelId ?? activeConversationId ?? ""}:${activeThreadId ?? ""}:${searchNeedle}`;
+    if (searchPageRef.current.key !== key) {
+      searchPageRef.current = { key, count: 0 };
+    }
+    if (searchPageRef.current.count >= 20) return;
+    searchPageRef.current.count += 1;
+    if (dmMode) void loadOlderDm();
+    else void loadOlderChannel();
+  }, [
+    searchNeedle,
+    dmMode,
+    visibleDmMessages.length,
+    visibleMessages.length,
+    loadingOlderMessages,
+    dmHasMore,
+    activeThreadId,
+    threadHasMore,
+    channelHasMore,
+    activeChannelId,
+    activeConversationId,
+    loadOlderDm,
+    loadOlderChannel,
+  ]);
 
   function selectHome() {
     setLeaveOpen(false);
@@ -7015,6 +7104,7 @@ export function MessengerShell({
   }
 
   const [jumpTarget, setJumpTarget] = useState<{ id: string; pages: number } | null>(null);
+  const [deepLinkJumpPending, setDeepLinkJumpPending] = useState(false);
   const deepLinkThreadHandledRef = useRef<string | null>(null);
   const deepLinkHandledRef = useRef<string | null>(null);
   const deepLinkPagesRef = useRef<{ key: string; count: number }>({ key: "", count: 0 });
@@ -7058,6 +7148,15 @@ export function MessengerShell({
       setJumpTarget(null);
       return;
     }
+    // Opening a thread pin sets jumpTarget before that thread's page arrives.
+    // threadHasMore is still the main-channel value until the thread load finishes.
+    if (
+      !dmMode &&
+      activeThreadId &&
+      threadMessagesLoadedFor !== activeThreadId
+    ) {
+      return;
+    }
     if (loadingOlderMessages) return;
     const canPage = dmMode
       ? dmHasMore
@@ -7073,7 +7172,7 @@ export function MessengerShell({
     if (dmMode) void loadOlderDm();
     else void loadOlderChannel();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally drives one page per fresh render
-  }, [jumpTarget, loadingOlderMessages, dmMode, dmHasMore, activeThreadId, threadHasMore, channelHasMore, messages.length, dmMessages.length]);
+  }, [jumpTarget, loadingOlderMessages, dmMode, dmHasMore, activeThreadId, threadHasMore, channelHasMore, messages.length, dmMessages.length, threadMessagesLoadedFor]);
 
   // Deep-link ?msg= / ?thread= from copied message links.
   // Thread-only (?thread= without ?msg=) must still open the thread pane —
@@ -7091,6 +7190,13 @@ export function MessengerShell({
       setSearchQuery("");
       return;
     }
+    // Voice chat starts closed, so a copied ?msg= link has no timeline to highlight.
+    if (msgId && voiceMode && !voiceChatOpen) {
+      setDeepLinkJumpPending(true);
+      setVoiceChatOpen(true);
+      return;
+    }
+    if (!msgId) setDeepLinkJumpPending(false);
     if (loadingChannels || loadingChannelMessages) return;
     // DM ?msg= must wait for the first page — otherwise the link burns empty.
     if (dmMode && loadingDmMessages) return;
@@ -7155,6 +7261,8 @@ export function MessengerShell({
 
     const handleKey = `${activeChannelId ?? activeConversationId ?? ""}:${msgId}:${threadId ?? ""}`;
     if (deepLinkHandledRef.current === handleKey) return;
+    // Keep the timeline from sticking to the latest message while the jump runs.
+    setDeepLinkJumpPending(true);
     if (deepLinkPagesRef.current.key !== handleKey) {
       deepLinkPagesRef.current = { key: handleKey, count: 0 };
     }
@@ -7164,6 +7272,7 @@ export function MessengerShell({
       if (cancelled) return;
       if (highlightMessageNode(msgId)) {
         deepLinkHandledRef.current = handleKey;
+        setDeepLinkJumpPending(false);
         return;
       }
       const canPage = dmMode
@@ -7190,10 +7299,12 @@ export function MessengerShell({
         if (cancelled) return;
         if (highlightMessageNode(msgId)) {
           deepLinkHandledRef.current = handleKey;
+          setDeepLinkJumpPending(false);
           return;
         }
       }
       deepLinkHandledRef.current = handleKey;
+      setDeepLinkJumpPending(false);
       setToast("That message isn't in the loaded history.");
     };
     timer = window.setTimeout(() => {
@@ -7226,6 +7337,8 @@ export function MessengerShell({
     unblockedMessages,
     navigate,
     searchOpen,
+    voiceMode,
+    voiceChatOpen,
   ]);
 
   async function sendChannel(contentOverride?: string) {
@@ -9806,7 +9919,7 @@ export function MessengerShell({
               serverNamesById={serverNamesById}
               preferredServerId={null}
               reactorNamesById={reactorNamesById}
-              hasMore={!searchNeedle && dmHasMore}
+              hasMore={dmHasMore}
               loadingOlder={loadingOlderMessages}
               onLoadOlder={() => void loadOlderDm()}
               preferFriendNickname
@@ -9814,7 +9927,7 @@ export function MessengerShell({
               firstUnreadMessageId={
                 searchNeedle ? null : firstUnreadMessageId
               }
-              jumpPending={!!jumpTarget}
+              jumpPending={!!jumpTarget || deepLinkJumpPending}
               onUnreadDividerDismiss={dismissUnreadDivider}
               onReply={setReplyTo}
               onEdit={editDm}
@@ -9898,10 +10011,7 @@ export function MessengerShell({
                 reactorNamesById={reactorNamesById}
                 serverNickByUserId={serverNickByUserId}
                 roleColorByUserId={roleColorByUserId}
-                hasMore={
-                  !searchNeedle &&
-                  (activeThreadId ? threadHasMore : channelHasMore)
-                }
+                hasMore={activeThreadId ? threadHasMore : channelHasMore}
                 loadingOlder={loadingOlderMessages}
                 onLoadOlder={() => void loadOlderChannel()}
                 readOnly={previewMode || !!viewAsRoleId}
@@ -9909,7 +10019,7 @@ export function MessengerShell({
                 firstUnreadMessageId={
                   searchNeedle || previewMode ? null : firstUnreadMessageId
                 }
-                jumpPending={!!jumpTarget}
+                jumpPending={!!jumpTarget || deepLinkJumpPending}
                 onUnreadDividerDismiss={dismissUnreadDivider}
                 pollVotesByMessage={visiblePollVotesByMessage}
                 onReply={setReplyTo}
@@ -10276,6 +10386,7 @@ export function MessengerShell({
                 hasMore={activeThreadId ? threadHasMore : channelHasMore}
                 loadingOlder={loadingOlderMessages}
                 onLoadOlder={() => void loadOlderChannel()}
+                jumpPending={!!jumpTarget || deepLinkJumpPending}
                 readOnly={!!viewAsRoleId}
                 onReply={setReplyTo}
                 onEdit={editChannel}
