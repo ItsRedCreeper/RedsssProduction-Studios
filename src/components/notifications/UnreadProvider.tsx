@@ -339,6 +339,27 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     };
   }, [refresh]);
 
+  // Without READ_MESSAGE_HISTORY, channel rows older than a minute stop being
+  // readable. Aging writes no realtime event, so the bell has to recheck.
+  useEffect(() => {
+    if (!user) return;
+    const hasChannelInbox =
+      channels.length > 0 ||
+      notifications.some((item) => {
+        if (item.type !== "mention" && item.type !== "reply") return false;
+        const meta = item.meta ?? {};
+        return (
+          typeof meta.channel_id === "string" &&
+          typeof meta.conversation_id !== "string"
+        );
+      });
+    if (!hasChannelInbox) return;
+    const timer = window.setInterval(() => {
+      void refresh();
+    }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [user, channels.length, notifications, refresh]);
+
   // Other tabs / MessengerShell publish read-sync — apply locally so bell
   // stays in sync with sidebar without waiting on realtime.
   useEffect(() => {

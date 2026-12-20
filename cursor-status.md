@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: presence redaction and voice occupancy)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: history-window inbox expiry)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -97,6 +97,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-82** | Med | Public preview members and message authors could show Invisible or stale Online because those RPCs trusted raw `profiles.status` | Preview presence uses the same Invisible, stale, block, and relationship redaction as `get_profile_presence` |
 | **P30-83** | Med | Discover and invite online counts treated Invisible users as online if `status` was still online | Those counts ignore `manual_status = offline` |
 | **P30-84** | Med | `heartbeat_presence` could keep an Invisible user marked online when the client sent `online` | Heartbeat stores offline while the effective manual status is Invisible |
+| **P30-85** | Med | Without Read Message History, mention and reply inbox rows and unread aggregates stayed on the bell after the 60-second live window | While those channel inbox rows are present, the unread feed rechecks every 5 seconds and drops rows the history window no longer allows |
 
 ### Intentionally left alone
 
@@ -191,7 +192,7 @@ Fresh full-site hunt after Pass 28 (`621a522`). Parallel audits used the default
 - LiveKit SPEAK changes mid-call still wait for a new token. Leaving now asks the server to remove the participant, but an already-issued JWT can reconnect until it expires.
 - Channel typing and voice roster broadcasts are shared topics. A blocked member who can view the channel can still receive the raw broadcast; the table policy already hides blocked voice seats, and the UI hides the events.
 - A seated member can still mark their own `voice_states.speaking` flag. That only lights their own ring.
-- Mention and reply inbox rows follow message SELECT. Without Read Message History, a row older than one minute is no longer readable, so the inbox drops it.
+- Mention and reply inbox rows follow message SELECT. Without Read Message History, a row older than one minute is no longer readable. The live session rechecks that window so the bell drops it.
 - A signed attachment URL copied by a member remains usable until its TTL.
 - Honest Invisible clients heartbeat `status=offline`.
 - Closing a DM keeps history.
