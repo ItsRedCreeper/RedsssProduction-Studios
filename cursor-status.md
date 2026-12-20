@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30: attachment, call, timeout, and visibility fixes)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: voice restore and SPEAK publish lock)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -38,6 +38,8 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-23** | Med | AutoMod scanned poll JSON keys, unauthorized `@everyone` was client-only, and `@everyone!` did not notify | AutoMod reads question and options. The server strips unauthorized everyone/here/role tokens. Trailing punctuation still pings |
 | **P30-24** | Med | Live inserts could miss reactions that arrived first, reconnect skipped the open thread, pins, and read cursors, and an incoming call stayed up after block or ignore | Inserts hydrate reactions and votes. Reconnect reloads the open thread, pins, and read cursors. Block or ignore dismisses the ring |
 | **P30-25** | Low | Quote spoilers were visible, local deletes left child quotes, YouTube matching accepted lookalike hosts, and mention stripping collapsed whitespace | Quotes redact spoilers. Deletes stub children. YouTube requires a real host. Mention stripping leaves spacing alone |
+| **P30-26** | Med | Voice restore left `screen_on` true with no screen track, SPEAK loss waited up to 8s to stop camera/screen, and join could open the share picker before the SPEAK check | Restore clears camera and screen flags. SPEAK loss stops publish immediately. Join stays publish-locked until the first SPEAK check |
+| **P30-27** | Low | Screen-share system denials were treated as picker cancels, SPEAK-locked share was silent, and voice page-share Escape bypassed the overlay stack | System denials surface an error. Locked share/camera explains the refusal. Voice page share uses the overlay Escape stack |
 
 ### Intentionally left alone
 
@@ -54,7 +56,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - Closing a DM keeps history.
 - Private-server custom emoji still cannot render for a DM recipient who is not a member. Opening those files would expose private-server assets.
 - Deleting a message still leaves the storage object. Unmentioned leftovers are no longer readable through a planted path.
-- Overlay stacking, slash commands in DMs, and draft emoji-slot restore were left as lower-impact UI gaps.
+- Overlay stacking, slash commands in DMs, and draft emoji-slot restore were left as lower-impact UI gaps. Expanded call stage still paints above the navbar voice menu.
 - GoTrue password and email changes while a Google link is pending cannot be gated without an Auth hook.
 - The single-session seat is client session UI, not a data-plane authorization boundary.
 

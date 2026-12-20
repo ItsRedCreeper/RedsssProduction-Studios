@@ -14,6 +14,7 @@ import {
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { HoverTip } from "@/components/ui/HoverTip";
 import { VoiceChannelControls } from "@/components/messenger/VoiceChannelControls";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { avatarAccentColor } from "@/lib/avatar";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
 import type { MemberView, VoiceState } from "@/components/messenger/types";
@@ -529,19 +530,13 @@ export function VoicePane({
     }
   }, [focusedKey, pageShareKey, joined, stageItems]);
 
-  useEffect(() => {
-    if (!pageShareKey && !focusedKey) return;
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      if (pageShareKey) {
-        setPageShareKey(null);
-        return;
-      }
-      setFocusedKey(null);
+  useEscapeToClose(!!pageShareKey || !!focusedKey, () => {
+    if (pageShareKey) {
+      setPageShareKey(null);
+      return;
     }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [focusedKey, pageShareKey]);
+    setFocusedKey(null);
+  });
 
   const focusedItem = focusedKey
     ? (stageItems.find((item) => item.key === focusedKey) ?? null)

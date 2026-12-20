@@ -5006,10 +5006,12 @@ export function MessengerShell({
     loadedServerId,
   ]);
 
-  // SPEAK denied → stay muted while in that voice channel.
+  // SPEAK denied → stay muted and stop camera/screen immediately.
   useEffect(() => {
     if (!connection || canSpeakInConnectedChannel) return;
     if (!muted) voice.toggleMute();
+    if (voice.cameraOn) void voice.toggleCamera();
+    if (voice.screenSharing) void voice.toggleScreenShare();
   }, [connection, canSpeakInConnectedChannel, muted, voice]);
 
   // Timeout while seated — leave immediately (realtime may not publish timed_out_until).

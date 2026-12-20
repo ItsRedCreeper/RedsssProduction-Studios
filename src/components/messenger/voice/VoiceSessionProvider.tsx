@@ -736,6 +736,10 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (op !== voiceOpRef.current) return;
 
       seatReadyRef.current = false;
+      // Stay publish-locked until the first SPEAK check. The join token is
+      // subscribe-only without SPEAK, but the picker can still open first.
+      speakLockedRef.current = true;
+      setSpeakLocked(true);
 
       const next: VoiceConnection = {
         channelId: args.channelId,
@@ -806,6 +810,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         }
         setConnection(null);
         connectionRef.current = null;
+        speakLockedRef.current = false;
+        setSpeakLocked(false);
         detachBroadcast();
         try {
           await createClient().from("voice_states").delete().eq("user_id", userId);
@@ -929,7 +935,10 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       return;
     }
     // Speak revoked — do not start new camera publish.
-    if (speakLockedRef.current) return;
+    if (speakLockedRef.current) {
+      setMicError("You don't have permission to turn on your camera.");
+      return;
+    }
     const stream = await session.setCameraEnabled(true, {
       quality: mediaQualityRef.current.cameraQuality,
     });
@@ -957,7 +966,10 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       return;
     }
     // Speak revoked — do not start new screen publish.
-    if (speakLockedRef.current) return;
+    if (speakLockedRef.current) {
+      setMicError("You don't have permission to share your screen.");
+      return;
+    }
     if (screenSharePendingRef.current) return;
     screenSharePendingRef.current = true;
     try {
@@ -1162,7 +1174,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       // Clear a leftover speaking flag from the previous session.
       const { data: refreshedSeat } = await supabase
         .from("voice_states")
-        .update({ speaking: false, updated_at: new Date().toISOString() })
+        .update({
+          speaking: false,
+          camera_on: false,
+          screen_on: false,
+          updated_at: new Date().toISOString(),
+        })
         .eq("user_id", uid)
         .eq("channel_id", data.channel_id)
         .select("channel_id")
@@ -1170,6 +1187,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (cancelled || connectionRef.current || !refreshedSeat) return;
 
       seatReadyRef.current = true;
+      speakLockedRef.current = true;
+      setSpeakLocked(true);
       setConnection(next);
       connectionRef.current = next;
       attachBroadcast(data.channel_id);

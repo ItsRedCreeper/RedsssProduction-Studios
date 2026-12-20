@@ -132,9 +132,12 @@ function installDisplayMediaSingleFlightGuard() {
   md.__rpsGdmGuarded = true;
 }
 
-/** Soft-cancel only — user dismissed the picker. */
+/** Soft-cancel only — user dismissed the picker. System denials stay errors. */
 function isUserPickerCancel(error: unknown): boolean {
-  return error instanceof Error && error.name === "NotAllowedError";
+  if (!(error instanceof Error) || error.name !== "NotAllowedError") return false;
+  return !/system|denied by system|not allowed by the user agent or the platform/i.test(
+    error.message,
+  );
 }
 
 type LevelProbe = {
