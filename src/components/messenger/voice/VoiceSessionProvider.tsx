@@ -111,6 +111,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   >({});
 
   const voiceOpRef = useRef(0);
+  const leaveInflightRef = useRef<Promise<void> | null>(null);
   const sessionGenRef = useRef(0);
   /** True after saveVoiceState succeeds for the current connection channel. */
   const seatReadyRef = useRef(false);
@@ -294,10 +295,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   );
 
   const startSession = useCallback(
-    async (channelId: string): Promise<boolean> => {
+    async (channelId: string, op?: number): Promise<boolean> => {
       const userId = userIdRef.current;
       if (!userId) return false;
+      if (op != null && op !== voiceOpRef.current) return false;
       await stopSession();
+      if (op != null && op !== voiceOpRef.current) return false;
       const gen = ++sessionGenRef.current;
 
       let peersLive = false;
@@ -630,6 +633,13 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   persistMediaFlagsRef.current = persistMediaFlags;
 
   const leaveVoice = useCallback(async () => {
+    let finishLeave: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      finishLeave = resolve;
+    });
+    const priorLeave = leaveInflightRef.current;
+    leaveInflightRef.current = gate;
+    if (priorLeave) await priorLeave;
     const left = connectionRef.current;
     const userId = userIdRef.current;
     voiceOpRef.current += 1;
@@ -681,12 +691,17 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       await stopSession();
     } catch {
       /* ignore teardown errors */
+    } finally {
+      finishLeave();
+      if (leaveInflightRef.current === gate) leaveInflightRef.current = null;
     }
   }, [detachBroadcast, stopSession]);
 
   const joinVoice = useCallback(
     async (args: JoinVoiceArgs) => {
       cancelPendingLeave();
+      const pendingLeave = leaveInflightRef.current;
+      if (pendingLeave) await pendingLeave;
       const userId = userIdRef.current;
       if (!userId) return;
       const op = ++voiceOpRef.current;
@@ -822,7 +837,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       }
       seatReadyRef.current = true;
 
-      const connected = await startSession(args.channelId);
+      const connected = await startSession(args.channelId, op);
       if (op !== voiceOpRef.current) return;
       if (
         !connected ||
@@ -1080,6 +1095,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     const uid = user.id;
     const supabase = createClient();
 
+    let restoreAttempts = 0;
     async function restore() {
       syncSkipFromStorage();
       const { data } = await supabase
@@ -1101,13 +1117,32 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const [{ data: channel }, { data: server }] = await Promise.all([
+      const [channelRes, serverRes] = await Promise.all([
         supabase.from("channels").select("id, name").eq("id", data.channel_id).maybeSingle(),
         supabase.from("servers").select("id, name").eq("id", data.server_id).maybeSingle(),
       ]);
-      if (cancelled || !channel || !server) return;
+      if (cancelled) return;
+      if (channelRes.error || serverRes.error) {
+        if (restoreAttempts < 5) {
+          restoreAttempts += 1;
+          window.setTimeout(() => {
+            if (!cancelled && !connectionRef.current) void restore();
+          }, 2_000);
+        }
+        return;
+      }
+      const channel = channelRes.data;
+      const server = serverRes.data;
+      if (!channel || !server) {
+        await supabase
+          .from("voice_states")
+          .delete()
+          .eq("user_id", uid)
+          .eq("channel_id", data.channel_id);
+        return;
+      }
 
-      const [{ data: canView }, { data: canConnect }] = await Promise.all([
+      const [viewRes, connectRes] = await Promise.all([
         supabase.rpc("user_has_channel_permission", {
           p_channel_id: data.channel_id,
           p_permission: "VIEW_CHANNEL",
@@ -1118,7 +1153,16 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         }),
       ]);
       if (cancelled || connectionRef.current) return;
-      if (canView !== true || canConnect !== true) {
+      if (viewRes.error || connectRes.error) {
+        if (restoreAttempts < 5) {
+          restoreAttempts += 1;
+          window.setTimeout(() => {
+            if (!cancelled && !connectionRef.current) void restore();
+          }, 2_000);
+        }
+        return;
+      }
+      if (viewRes.data !== true || connectRes.data !== true) {
         await supabase
           .from("voice_states")
           .delete()
@@ -1131,7 +1175,15 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         "get_server_member_timeouts",
         { p_server_id: data.server_id },
       );
-      if (timeoutError) return;
+      if (timeoutError) {
+        if (restoreAttempts < 5) {
+          restoreAttempts += 1;
+          window.setTimeout(() => {
+            if (!cancelled && !connectionRef.current) void restore();
+          }, 2_000);
+        }
+        return;
+      }
       const ownTimeout = (timeouts ?? []).find(
         (row) => row.user_id === uid,
       )?.timed_out_until;
@@ -1404,9 +1456,19 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       () => void enforcePermissions(),
       8_000,
     );
+    function onWake() {
+      if (document.visibilityState === "hidden") return;
+      void beat();
+    }
+    document.addEventListener("visibilitychange", onWake);
+    window.addEventListener("online", onWake);
+    window.addEventListener("focus", onWake);
     return () => {
       window.clearInterval(timer);
       window.clearInterval(permTimer);
+      document.removeEventListener("visibilitychange", onWake);
+      window.removeEventListener("online", onWake);
+      window.removeEventListener("focus", onWake);
     };
   }, [connection, user, leaveVoice, persistFlags, persistMediaFlags]);
 

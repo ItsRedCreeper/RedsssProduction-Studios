@@ -612,6 +612,11 @@ export function VoicePane({
             <Volume2 className="h-4 w-4" strokeWidth={2} />
             Join Voice
           </button>
+          {micError ? (
+            <p className="mt-3 text-sm text-[#f23f43]" role="alert">
+              {micError}
+            </p>
+          ) : null}
         </div>
       </div>
     );
