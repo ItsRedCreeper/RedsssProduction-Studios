@@ -179,6 +179,8 @@ type MessageItemProps = {
   /** When set to this message id, enter edit mode (ArrowUp edit-last). */
   requestEditMessageId?: string | null;
   onRequestEditConsumed?: () => void;
+  /** When false, link text stays but previews are hidden. */
+  showLinkEmbeds?: boolean;
 };
 
 export function MessageItem({
@@ -216,6 +218,7 @@ export function MessageItem({
   onPollVote,
   requestEditMessageId = null,
   onRequestEditConsumed,
+  showLinkEmbeds = true,
 }: MessageItemProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [fullPickerOpen, setFullPickerOpen] = useState(false);
@@ -669,6 +672,7 @@ export function MessageItem({
                   customEmojis,
                   preferredServerId,
                   serverNamesById,
+                  showLinkEmbeds,
                 })}
               </div>
             )}
@@ -704,7 +708,7 @@ export function MessageItem({
               );
             })()}
             <MessageMedia message={message} />
-            {message.content && message.message_kind !== "poll" && (
+            {showLinkEmbeds && message.content && message.message_kind !== "poll" && (
               <LinkEmbeds content={message.content} />
             )}
           </>

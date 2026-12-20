@@ -1,13 +1,13 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: history-window inbox expiry)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: channel-scope permissions)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
 
 ## Pass 30
 
-Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, `20261220053000_pass30_preview_reactions`, `20261220054000_pass30_channel_message_followup`, `20261220055000_pass30_uncategorized_synced_move`, `20261220056000_pass30_signup_session_profile_urls`, `20261220057000_pass30_reserved_username_length`, and `20261220058000_pass30_presence_voice_privacy`.
+Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, `20261220053000_pass30_preview_reactions`, `20261220054000_pass30_channel_message_followup`, `20261220055000_pass30_uncategorized_synced_move`, `20261220056000_pass30_signup_session_profile_urls`, `20261220057000_pass30_reserved_username_length`, `20261220058000_pass30_presence_voice_privacy`, `20261220059000_pass30_channel_scope_permissions`, and `20261220059100_pass30_channel_scope_followup`.
 
 ### Issues found and fixed
 
@@ -98,6 +98,14 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-83** | Med | Discover and invite online counts treated Invisible users as online if `status` was still online | Those counts ignore `manual_status = offline` |
 | **P30-84** | Med | `heartbeat_presence` could keep an Invisible user marked online when the client sent `online` | Heartbeat stores offline while the effective manual status is Invisible |
 | **P30-85** | Med | Without Read Message History, mention and reply inbox rows and unread aggregates stayed on the bell after the 60-second live window | While those channel inbox rows are present, the unread feed rechecks every 5 seconds and drops rows the history window no longer allows |
+| **P30-86** | High | Making a category private denied `@everyone` View Channel and did not keep the manager's own view, so a non-admin manager could lock themselves out of later category edits | The category save allows the manager's view, and a trigger keeps that allow if the client omits it |
+| **P30-87** | High | Channel Create Invite overwrites were ignored. Invites could target a channel where the creator was denied, and the channel invite button stayed available | Invite insert checks Create Invite on the chosen channel. The channel invite action and settings channel list follow that overwrite |
+| **P30-88** | High | Channel updates ignored Manage Channel and Manage Permissions overwrites, so a denied manager could still rename a channel or rewrite its overwrites | Channel updates require the matching channel permission. The edit modal hides permission overwrites the viewer cannot manage |
+| **P30-89** | Med | Embed Links was never checked, so authors denied that permission still unfurled link previews | Channel messages hide previews when the author currently lacks Embed Links. Direct messages still unfurl |
+| **P30-90** | Med | Poll buttons stayed active when the viewer could not send or was timed out | The client refuses the vote with the same send and timeout gate the composer uses |
+| **P30-91** | Med | Timeout duration was capped at one week only in the UI | Timeout writes reject an end time more than 7 days ahead |
+| **P30-92** | Low | Nickname length was enforced only by the settings inputs | Nickname insert and update reject more than 32 characters |
+| **P30-93** | Med | Nickname insert checked server permissions before membership existed, so a join that included a nickname always failed | Insert reads the default role's Change Nickname permission before the member row exists |
 
 ### Intentionally left alone
 
@@ -126,6 +134,12 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - A true `already_in_use` claim still clears the browser key. That seat belongs to another device.
 - Taken derived usernames were already handled by P30-74. The callback still retries a missing profile with a user-id fallback if that insert fails.
 - `get_mutual_friends` already redacts Invisible, stale, blocked, and relationship-hidden presence. That leak was closed by P30-61.
+- Ban UPDATE reactivation already rechecks the target's current rank. That hierarchy gap was closed by P30-5.
+- Poll-vote timeout is already enforced by the poll vote triggers. The client now uses the same timeout and send gate.
+- Channel UPDATE still requires the server Manage Channels permission. A channel allow cannot grant management the member does not already have on the server, which matches the overwrite grant rule.
+- A server invite with no channel still uses the server Create Invite permission. Channel Create Invite only gates invites that open a specific channel.
+- Embed Links is checked from the author's current channel permissions, because messages do not store that permission at send time. Discover preview still shows public message embeds.
+- Channel delete still uses the server Manage Channels permission plus View Channel.
 
 ### Remaining limitations
 

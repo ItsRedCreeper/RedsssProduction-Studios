@@ -51,6 +51,8 @@ type EditChannelModalProps = {
   actorRoleIds?: string[];
   actorUserId?: string;
   actorIsAdmin?: boolean;
+  /** When false, overview stays editable and permission overwrites stay locked. */
+  canEditPermissions?: boolean;
   /** Sibling channel names for duplicate rename checks. */
   existingNames?: string[];
   onClose: () => void;
@@ -109,6 +111,7 @@ export function EditChannelModal({
   actorRoleIds = [],
   actorUserId,
   actorIsAdmin = false,
+  canEditPermissions = true,
   existingNames = [],
   onClose,
   onSaved,
@@ -239,7 +242,7 @@ export function EditChannelModal({
   }
 
   async function savePermissions() {
-    if (!channel) return;
+    if (!channel || !canEditPermissions) return;
     setSaving(true);
     setError(null);
     const supabase = createClient();
@@ -361,10 +364,14 @@ export function EditChannelModal({
 
         <div className="flex gap-1 border-b border-[var(--ms-border,#1e1f22)] px-5">
           {(
-            [
-              ["overview", "Overview"],
-              ["permissions", "Permissions"],
-            ] as const
+            (
+              canEditPermissions
+                ? ([
+                    ["overview", "Overview"],
+                    ["permissions", "Permissions"],
+                  ] as const)
+                : ([["overview", "Overview"]] as const)
+            )
           ).map(([id, label]) => (
             <button
               key={id}

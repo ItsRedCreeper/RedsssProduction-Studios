@@ -76,6 +76,8 @@ type ChatTimelineProps = {
   onPollVote?: (messageId: string, optionIndex: number) => void;
   requestEditMessageId?: string | null;
   onRequestEditConsumed?: () => void;
+  /** Channel authors without Embed Links do not unfurl previews. */
+  allowLinkEmbeds?: (authorId: string) => boolean;
 };
 
 /** Stay pinned to newest messages while within this of the bottom. */
@@ -169,6 +171,7 @@ export function ChatTimeline({
   onPollVote,
   requestEditMessageId = null,
   onRequestEditConsumed,
+  allowLinkEmbeds,
 }: ChatTimelineProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -586,6 +589,9 @@ export function ChatTimeline({
                     }
                     pollVotes={pollVotesByMessage?.[message.id] ?? []}
                     onPollVote={readOnly ? undefined : onPollVote}
+                    showLinkEmbeds={
+                      allowLinkEmbeds ? allowLinkEmbeds(message.user_id) : true
+                    }
                   />
                 </div>
               );

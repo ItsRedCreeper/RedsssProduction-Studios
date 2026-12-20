@@ -5214,6 +5214,12 @@ export function MessengerShell({
     roleIds: myRoleIds,
     userId: user?.id,
   });
+  const canEmbedLinks = can(myPerms, PERMISSIONS.EMBED_LINKS, {
+    isOwner: isServerOwner,
+    overrides: activeOverrides,
+    roleIds: myRoleIds,
+    userId: user?.id,
+  });
   const canManageMessages = can(myPerms, PERMISSIONS.MANAGE_MESSAGES, {
     isOwner: isServerOwner,
     overrides: activeOverrides,
@@ -5445,9 +5451,35 @@ export function MessengerShell({
     void voice.leaveVoice();
   }, [connection, canRemainInConnectedVoice, voice]);
 
-  const canCreateInvites = can(myPerms, PERMISSIONS.CREATE_INVITES, {
+  const canCreateServerInvites = can(myPerms, PERMISSIONS.CREATE_INVITES, {
     isOwner: isServerOwner,
   });
+  const canCreateInvites = can(myPerms, PERMISSIONS.CREATE_INVITES, {
+    isOwner: isServerOwner,
+    overrides: activeOverrides,
+    roleIds: myRoleIds,
+    userId: user?.id,
+  });
+  const authorCanEmbedLinks = useCallback(
+    (authorId: string | null | undefined) => {
+      if (pane !== "server" || previewMode || !authorId) return true;
+      if (activeServer?.owner_id === authorId) return true;
+      const member = members.find((row) => row.user_id === authorId);
+      if (!member) return true;
+      const roleIds = member.roleIds ?? [];
+      const base = mergeRolePermissions(
+        serverRoles
+          .filter((role) => roleIds.includes(role.id))
+          .map((role) => role.permissions),
+      );
+      return can(base, PERMISSIONS.EMBED_LINKS, {
+        overrides: activeOverrides,
+        roleIds,
+        userId: authorId,
+      });
+    },
+    [pane, previewMode, activeServer?.owner_id, members, serverRoles, activeOverrides],
+  );
   const canManageChannels = can(myPerms, PERMISSIONS.MANAGE_CHANNELS, {
     isOwner: isServerOwner,
   });
@@ -9076,6 +9108,14 @@ export function MessengerShell({
   async function votePoll(messageId: string, optionIndex: number) {
     if (viewAsRoleId || previewMode) return;
     if (!user) return;
+    if (pane === "server" && (isTimedOut || !canSendMessages)) {
+      setError(
+        isTimedOut
+          ? "You are timed out in this server."
+          : "You don't have permission to vote in this channel.",
+      );
+      return;
+    }
     const pollMessage = messages.find((message) => message.id === messageId);
     const allowMultiple = Boolean(
       pollMessage?.poll &&
@@ -9239,7 +9279,7 @@ export function MessengerShell({
       else if (canManageRoles) next = "roles";
       else if (canKickMembers || canManageRoles) next = "members";
       else if (canManageEmojis) next = "emojis";
-      else if (canCreateInvites) next = "invites";
+      else if (canCreateServerInvites) next = "invites";
     }
     setSettingsTab(next);
     setSettingsServerId(activeServerId);
@@ -9718,7 +9758,20 @@ export function MessengerShell({
             }
             onEditChannel={
               manageUiAllowed && canManageChannels
-                ? (channelId) => setEditChannelId(channelId)
+                ? (channelId) => {
+                    const channel = channels.find((row) => row.id === channelId);
+                    const allowed = can(myPerms, PERMISSIONS.MANAGE_CHANNELS, {
+                      isOwner: isServerOwner,
+                      overrides: overridesFor(channel),
+                      roleIds: myRoleIds,
+                      userId: user?.id,
+                    });
+                    if (!allowed && !isServerOwner) {
+                      setError("You don't have permission to manage this channel.");
+                      return;
+                    }
+                    setEditChannelId(channelId);
+                  }
                 : undefined
             }
             viewAsRoles={
@@ -10319,6 +10372,7 @@ export function MessengerShell({
                     ? undefined
                     : (message) => copyMessageLink(message)
                 }
+                allowLinkEmbeds={authorCanEmbedLinks}
                 onPollVote={
                   previewMode || viewAsRoleId
                     ? undefined
@@ -10695,6 +10749,7 @@ export function MessengerShell({
                     : (message) => copyMessageLink(message)
                 }
                 pollVotesByMessage={visiblePollVotesByMessage}
+                allowLinkEmbeds={authorCanEmbedLinks}
                 onPollVote={
                   viewAsRoleId
                     ? undefined
@@ -10874,6 +10929,14 @@ export function MessengerShell({
                 Boolean((r.permissions as Record<string, unknown> | null)?.ADMINISTRATOR),
             )
           }
+          canEditPermissions={can(myPerms, PERMISSIONS.MANAGE_ROLES, {
+            isOwner: isServerOwner,
+            overrides: overridesFor(
+              channels.find((channel) => channel.id === editChannelId),
+            ),
+            roleIds: myRoleIds,
+            userId: user.id,
+          })}
           existingNames={channels.map((channel) => channel.name)}
           onClose={() => setEditChannelId(null)}
           onSaved={(next) => {
@@ -10954,7 +11017,7 @@ export function MessengerShell({
           canTimeoutMembers={!!myPerms.TIMEOUT_MEMBERS || !!myPerms.ADMINISTRATOR}
           canManageNicknames={!!myPerms.MANAGE_NICKNAMES || !!myPerms.ADMINISTRATOR}
           canChangeNickname={!!myPerms.CHANGE_NICKNAME || !!myPerms.MANAGE_NICKNAMES || !!myPerms.ADMINISTRATOR}
-          canCreateInvites={canCreateInvites}
+          canCreateInvites={canCreateServerInvites}
           canManageEmojis={canManageEmojis || !!myPerms.ADMINISTRATOR}
           actorRoleIds={myRoleIds}
           onClose={() => {

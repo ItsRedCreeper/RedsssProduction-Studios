@@ -71,6 +71,9 @@ import {
   roleCanViewChannel,
   setChannelPrivate,
   setRoleChannelView,
+  can,
+  effectiveChannelOverrides,
+  mergeRolePermissions,
   type Permission,
   type PermissionMap,
 } from "@/lib/permissions";
@@ -2933,7 +2936,22 @@ export function ServerSettingsModal({
                     >
                       <option value="">Default</option>
                       {channels
-                        .filter((channel) => channel.type === "text")
+                        .filter((channel) => {
+                          if (channel.type !== "text") return false;
+                          if (isOwner) return true;
+                          const member = members.find((row) => row.user_id === userId);
+                          const roleIds = member?.roleIds ?? actorRoleIds;
+                          const base = mergeRolePermissions(
+                            roles
+                              .filter((role) => roleIds.includes(role.id) || role.is_default)
+                              .map((role) => role.permissions),
+                          );
+                          return can(base, PERMISSIONS.CREATE_INVITES, {
+                            overrides: effectiveChannelOverrides(channel, categories),
+                            roleIds,
+                            userId,
+                          });
+                        })
                         .map((channel) => (
                           <option key={channel.id} value={channel.id}>
                             #{channel.name}
@@ -3056,15 +3074,36 @@ export function ServerSettingsModal({
                                   type="checkbox"
                                   checked={privateCategory}
                                   disabled={saving}
-                                  onChange={(event) =>
-                                    void saveCategoryOverrides(
-                                      category,
-                                      setChannelPrivate(
-                                        category.permission_overrides,
-                                        event.target.checked,
-                                      ),
-                                    )
-                                  }
+                                  onChange={(event) => {
+                                    let next = setChannelPrivate(
+                                      category.permission_overrides,
+                                      event.target.checked,
+                                    );
+                                    if (event.target.checked && userId) {
+                                      const actorIsAdmin =
+                                        isOwner ||
+                                        roles.some(
+                                          (role) =>
+                                            actorRoleIds.includes(role.id) &&
+                                            Boolean(
+                                              (
+                                                role.permissions as Record<
+                                                  string,
+                                                  unknown
+                                                > | null
+                                              )?.[PERMISSIONS.ADMINISTRATOR],
+                                            ),
+                                        );
+                                      if (!actorIsAdmin) {
+                                        next = setRoleChannelView(
+                                          next,
+                                          `user:${userId}`,
+                                          true,
+                                        );
+                                      }
+                                    }
+                                    void saveCategoryOverrides(category, next);
+                                  }}
                                   className="mt-0.5 h-4 w-4 rounded border-[#3f4147] accent-accent"
                                 />
                                 <span>

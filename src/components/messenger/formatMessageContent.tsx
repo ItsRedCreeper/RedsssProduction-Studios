@@ -22,6 +22,8 @@ type FormatOpts = {
   customEmojis?: ServerEmoji[];
   preferredServerId?: string | null;
   serverNamesById?: Record<string, string>;
+  /** When false, spoiler reveals keep the link and skip the preview card. */
+  showLinkEmbeds?: boolean;
 };
 
 type NamedPattern = {
@@ -390,9 +392,10 @@ function parseInline(
       const end = slice.indexOf("||", 2);
       if (end > 2) {
         const inner = slice.slice(2, end);
-        const urlsInBlock = extractEmbeddableUrlInfos(inner).map(
-          (item) => item.url,
-        );
+        const urlsInBlock =
+          opts.showLinkEmbeds === false
+            ? []
+            : extractEmbeddableUrlInfos(inner).map((item) => item.url);
         parts.push(
           <SpoilerText key={nextKey()} embedUrls={urlsInBlock}>
             {parseInline(inner, opts, namedPatterns, emojiSize, nextKey)}
