@@ -673,13 +673,14 @@ export function ServerSettingsModal({
     }
     setError(null);
     const supabase = createClient();
-    const { error: updateError } = await supabase
+    const { data: updatedRows, error: updateError } = await supabase
       .from("server_members")
       .update({ nickname: trimmed || null })
       .eq("server_id", server.id)
-      .eq("user_id", memberId);
-    if (updateError) {
-      setError(updateError.message);
+      .eq("user_id", memberId)
+      .select("user_id, nickname");
+    if (updateError || !updatedRows?.length) {
+      setError(updateError?.message ?? "Could not save that nickname.");
       return;
     }
     onMembersChanged(
@@ -697,6 +698,21 @@ export function ServerSettingsModal({
     const target = members.find((member) => member.user_id === memberId);
     if (
       target &&
+      roles.some(
+        (role) =>
+          target.roleIds.includes(role.id) &&
+          Boolean(
+            (role.permissions as Record<string, unknown> | null)?.[
+              PERMISSIONS.ADMINISTRATOR
+            ],
+          ),
+      )
+    ) {
+      setError("You can't timeout an administrator.");
+      return;
+    }
+    if (
+      target &&
       !canModerateMember(roles, actorRoleIds, target.roleIds, { isOwner })
     ) {
       setError(
@@ -704,18 +720,20 @@ export function ServerSettingsModal({
       );
       return;
     }
+    const cappedMinutes = Math.min(Math.max(1, timeoutMinutes), 7 * 24 * 60 - 1);
     const until = new Date(
-      Date.now() + Math.max(1, timeoutMinutes) * 60 * 1000,
+      Date.now() + cappedMinutes * 60 * 1000,
     ).toISOString();
     setError(null);
     const supabase = createClient();
-    const { error: updateError } = await supabase
+    const { data: updatedRows, error: updateError } = await supabase
       .from("server_members")
       .update({ timed_out_until: until })
       .eq("server_id", server.id)
-      .eq("user_id", memberId);
-    if (updateError) {
-      setError(updateError.message);
+      .eq("user_id", memberId)
+      .select("user_id");
+    if (updateError || !updatedRows?.length) {
+      setError(updateError?.message ?? "Could not timeout that member.");
       return;
     }
     onMembersChanged(
@@ -739,13 +757,14 @@ export function ServerSettingsModal({
   async function clearTimeout(memberId: string) {
     setError(null);
     const supabase = createClient();
-    const { error: updateError } = await supabase
+    const { data: updatedRows, error: updateError } = await supabase
       .from("server_members")
       .update({ timed_out_until: null })
       .eq("server_id", server.id)
-      .eq("user_id", memberId);
-    if (updateError) {
-      setError(updateError.message);
+      .eq("user_id", memberId)
+      .select("user_id");
+    if (updateError || !updatedRows?.length) {
+      setError(updateError?.message ?? "Could not remove that timeout.");
       return;
     }
     onMembersChanged(
@@ -1505,6 +1524,10 @@ export function ServerSettingsModal({
     category: Category,
     nextOverrides: ReturnType<typeof setChannelPrivate>,
   ) {
+    if (!canManageRoles && !isOwner) {
+      setError("You don't have permission to manage category permissions.");
+      return;
+    }
     setSaving(true);
     setError(null);
     const supabase = createClient();
@@ -1579,6 +1602,10 @@ export function ServerSettingsModal({
     channel: Channel,
     nextOverrides: ReturnType<typeof setChannelPrivate>,
   ) {
+    if (!canManageRoles && !isOwner) {
+      setError("You don't have permission to manage channel permissions.");
+      return;
+    }
     setSaving(true);
     setError(null);
     const supabase = createClient();
@@ -2626,7 +2653,16 @@ export function ServerSettingsModal({
                                 Ban
                               </button>
                             )}
-                            {(canTimeoutMembers || isOwner) && (
+                            {(canTimeoutMembers || isOwner) &&
+                              !roles.some(
+                                (role) =>
+                                  member.roleIds.includes(role.id) &&
+                                  Boolean(
+                                    (role.permissions as Record<string, unknown> | null)?.[
+                                      PERMISSIONS.ADMINISTRATOR
+                                    ],
+                                  ),
+                              ) && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -2725,7 +2761,7 @@ export function ServerSettingsModal({
                               <option value={10}>10 minutes</option>
                               <option value={60}>1 hour</option>
                               <option value={1440}>1 day</option>
-                              <option value={10080}>1 week</option>
+                              <option value={10079}>1 week</option>
                             </select>
                           </label>
                           <button
@@ -3111,10 +3147,13 @@ export function ServerSettingsModal({
                             privateCategory={privateCategory}
                             onSave={(name) => void renameCategory(category, name)}
                             onDelete={() => void deleteCategory(category.id)}
-                            onTogglePerms={() =>
-                              setPermsCategoryId(
-                                permsOpen ? null : category.id,
-                              )
+                            onTogglePerms={
+                              canManageRoles || isOwner
+                                ? () =>
+                                    setPermsCategoryId(
+                                      permsOpen ? null : category.id,
+                                    )
+                                : undefined
                             }
                           />
                           {permsOpen ? (
@@ -3377,6 +3416,7 @@ export function ServerSettingsModal({
                                     "Category"
                                   : "No category"}
                               </span>
+                              {(canManageRoles || isOwner) && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -3390,6 +3430,7 @@ export function ServerSettingsModal({
                               >
                                 Permissions
                               </button>
+                              )}
                               {channel.category_id ? (
                                 <button
                                   type="button"

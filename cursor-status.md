@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 31 in progress: thread paging, mentions, and archived writes)
+**Last updated:** 2026-12-20 (Pass 31 in progress: settings timeouts, nicknames, and category permissions)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
@@ -31,6 +31,9 @@ Fresh full-site hunt after Pass 30 (`b18982a`). Parallel audits used the default
 | **P31-16** | Med | Same-channel reloads merged reactions and kept removals that were no longer on the server | Reloads drop reactions for the fetched message ids, then insert the fetched rows |
 | **P31-17** | High | Duplicate nicknames encoded `@Name` to whichever member sorted first | Encode binds a label only when it matches exactly one member. Colliding picker labels fall back to the username |
 | **P31-18** | High | Archived threads still accepted votes, reactions, and edits | Those writes are rejected unless the actor is the owner or can manage messages, and the archived timeline stays read-only for everyone else |
+| **P31-19** | Med | Timeout, clear-timeout, and nickname saves treated a 0-row update as success | Those writes require a returned row before the settings UI updates |
+| **P31-20** | High | Category permission overwrites could be rewritten with Manage Channels alone | Category overwrite changes require Manage Permissions, and Settings hides those controls without it |
+| **P31-21** | Med | Timing out an Administrator stored a timeout that enforcement ignored, and the 1-week option could fail on clock skew | Administrator timeouts are rejected, and a timeout longer than 7 days is clamped instead of rejected |
 
 ## Pass 30
 
