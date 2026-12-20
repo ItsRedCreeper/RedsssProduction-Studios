@@ -1,13 +1,13 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: block and ignore leftovers)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: Discover preview leftovers)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
 
 ## Pass 30
 
-Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, and `20261220052000_pass30_block_ignore_followup`.
+Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, and `20261220053000_pass30_preview_reactions`.
 
 ### Issues found and fixed
 
@@ -76,6 +76,10 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-61** | Med | Mutual friends returned raw presence, including stale Online and Invisible | `get_mutual_friends` uses the same redaction as `get_profile_presence` |
 | **P30-62** | Low | A reaction could still be inserted on a message whose author the viewer hides | Reaction INSERT refuses hidden authors |
 | **P30-63** | Low | A reverse friend request hit the unordered pair unique index and showed a raw database error | The client reports that a friend request already exists |
+| **P30-64** | Med | A failed Discover preview stayed on Loading, so the unavailable error never replaced the shell | A preview miss marks the server loaded and shows the error |
+| **P30-65** | Med | Discover preview never loaded reactions, because guests cannot read `message_reactions` | Preview loads public reaction rows for the visible messages |
+| **P30-66** | Med | Preview attachment URLs expired after 60 seconds, so images and video broke while the preview stayed open | Preview signatures last one hour, matching member re-sign |
+| **P30-67** | Med | A leftover voice-chat overlay could open a preview composer and write actions | Preview voice chat is read-only and shows the join notice |
 
 ### Intentionally left alone
 
@@ -97,6 +101,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - The single-session seat is client session UI, not a data-plane authorization boundary.
 - Editing a message older than two minutes still stores new mention text without sending a notification. The replay window blocks delayed mention inserts on old rows.
 - Incoming 1:1 rings do not auto-decline when the block check errors. A false decline would drop a real call; later RLS and LiveKit checks still gate the call.
+- Discover still lists a public server to a banned user. Preview and join fail closed, and the banned user cannot read ban rows.
 
 ### Remaining limitations
 

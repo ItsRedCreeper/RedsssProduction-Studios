@@ -1141,6 +1141,10 @@ export type Database = {
         Args: { p_message_ids: string[] }
         Returns: Json
       }
+      get_public_message_reactions: {
+        Args: { p_message_ids: string[] }
+        Returns: Json
+      }
       get_invite_preview: {
         Args: { p_code: string }
         Returns: Json

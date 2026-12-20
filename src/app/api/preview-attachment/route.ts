@@ -64,7 +64,7 @@ export async function GET(request: Request) {
   const admin = createAdminClient();
   const signed = await admin.storage
     .from("message-attachments")
-    .createSignedUrl(path, 60);
+    .createSignedUrl(path, 60 * 60);
   if (signed.error || !signed.data?.signedUrl) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }

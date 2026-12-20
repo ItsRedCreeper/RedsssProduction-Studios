@@ -739,6 +739,28 @@ export async function loadPublicPollVotes(messageIds: string[]) {
   return votes;
 }
 
+/** Preview guests cannot read message_reactions. Rows still omit hidden authors. */
+export async function loadPublicMessageReactions(messageIds: string[]) {
+  if (messageIds.length === 0) return [] as Tables<"message_reactions">[];
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc("get_public_message_reactions", {
+    p_message_ids: messageIds,
+  });
+  if (error) return [];
+  const parsed = parseRpcJson(data);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter((row): row is Tables<"message_reactions"> => {
+    if (!row || typeof row !== "object") return false;
+    const item = row as Partial<Tables<"message_reactions">>;
+    return (
+      typeof item.id === "string" &&
+      typeof item.message_id === "string" &&
+      typeof item.user_id === "string" &&
+      typeof item.emoji === "string"
+    );
+  });
+}
+
 export async function loadThreadMessages(channelId: string, threadId: string) {
   const supabase = createClient();
   const { data, error } = await supabase

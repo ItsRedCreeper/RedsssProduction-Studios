@@ -159,6 +159,7 @@ import {
   loadOlderDmMessages,
   loadProfiles,
   loadPublicChannelMessages,
+  loadPublicMessageReactions,
   loadPublicPollVotes,
   loadPublicServerPreview,
   loadSingleMessage,
@@ -608,6 +609,7 @@ export function MessengerShell({
   const [timeoutsReadyFor, setTimeoutsReadyFor] = useState<string | null>(null);
   /** Public server chrome while Discover preview (?preview=1) is active. */
   const [previewServer, setPreviewServer] = useState<Server | null>(null);
+  const [previewUnavailable, setPreviewUnavailable] = useState(false);
   const [joiningPreview, setJoiningPreview] = useState(false);
   const [loadingChannelMessages, setLoadingChannelMessages] = useState(false);
   const [loadingDmMessages, setLoadingDmMessages] = useState(false);
@@ -2304,6 +2306,7 @@ export function MessengerShell({
       setCategories([]);
       setMembers([]);
       setPreviewServer(null);
+      setPreviewUnavailable(false);
       setLoadedServerId(null);
       setLoadingChannels(false);
       setMessages([]);
@@ -2342,23 +2345,27 @@ export function MessengerShell({
 
     async function loadPreview() {
       setError(null);
+      setPreviewUnavailable(false);
       const { preview, error: previewError } =
         await loadPublicServerPreview(serverId);
       if (cancelled || routeServerRef.current !== serverId) return;
       if (previewError || !preview) {
         setError(previewError ?? "This server is not available for preview.");
         setPreviewServer(null);
+        setPreviewUnavailable(true);
         setChannels([]);
         setCategories([]);
         setMembers([]);
         setServerRoles([]);
-        setLoadedServerId(null);
+        // Mark the server loaded so the shell leaves Loading and shows the error.
+        setLoadedServerId(serverId);
         setLoadingChannels(false);
         // Stay on the preview URL so a transient miss isn't a hard bounce;
         // user can leave via Discover / server rail.
         return;
       }
       setError(null);
+      setPreviewUnavailable(false);
       setPreviewServer(preview.server);
       setChannels(preview.channels);
       setCategories(preview.categories);
@@ -2625,6 +2632,7 @@ export function MessengerShell({
     if (previewLoadReady) {
       void loadPreview();
     } else if (isMemberOfActiveServer) {
+      setPreviewUnavailable(false);
       void load();
     } else if (wantsPreview) {
       setLoadingChannels(true);
@@ -3805,7 +3813,11 @@ export function MessengerShell({
         setLoadingChannelMessages(false);
         return;
       }
-      await applyMessages(result.messages, [], result.hasMore);
+      const reactionRows = await loadPublicMessageReactions(
+        result.messages.map((message) => message.id),
+      );
+      if (!stillCurrent()) return;
+      await applyMessages(result.messages, reactionRows, result.hasMore);
       const pollIds = result.messages
         .filter((message) => message.message_kind === "poll")
         .map((message) => message.id);
@@ -6041,6 +6053,17 @@ export function MessengerShell({
         return [...older, ...prev];
       });
       setChannelHasMore(result.hasMore);
+      const olderIds = result.messages.map((message) => message.id);
+      if (olderIds.length > 0) {
+        const reactionRows = await loadPublicMessageReactions(olderIds);
+        if (stillHere() && reactionRows.length > 0) {
+          setReactions((prev) => {
+            let next = prev;
+            for (const row of reactionRows) next = upsertReaction(next, row);
+            return next;
+          });
+        }
+      }
       const pollIds = result.messages
         .filter((message) => message.message_kind === "poll")
         .map((message) => message.id);
@@ -7431,6 +7454,10 @@ export function MessengerShell({
     }
     if (!canSendMessages) {
       setError("You don't have permission to send messages.");
+      return;
+    }
+    if (previewMode) {
+      setError("Join this server to send messages.");
       return;
     }
     if (viewAsRoleId) {
@@ -9606,6 +9633,16 @@ export function MessengerShell({
             onLeave={() => setLeaveOpen(true)}
             footer={sidebarFooter}
           />
+        ) : previewUnavailable ? (
+          <aside className="flex h-full w-full flex-col bg-[var(--ms-sidebar)]">
+            <div className="messenger-header flex h-12 items-center bg-[var(--ms-sidebar)] px-4 text-sm font-semibold text-white">
+              Preview unavailable
+            </div>
+            <p className="flex-1 px-4 py-4 text-sm text-[var(--ms-text-muted)]">
+              {error ?? "This server is not available for preview."}
+            </p>
+            {sidebarFooter}
+          </aside>
         ) : pane === "server" &&
           !!user &&
           (loadingServers || channelPending) ? (
@@ -10258,8 +10295,15 @@ export function MessengerShell({
             )
           )}
 
+          {previewUnavailable && !channelPending && !needsSignIn ? (
+            <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-[var(--ms-text-muted)]">
+              {error ?? "This server is not available for preview."}
+            </div>
+          ) : null}
+
           {pane === "server" &&
             !needsSignIn &&
+            !previewUnavailable &&
             !visibleActiveChannel &&
             !channelPending &&
             visibleChannels.length === 0 &&
@@ -10498,7 +10542,7 @@ export function MessengerShell({
                 roleNames={roleNames}
                 channelNames={channelNames}
                 mentionMaps={mentionMaps}
-                canDeleteOthers={!viewAsRoleId && canManageMessages}
+                canDeleteOthers={!previewMode && !viewAsRoleId && canManageMessages}
                 reactionMap={reactionMap}
                 customEmojis={customEmojis}
                 emojiCatalog={emojiCatalog}
@@ -10512,7 +10556,7 @@ export function MessengerShell({
                 onLoadOlder={() => void loadOlderChannel()}
                 jumpPending={!!jumpTarget || deepLinkJumpPending}
                 disableGrouping={!!searchNeedle}
-                readOnly={!!viewAsRoleId}
+                readOnly={previewMode || !!viewAsRoleId}
                 onReply={setReplyTo}
                 onEdit={editChannel}
                 onDelete={deleteChannel}
@@ -10550,10 +10594,17 @@ export function MessengerShell({
                     : (messageId, optionIndex) =>
                         void votePoll(messageId, optionIndex)
                 }
-                requestEditMessageId={viewAsRoleId ? null : requestEditMessageId}
+                requestEditMessageId={
+                  previewMode || viewAsRoleId ? null : requestEditMessageId
+                }
                 onRequestEditConsumed={() => setRequestEditMessageId(null)}
               />
-              {!canPostInActiveThread ? (
+              {previewMode ? (
+                <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
+                  You&apos;re previewing this server. Join to chat in{" "}
+                  {visibleActiveChannel?.name ?? "voice"}.
+                </div>
+              ) : !canPostInActiveThread ? (
                 <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
                   This thread is archived.
                 </div>
