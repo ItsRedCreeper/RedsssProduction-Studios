@@ -65,6 +65,8 @@ export function Navbar() {
   const { user, loading: profileLoading } = useCurrentProfile();
   const voice = useOptionalVoiceSession();
   const call = useOptionalCallSession();
+  const callRef = useRef(call);
+  callRef.current = call;
   const mini = useOptionalMiniMessenger();
   const profileUi = useProfileUi();
   const voiceConnected = !!voice?.connection || !!call?.connection;
@@ -160,9 +162,9 @@ export function Navbar() {
         } else if (!pathname.startsWith("/messenger")) {
           router.push(href);
         }
-        // Voice stack may still be lazy-loading off /messenger — retry briefly.
+        // Voice stack may still be lazy-loading off /messenger — wait for startCall.
         const tryStart = () => {
-          const start = call?.startCall;
+          const start = callRef.current?.startCall;
           if (!start) return false;
           void start({
             conversationId,
@@ -174,12 +176,21 @@ export function Navbar() {
           return true;
         };
         if (tryStart()) return;
-        window.setTimeout(() => {
-          if (!tryStart()) setToast("Voice is still loading — open Messenger and try again.");
-        }, 700);
+        const startedAt = Date.now();
+        await new Promise<void>((resolve) => {
+          const timer = window.setInterval(() => {
+            if (tryStart() || Date.now() - startedAt >= 8000) {
+              window.clearInterval(timer);
+              resolve();
+            }
+          }, 150);
+        });
+        if (!callRef.current?.startCall) {
+          setToast("Voice is still loading — open Messenger and try again.");
+        }
       })();
     },
-    [profileUi, router, mini, call, pathname],
+    [profileUi, router, mini, pathname],
   );
 
   async function handleSignOut() {

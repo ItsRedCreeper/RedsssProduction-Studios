@@ -31,6 +31,8 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-16** | Med | Files added by paste or drop during a send were kept on failure and the original attachments were discarded | Attach, paste, drop, GIF, and sticker picks are ignored while a send is in flight, and restore merges the original snapshot back in |
 | **P32-17** | Med | Message length was checked before emoji and mention expansion, so a legal draft could fail insert as too long | Slash, shortcode, and mention encoding run first, then `MESSAGE_MAX` is enforced on the stored text |
 | **P32-18** | High | A 1:1 DM composer could open and send before block and ignore lists loaded | The 1:1 composer stays on Checking conversation until those lists are ready, and `sendDm` refuses the send until then |
+| **P32-19** | Med | Friends → Call could fail while the voice stack was still loading, because the retry reused a stale null `call` from the click | Call start reads a live ref and waits until `startCall` exists or the load times out |
+| **P32-20** | High | Minimizing mini messenger left `shellMounted` true, so session expiry did not send the host page to login | `shellMounted` is true only while the mini shell is actually rendered |
 
 ## Pass 31
 

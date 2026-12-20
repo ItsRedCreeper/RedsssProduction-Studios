@@ -71,7 +71,7 @@ export function MiniMessengerHost() {
     return titleFromPath(mini.path);
   }, [mini.path, voice?.connection, call?.connection]);
 
-  const shellReady = mini.allowed && mini.open && !!voice;
+  const shellReady = mini.allowed && mini.open && !mini.minimized && !!voice;
   const setShellMounted = mini.setShellMounted;
   useEffect(() => {
     setShellMounted(shellReady);
