@@ -1,13 +1,13 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: voice roster moves)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: Google link intent)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
 
 ## Pass 30
 
-Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, `20261220053000_pass30_preview_reactions`, `20261220054000_pass30_channel_message_followup`, `20261220055000_pass30_uncategorized_synced_move`, `20261220056000_pass30_signup_session_profile_urls`, `20261220057000_pass30_reserved_username_length`, `20261220058000_pass30_presence_voice_privacy`, `20261220059000_pass30_channel_scope_permissions`, `20261220059100_pass30_channel_scope_followup`, and `20261220060000_pass30_channel_create_sync`.
+Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, `20261220053000_pass30_preview_reactions`, `20261220054000_pass30_channel_message_followup`, `20261220055000_pass30_uncategorized_synced_move`, `20261220056000_pass30_signup_session_profile_urls`, `20261220057000_pass30_reserved_username_length`, `20261220058000_pass30_presence_voice_privacy`, `20261220059000_pass30_channel_scope_permissions`, `20261220059100_pass30_channel_scope_followup`, `20261220060000_pass30_channel_create_sync`, and `20261220061000_pass30_google_link_intent`.
 
 ### Issues found and fixed
 
@@ -118,6 +118,8 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-103** | High | Moving into a voice channel the old viewers cannot see updated the seat without a remove on the old roster, so they kept listing the occupant for up to about 60 seconds | After the new seat is saved, the previous channel roster gets a leave event |
 | **P30-104** | Med | A roster refetch could write an older voice row over a newer mute, speaking, or occupancy update | Roster upserts ignore a row whose timestamp is older than the one on screen |
 | **P30-105** | Med | A late speaking write could leave a muted seat flagged speaking, and sidebar rings still lit muted speakers | Speaking writes wait behind mute writes, and rings ignore muted seats |
+| **P30-106** | High | Account Settings could not start Google linking because `begin_google_link_intent` called `gen_random_bytes` outside its `public` search path | The nonce function calls `extensions.gen_random_bytes` |
+| **P30-107** | High | A Google auto-link within 5 seconds of email signup skipped confirm/cancel, so proxy, APIs, session claim, and LiveKit opened with no prompt | Any Google identity created after the email identity stays pending until confirm |
 
 ### Intentionally left alone
 
@@ -157,6 +159,7 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - A text channel and a voice channel may share a name. Starter servers already have both named `general`. Name uniqueness is enforced per channel type.
 - Destination override copy on a synced category move still holds. Overview save does not send overwrites, so the sync trigger can copy the destination map.
 - Voice roster topics stay readable to server members so an occupant moving into a hidden channel can tell the previous roster they left. The leave payload does not include the destination channel.
+- Google-first accounts still skip the email-owner confirm prompt. Live Google signups have no email identity, and an email identity added later is newer than the Google identity.
 
 ### Remaining limitations
 
