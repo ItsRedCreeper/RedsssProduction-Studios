@@ -96,6 +96,7 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-81** | Med | A failed mark-unread still toasted success and then lost the unread state on refresh | A failed rewind restores the previous cursor and shows an error instead of success |
 | **P32-82** | High | Public rejoin could spoof `joined_at` and restore old mention/reply notifications | Membership insert always stamps `joined_at` to now, clients can no longer insert that column, and leftover mention/reply rows are deleted on join |
 | **P32-83** | High | The server owner could ban themselves and lose membership while keeping owner powers | Ban rejects self and owner targets, and ban effects no longer delete the owner membership row |
+| **P32-84** | High | Timed-out members could delete scoped channel attachments after losing View Channel, because the timeout lookup failed open | Delete and upload resolve the channel server through a definer helper and fail closed when the channel cannot be resolved |
 
 ## Pass 31
 
