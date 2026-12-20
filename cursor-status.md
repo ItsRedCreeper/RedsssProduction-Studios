@@ -1,13 +1,13 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 30 follow-up: legacy GIF redirect origin)
+**Last updated:** 2026-12-20 (Pass 30 follow-up: channel create and category sync)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
 
 ## Pass 30
 
-Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, `20261220053000_pass30_preview_reactions`, `20261220054000_pass30_channel_message_followup`, `20261220055000_pass30_uncategorized_synced_move`, `20261220056000_pass30_signup_session_profile_urls`, `20261220057000_pass30_reserved_username_length`, `20261220058000_pass30_presence_voice_privacy`, `20261220059000_pass30_channel_scope_permissions`, and `20261220059100_pass30_channel_scope_followup`.
+Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default model only. Local subagent cap was 32, so remaining tracks were reviewed in the parent pass. Migrations `20261220010000_pass30_access_calls_attachments`, `20261220020000_pass30_followup_visibility`, `20261220030000_pass30_call_ghost_seats`, `20261220040000_pass30_legacy_attachment_timeout`, `20261220050000_pass30_mention_code_spans`, `20261220051000_pass30_mention_code_span_grants`, `20261220052000_pass30_block_ignore_followup`, `20261220053000_pass30_preview_reactions`, `20261220054000_pass30_channel_message_followup`, `20261220055000_pass30_uncategorized_synced_move`, `20261220056000_pass30_signup_session_profile_urls`, `20261220057000_pass30_reserved_username_length`, `20261220058000_pass30_presence_voice_privacy`, `20261220059000_pass30_channel_scope_permissions`, `20261220059100_pass30_channel_scope_followup`, and `20261220060000_pass30_channel_create_sync`.
 
 ### Issues found and fixed
 
@@ -107,6 +107,14 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 | **P30-92** | Low | Nickname length was enforced only by the settings inputs | Nickname insert and update reject more than 32 characters |
 | **P30-93** | Med | Nickname insert checked server permissions before membership existed, so a join that included a nickname always failed | Insert reads the default role's Change Nickname permission before the member row exists |
 | **P30-94** | Med | Legacy `/api/gifs`, `/api/giphy`, and `/api/tenor` redirected with the request URL origin, so a CDN hop could send GIF search onto the Vercel host and drop the session cookie | Those redirects use the same public origin allowlist as auth and checkout |
+| **P30-95** | High | After a synced category move, Edit Channel kept the old overwrite map. Saving permissions wrote that stale map back and unsynced the channel | Overview save reloads the returned overwrite map |
+| **P30-96** | Med | Creating from Uncategorized still forced a category, and neither create form offered No category once any category existed | Uncategorized create stays uncategorized. Both create forms offer No category |
+| **P30-97** | Med | With no categories, Create Channel inserted a category first and left it behind if the channel insert failed | Create no longer invents a category when none was chosen |
+| **P30-98** | Med | Starter `#general` channels were created unsynced, so later category permission changes skipped them | Starter channels copy the category map and stay synced |
+| **P30-99** | High | Copying a category map onto a new or synced channel failed when that map allowed a permission the manager did not hold on the server | Inherited category maps skip the overwrite grant check |
+| **P30-100** | High | Creating or moving a channel into a private category could succeed and then fail the read-back, leaving the channel saved and the UI on an error | If the manager would lose View Channel, the row keeps a personal view allow and unsyncs |
+| **P30-101** | Med | Duplicate-name checks only saw channels the manager could view, and names were not unique in the database | A trigger rejects a same-type name already used on the server, including hidden channels |
+| **P30-102** | Low | Duplicate Channel could exceed the 40-character name limit or reuse an existing copy name | The copy name is trimmed and numbered until it is free |
 
 ### Intentionally left alone
 
@@ -142,6 +150,9 @@ Fresh full-site hunt after Pass 29 (`bc5f827`). Parallel audits used the default
 - Embed Links is checked from the author's current channel permissions, because messages do not store that permission at send time. Discover preview still shows public message embeds.
 - Channel delete still uses the server Manage Channels permission plus View Channel.
 - The delayed API and proxy audit found no remaining auth, IDOR, SSRF, or owner-only leaks on current routes. Preview attachment signing stays limited to main-timeline channel messages, which matches Discover preview. Legacy GIF paths are unused by the picker and now keep the public origin.
+- Category private toggle already keeps the manager's View Channel allow. That lockout was closed by P30-86. Category permission saves now copy the returned category map onto synced channels.
+- A text channel and a voice channel may share a name. Starter servers already have both named `general`. Name uniqueness is enforced per channel type.
+- Destination override copy on a synced category move still holds. Overview save does not send overwrites, so the sync trigger can copy the destination map.
 
 ### Remaining limitations
 

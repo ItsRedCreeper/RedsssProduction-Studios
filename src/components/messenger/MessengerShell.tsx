@@ -582,7 +582,9 @@ export function MessengerShell({
   const [sending, setSending] = useState(false);
   const [createChannelOpen, setCreateChannelOpen] = useState(false);
   const [createChannelType, setCreateChannelType] = useState<"text" | "voice">("text");
-  const [createChannelCategoryId, setCreateChannelCategoryId] = useState<string | null>(null);
+  const [createChannelCategoryId, setCreateChannelCategoryId] = useState<
+    string | null | undefined
+  >(undefined);
   const [editChannelId, setEditChannelId] = useState<string | null>(null);
   const [createCategoryOpen, setCreateCategoryOpen] = useState(false);
   const [membersOpen, setMembersOpen] = useState(() =>
@@ -7214,7 +7216,9 @@ export function MessengerShell({
       return;
     }
     setCreateChannelType(options?.type ?? "text");
-    setCreateChannelCategoryId(options?.categoryId ?? null);
+    setCreateChannelCategoryId(
+      options && "categoryId" in options ? (options.categoryId ?? null) : undefined,
+    );
     setCreateChannelOpen(true);
   }
 
@@ -10880,7 +10884,9 @@ export function MessengerShell({
           serverId={activeServer.id}
           categories={categories}
           channelCount={channels.length}
-          existingNames={channels.map((channel) => channel.name)}
+          existingNames={channels.map(
+            (channel) => `${channel.type}:${channel.name}`,
+          )}
           creatorRoleIds={myRoleIds.filter(
             (id) => !serverRoles.find((r) => r.id === id)?.is_default,
           )}
@@ -10937,7 +10943,14 @@ export function MessengerShell({
             roleIds: myRoleIds,
             userId: user.id,
           })}
-          existingNames={channels.map((channel) => channel.name)}
+          existingNames={channels
+            .filter(
+              (channel) =>
+                channel.type ===
+                (channels.find((row) => row.id === editChannelId)?.type ??
+                  channel.type),
+            )
+            .map((channel) => channel.name)}
           onClose={() => setEditChannelId(null)}
           onSaved={(next) => {
             setChannels((prev) =>

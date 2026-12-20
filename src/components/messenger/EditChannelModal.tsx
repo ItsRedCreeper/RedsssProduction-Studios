@@ -238,6 +238,7 @@ export function EditChannelModal({
     setSlowmode(data.slowmode_seconds ?? 0);
     setNsfw(Boolean(data.nsfw));
     setCategoryId(data.category_id ?? "");
+    setOverrides(asChannelOverrides(data.permission_overrides));
     onSaved(data);
   }
 
@@ -289,11 +290,23 @@ export function EditChannelModal({
         .update({ position: sibling.position + 1 })
         .eq("id", sibling.id);
     }
+    const baseName = `${channel.name}-copy`;
+    let copyName = baseName.slice(0, CHANNEL_NAME_MAX);
+    let suffix = 2;
+    while (
+      existingNames.some(
+        (existing) => existing.toLowerCase() === copyName.toLowerCase(),
+      )
+    ) {
+      const tail = `-${suffix}`;
+      copyName = `${baseName.slice(0, CHANNEL_NAME_MAX - tail.length)}${tail}`;
+      suffix += 1;
+    }
     const { data, error: insertError } = await supabase
       .from("channels")
       .insert({
         server_id: channel.server_id,
-        name: `${channel.name}-copy`,
+        name: copyName,
         type: channel.type,
         category_id: categoryFilter,
         topic: topic.trim() || channel.topic,

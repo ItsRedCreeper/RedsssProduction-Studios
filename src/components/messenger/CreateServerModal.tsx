@@ -120,6 +120,8 @@ export function CreateServerModal({
         type: "text",
         category_id: textCategory.id,
         position: 0,
+        permission_overrides: textCategory.permission_overrides ?? {},
+        permissions_synced: true,
       },
       {
         server_id: server.id,
@@ -127,6 +129,8 @@ export function CreateServerModal({
         type: "voice",
         category_id: voiceCategory.id,
         position: 0,
+        permission_overrides: voiceCategory.permission_overrides ?? {},
+        permissions_synced: true,
       },
     ]);
 

@@ -29,6 +29,7 @@ type CreateChannelModalProps = {
   /** True when the creator is the server owner or has ADMINISTRATOR (already bypasses VIEW). */
   creatorIsAdmin?: boolean;
   initialType?: "text" | "voice";
+  /** `null` means Uncategorized. `undefined` picks a default category. */
   initialCategoryId?: string | null;
   onClose: () => void;
   onCreated: (channel: Channel, categories: Category[]) => void;
@@ -44,7 +45,7 @@ export function CreateChannelModal({
   creatorUserId,
   creatorIsAdmin = false,
   initialType = "text",
-  initialCategoryId = null,
+  initialCategoryId,
   onClose,
   onCreated,
 }: CreateChannelModalProps) {
@@ -62,15 +63,18 @@ export function CreateChannelModal({
     setIsPrivate(false);
     setError(null);
     const preferred =
-      initialCategoryId && categories.some((category) => category.id === initialCategoryId)
-        ? initialCategoryId
-        : categories.find((category) =>
-            initialType === "voice"
-              ? /voice/i.test(category.name)
-              : /text/i.test(category.name),
-          )?.id ??
-          categories[0]?.id ??
-          "";
+      initialCategoryId === null
+        ? ""
+        : initialCategoryId &&
+            categories.some((category) => category.id === initialCategoryId)
+          ? initialCategoryId
+          : categories.find((category) =>
+              initialType === "voice"
+                ? /voice/i.test(category.name)
+                : /text/i.test(category.name),
+            )?.id ??
+            categories[0]?.id ??
+            "";
     setCategoryId(preferred);
     // Reset only when opening or initial defaults change — not on categories refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -93,7 +97,7 @@ export function CreateChannelModal({
     }
     if (
       existingNames.some(
-        (existing) => existing.toLowerCase() === trimmed.toLowerCase(),
+        (existing) => existing.toLowerCase() === `${type}:${trimmed}`,
       )
     ) {
       setError("A channel with that name already exists.");
@@ -103,28 +107,8 @@ export function CreateChannelModal({
     setError(null);
     const supabase = createClient();
 
-    let nextCategories = categories;
-    let nextCategoryId = categoryId || null;
-
-    if (!nextCategoryId) {
-      const categoryName = type === "voice" ? "Voice Channels" : "Text Channels";
-      const { data: category, error: categoryError } = await supabase
-        .from("channel_categories")
-        .insert({
-          server_id: serverId,
-          name: categoryName,
-          position: categories.length,
-        })
-        .select("*")
-        .single();
-      if (categoryError || !category) {
-        setSaving(false);
-        setError(categoryError?.message ?? "Could not create category.");
-        return;
-      }
-      nextCategories = [...categories, category];
-      nextCategoryId = category.id;
-    }
+    const nextCategories = categories;
+    const nextCategoryId = categoryId || null;
 
     const categoryForChannel = nextCategoryId
       ? nextCategories.find((item) => item.id === nextCategoryId)
@@ -240,24 +224,23 @@ export function CreateChannelModal({
             />
           </label>
 
-          {categories.length > 0 && (
-            <label className="block space-y-1.5">
-              <span className="text-xs font-semibold uppercase tracking-wide text-muted">
-                Category
-              </span>
-              <select
-                value={categoryId}
-                onChange={(event) => setCategoryId(event.target.value)}
-                className="w-full rounded-md border border-[#3f4147] bg-[var(--ms-border)] px-3 py-2.5 text-sm outline-none focus:border-accent/60"
-              >
-                {categories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+          <label className="block space-y-1.5">
+            <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+              Category
+            </span>
+            <select
+              value={categoryId}
+              onChange={(event) => setCategoryId(event.target.value)}
+              className="w-full rounded-md border border-[#3f4147] bg-[var(--ms-border)] px-3 py-2.5 text-sm outline-none focus:border-accent/60"
+            >
+              <option value="">No category</option>
+              {categories.map((category) => (
+                <option key={category.id} value={category.id}>
+                  {category.name}
+                </option>
+              ))}
+            </select>
+          </label>
 
           <label className="flex cursor-pointer items-start gap-2 rounded-md bg-[var(--ms-sidebar)] px-3 py-2.5">
             <input

@@ -480,15 +480,28 @@ export function ServerSettingsModal({
 
   useEscapeToClose(open, requestClose);
 
+  const channelCategoryPicked = useRef(false);
   useEffect(() => {
+    if (!open) {
+      channelCategoryPicked.current = false;
+      return;
+    }
     if (categories.length === 0) {
       setChannelCategoryId("");
       return;
     }
-    if (!channelCategoryId || !categories.some((c) => c.id === channelCategoryId)) {
+    if (!channelCategoryPicked.current) {
+      setChannelCategoryId(categories[0].id);
+      channelCategoryPicked.current = true;
+      return;
+    }
+    if (
+      channelCategoryId &&
+      !categories.some((category) => category.id === channelCategoryId)
+    ) {
       setChannelCategoryId(categories[0].id);
     }
-  }, [categories, channelCategoryId]);
+  }, [open, categories, channelCategoryId]);
 
   useEffect(() => {
     if (!open || roles.length === 0) return;
@@ -1415,7 +1428,9 @@ export function ServerSettingsModal({
     }
     if (
       channels.some(
-        (channel) => channel.name.toLowerCase() === trimmed.toLowerCase(),
+        (channel) =>
+          channel.type === channelType &&
+          channel.name.toLowerCase() === trimmed.toLowerCase(),
       )
     ) {
       setError("A channel with that name already exists.");
@@ -1503,7 +1518,7 @@ export function ServerSettingsModal({
       const { error: syncError } = await supabase
         .from("channels")
         .update({
-          permission_overrides: nextOverrides,
+          permission_overrides: data.permission_overrides ?? nextOverrides,
           permissions_synced: true,
         })
         .in(
@@ -1519,7 +1534,7 @@ export function ServerSettingsModal({
         channel.category_id === category.id && channel.permissions_synced
           ? {
               ...channel,
-              permission_overrides: nextOverrides,
+              permission_overrides: data.permission_overrides ?? nextOverrides,
               permissions_synced: true,
             }
           : channel,
@@ -3216,12 +3231,13 @@ export function ServerSettingsModal({
                       </span>
                       <select
                         value={channelCategoryId}
-                        onChange={(event) => setChannelCategoryId(event.target.value)}
+                        onChange={(event) => {
+                          channelCategoryPicked.current = true;
+                          setChannelCategoryId(event.target.value);
+                        }}
                         className="block min-w-[10rem] rounded-md border border-[#3f4147] bg-[var(--ms-border)] px-3 py-2 text-sm outline-none focus:border-accent/60"
                       >
-                        {sortedCategories.length === 0 && (
-                          <option value="">No category</option>
-                        )}
+                        <option value="">No category</option>
                         {sortedCategories.map((category) => (
                           <option key={category.id} value={category.id}>
                             {category.name}
