@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import {
   loadFavoriteFriendIds,
   setFriendFavorite as setFavoriteRpc,
@@ -14,23 +15,43 @@ export function notifyFavoritesChanged() {
 }
 
 export function useFriendFavorites() {
+  const { user } = useCurrentProfile();
+  const viewerId = user?.id ?? null;
   const [ids, setIds] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(true);
+  const reqRef = useRef(0);
+  const viewerRef = useRef<string | null>(viewerId);
+  viewerRef.current = viewerId;
 
   const refresh = useCallback(async () => {
+    const uid = viewerRef.current;
+    const reqId = ++reqRef.current;
+    if (!uid) {
+      setIds(new Set());
+      setLoading(false);
+      return;
+    }
     const { ids: next } = await loadFavoriteFriendIds();
+    if (reqId !== reqRef.current || viewerRef.current !== uid) return;
     setIds(new Set(next));
     setLoading(false);
   }, []);
 
   useEffect(() => {
+    reqRef.current += 1;
+    setIds(new Set());
+    if (!viewerId) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     void refresh();
     function onChanged() {
       void refresh();
     }
     window.addEventListener(FAVORITES_CHANGED_EVENT, onChanged);
     return () => window.removeEventListener(FAVORITES_CHANGED_EVENT, onChanged);
-  }, [refresh]);
+  }, [refresh, viewerId]);
 
   const isFavorite = useCallback(
     (friendId: string | null | undefined) =>

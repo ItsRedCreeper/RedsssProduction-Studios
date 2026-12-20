@@ -182,6 +182,8 @@ export function FriendsPanel({
   const friendsRefreshGen = useRef(0);
   const blockedUsersRef = useRef(blockedUsers);
   blockedUsersRef.current = blockedUsers;
+  const ignoredUsersRef = useRef(ignoredUsers);
+  ignoredUsersRef.current = ignoredUsers;
   const refresh = useCallback(async (opts?: { silent?: boolean }) => {
     if (!userId) {
       setEdges([]);
@@ -217,12 +219,14 @@ export function FriendsPanel({
       ).map((person) => person.id),
     );
     const ignoredIds = new Set(
-      (ignoredResult.error ? ignoredUsers : ignoredResult.users).map(
-        (person) => person.id,
-      ),
+      (ignoredResult.error
+        ? ignoredUsersRef.current
+        : ignoredResult.users
+      ).map((person) => person.id),
     );
     // Hide anyone you've blocked or ignored from friends/pending lists.
-    if (!loadError) {
+    // A failed block/ignore fetch must not publish an unfiltered list.
+    if (!loadError && !blockedResult.error && !ignoredResult.error) {
       setEdges(
         next.filter(
           (edge) =>
@@ -464,6 +468,20 @@ export function FriendsPanel({
     if (blockedByThem) {
       setError("This user has blocked you.");
       return;
+    }
+    const supabase = createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (user) {
+      const { data: ignoredEither, error: ignoreError } = await supabase.rpc(
+        "are_users_ignored",
+        { a: user.id, b: person.id },
+      );
+      if (ignoreError || ignoredEither) {
+        setError("This conversation isn't accepting messages.");
+        return;
+      }
     }
     // onMessage opens the floating mini messenger when available (without leaving the page).
     if (onMessage) {

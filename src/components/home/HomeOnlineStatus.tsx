@@ -29,8 +29,9 @@ function labelForCount(count: number) {
  */
 export function HomeOnlineStatus() {
   const { user } = useCurrentProfile();
-  const { blockedSet } = useBlockedUsers();
-  const { ignoredSet } = useIgnoredUsers();
+  const { blockedSet, loading: blockedLoading } = useBlockedUsers();
+  const { ignoredSet, loading: ignoredLoading } = useIgnoredUsers();
+  const listsReady = !blockedLoading && !ignoredLoading;
   const presenceFeed = useOptionalPresenceFeed();
   const [friends, setFriends] = useState<FriendEdge[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -65,8 +66,9 @@ export function HomeOnlineStatus() {
   }, [user]);
 
   useEffect(() => {
+    if (!listsReady) return;
     void refresh();
-  }, [refresh]);
+  }, [refresh, listsReady]);
 
   // Re-filter without refetch when block/ignore sets change.
   useEffect(() => {
@@ -120,7 +122,7 @@ export function HomeOnlineStatus() {
     ? "Sign in to see which friends are online"
     : failed
       ? FALLBACK
-      : onlineCount == null
+      : !listsReady || onlineCount == null
         ? "Checking who’s online…"
         : labelForCount(onlineCount);
   const showGreenDot =

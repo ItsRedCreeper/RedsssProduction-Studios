@@ -39,6 +39,11 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-24** | Med | The main voice roster load replaced the whole seat list and could drop a join or revive a leave | Roster loads merge by `updated_at`, honor leave tombstones, and keep rows that arrived after the fetch started |
 | **P32-25** | High | Opening a closed DM from a notification or conversation URL showed Unavailable because the inbox hides `hidden` threads | Landing on a home DM unhides the participant row after the same block/ignore checks as `openDm`, then reloads threads |
 | **P32-26** | Med | Voice device menus could cover an incoming call and ignored the overlay Escape stack | A ring closes the menus, the incoming overlay sits above them, and Escape uses the shared overlay stack |
+| **P32-27** | Med | A failed ignore-list fetch could republish ignored friends in Friends | Ignore fetches fail closed through a ref, and edges stay unchanged unless both block and ignore lists load |
+| **P32-28** | High | Decline or Cancel could delete a friendship that had already been accepted | Those actions abort unless the row is still pending, and the delete requires `status = pending` |
+| **P32-29** | Med | Friends → Message still ran after the peer ignored you, then dumped the user on Home | Message uses the same ignore check as Call, and a failed DM open shows the error instead of routing Home |
+| **P32-30** | Med | Home’s online-friends count could include ignored friends while block/ignore lists were still loading | The strip stays on Checking who’s online until both lists have loaded |
+| **P32-31** | Med | Friend favorites did not reload after a direct account switch | Favorites clear and reload for the signed-in user, ignoring stale responses |
 
 ## Pass 31
 

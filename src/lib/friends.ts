@@ -384,9 +384,11 @@ export async function declineOrCancelFriendRequest(requestId: string) {
   if (loadError || !row) {
     return { error: loadError?.message ?? "Request not found." };
   }
+  if (row.status !== "pending") {
+    return { error: "That friend request is no longer pending." };
+  }
 
-  const declining =
-    row.status === "pending" && row.friend_id === user.id; // I was the recipient
+  const declining = row.friend_id === user.id; // I was the recipient
   const requesterId = row.user_id;
 
   // Notify while the pending row still exists so the server can verify it.
@@ -415,6 +417,7 @@ export async function declineOrCancelFriendRequest(requestId: string) {
     .from("friends")
     .delete()
     .eq("id", requestId)
+    .eq("status", "pending")
     .select("id");
   if (error || !deletedRows?.length) {
     return { error: error?.message ?? "Could not update that friend request." };

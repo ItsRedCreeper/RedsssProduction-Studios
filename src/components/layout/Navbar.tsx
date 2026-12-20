@@ -129,10 +129,12 @@ export function Navbar() {
     (friend: FriendListItem) => {
       profileUi.closeFriends();
       void (async () => {
-        const { conversationId } = await ensureDmConversation(friend.id);
-        const href = conversationId
-          ? messengerDmPath(conversationId)
-          : messengerHomePath();
+        const { conversationId, error } = await ensureDmConversation(friend.id);
+        if (!conversationId) {
+          setToast(error ?? "Could not open that conversation.");
+          return;
+        }
+        const href = messengerDmPath(conversationId);
         // Prefer floating messenger when available so Friends → Message
         // doesn't yank the user off Games/Home/etc.
         if (mini?.allowed) {
