@@ -94,6 +94,8 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-79** | High | Mark all and mark-server-read could overwrite a mark-unread rewind | Those writes now go through the per-channel queue and skip if a newer unread generation started |
 | **P32-80** | Med | Voice chat never marked read, so mention bells and unread stayed stuck | Voice channels use the same last-message, unread, sidebar, and auto-mark path as text when chat is open |
 | **P32-81** | Med | A failed mark-unread still toasted success and then lost the unread state on refresh | A failed rewind restores the previous cursor and shows an error instead of success |
+| **P32-82** | High | Public rejoin could spoof `joined_at` and restore old mention/reply notifications | Membership insert always stamps `joined_at` to now, clients can no longer insert that column, and leftover mention/reply rows are deleted on join |
+| **P32-83** | High | The server owner could ban themselves and lose membership while keeping owner powers | Ban rejects self and owner targets, and ban effects no longer delete the owner membership row |
 
 ## Pass 31
 
