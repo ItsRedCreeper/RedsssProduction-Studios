@@ -1,9 +1,9 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 started)
+**Last updated:** 2026-12-20 (Pass 33 presence fixes)
 
 ## Localhost health
-**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Login page renders. Typecheck and signed-in flows will be rechecked after Pass 33 fixes.
+**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
 
 ## Pass 33
 
@@ -13,6 +13,10 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 
 | ID | Severity | Issue | Fix |
 |---|---|---|---|
+| **P33-1** | High | Sign-out wrote Offline, then closed presence writes, so an in-flight heartbeat could restore Online | Sign-out marks the flag and closes writes first, Offline still writes while closed, and non-offline heartbeats drop while sign-out is in progress |
+| **P33-2** | High | Other tabs kept heartbeating Online after another tab signed out | Every tab treats the sign-out flag as Offline, and `storage` on `redsss-signout` closes writes immediately |
+| **P33-3** | High | Session kick, failed claim, and Google-link cancel signed out without writing Offline | Those exits use the same Offline-and-close sequence as Navbar sign-out |
+| **P33-4** | Med | PresenceFeed kept stale Online when the profiles query failed, and activity-only patches could seed Online | Profiles errors fail closed like presence errors, missing profile rows go Offline, and activity is not applied onto the Online placeholder |
 
 ## Pass 32
 

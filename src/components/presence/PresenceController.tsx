@@ -8,10 +8,12 @@ import {
   TAB_PING_MS,
   clearExpiredStatusText,
   computeAutoEffectiveStatus,
+  closePresenceWrites,
   heartbeatPresence,
   openPresenceWrites,
   type ManualStatus,
 } from "@/lib/presence";
+import { isAccountSignOutInProgress } from "@/lib/account-session";
 import type { PresenceStatus } from "@/components/messenger/data";
 import { notifyProfileUpdated } from "@/hooks/useCurrentProfile";
 
@@ -54,6 +56,11 @@ export function PresenceController() {
 
   useEffect(() => {
     if (!user) return;
+    if (isAccountSignOutInProgress()) {
+      closePresenceWrites();
+      void heartbeatPresence({ status: "offline" });
+      return;
+    }
     openPresenceWrites();
 
     let cancelled = false;
@@ -129,6 +136,11 @@ export function PresenceController() {
 
     async function writeStatus(force = false) {
       if (cancelled) return;
+      if (isAccountSignOutInProgress()) {
+        closePresenceWrites();
+        await heartbeatPresence({ status: "offline" });
+        return;
+      }
       const next = desiredStatus(Date.now());
       if (!force && lastWrittenRef.current === next) {
         // Still heartbeat so last_seen_at stays fresh.
@@ -185,6 +197,12 @@ export function PresenceController() {
     window.addEventListener("blur", onVisibility);
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("beforeunload", onPageHide);
+    function onStorage(event: StorageEvent) {
+      if (event.key !== "redsss-signout" || !event.newValue) return;
+      closePresenceWrites();
+      void heartbeatPresence({ status: "offline" });
+    }
+    window.addEventListener("storage", onStorage);
 
     const inputEvents = [
       "mousemove",
@@ -223,6 +241,7 @@ export function PresenceController() {
       window.removeEventListener("blur", onVisibility);
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("beforeunload", onPageHide);
+      window.removeEventListener("storage", onStorage);
       for (const name of inputEvents) {
         window.removeEventListener(name, onInput);
       }
@@ -261,6 +280,11 @@ export function PresenceController() {
       inputIdle,
     });
     lastWrittenRef.current = next;
+    if (isAccountSignOutInProgress()) {
+      closePresenceWrites();
+      void heartbeatPresence({ status: "offline" });
+      return;
+    }
     void heartbeatPresence({ status: next });
   }, [
     user?.id,

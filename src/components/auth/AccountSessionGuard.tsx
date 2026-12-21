@@ -14,6 +14,7 @@ import {
   releaseAccountSession,
 } from "@/lib/account-session";
 import { loginPath } from "@/lib/login-url";
+import { writeOfflineAndClosePresence } from "@/lib/presence";
 
 const HEARTBEAT_MS = 20_000;
 
@@ -36,9 +37,10 @@ export function AccountSessionGuard() {
     const supabase = createClient();
 
     async function kickToLogin() {
+      markAccountSignOut();
+      await writeOfflineAndClosePresence();
       await releaseAccountSession();
       clearAccountSessionKey();
-      markAccountSignOut();
       await supabase.auth.signOut({ scope: "local" });
       const next = `${window.location.pathname}${window.location.search}`;
       router.replace(loginPath(next));

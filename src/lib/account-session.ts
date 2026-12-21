@@ -169,11 +169,17 @@ export async function claimOrRejectAccountSession(): Promise<string | null> {
     // Transport / RPC failure is not a seat conflict — do not mislabel it.
     // Keep the browser key: the claim may have committed before the response
     // was lost, and a new key would look like a second device for 90 seconds.
+    markAccountSignOut();
+    const { writeOfflineAndClosePresence } = await import("@/lib/presence");
+    await writeOfflineAndClosePresence();
     await supabase.auth.signOut({ scope: "local" });
     return "Could not start your session. Check your connection and try again.";
   }
   const result = parseClaim(data);
   if (!result.ok) {
+    markAccountSignOut();
+    const { writeOfflineAndClosePresence } = await import("@/lib/presence");
+    await writeOfflineAndClosePresence();
     await supabase.auth.signOut({ scope: "local" });
     clearAccountSessionKey();
     if (result.error === "already_in_use") return ACCOUNT_ALREADY_IN_USE;

@@ -160,14 +160,14 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
       if (unique.length === 0) return;
       const viewerAtStart = viewerIdRef.current;
       const supabase = createClient();
-      const [{ data: profiles }, presenceLoad, { rows: activities }] =
+      const [{ data: profiles, error: profilesError }, presenceLoad, { rows: activities }] =
         await Promise.all([
           supabase.from("profiles").select("id").in("id", unique),
           loadProfilePresenceResult(unique),
           loadActivitiesFor(unique),
         ]);
       if (viewerIdRef.current !== viewerAtStart) return;
-      if (presenceLoad.error) {
+      if (presenceLoad.error || profilesError) {
         for (const id of unique) {
           if (id === viewerIdRef.current) continue;
           if (
@@ -186,20 +186,24 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
       }
       const presenceMap = presenceLoad.map;
       const activityMap = new Map(activities.map((row) => [row.user_id, row]));
-      for (const profile of profiles ?? []) {
-        const presence = presenceOrOffline(presenceMap, profile.id);
-        upsert(profile.id, {
+      const knownIds = new Set((profiles ?? []).map((profile) => profile.id));
+      for (const id of unique) {
+        if (!knownIds.has(id) && id !== viewerIdRef.current) {
+          upsert(id, {
+            status: "offline",
+            statusText: null,
+            lastSeenAt: null,
+            activity: null,
+          });
+          continue;
+        }
+        const presence = presenceOrOffline(presenceMap, id);
+        upsert(id, {
           status: presence.status ?? "offline",
           statusText: presence.status_text ?? null,
           lastSeenAt: presence.last_seen_at ?? null,
-          activity: activityMap.get(profile.id) ?? null,
+          activity: activityMap.get(id) ?? null,
         });
-      }
-      // Users with activity but no profile row (shouldn't happen) still get activity.
-      for (const id of unique) {
-        if (!snapsRef.current.has(id) && activityMap.has(id)) {
-          upsert(id, { activity: activityMap.get(id) ?? null });
-        }
       }
     },
     [upsert],

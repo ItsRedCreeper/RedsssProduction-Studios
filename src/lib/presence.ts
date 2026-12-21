@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/client";
 import { getClientUser } from "@/lib/supabase/auth-user";
 import type { PresenceStatus } from "@/components/messenger/data";
 import { notifyProfileUpdated } from "@/hooks/useCurrentProfile";
+import { isAccountSignOutInProgress } from "@/lib/account-session";
 import {
   loadProfilePresenceResult,
   presenceOrOffline,
@@ -331,12 +332,25 @@ export function closePresenceWrites() {
   presenceWritesClosed = true;
 }
 
+/** Close Online writes, then write Offline while the session is still valid. */
+export async function writeOfflineAndClosePresence() {
+  closePresenceWrites();
+  try {
+    await heartbeatPresence({ status: "offline" });
+  } catch {
+    /* still sign out even if the Offline write fails */
+  }
+}
+
 export async function heartbeatPresence(opts: {
   status: PresenceStatus;
   manualStatus?: ManualStatus | null;
 }) {
   const run = presenceWriteChain.then(async () => {
-    if (presenceWritesClosed && opts.status !== "offline") {
+    if (
+      (presenceWritesClosed || isAccountSignOutInProgress()) &&
+      opts.status !== "offline"
+    ) {
       return { error: null as string | null };
     }
     const supabase = createClient();

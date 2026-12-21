@@ -17,8 +17,10 @@ import {
   claimOrRejectAccountSession,
   clearAccountSessionKey,
   getOrCreateAccountSessionKey,
+  markAccountSignOut,
   releaseAccountSession,
 } from "@/lib/account-session";
+import { writeOfflineAndClosePresence } from "@/lib/presence";
 import {
   PASSWORD_MAX,
   PASSWORD_MIN,
@@ -253,6 +255,8 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
     setGoogleLinkBusy(true);
     try {
       const supabase = createClient();
+      markAccountSignOut();
+      await writeOfflineAndClosePresence();
       await supabase.auth.signOut({ scope: "local" });
       setGoogleLinkUnverified(false);
       setGoogleLinkPrompt(false);
@@ -301,12 +305,8 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
         return;
       }
       clearPendingGoogleLinkCookie();
-      try {
-        localStorage.setItem("redsss-signout", "1");
-        sessionStorage.setItem("redsss-signout", "1");
-      } catch {
-        /* ignore */
-      }
+      markAccountSignOut();
+      await writeOfflineAndClosePresence();
       await releaseAccountSession();
       clearAccountSessionKey();
       // Local-only sign-out so canceling doesn't revoke active sessions on other devices.

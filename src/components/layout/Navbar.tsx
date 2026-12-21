@@ -24,10 +24,7 @@ import { NavVoiceMenu } from "@/components/messenger/mini/NavVoiceMenu";
 import { useProfileUi } from "@/components/profile/ProfileProvider";
 import { navLinksForViewer } from "@/lib/nav";
 import { loginPath } from "@/lib/login-url";
-import {
-  closePresenceWrites,
-  heartbeatPresence,
-} from "@/lib/presence";
+import { writeOfflineAndClosePresence } from "@/lib/presence";
 import { messengerDmPath, messengerHomePath } from "@/lib/messenger-routes";
 import { ensureDmConversation } from "@/lib/friends";
 import { HoverTip } from "@/components/ui/HoverTip";
@@ -200,6 +197,13 @@ export function Navbar() {
   );
 
   async function handleSignOut() {
+    const {
+      releaseAccountSession,
+      clearAccountSessionKey,
+      markAccountSignOut,
+    } = await import("@/lib/account-session");
+    markAccountSignOut();
+    await writeOfflineAndClosePresence();
     // Drop voice/call seats before auth dies so ghost occupants don't linger.
     try {
       await call?.leaveCall?.();
@@ -211,20 +215,8 @@ export function Navbar() {
     } catch {
       /* ignore */
     }
-    const {
-      releaseAccountSession,
-      clearAccountSessionKey,
-      markAccountSignOut,
-    } = await import("@/lib/account-session");
-    markAccountSignOut();
     await releaseAccountSession();
     clearAccountSessionKey();
-    try {
-      await heartbeatPresence({ status: "offline" });
-    } catch {
-      /* still sign out even if the Offline write fails */
-    }
-    closePresenceWrites();
     const supabase = createClient();
     const { error: signOutError } = await supabase.auth.signOut();
     if (signOutError) {
