@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 category insert inherit and timed-out settings locks)
+**Last updated:** 2026-12-20 (Pass 33 password revoke retry and remaining timeout locks)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -132,6 +132,8 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-119** | High | Duplicating a synced channel unsynced the copy when the actor had Manage Permissions | Synced sources stay inherited, and Duplicate hides when the category is not fully viewable |
 | **P33-120** | Med | Server Settings Create Channel could default onto a mixed-visibility category | The default is the first fully manageable category, otherwise No category |
 | **P33-121** | Med | Timed-out managers still saw enabled channel and role write controls | Create, rename, delete, match category, and New Role stay locked while timed out |
+| **P33-122** | High | Closing Account Settings after a password change dropped a failed other-session revoke | Pending revoke survives close and remount, and close retries `signOut({ scope: "others" })` plus `revoke_other_auth_sessions` |
+| **P33-123** | Med | Timed-out Server Settings still offered kick, ban, timeout, nick, invite, icon, emoji, sticker, and AutoMod writes | Those controls and handlers stay locked while timed out |
 
 ## Pass 32
 

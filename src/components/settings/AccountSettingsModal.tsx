@@ -47,6 +47,48 @@ function flagsFromUser(user: User | null, hasPassword = false): IdentityFlags {
   return flagsFromIdentities(user?.identities ?? [], hasPassword);
 }
 
+const PENDING_OTHER_SESSION_REVOKE_KEY =
+  "account-settings-pending-other-session-revoke";
+
+function pendingRevokeStorageKey(userId: string | undefined) {
+  return userId ? `${PENDING_OTHER_SESSION_REVOKE_KEY}:${userId}` : null;
+}
+
+function readPendingOtherSessionRevoke(userId: string | undefined) {
+  const key = pendingRevokeStorageKey(userId);
+  if (!key || typeof window === "undefined") return false;
+  try {
+    return sessionStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writePendingOtherSessionRevoke(
+  userId: string | undefined,
+  pending: boolean,
+) {
+  const key = pendingRevokeStorageKey(userId);
+  if (!key || typeof window === "undefined") return;
+  try {
+    if (pending) sessionStorage.setItem(key, "1");
+    else sessionStorage.removeItem(key);
+  } catch {
+    // Ignore storage failures; in-memory retry still works while the modal stays open.
+  }
+}
+
+async function revokeOtherAuthSessions() {
+  const supabase = createClient();
+  const { error: revokeError } = await supabase.auth.signOut({
+    scope: "others",
+  });
+  const { error: revokeRpcError } = await supabase.rpc(
+    "revoke_other_auth_sessions",
+  );
+  return !revokeError && !revokeRpcError;
+}
+
 async function loadLiveAuthFlags(): Promise<{
   flags: IdentityFlags;
   error: string | null;
@@ -141,8 +183,13 @@ export function AccountSettingsModal({
     setCurrentPassword("");
     setNewPassword("");
     setConfirmPassword("");
-    setPasswordUpdatedPendingRevoke(false);
-    setError(null);
+    const pendingRevoke = readPendingOtherSessionRevoke(user?.id);
+    setPasswordUpdatedPendingRevoke(pendingRevoke);
+    setError(
+      pendingRevoke
+        ? "Password updated, but other sessions could not be signed out. Try again."
+        : null,
+    );
     setSuccess(null);
     setBusy(false);
     setGoogleBusy(false);
@@ -167,9 +214,29 @@ export function AccountSettingsModal({
     void refreshIdentities();
   }, [open, user, accountUser?.id, refreshIdentities]);
 
+  async function handleClose() {
+    if (googleBusy || disconnectConfirmOpen) return;
+    const userId = accountUser?.id ?? user?.id;
+    if (
+      passwordUpdatedPendingRevoke ||
+      readPendingOtherSessionRevoke(userId)
+    ) {
+      const revoked = await revokeOtherAuthSessions();
+      if (revoked) {
+        setPasswordUpdatedPendingRevoke(false);
+        writePendingOtherSessionRevoke(userId, false);
+      } else {
+        writePendingOtherSessionRevoke(userId, true);
+      }
+    }
+    onClose();
+  }
+
   useEscapeToClose(
     open && !disconnectConfirmOpen && !googleBusy,
-    onClose,
+    () => {
+      void handleClose();
+    },
   );
 
   if (!open) return null;
@@ -393,15 +460,11 @@ export function AccountSettingsModal({
           return;
         }
         setPasswordUpdatedPendingRevoke(true);
+        writePendingOtherSessionRevoke(accountUser?.id ?? user?.id, true);
       }
 
-      const { error: revokeError } = await supabase.auth.signOut({
-        scope: "others",
-      });
-      const { error: revokeRpcError } = await supabase.rpc(
-        "revoke_other_auth_sessions",
-      );
-      if (revokeError || revokeRpcError) {
+      const revoked = await revokeOtherAuthSessions();
+      if (!revoked) {
         setError(
           "Password updated, but other sessions could not be signed out. Try again.",
         );
@@ -409,6 +472,7 @@ export function AccountSettingsModal({
       }
 
       setPasswordUpdatedPendingRevoke(false);
+      writePendingOtherSessionRevoke(accountUser?.id ?? user?.id, false);
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
@@ -431,8 +495,7 @@ export function AccountSettingsModal({
         aria-label="Close account settings"
         disabled={googleBusy || disconnectConfirmOpen}
         onClick={() => {
-          if (googleBusy || disconnectConfirmOpen) return;
-          onClose();
+          void handleClose();
         }}
       />
       <div
@@ -461,7 +524,9 @@ export function AccountSettingsModal({
             </h2>
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => {
+                void handleClose();
+              }}
               disabled={googleBusy || disconnectConfirmOpen}
               className="rounded-lg p-1.5 text-[var(--ms-text-muted)] hover:bg-white/5 hover:text-white disabled:cursor-wait disabled:opacity-50"
               aria-label="Close"

@@ -623,6 +623,12 @@ export function ServerSettingsModal({
 
   if (!open) return null;
 
+  function rejectIfWritesLocked() {
+    if (!writesLocked) return false;
+    setError("You are timed out in this server.");
+    return true;
+  }
+
   async function saveOverview(event: FormEvent) {
     if (writesLocked) {
       event.preventDefault();
@@ -661,6 +667,7 @@ export function ServerSettingsModal({
   }
 
   async function uploadServerIcon(file: File) {
+    if (rejectIfWritesLocked()) return;
     if (!canEditOverview) return;
     if (!isAllowedStaticImage(file)) {
       setError(GIF_NOT_ALLOWED_HERE);
@@ -780,6 +787,7 @@ export function ServerSettingsModal({
   }
 
   async function saveNickname(memberId: string) {
+    if (rejectIfWritesLocked()) return;
     const trimmed = nickDraft.trim();
     if (trimmed.length > 32) {
       setError("Nickname must be 32 characters or fewer.");
@@ -808,6 +816,7 @@ export function ServerSettingsModal({
   }
 
   async function timeoutMember(memberId: string) {
+    if (rejectIfWritesLocked()) return;
     if (memberId === server.owner_id || memberId === userId) return;
     const target = members.find((member) => member.user_id === memberId);
     if (
@@ -966,6 +975,7 @@ export function ServerSettingsModal({
     nextPermissions: Record<string, boolean>,
     nextHoist: boolean,
   ) {
+    if (rejectIfWritesLocked()) return;
     if (
       !canManageRoleTarget(roles, actorRoleIds, role, { isOwner })
     ) {
@@ -1065,6 +1075,7 @@ export function ServerSettingsModal({
   }
 
   async function moveRole(roleId: string, direction: -1 | 1) {
+    if (rejectIfWritesLocked()) return;
     // Display is highest-first; direction -1 = move up in list = higher position.
     // Discord: @everyone / default Member stays pinned at the bottom.
     const ordered = [...roles].sort(compareRolePositionDesc);
@@ -1106,6 +1117,7 @@ export function ServerSettingsModal({
   }
 
   async function deleteRole(roleId: string) {
+    if (rejectIfWritesLocked()) return;
     const target = roles.find((role) => role.id === roleId);
     if (target?.is_default) {
       setError("The @everyone role cannot be deleted.");
@@ -1290,6 +1302,7 @@ export function ServerSettingsModal({
   }
 
   async function kickMember(memberId: string) {
+    if (rejectIfWritesLocked()) return;
     if (!canKickMembers && !isOwner) return;
     if (memberId === server.owner_id || memberId === userId) return;
     const target = members.find((member) => member.user_id === memberId);
@@ -1325,6 +1338,7 @@ export function ServerSettingsModal({
   }
 
   async function banMember(memberId: string) {
+    if (rejectIfWritesLocked()) return;
     if (!canBanMembers && !isOwner) return;
     if (memberId === server.owner_id || memberId === userId) return;
     const target = members.find((member) => member.user_id === memberId);
@@ -1405,6 +1419,7 @@ export function ServerSettingsModal({
   }
 
   async function unbanMember(memberId: string) {
+    if (rejectIfWritesLocked()) return;
     if (!canBanMembers && !isOwner) return;
     const ban = bans.find((row) => row.user_id === memberId);
     if (ban && !canUnbanRow(ban)) {
@@ -1428,6 +1443,7 @@ export function ServerSettingsModal({
 
   async function createTimedInvite(event: FormEvent) {
     event.preventDefault();
+    if (rejectIfWritesLocked()) return;
     if (!canCreateInvites && !isOwner) return;
     if (server.invites_paused) {
       setError("Invites are paused for this server.");
@@ -2039,6 +2055,7 @@ export function ServerSettingsModal({
 
   async function uploadServerEmoji(event: FormEvent) {
     event.preventDefault();
+    if (rejectIfWritesLocked()) return;
     if (!canManageEmojis) {
       setError("You don't have permission to manage emojis.");
       return;
@@ -2123,6 +2140,7 @@ export function ServerSettingsModal({
   }
 
   async function deleteServerEmoji(emoji: ServerEmoji) {
+    if (rejectIfWritesLocked()) return;
     if (!canManageEmojis) {
       setError("You don't have permission to manage emojis.");
       return;
@@ -2158,6 +2176,7 @@ export function ServerSettingsModal({
 
   async function uploadServerSticker(event: FormEvent) {
     event.preventDefault();
+    if (rejectIfWritesLocked()) return;
     if (!canManageEmojis && !isOwner) {
       setError("You don't have permission to manage stickers.");
       return;
@@ -2229,6 +2248,7 @@ export function ServerSettingsModal({
   }
 
   async function deleteServerSticker(sticker: ServerSticker) {
+    if (rejectIfWritesLocked()) return;
     if (!canManageEmojis && !isOwner) {
       setError("You don't have permission to manage stickers.");
       return;
@@ -2269,6 +2289,7 @@ export function ServerSettingsModal({
 
   async function createAutomodRule(event: FormEvent) {
     event.preventDefault();
+    if (rejectIfWritesLocked()) return;
     if (!canManageServer && !isOwner) return;
     const name = automodRuleName.trim();
     if (name.length < 2) {
@@ -2309,6 +2330,7 @@ export function ServerSettingsModal({
   }
 
   async function setAutomodRuleEnabled(ruleId: string, enabled: boolean) {
+    if (rejectIfWritesLocked()) return;
     if (!canManageServer && !isOwner) return;
     setAutomodBusy(true);
     setError(null);
@@ -2331,6 +2353,7 @@ export function ServerSettingsModal({
   }
 
   async function deleteAutomodRule(ruleId: string) {
+    if (rejectIfWritesLocked()) return;
     if (!canManageServer && !isOwner) return;
     setAutomodBusy(true);
     setError(null);
@@ -2475,7 +2498,7 @@ export function ServerSettingsModal({
                     />
                     <button
                       type="button"
-                      disabled={iconBusy}
+                      disabled={iconBusy || writesLocked}
                       onClick={() => iconFileRef.current?.click()}
                       className="rounded-md bg-[#3f4147] px-3 py-2 text-sm text-[var(--ms-text)] hover:bg-[#4e5058] disabled:opacity-50"
                     >
@@ -2492,6 +2515,7 @@ export function ServerSettingsModal({
                   </span>
                   <input
                     value={name}
+                    disabled={writesLocked}
                     onChange={(event) => setName(event.target.value)}
                     minLength={SERVER_NAME_MIN}
                     maxLength={SERVER_NAME_MAX}
@@ -2504,6 +2528,7 @@ export function ServerSettingsModal({
                   </span>
                   <textarea
                     value={description}
+                    disabled={writesLocked}
                     onChange={(event) => setDescription(event.target.value)}
                     rows={4}
                     maxLength={SERVER_DESCRIPTION_MAX}
@@ -2514,6 +2539,7 @@ export function ServerSettingsModal({
                   <input
                     type="checkbox"
                     checked={isPublic}
+                    disabled={writesLocked}
                     onChange={(event) => setIsPublic(event.target.checked)}
                     className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
                   />
@@ -2542,7 +2568,7 @@ export function ServerSettingsModal({
                     type="submit"
                     dirty={overviewDirty}
                     saving={saving}
-                    disabled={name.trim().length < 2}
+                    disabled={writesLocked || name.trim().length < 2}
                     label="Save changes"
                   />
                 </div>
@@ -2989,7 +3015,8 @@ export function ServerSettingsModal({
                             )}
                           </p>
                         </div>
-                        {!memberIsOwner &&
+                        {!writesLocked &&
+                          !memberIsOwner &&
                           member.user_id !== userId &&
                           canModerateMember(
                             roles,
@@ -3057,6 +3084,7 @@ export function ServerSettingsModal({
                           </div>
                         )}
                         {member.user_id === userId &&
+                          !writesLocked &&
                           (canChangeNickname || canManageNicknames || isOwner) && (
                             <button
                               type="button"
@@ -3108,8 +3136,9 @@ export function ServerSettingsModal({
                           />
                           <button
                             type="button"
+                            disabled={writesLocked}
                             onClick={() => void saveNickname(member.user_id)}
-                            className="rounded-md bg-accent px-2.5 py-1.5 text-xs font-semibold text-white"
+                            className="rounded-md bg-accent px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
                           >
                             Save
                           </button>
@@ -3143,8 +3172,9 @@ export function ServerSettingsModal({
                           </label>
                           <button
                             type="button"
+                            disabled={writesLocked}
                             onClick={() => void timeoutMember(member.user_id)}
-                            className="rounded-md bg-accent px-2.5 py-1.5 text-xs font-semibold text-white"
+                            className="rounded-md bg-accent px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
                           >
                             Confirm Timeout
                           </button>
@@ -3201,7 +3231,7 @@ export function ServerSettingsModal({
                           <div className="flex gap-2">
                             <button
                               type="button"
-                              disabled={saving}
+                              disabled={saving || writesLocked}
                               onClick={() => void banMember(member.user_id)}
                               className="rounded-md bg-accent px-2.5 py-1.5 text-xs font-semibold text-white"
                             >
@@ -3429,7 +3459,7 @@ export function ServerSettingsModal({
                   </label>
                   <button
                     type="submit"
-                    disabled={saving || Boolean(server.invites_paused)}
+                    disabled={saving || writesLocked || Boolean(server.invites_paused)}
                     className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
                   >
                     Create Invite
@@ -4053,9 +4083,9 @@ export function ServerSettingsModal({
                           {emojiFile ? emojiFile.name : "Choose file"}
                         </button>
                       </div>
-                      <button
-                        type="submit"
-                        disabled={emojiBusy || !emojiFile}
+                        <button
+                          type="submit"
+                          disabled={emojiBusy || writesLocked || !emojiFile}
                         className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
                       >
                         {emojiBusy ? "Uploading…" : "Upload"}
@@ -4090,7 +4120,7 @@ export function ServerSettingsModal({
                           {emoji.animated ? "Animated" : "Static"}
                         </p>
                       </div>
-                      {canManageEmojis && (
+                      {canManageEmojis && !writesLocked && (
                         <button
                           type="button"
                           disabled={emojiBusy}
@@ -4164,7 +4194,7 @@ export function ServerSettingsModal({
                     </div>
                     <button
                       type="submit"
-                      disabled={stickerBusy || !stickerFile}
+                      disabled={stickerBusy || writesLocked || !stickerFile}
                       className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
                     >
                       {stickerBusy ? "Uploading…" : "Upload"}
@@ -4196,7 +4226,7 @@ export function ServerSettingsModal({
                       </div>
                       <button
                         type="button"
-                        disabled={stickerBusy}
+                        disabled={stickerBusy || writesLocked}
                         onClick={() => void deleteServerSticker(sticker)}
                         className="rounded-md p-1.5 text-accent hover:bg-accent-muted disabled:opacity-50"
                         aria-label={`Delete ${sticker.name}`}
@@ -4244,7 +4274,7 @@ export function ServerSettingsModal({
                     </label>
                     <button
                       type="submit"
-                      disabled={automodBusy || !automodRuleName.trim()}
+                      disabled={automodBusy || writesLocked || !automodRuleName.trim()}
                       className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
                     >
                       Add rule
@@ -4271,7 +4301,7 @@ export function ServerSettingsModal({
                           <input
                             type="checkbox"
                             checked={rule.enabled}
-                            disabled={automodBusy}
+                            disabled={automodBusy || writesLocked}
                             onChange={(event) =>
                               void setAutomodRuleEnabled(
                                 rule.id,
@@ -4284,7 +4314,7 @@ export function ServerSettingsModal({
                         </label>
                         <button
                           type="button"
-                          disabled={automodBusy}
+                          disabled={automodBusy || writesLocked}
                           onClick={() => void deleteAutomodRule(rule.id)}
                           className="rounded-md p-1 text-accent hover:bg-accent-muted disabled:opacity-50"
                           aria-label={`Delete ${rule.name}`}
