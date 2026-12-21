@@ -33,9 +33,11 @@ const SAFE_IMAGE_TYPES = new Set([
   "image/apng",
 ]);
 
-function fileResponse(blob: Blob) {
+function fileResponse(blob: Blob, bucket: string) {
   const rawType = (blob.type || "").split(";")[0]?.trim().toLowerCase() ?? "";
-  const isSafeImage = SAFE_IMAGE_TYPES.has(rawType);
+  const isSafeImage =
+    SAFE_IMAGE_TYPES.has(rawType) &&
+    !(bucket === "server-icons" && rawType === "image/gif");
   const headers: Record<string, string> = {
     "Content-Type": isSafeImage ? rawType : "application/octet-stream",
     "Cache-Control": "private, max-age=60",
@@ -66,7 +68,7 @@ export async function GET(request: Request) {
   }
 
   const own = await supabase.storage.from(parsed.bucket).download(parsed.path);
-  if (!own.error && own.data) return fileResponse(own.data);
+  if (!own.error && own.data) return fileResponse(own.data, parsed.bucket);
 
   if (
     invite &&
@@ -91,7 +93,7 @@ export async function GET(request: Request) {
       const file = await admin.storage
         .from("server-icons")
         .download(parsed.path);
-      if (!file.error && file.data) return fileResponse(file.data);
+      if (!file.error && file.data) return fileResponse(file.data, "server-icons");
     }
   }
 

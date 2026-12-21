@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 voice remint, call freshness, and signaling recovery)
+**Last updated:** 2026-12-20 (Pass 33 AutoMod replace, pin notices, and GIF asset locks)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -114,6 +114,10 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-101** | High | Friends → Call could no-op before block and ignore lists loaded | `startCall` waits for those lists and returns whether the call started, and Navbar retries until it does |
 | **P33-102** | Med | Call inbox and control channels had no `CHANNEL_ERROR` recovery | Those channels resubscribe and recover missed invites, including after hide lists become ready |
 | **P33-103** | Med | Voice restore could leave a ghost seat if hide lists timed out | Restore leaves voice when `startSession` fails |
+| **P33-104** | High | AutoMod mention expansion could hang channel writes if a label contained the same token | Replacement is one-pass, and channel/role names cannot contain mention tokens |
+| **P33-105** | High | Pin-notice system messages still accepted arbitrary prefixes | Client system inserts must match the actor username notice and cannot carry attachments, polls, or threads |
+| **P33-106** | Med | Server icons still accepted GIFs on the server | `server-icons` rejects GIF uploads and `.gif` icon URLs, and `/api/server-asset` will not serve icon GIFs |
+| **P33-107** | Med | Stickers could still be GIFs through the shared emoji bucket | Sticker URLs must be PNG or WebP under that server’s `stickers/` folder |
 
 ## Pass 32
 
