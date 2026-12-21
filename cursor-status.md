@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 Google-link cancel and heartbeat fixes)
+**Last updated:** 2026-12-20 (Pass 33 DM call decline and connect hangup fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -64,6 +64,8 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-49** | High | Pinning an off-page thread starter left the thread pane stale | Pin toggles patch `openThreadStarter` the same way edits and deletes already do |
 | **P33-50** | High | Canceling a pending Google link left the Google-login session alive, so that browser could enter the app after unlink | Cancel revokes other sessions created at or after the Google identity, then unlinks and signs out locally |
 | **P33-51** | Med | A transient heartbeat or `getUser` failure treated the seat as lost and signed the real session out | Heartbeat returns lost only for 401/403 or a missing session; transport errors leave the seat alone |
+| **P33-52** | High | Declining a 1:1 ring was not sticky, so invite resend or recover could show the incoming modal again | Decline, timeout, and local dismissals remember the conversation until the ring window ends, and invite/recover/accept ignore that id |
+| **P33-53** | High | Hanging up during 1:1 connect could leave the caller seat and session behind and ghost-ring the peer | Hangup tears down the seat from connection, outgoing, or in-flight join, and a cancelled join drops the seat unless a newer join still owns it |
 
 ## Pass 32
 

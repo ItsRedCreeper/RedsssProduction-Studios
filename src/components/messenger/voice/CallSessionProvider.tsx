@@ -57,6 +57,8 @@ export {
 /** Discord-style: ~30s ring, then missed-call notice. Decline ends earlier with no chat message. */
 const RING_TIMEOUT_MS = 30_000;
 const CALL_SEAT_FRESH_MS = 50_000;
+/** Keep a local decline sticky through resends and recover for the callee timeout window. */
+const DECLINED_RING_TTL_MS = 45_000 + 8_000;
 
 function callSeatIsFresh(
   row:
@@ -261,6 +263,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const connectionRef = useRef(connection);
   const outgoingRef = useRef(outgoing);
   const joiningConversationIdRef = useRef<string | null>(null);
+  const joiningIsGroupRef = useRef(false);
+  const declinedRingsRef = useRef<Map<string, number>>(new Map());
   const callOpBusyRef = useRef(false);
   const mutedRef = useRef(muted);
   /** True when deafen forced mute so undeafen can restore prior mute. */
@@ -277,6 +281,43 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const ignoredIdsRef = useRef(ignoredIds);
   const inboundBlockedRef = useRef<string[]>([]);
   const tempMutedPeerIdsRef = useRef<Set<string>>(new Set());
+
+  const pruneDeclinedRings = useCallback(() => {
+    const now = Date.now();
+    for (const [conversationId, expiresAt] of declinedRingsRef.current) {
+      if (expiresAt <= now) declinedRingsRef.current.delete(conversationId);
+    }
+  }, []);
+
+  const isRingDeclined = useCallback(
+    (conversationId: string) => {
+      pruneDeclinedRings();
+      const expiresAt = declinedRingsRef.current.get(conversationId);
+      return !!expiresAt && expiresAt > Date.now();
+    },
+    [pruneDeclinedRings],
+  );
+
+  const markRingDeclined = useCallback(
+    (conversationId: string) => {
+      pruneDeclinedRings();
+      declinedRingsRef.current.set(
+        conversationId,
+        Date.now() + DECLINED_RING_TTL_MS,
+      );
+      if (incomingRef.current?.conversationId === conversationId) {
+        incomingRef.current = null;
+      }
+      if (pendingIncomingRef.current === conversationId) {
+        pendingIncomingRef.current = null;
+      }
+    },
+    [pruneDeclinedRings],
+  );
+
+  const clearDeclinedRing = useCallback((conversationId: string) => {
+    declinedRingsRef.current.delete(conversationId);
+  }, []);
 
   const applyEffectiveCallMutes = useCallback(() => {
     sessionRef.current?.setBlockedPeerIds([
@@ -308,7 +349,15 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     };
   }, [user?.id, connection?.conversationId, outgoing?.conversationId]);
   outgoingRef.current = outgoing;
-  incomingRef.current = incoming;
+  {
+    const declinedUntil = incoming
+      ? declinedRingsRef.current.get(incoming.conversationId)
+      : undefined;
+    incomingRef.current =
+      incoming && !(declinedUntil && declinedUntil > Date.now())
+        ? incoming
+        : null;
+  }
   mutedRef.current = muted;
   deafenedRef.current = deafened;
   blockedIdsRef.current = blockedIds;
@@ -385,6 +434,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     const invite = incomingRef.current;
     if (!invite) return;
     stopIncomingAlerts();
+    markRingDeclined(invite.conversationId);
     if (user) {
       const declinePayload: CtrlPayload = {
         kind: "decline",
@@ -395,7 +445,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       void broadcastInbox(invite.fromUserId, declinePayload);
     }
     setIncoming(null);
-  }, [voice?.connection, stopIncomingAlerts, user]);
+  }, [voice?.connection, stopIncomingAlerts, user, markRingDeclined]);
 
   const upsertPresence = useCallback(
     async (
@@ -457,17 +507,43 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
 
   const leaveCall = useCallback(async () => {
     // Sound before ringtone teardown / presence cleanup.
-    if (connectionRef.current || outgoingRef.current) {
+    if (
+      connectionRef.current ||
+      outgoingRef.current ||
+      joiningConversationIdRef.current
+    ) {
       playSound("voice-leave");
     }
     clearRingTimer();
     stopIncomingAlerts();
     const conn = connectionRef.current;
+    const outgoingRing = outgoingRef.current;
+    const joiningId = joiningConversationIdRef.current;
+    const conversationId =
+      conn?.conversationId ??
+      outgoingRing?.conversationId ??
+      joiningId;
+    const isGroup = conn ? conn.isGroup : joiningIsGroupRef.current;
     const leaveGen = ++sessionGenRef.current;
     const sessionToDispose = sessionRef.current;
     sessionRef.current = null;
     const uid = userIdRef.current;
-    const outgoingPeer = outgoingRef.current?.peerUserId;
+    const outgoingPeer = outgoingRing?.peerUserId;
+    // Drop ownership immediately so a cancelled joinMesh cannot keep the seat.
+    if (conversationId) {
+      if (connectionRef.current?.conversationId === conversationId) {
+        connectionRef.current = null;
+      }
+      if (outgoingRef.current?.conversationId === conversationId) {
+        outgoingRef.current = null;
+      }
+      if (joiningConversationIdRef.current === conversationId) {
+        joiningConversationIdRef.current = null;
+      }
+      if (incomingRef.current?.conversationId === conversationId) {
+        incomingRef.current = null;
+      }
+    }
     // Always dispose media first so a racing join/leave cannot orphan the mic.
     if (sessionToDispose) {
       try {
@@ -476,27 +552,34 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         /* ignore teardown errors */
       }
     }
-    if (conn && uid) {
-      disconnectLiveKitRoom(callRoomName(conn.conversationId));
+    if (conversationId && uid) {
+      disconnectLiveKitRoom(callRoomName(conversationId));
       // Remove seat BEFORE broadcasting so peer verification sees the seat gone.
-      await removeSelfPresence(conn.conversationId);
-      // Group: announce self-left only. 1:1: end tears down the call for both.
-      const leavePayload: CtrlPayload = conn.isGroup
+      await removeSelfPresence(conversationId);
+      // Group: announce self-left only. 1:1: cancel while still connecting/ringing,
+      // otherwise end tears down the call for both.
+      const leavePayload: CtrlPayload = isGroup
         ? {
             kind: "left",
             from: uid,
-            conversationId: conn.conversationId,
+            conversationId,
           }
-        : {
-            kind: "end",
-            from: uid,
-            conversationId: conn.conversationId,
-          };
-      void broadcastCtrl(conn.conversationId, leavePayload);
-      if (!conn.isGroup) {
+        : outgoingRing && !conn
+          ? {
+              kind: "cancel",
+              from: uid,
+              conversationId,
+            }
+          : {
+              kind: "end",
+              from: uid,
+              conversationId,
+            };
+      void broadcastCtrl(conversationId, leavePayload);
+      if (!isGroup) {
         const peers = [
           ...new Set([
-            ...conn.peerUserIds,
+            ...(conn?.peerUserIds ?? []),
             ...(outgoingPeer ? [outgoingPeer] : []),
           ]),
         ].filter((id) => id !== uid);
@@ -507,29 +590,37 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       if (leaveGen === sessionGenRef.current) {
         openCallsRequestRef.current += 1;
         setOpenCalls((prev) => {
-          const cur = prev[conn.conversationId];
+          const cur = prev[conversationId];
           if (!cur) return prev;
-          if (conn.isGroup) {
+          if (isGroup) {
             const nextCount = Math.max(0, (cur.participantCount ?? 1) - 1);
             if (nextCount > 0) {
               return {
                 ...prev,
-                [conn.conversationId]: { ...cur, participantCount: nextCount },
+                [conversationId]: { ...cur, participantCount: nextCount },
               };
             }
           }
           const next = { ...prev };
-          delete next[conn.conversationId];
+          delete next[conversationId];
           return next;
         });
       }
     }
     cleanupMedia();
-    joiningConversationIdRef.current = null;
+    if (
+      !conversationId ||
+      joiningConversationIdRef.current === conversationId
+    ) {
+      joiningConversationIdRef.current = null;
+    }
     inboundBlockedRef.current = [];
     tempMutedPeerIdsRef.current.clear();
     if (leaveGen !== sessionGenRef.current) return;
-    if (connectionRef.current?.conversationId === conn?.conversationId) {
+    if (
+      !conversationId ||
+      connectionRef.current?.conversationId === conversationId
+    ) {
       setConnection(null);
     }
     setOutgoing(null);
@@ -630,7 +721,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
 
       const gen = ++sessionGenRef.current;
       joiningConversationIdRef.current = args.conversationId;
+      joiningIsGroupRef.current = args.isGroup;
       callJoinedPeersRef.current = new Set();
+      const joinStillOwns = () =>
+        connectionRef.current?.conversationId === args.conversationId ||
+        joiningConversationIdRef.current === args.conversationId;
       let peersLive = false;
       const session = new LiveKitMediaSession({
         onPeerJoined: (peerId) => {
@@ -796,11 +891,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         });
         if (gen !== sessionGenRef.current) {
           // Only keep the seat if a newer join is targeting this exact same conversation.
-          if (
-            connectionRef.current?.conversationId !== args.conversationId &&
-            outgoingRef.current?.conversationId !== args.conversationId &&
-            joiningConversationIdRef.current !== args.conversationId
-          ) {
+          if (!joinStillOwns()) {
             await removeSelfPresence(args.conversationId);
           }
           await session.dispose();
@@ -812,11 +903,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         );
         if (gen !== sessionGenRef.current) {
           // Only keep the seat if a newer join is targeting this exact same conversation.
-          if (
-            connectionRef.current?.conversationId !== args.conversationId &&
-            outgoingRef.current?.conversationId !== args.conversationId &&
-            joiningConversationIdRef.current !== args.conversationId
-          ) {
+          if (!joinStillOwns()) {
             await removeSelfPresence(args.conversationId);
           }
           await session.dispose();
@@ -826,11 +913,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         await session.connect({ url, token, identity: user.id });
         if (gen !== sessionGenRef.current) {
           // Only keep the seat if a newer join is targeting this exact same conversation.
-          if (
-            connectionRef.current?.conversationId !== args.conversationId &&
-            outgoingRef.current?.conversationId !== args.conversationId &&
-            joiningConversationIdRef.current !== args.conversationId
-          ) {
+          if (!joinStillOwns()) {
             await removeSelfPresence(args.conversationId);
           }
           await session.dispose();
@@ -847,11 +930,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         }
         if (gen !== sessionGenRef.current) {
           // Only keep the seat if a newer join is targeting this exact same conversation.
-          if (
-            connectionRef.current?.conversationId !== args.conversationId &&
-            outgoingRef.current?.conversationId !== args.conversationId &&
-            joiningConversationIdRef.current !== args.conversationId
-          ) {
+          if (!joinStillOwns()) {
             await removeSelfPresence(args.conversationId);
           }
           await session.dispose();
@@ -867,12 +946,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         if (gen === sessionGenRef.current && joiningConversationIdRef.current === args.conversationId) {
           joiningConversationIdRef.current = null;
         }
-        if (
-          gen === sessionGenRef.current ||
-          (connectionRef.current?.conversationId !== args.conversationId &&
-            outgoingRef.current?.conversationId !== args.conversationId &&
-            joiningConversationIdRef.current !== args.conversationId)
-        ) {
+        if (gen === sessionGenRef.current || !joinStillOwns()) {
           await removeSelfPresence(args.conversationId);
         }
         await session.dispose();
@@ -886,11 +960,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
 
       if (gen !== sessionGenRef.current) {
-        if (
-          connectionRef.current?.conversationId !== args.conversationId &&
-          outgoingRef.current?.conversationId !== args.conversationId &&
-          joiningConversationIdRef.current !== args.conversationId
-        ) {
+        if (!joinStillOwns()) {
           await removeSelfPresence(args.conversationId);
         }
         await session.dispose();
@@ -908,11 +978,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           .eq("conversation_id", args.conversationId);
         if (gen !== sessionGenRef.current) {
           // Only keep the seat if a newer join is targeting this exact same conversation.
-          if (
-            connectionRef.current?.conversationId !== args.conversationId &&
-            outgoingRef.current?.conversationId !== args.conversationId &&
-            joiningConversationIdRef.current !== args.conversationId
-          ) {
+          if (!joinStillOwns()) {
             await removeSelfPresence(args.conversationId);
           }
           await session.dispose();
@@ -1106,12 +1172,14 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       await ensureLeftOtherSessions();
       const peerUserId = args.peerUserIds[0];
       if (!peerUserId) return;
-      setOutgoing({
+      const nextOutgoing = {
         conversationId: args.conversationId,
         label: args.label,
         withVideo,
         peerUserId,
-      });
+      };
+      outgoingRef.current = nextOutgoing;
+      setOutgoing(nextOutgoing);
       const joined = await joinMesh({
         conversationId: args.conversationId,
         label: args.label,
@@ -1128,9 +1196,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         connectionRef.current?.conversationId !== args.conversationId
       ) {
         if (outgoingRef.current?.conversationId === args.conversationId) {
+          outgoingRef.current = null;
           setOutgoing(null);
         }
         if (joined) await leaveCall();
+        else await removeSelfPresence(args.conversationId);
         return;
       }
       // Re-check block after connect latency (peer may have blocked mid-join).
@@ -1260,6 +1330,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       joinMesh,
       leaveCall,
       profile?.username,
+      removeSelfPresence,
       user,
     ],
   );
@@ -1398,10 +1469,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     const invite = incomingRef.current ?? incoming;
     if (!invite || !user || callOpBusyRef.current) return;
     if (!listsReadyRef.current) return;
+    if (isRingDeclined(invite.conversationId)) return;
     callOpBusyRef.current = true;
     try {
     const declineHidden = () => {
       stopIncomingAlerts();
+      markRingDeclined(invite.conversationId);
       const declinePayload: CtrlPayload = {
         kind: "decline",
         from: user.id,
@@ -1444,8 +1517,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       declineHidden();
       return;
     }
-    // Cancel/end during the await — do not start a solo call.
+    // Cancel/end/decline during the await — do not start a solo call.
     if (
+      isRingDeclined(invite.conversationId) ||
       incomingRef.current?.conversationId !== invite.conversationId ||
       connectionRef.current ||
       voiceBusyRef.current
@@ -1465,6 +1539,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     }
     if (
       !stillLive ||
+      isRingDeclined(invite.conversationId) ||
       incomingRef.current?.conversationId !== invite.conversationId ||
       connectionRef.current ||
       outgoingRef.current ||
@@ -1472,6 +1547,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     ) {
       if (!stillLive) {
         stopIncomingAlerts();
+        clearDeclinedRing(invite.conversationId);
         setIncoming(null);
       }
       return;
@@ -1492,7 +1568,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       return;
     }
     stopIncomingAlerts();
+    incomingRef.current = null;
     setIncoming(null);
+    clearDeclinedRing(invite.conversationId);
     clearRingTimer();
     const joined = await joinMesh({
       conversationId: invite.conversationId,
@@ -1521,15 +1599,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     } finally {
       callOpBusyRef.current = false;
     }
-  }, [clearRingTimer, incoming, joinMesh, stopIncomingAlerts, user]);
+  }, [clearDeclinedRing, clearRingTimer, incoming, isRingDeclined, joinMesh, markRingDeclined, stopIncomingAlerts, user]);
 
   const declineCall = useCallback(() => {
-    const invite = incoming;
+    const invite = incomingRef.current ?? incoming;
     stopIncomingAlerts();
     if (!invite || !user) {
+      incomingRef.current = null;
       setIncoming(null);
       return;
     }
+    markRingDeclined(invite.conversationId);
     const declinePayload: CtrlPayload = {
       kind: "decline",
       from: user.id,
@@ -1538,7 +1618,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     void broadcastCtrl(invite.conversationId, declinePayload);
     void broadcastInbox(invite.fromUserId, declinePayload);
     setIncoming(null);
-  }, [incoming, stopIncomingAlerts, user]);
+  }, [incoming, markRingDeclined, stopIncomingAlerts, user]);
 
   const toggleMute = useCallback(() => {
     setMuted((prev) => {
@@ -1751,6 +1831,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       if (!user || !msg || msg.from === user.id) return;
 
       if (msg.kind === "invite") {
+        if (isRingDeclined(msg.conversationId)) {
+          return;
+        }
         const declineBusyOrHidden = () => {
           const uid = userIdRef.current;
           if (!uid) return;
@@ -1908,6 +1991,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               return;
             }
             if (!stillLive) {
+              clearDeclinedRing(msg.conversationId);
               if (pendingIncomingRef.current === msg.conversationId) {
                 pendingIncomingRef.current = null;
               }
@@ -1920,6 +2004,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               .eq("user_id", msg.from)
               .maybeSingle();
             if (!callSeatIsFresh(callerSeat)) {
+              if (pendingIncomingRef.current === msg.conversationId) {
+                pendingIncomingRef.current = null;
+              }
+              return;
+            }
+            if (isRingDeclined(msg.conversationId)) {
               if (pendingIncomingRef.current === msg.conversationId) {
                 pendingIncomingRef.current = null;
               }
@@ -2052,6 +2142,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               .maybeSingle();
             if (sessionError) return;
             if (!session) {
+              clearDeclinedRing(msg.conversationId);
+              incomingRef.current =
+                incomingRef.current?.conversationId === msg.conversationId
+                  ? null
+                  : incomingRef.current;
               setIncoming((prev) =>
                 prev?.conversationId === msg.conversationId ? null : prev,
               );
@@ -2245,7 +2340,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         // LiveKit SFU: remote joins appear via ParticipantConnected — no mesh hello.
       }
     },
-    [clearRingTimer, leaveCall, user],
+    [clearDeclinedRing, clearRingTimer, isRingDeclined, leaveCall, user],
   );
 
   useEffect(() => {
@@ -2335,9 +2430,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         void broadcastCtrl(invite.conversationId, declinePayload);
         void broadcastInbox(peerId, declinePayload);
       }
+      markRingDeclined(invite.conversationId);
       setIncoming(null);
     }
-  }, [incoming, isBlocked, isIgnored, blockedIds, ignoredIds, stopIncomingAlerts, user]);
+  }, [incoming, isBlocked, isIgnored, blockedIds, ignoredIds, markRingDeclined, stopIncomingAlerts, user]);
 
   // Keep dm_call_participants heartbeat fresh while in a call; sweep crashed seats.
   useEffect(() => {
@@ -2397,6 +2493,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     const timer = window.setTimeout(() => {
       if (incomingRef.current?.conversationId === convId) {
         stopIncomingAlerts();
+        markRingDeclined(convId);
         setIncoming(null);
       }
     }, 45_000);
@@ -2424,6 +2521,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         if (incomingRef.current?.conversationId !== convId) return;
         if (!session || !callSeatIsFresh(callerSeat) || (!error && ignoredEither)) {
           stopIncomingAlerts();
+          if (!session) clearDeclinedRing(convId);
+          else if (!error && ignoredEither) markRingDeclined(convId);
           if (userIdRef.current) {
             const declinePayload: CtrlPayload = {
               kind: "decline",
@@ -2433,6 +2532,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             void broadcastCtrl(convId, declinePayload);
             void broadcastInbox(peerId, declinePayload);
           }
+          incomingRef.current = null;
           setIncoming(null);
         }
       })();
@@ -2441,7 +2541,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(timer);
       window.clearInterval(poll);
     };
-  }, [incoming, stopIncomingAlerts]);
+  }, [clearDeclinedRing, incoming, markRingDeclined, stopIncomingAlerts]);
 
   // Re-check inbound blocks while a call is live (group mute / 1:1 hangup).
   useEffect(() => {
@@ -2538,6 +2638,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     const supabase = createClient();
     if (incomingRef.current) {
       const existing = incomingRef.current;
+      if (isRingDeclined(existing.conversationId)) {
+        stopIncomingAlerts();
+        incomingRef.current = null;
+        setIncoming(null);
+        return;
+      }
       // Re-validate a stale modal: cancel / expire / block while backgrounded.
       if (
         isBlockedRef.current?.(existing.fromUserId) ||
@@ -2554,6 +2660,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           void broadcastCtrl(existing.conversationId, declinePayload);
           void broadcastInbox(existing.fromUserId, declinePayload);
         }
+        markRingDeclined(existing.conversationId);
         setIncoming(null);
         return;
       }
@@ -2570,6 +2677,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           void broadcastCtrl(existing.conversationId, declinePayload);
           void broadcastInbox(existing.fromUserId, declinePayload);
         }
+        markRingDeclined(existing.conversationId);
         setIncoming(null);
         return;
       }
@@ -2596,6 +2704,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         : { data: null };
       if (expired || !callSeatIsFresh(callerSeat)) {
         stopIncomingAlerts();
+        if (!stillRinging) clearDeclinedRing(existing.conversationId);
+        incomingRef.current = null;
         setIncoming(null);
         return;
       }
@@ -2637,6 +2747,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     const cutoff = Date.now() - (RING_TIMEOUT_MS + 8_000);
     for (const session of sessions) {
       if (groupIds.has(session.conversation_id)) continue;
+      if (isRingDeclined(session.conversation_id)) continue;
       const stamped = Date.parse(session.updated_at || session.created_at);
       if (!Number.isNaN(stamped) && stamped < cutoff) continue;
 
@@ -2697,16 +2808,26 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         .eq("id", session.started_by)
         .maybeSingle();
       const name = caller?.username?.trim() || "Someone";
-      setIncoming({
+      if (isRingDeclined(session.conversation_id)) continue;
+      const nextIncoming = {
         conversationId: session.conversation_id,
         fromUserId: session.started_by,
         fromUsername: name,
         withVideo: !!session.with_video,
         label: name,
-      });
+      };
+      incomingRef.current = nextIncoming;
+      setIncoming(nextIncoming);
       return;
     }
-  }, [startIncomingAlerts, stopIncomingAlerts, user]);
+  }, [
+    clearDeclinedRing,
+    isRingDeclined,
+    markRingDeclined,
+    startIncomingAlerts,
+    stopIncomingAlerts,
+    user,
+  ]);
 
   useEffect(() => {
     if (!user) return;
