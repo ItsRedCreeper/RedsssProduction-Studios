@@ -1244,7 +1244,7 @@ export function MessageComposer({
               placeholder={
                 dragging ? "Drop files to attach…" : placeholder
               }
-              disabled={disabled}
+              disabled={disabled || sending}
               className="relative z-10 max-h-40 min-h-[24px] w-full resize-none overflow-y-auto bg-transparent text-[15px] leading-6 text-transparent caret-[#dbdee1] outline-none placeholder:text-[var(--ms-text-faint)] selection:bg-accent/30 [overflow-wrap:anywhere] whitespace-pre-wrap"
             />
           </div>

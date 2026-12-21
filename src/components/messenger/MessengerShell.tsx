@@ -1122,6 +1122,7 @@ export function MessengerShell({
   const [realtimeEpoch, setRealtimeEpoch] = useState(0);
   const uploadAbortRef = useRef<AbortController | null>(null);
   const chooseFilesChainRef = useRef(Promise.resolve());
+  const pendingPickRef = useRef(Promise.resolve());
   const [settingsServerId, setSettingsServerId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -9054,6 +9055,9 @@ export function MessengerShell({
       setError("This thread is archived.");
       return;
     }
+    await pendingPickRef.current;
+    await chooseFilesChainRef.current;
+    if (scopeRef.current !== scope || sendingRef.current) return;
     const slowmode = activeChannel.slowmode_seconds ?? 0;
     if (slowmode > 0 && !canBypassSlowmode) {
       const last = lastChannelSendAt.current[activeChannelId] ?? 0;
@@ -9488,7 +9492,7 @@ export function MessengerShell({
       setSending(true);
       const { blockedByThem } = await loadIsBlockedBy(otherId);
       if (
-        activeConversationId !== conversationId ||
+        conversationRef.current !== conversationId ||
         scopeRef.current !== sendScope
       ) {
         releaseSendLock();
@@ -9506,7 +9510,7 @@ export function MessengerShell({
         { a: user.id, b: otherId },
       );
       if (
-        activeConversationId !== conversationId ||
+        conversationRef.current !== conversationId ||
         scopeRef.current !== sendScope
       ) {
         releaseSendLock();
@@ -9518,6 +9522,16 @@ export function MessengerShell({
         setError("This conversation isn't accepting messages.");
         return;
       }
+    }
+    await pendingPickRef.current;
+    await chooseFilesChainRef.current;
+    if (
+      conversationRef.current !== conversationId ||
+      scopeRef.current !== sendScope ||
+      (sendingRef.current && !lockId)
+    ) {
+      releaseSendLock();
+      return;
     }
     let content = (contentOverride ?? draftSnapshot).trim();
     const slashExpanded = content ? expandSlashCommand(content) : null;
@@ -9533,7 +9547,7 @@ export function MessengerShell({
       return;
     }
     if (
-      activeConversationId !== conversationId ||
+      conversationRef.current !== conversationId ||
       scopeRef.current !== sendScope
     ) {
       releaseSendLock();
@@ -9575,6 +9589,7 @@ export function MessengerShell({
     const replySnapshot =
       replyTo && !isMessageHidden(replyTo.user_id) ? replyTo : null;
     if (replyTo && !replySnapshot) setReplyTo(null);
+    const pingReply = replyPing;
     const restoreComposer = () => {
       if (scopeRef.current !== sendScope) {
         filesByScopeRef.current.set(sendScope, filesSnapshot);
@@ -9593,6 +9608,7 @@ export function MessengerShell({
         return merged;
       });
       if (replySnapshot) setReplyTo(replySnapshot);
+      setReplyPing(pingReply);
     };
     const optimistic: ChatMessage = {
       id: tempId,
@@ -9626,9 +9642,9 @@ export function MessengerShell({
       optimistic: true,
     };
     setDraft((cur) =>
-      cur.startsWith(draftSnapshot)
+      cur === draftSnapshot || cur.startsWith(draftSnapshot)
         ? cur.slice(draftSnapshot.length)
-        : "",
+        : cur,
     );
     setReplyTo(null);
     setReplyPing(true);
@@ -9636,10 +9652,14 @@ export function MessengerShell({
     setError(null);
     publishTypingStop();
     setSending(true);
-    setDmMessages((prev) => [...prev, optimistic]);
+    setDmMessages((prev) =>
+      conversationRef.current === conversationId ? [...prev, optimistic] : prev,
+    );
     const thisSend = ++sendRequest.current;
     const sendStillCurrent = () =>
-      thisSend === sendRequest.current && scopeRef.current === sendScope;
+      thisSend === sendRequest.current &&
+      scopeRef.current === sendScope &&
+      conversationRef.current === conversationId;
 
     const uploadedAttachments: MessageAttachment[] = [];
     uploadAbortRef.current?.abort();
@@ -9926,6 +9946,10 @@ export function MessengerShell({
     const nextContent = canMentionEveryone
       ? encoded
       : stripUnauthorizedEveryoneMentions(encoded);
+    if (nextContent.length > MESSAGE_MAX) {
+      setError(MESSAGE_MAX_REACHED);
+      return false;
+    }
     const editedAt = new Date().toISOString();
     const applyEdit = (message: ChatMessage) => {
       if (message.id === messageId) {
@@ -10038,6 +10062,10 @@ export function MessengerShell({
         channels: [],
       },
     );
+    if (nextContent.length > MESSAGE_MAX) {
+      setError(MESSAGE_MAX_REACHED);
+      return false;
+    }
     const editedAt = new Date().toISOString();
     setDmMessages((prev) =>
       prev.map((message) => {
@@ -11113,23 +11141,30 @@ export function MessengerShell({
       setError(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files.`);
       return;
     }
-    try {
-      // gif.url is already a first-party /api/m/:id proxy (no giphy host in browser).
-      const res = await fetch(gif.url, { credentials: "same-origin" });
-      if (!res.ok) throw new Error("Could not download GIF");
-      const blob = await res.blob();
-      const safeTitle = (gif.title || "gif")
-        .replace(/[^\w\-]+/g, "_")
-        .slice(0, 40);
-      const mime = blob.type.startsWith("image/") ? blob.type : "image/gif";
-      const ext = mime.includes("webp") ? "webp" : "gif";
-      const file = new File([blob], `${safeTitle || "gif"}.${ext}`, {
-        type: mime,
-      });
-      await chooseFiles([file], startScope);
-    } catch {
-      if (scopeRef.current === startScope) setError("Could not add that GIF.");
-    }
+    const run = (async () => {
+      try {
+        // gif.url is already a first-party /api/m/:id proxy (no giphy host in browser).
+        const res = await fetch(gif.url, { credentials: "same-origin" });
+        if (!res.ok) throw new Error("Could not download GIF");
+        const blob = await res.blob();
+        const safeTitle = (gif.title || "gif")
+          .replace(/[^\w\-]+/g, "_")
+          .slice(0, 40);
+        const mime = blob.type.startsWith("image/") ? blob.type : "image/gif";
+        const ext = mime.includes("webp") ? "webp" : "gif";
+        const file = new File([blob], `${safeTitle || "gif"}.${ext}`, {
+          type: mime,
+        });
+        await chooseFiles([file], startScope);
+      } catch {
+        if (scopeRef.current === startScope) setError("Could not add that GIF.");
+      }
+    })();
+    pendingPickRef.current = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    await run;
   }
 
   async function pickSticker(sticker: { id: string; name: string; url: string }) {
@@ -11140,25 +11175,32 @@ export function MessengerShell({
       setError(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files.`);
       return;
     }
-    try {
-      const res = await fetch(serverAssetSrc(sticker.url));
-      if (!res.ok) throw new Error("Could not download sticker");
-      const blob = await res.blob();
-      const mime = blob.type.startsWith("image/") ? blob.type : "image/png";
-      const ext = mime.includes("gif")
-        ? "gif"
-        : mime.includes("webp")
-          ? "webp"
-          : "png";
-      const file = new File([blob], `${sticker.name || "sticker"}.${ext}`, {
-        type: mime,
-      });
-      await chooseFiles([file], startScope);
-    } catch {
-      if (scopeRef.current === startScope) {
-        setError("Could not add that sticker.");
+    const run = (async () => {
+      try {
+        const res = await fetch(serverAssetSrc(sticker.url));
+        if (!res.ok) throw new Error("Could not download sticker");
+        const blob = await res.blob();
+        const mime = blob.type.startsWith("image/") ? blob.type : "image/png";
+        const ext = mime.includes("gif")
+          ? "gif"
+          : mime.includes("webp")
+            ? "webp"
+            : "png";
+        const file = new File([blob], `${sticker.name || "sticker"}.${ext}`, {
+          type: mime,
+        });
+        await chooseFiles([file], startScope);
+      } catch {
+        if (scopeRef.current === startScope) {
+          setError("Could not add that sticker.");
+        }
       }
-    }
+    })();
+    pendingPickRef.current = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    await run;
   }
 
   const waitingForChannel =

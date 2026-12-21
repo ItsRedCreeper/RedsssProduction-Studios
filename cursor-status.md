@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 message rendering fixes)
+**Last updated:** 2026-12-20 (Pass 33 composer fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -52,6 +52,11 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-37** | High | Copy Text copied unrevealed spoilers and spoiler attachment URLs | Copy redacts spoilers and skips attachment URLs when any file is marked spoiler |
 | **P33-38** | High | Forwarded messages still printed hidden authors’ names | Forwards stamp `userId`, and the timeline omits the name when that author is hidden |
 | **P33-39** | Med | Unrevealed spoiler covers left inner links, videos, and downloads keyboard-reachable | Hidden spoiler content is `inert` until reveal |
+| **P33-40** | High | GIF or sticker picks vanished if send started during download | Send waits for in-flight picks before snapshotting attachments |
+| **P33-41** | High | 1:1 DM send could continue after a chat switch and paint into the new conversation | After every await, send aborts unless the live conversation and scope still match |
+| **P33-42** | Med | 1:1 send could wipe text typed during the block check | The composer disables while sending, and draft clear keeps text that no longer matches the snapshot |
+| **P33-43** | Med | Failed DM send restored the reply but not the ping toggle | DM restore puts the captured reply ping back |
+| **P33-44** | High | Edits checked length before mention and emoji encoding | Channel and DM edits enforce `MESSAGE_MAX` on the encoded stored text |
 
 ## Pass 32
 
