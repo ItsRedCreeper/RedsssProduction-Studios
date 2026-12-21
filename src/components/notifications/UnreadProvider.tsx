@@ -262,6 +262,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       ...blocked.ids,
       ...ignored.ids,
       ...((inbound.data ?? []).map((row) => row.blocker_id)),
+      ...inboundIgnoredIds,
     ]);
     const nextNotifs = ((notifs.data as AppNotification[] | null) ?? []).filter(
       (item) => {
@@ -517,21 +518,32 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
             // Match refresh filtering — don't ding for blocked/ignored actors.
             void (async () => {
               if (actor) {
-                const [blocked, ignored, inbound] = await Promise.all([
-                  loadBlockedIds(),
-                  loadIgnoredIds(),
-                  createClient()
-                    .from("blocked_users")
-                    .select("blocker_id")
-                    .eq("blocked_id", user.id),
-                ]);
-                if (blocked.error || ignored.error || inbound.error) {
+                const [blocked, ignored, inbound, inboundIgnored] =
+                  await Promise.all([
+                    loadBlockedIds(),
+                    loadIgnoredIds(),
+                    createClient()
+                      .from("blocked_users")
+                      .select("blocker_id")
+                      .eq("blocked_id", user.id),
+                    createClient().rpc("list_inbound_ignorers"),
+                  ]);
+                if (
+                  blocked.error ||
+                  ignored.error ||
+                  inbound.error ||
+                  inboundIgnored.error
+                ) {
                   return;
                 }
+                const inboundIgnoredIds = Array.isArray(inboundIgnored.data)
+                  ? inboundIgnored.data
+                  : [];
                 if (
                   blocked.ids.includes(actor) ||
                   ignored.ids.includes(actor) ||
-                  (inbound.data ?? []).some((row) => row.blocker_id === actor)
+                  (inbound.data ?? []).some((row) => row.blocker_id === actor) ||
+                  inboundIgnoredIds.includes(actor)
                 ) {
                   return;
                 }

@@ -31,6 +31,8 @@ import { avatarLetter } from "@/lib/avatar";
 import { createClient } from "@/lib/supabase/client";
 import { toColonEmojiText } from "@/lib/emoji";
 import { redactSpoilers } from "@/lib/mentions";
+import { loadBlockedIds } from "@/lib/blocking";
+import { loadIgnoredIds } from "@/lib/ignoring";
 
 function isFriendNotification(type: string) {
   return type.startsWith("friend");
@@ -152,6 +154,43 @@ export function NotificationsPanel({
       .eq("conversation_id", conversationId);
   }
 
+  async function dmOpenAllowed(conversationId: string) {
+    if (!userId) return false;
+    const supabase = createClient();
+    const { data: conversation, error: conversationError } = await supabase
+      .from("dm_conversations")
+      .select("is_group")
+      .eq("id", conversationId)
+      .maybeSingle();
+    if (conversationError || !conversation) return false;
+    if (conversation.is_group) return true;
+    const { data: parts, error: partsError } = await supabase
+      .from("dm_participants")
+      .select("user_id")
+      .eq("conversation_id", conversationId);
+    if (partsError) return false;
+    const peerId = (parts ?? []).find((row) => row.user_id !== userId)?.user_id;
+    if (!peerId) return false;
+    const [blocked, ignored, inbound, inboundIgnored] = await Promise.all([
+      loadBlockedIds(),
+      loadIgnoredIds(),
+      supabase.from("blocked_users").select("blocker_id").eq("blocked_id", userId),
+      supabase.rpc("list_inbound_ignorers"),
+    ]);
+    if (blocked.error || ignored.error || inbound.error || inboundIgnored.error) {
+      return false;
+    }
+    const inboundIgnoredIds = Array.isArray(inboundIgnored.data)
+      ? inboundIgnored.data
+      : [];
+    return !(
+      blocked.ids.includes(peerId) ||
+      ignored.ids.includes(peerId) ||
+      (inbound.data ?? []).some((row) => row.blocker_id === peerId) ||
+      inboundIgnoredIds.includes(peerId)
+    );
+  }
+
   // Keep Navbar badge in sync when provider updates.
   const bellCount = unread?.bellCount ?? 0;
   useEffect(() => {
@@ -266,6 +305,7 @@ export function NotificationsPanel({
       return;
     }
     if (entry.kind === "dm") {
+      if (!(await dmOpenAllowed(entry.conversationId))) return;
       onClose();
       await unhideDm(entry.conversationId);
       openMessengerHref(messengerDmPath(entry.conversationId));
@@ -283,7 +323,10 @@ export function NotificationsPanel({
       typeof entry.item.meta?.conversation_id === "string"
         ? entry.item.meta.conversation_id
         : null;
-    if (conversationId) await unhideDm(conversationId);
+    if (conversationId) {
+      if (!(await dmOpenAllowed(conversationId))) return;
+      await unhideDm(conversationId);
+    }
     if (href) openMessengerHref(href);
   }
 

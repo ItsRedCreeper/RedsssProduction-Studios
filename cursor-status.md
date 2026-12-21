@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-21 (Pass 34 phone Leave, Discover call bar, and nav menus)
+**Last updated:** 2026-12-21 (Pass 34 inbound-ignore reply notifications)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -32,6 +32,7 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-17** | Med | Minimized call bar covered Discover search and phone category chips | The bar drops below the Discover hero and phone chips |
 | **P34-18** | Low | Phone sheet stayed open when reselecting the current chat | `selectChannel` and `selectThread` close the mobile list even when the selection does not change |
 | **P34-19** | Low | Mobile site menu and voice menu could open together | Opening either menu closes the other |
+| **P34-20** | High | 1:1 reply notifications stayed on the bell after the peer ignored you and opened an unavailable chat | DM mention/reply visibility and ignore cleanup hide those rows, the bell skips inbound ignorers, and notification clicks refuse blocked or ignored 1:1s |
 
 ## Pass 33
 
