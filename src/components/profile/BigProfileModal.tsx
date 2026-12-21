@@ -267,7 +267,7 @@ export function BigProfileModal({
     }
     let cancelled = false;
     void (async () => {
-      const [{ note: nextNote }, { ids }] = await Promise.all([
+      const [{ note: nextNote }, favorites] = await Promise.all([
         loadFriendNote(profile.id),
         loadFavoriteFriendIds(),
       ]);
@@ -275,7 +275,9 @@ export function BigProfileModal({
       const text = nextNote?.trim() ?? "";
       setNote(text);
       setNoteDraft(text);
-      setIsFavorite(ids.includes(profile.id));
+      if (!favorites.error && favorites.ids) {
+        setIsFavorite(favorites.ids.includes(profile.id));
+      }
     })();
     return () => {
       cancelled = true;

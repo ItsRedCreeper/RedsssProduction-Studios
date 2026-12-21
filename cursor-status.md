@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 DM call decline and connect hangup fixes)
+**Last updated:** 2026-12-20 (Pass 33 Friends and DM ignore/inbox fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -66,6 +66,11 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-51** | Med | A transient heartbeat or `getUser` failure treated the seat as lost and signed the real session out | Heartbeat returns lost only for 401/403 or a missing session; transport errors leave the seat alone |
 | **P33-52** | High | Declining a 1:1 ring was not sticky, so invite resend or recover could show the incoming modal again | Decline, timeout, and local dismissals remember the conversation until the ring window ends, and invite/recover/accept ignore that id |
 | **P33-53** | High | Hanging up during 1:1 connect could leave the caller seat and session behind and ghost-ring the peer | Hangup tears down the seat from connection, outgoing, or in-flight join, and a cancelled join drops the seat unless a newer join still owns it |
+| **P33-54** | High | Existing 1:1 DMs still opened after the peer ignored you | `openDm`, `startDm`, conversation landing, and `?dm=` check either-side ignore before unhiding or navigating |
+| **P33-55** | Med | Add Friend still appeared after the other person ignored you, then failed | Friend requests check either-side ignore, and search/profile hide Add and Accept for inbound ignore |
+| **P33-56** | High | A conversation missing from the inbox, including a newly created group, showed Unavailable | New groups wait for the inbox refresh, and a participant row that is not loaded yet stays on Checking |
+| **P33-57** | Med | A group DM not yet in the inbox painted as a 1:1 unread | Unknown conversations skip the optimistic unread row and wait for the summary refresh |
+| **P33-58** | Med | A failed favorites fetch cleared every star | Failed favorite loads keep the previous set |
 
 ## Pass 32
 

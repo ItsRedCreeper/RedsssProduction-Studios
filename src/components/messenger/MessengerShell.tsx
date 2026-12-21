@@ -727,6 +727,9 @@ export function MessengerShell({
   const [dmHasMore, setDmHasMore] = useState(false);
   const [loadingThreads, setLoadingThreads] = useState(false);
   const [dmThreadsReady, setDmThreadsReady] = useState(false);
+  const [dmMissingThreadState, setDmMissingThreadState] = useState<
+    "idle" | "checking" | "unavailable"
+  >("idle");
   /** Server id whose channel thread list has finished loading (deep-link gate). */
   const [threadsReadyFor, setThreadsReadyFor] = useState<string | null>(null);
   const [authTimedOut, setAuthTimedOut] = useState(false);
@@ -936,11 +939,14 @@ export function MessengerShell({
   const voiceMode = pane === "server" && activeChannel?.type === "voice";
   const dmMode = pane === "home" && !!activeConversationId;
   const dmInboxPending = dmMode && !dmThreadsReady;
+  const dmThreadMissing = dmMode && dmThreadsReady && !activeThread;
   const dmPeerHidden =
     dmMode &&
     dmThreadsReady &&
-    (!activeThread || (!activeThread.isGroup && !activeThread.otherUserId));
-  const dmConversationUnavailable = dmInboxPending || dmPeerHidden;
+    ((dmThreadMissing && dmMissingThreadState === "unavailable") ||
+      (!!activeThread && !activeThread.isGroup && !activeThread.otherUserId));
+  const dmConversationUnavailable =
+    dmInboxPending || dmThreadMissing || dmPeerHidden;
   const dmRelationPending =
     dmMode &&
     (!activeThread || !activeThread.isGroup) &&
@@ -2118,12 +2124,16 @@ export function MessengerShell({
             const thread = threadsRef.current.find(
               (t) => t.id === row.conversation_id,
             );
-            unreadFeed?.noteDmActivity(row.conversation_id, row.created_at, {
-              title: thread?.groupName || thread?.username || undefined,
-              avatarUrl: thread?.isGroup ? null : (thread?.avatar_url ?? null),
-              isGroup: !!thread?.isGroup,
-              groupName: thread?.groupName ?? null,
-            });
+            // Unknown conversations may be groups. Wait for the unread summary
+            // instead of painting a missing inbox row as a 1:1.
+            if (thread) {
+              unreadFeed?.noteDmActivity(row.conversation_id, row.created_at, {
+                title: thread.groupName || thread.username || undefined,
+                avatarUrl: thread.isGroup ? null : (thread.avatar_url ?? null),
+                isGroup: !!thread.isGroup,
+                groupName: thread.groupName ?? null,
+              });
+            }
           }
         },
       )
@@ -2194,6 +2204,15 @@ export function MessengerShell({
       const { blockedByThem } = await loadIsBlockedBy(otherUserId);
       if (blockedByThem) {
         setError("This user has blocked you.");
+        return null;
+      }
+      const ignoreClient = createClient();
+      const { data: ignoredEither, error: ignoreError } = await ignoreClient.rpc(
+        "are_users_ignored",
+        { a: user.id, b: otherUserId },
+      );
+      if (ignoreError || ignoredEither) {
+        setError("This conversation isn't accepting messages.");
         return null;
       }
       const existing = dmLocks.current.get(otherUserId);
@@ -2340,6 +2359,16 @@ export function MessengerShell({
         navigate(messengerHomePath(), "replace");
         return;
       }
+      const { data: ignoredEither, error: ignoreError } = await supabase.rpc(
+        "are_users_ignored",
+        { a: user.id, b: otherId },
+      );
+      if (cancelled) return;
+      if (ignoreError || ignoredEither) {
+        setError("This conversation isn't accepting messages.");
+        navigate(messengerHomePath(), "replace");
+        return;
+      }
       await unhideOwnDm(activeConversationId);
     })();
     return () => {
@@ -2414,6 +2443,16 @@ export function MessengerShell({
             navigate(messengerHomePath(), "replace");
             return;
           }
+          const { data: ignoredEither, error: ignoreError } = await supabase.rpc(
+            "are_users_ignored",
+            { a: user.id, b: otherId },
+          );
+          if (cancelled) return;
+          if (ignoreError || ignoredEither) {
+            setError("This conversation isn't accepting messages.");
+            navigate(messengerHomePath(), "replace");
+            return;
+          }
         }
         if (cancelled) return;
         await unhideOwnDm(asConvo.conversation_id);
@@ -2428,6 +2467,67 @@ export function MessengerShell({
       cancelled = true;
     };
   }, [user, dmParam, pane, openDm, navigate, isBlocked, isIgnored, unhideOwnDm, relationListsReady, inboundReady]);
+
+  useEffect(() => {
+    if (!user || !dmMode || !activeConversationId || !dmThreadsReady) {
+      setDmMissingThreadState("idle");
+      return;
+    }
+    if (activeThread) {
+      setDmMissingThreadState("idle");
+      return;
+    }
+    let cancelled = false;
+    setDmMissingThreadState("checking");
+    void (async () => {
+      const supabase = createClient();
+      const { data: mine, error: mineError } = await supabase
+        .from("dm_participants")
+        .select("conversation_id, hidden")
+        .eq("user_id", user.id)
+        .eq("conversation_id", activeConversationId)
+        .maybeSingle();
+      if (cancelled) return;
+      if (mineError || !mine) {
+        setDmMissingThreadState("unavailable");
+        return;
+      }
+      const { data: convo, error: convoError } = await supabase
+        .from("dm_conversations")
+        .select("id, is_group")
+        .eq("id", activeConversationId)
+        .maybeSingle();
+      if (cancelled) return;
+      if (convoError || !convo) {
+        setDmMissingThreadState("unavailable");
+        return;
+      }
+      if (!convo.is_group) {
+        const { data: peers } = await supabase
+          .from("dm_participants")
+          .select("user_id")
+          .eq("conversation_id", activeConversationId)
+          .neq("user_id", user.id);
+        if (cancelled) return;
+        if (!peers || peers.length !== 1) {
+          setDmMissingThreadState("unavailable");
+          return;
+        }
+      }
+      // Participant exists; inbox just has not caught up, or the DM is still hidden.
+      await refreshThreads({ silent: true });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    user,
+    dmMode,
+    activeConversationId,
+    dmThreadsReady,
+    activeThread,
+    refreshThreads,
+  ]);
 
   useEffect(() => {
     if (!user) return;
@@ -8703,6 +8803,15 @@ export function MessengerShell({
         setError("This user has blocked you.");
         return;
       }
+      const supabase = createClient();
+      const { data: ignoredEither, error: ignoreError } = await supabase.rpc(
+        "are_users_ignored",
+        { a: user?.id ?? "", b: otherUserId },
+      );
+      if (!user || ignoreError || ignoredEither) {
+        setError("This conversation isn't accepting messages.");
+        return;
+      }
       const id = await openDm(otherUserId);
       if (id) {
         navigate(messengerDmPath(id));
@@ -12386,7 +12495,7 @@ export function MessengerShell({
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
                 This conversation is unavailable.
               </div>
-            ) : dmMode && dmRelationPending ? (
+            ) : dmMode && (dmRelationPending || dmThreadMissing) ? (
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
                 Checking conversation…
               </div>
@@ -12932,8 +13041,10 @@ export function MessengerShell({
           onClose={() => setGroupDmOpen(false)}
           onCreated={(conversationId) => {
             setGroupDmOpen(false);
-            void refreshThreads();
-            navigate(messengerDmPath(conversationId));
+            void (async () => {
+              await refreshThreads();
+              navigate(messengerDmPath(conversationId));
+            })();
           }}
         />
       )}

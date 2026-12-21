@@ -43,6 +43,7 @@ export function ProfileFriendButton({
   const [blockedByThem, setBlockedByThem] = useState(
     initialBlockedByThem ?? false,
   );
+  const [ignoredByThem, setIgnoredByThem] = useState(false);
   const [relationReady, setRelationReady] = useState(
     initialBlockedByThem !== undefined && !!initialStatus,
   );
@@ -54,10 +55,12 @@ export function ProfileFriendButton({
       setStatus("none");
       setEdgeId(null);
       setBlockedByThem(false);
+      setIgnoredByThem(false);
       setRelationReady(true);
       return;
     }
     let cancelled = false;
+    const viewerId = user.id;
 
     async function refreshRelation(opts?: { silent?: boolean }) {
       const silent = opts?.silent === true;
@@ -69,6 +72,22 @@ export function ProfileFriendButton({
       if (cancelled) return;
       setBlockedByThem(blockedResult.blockedByThem);
       if (blockedResult.blockedByThem) {
+        setStatus("none");
+        setEdgeId(null);
+        setIgnoredByThem(false);
+        setRelationReady(true);
+        return;
+      }
+      const supabaseIgnore = createClient();
+      const { data: ignoredEither, error: ignoreError } =
+        await supabaseIgnore.rpc("are_users_ignored", {
+          a: viewerId,
+          b: otherUserId,
+        });
+      if (cancelled) return;
+      const inboundIgnore = !ignoreError && !!ignoredEither && !ignored;
+      setIgnoredByThem(inboundIgnore);
+      if (ignoreError || inboundIgnore) {
         setStatus("none");
         setEdgeId(null);
         setRelationReady(true);
@@ -93,7 +112,7 @@ export function ProfileFriendButton({
     // Keep in sync when friends panel (or another tab) accepts / cancels.
     const supabase = createClient();
     const channel = supabase
-      .channel(`profile-friend:${user.id}:${otherUserId}`)
+      .channel(`profile-friend:${viewerId}:${otherUserId}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "friends" },
@@ -114,6 +133,7 @@ export function ProfileFriendButton({
     initialStatus,
     initialEdgeId,
     initialBlockedByThem,
+    ignored,
   ]);
 
   if (!user || user.id === otherUserId || blocked) return null;
@@ -125,7 +145,7 @@ export function ProfileFriendButton({
       : "inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-sm font-semibold transition-colors";
 
   async function handleAdd() {
-    if (!user || busy || blockedByThem || ignored) return;
+    if (!user || busy || blockedByThem || ignored || ignoredByThem) return;
     setBusy(true);
     const { error } = await sendFriendRequest(user.id, otherUserId);
     setBusy(false);
@@ -134,7 +154,7 @@ export function ProfileFriendButton({
   }
 
   async function handleAccept() {
-    if (!edgeId || busy || blockedByThem || ignored) return;
+    if (!edgeId || busy || blockedByThem || ignored || ignoredByThem) return;
     setBusy(true);
     const { error } = await acceptFriendRequest(edgeId);
     setBusy(false);
@@ -144,7 +164,7 @@ export function ProfileFriendButton({
 
   if (!relationReady || status === "loading") {
     // Ignored users: don't flash a loading Add Friend control.
-    if (ignored) return null;
+    if (ignored || ignoredByThem) return null;
     return (
       <button
         type="button"
@@ -183,7 +203,7 @@ export function ProfileFriendButton({
   }
 
   // Ignored + not already friends → no Add / Accept / Request Sent.
-  if (ignored) return null;
+  if (ignored || ignoredByThem) return null;
 
   if (status === "outgoing") {
     return (

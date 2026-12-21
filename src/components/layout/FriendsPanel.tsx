@@ -137,6 +137,9 @@ export function FriendsPanel({
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<FriendProfile[]>([]);
+  const [searchIgnoredIds, setSearchIgnoredIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [searching, setSearching] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<FriendEdge | null>(null);
@@ -334,6 +337,7 @@ export function FriendsPanel({
     const q = query.trim();
     if (q.length < 1) {
       setResults([]);
+      setSearchIgnoredIds(new Set());
       setSearching(false);
       return;
     }
@@ -345,6 +349,19 @@ export function FriendsPanel({
         if (cancelled) return;
         setResults(next);
         if (searchError) setError(searchError);
+        const supabase = createClient();
+        const ignored = new Set<string>();
+        await Promise.all(
+          next.map(async (person) => {
+            const { data, error } = await supabase.rpc("are_users_ignored", {
+              a: userId,
+              b: person.id,
+            });
+            if (!error && data) ignored.add(person.id);
+          }),
+        );
+        if (cancelled) return;
+        setSearchIgnoredIds(ignored);
         setSearching(false);
       })();
     }, 250);
@@ -540,6 +557,22 @@ export function FriendsPanel({
   }
 
   async function handleAccept(edge: FriendEdge) {
+    const otherId = edge.other?.id;
+    if (otherId && userId) {
+      const supabase = createClient();
+      const { data: ignoredEither, error: ignoreError } = await supabase.rpc(
+        "are_users_ignored",
+        { a: userId, b: otherId },
+      );
+      if (ignoreError || ignoredEither) {
+        setError(
+          ignoreError
+            ? "Could not verify ignore status. Try again."
+            : "This user isn't accepting friend requests.",
+        );
+        return;
+      }
+    }
     setBusyId(edge.id);
     const { error: acceptError } = await acceptFriendRequest(edge.id);
     setBusyId(null);
@@ -581,16 +614,32 @@ export function FriendsPanel({
       setError("This user has blocked you.");
       return;
     }
+    const supabase = createClient();
+    const { data: ignoredEither, error: ignoreError } = await supabase.rpc(
+      "are_users_ignored",
+      { a: userId, b: person.id },
+    );
+    if (ignoreError) {
+      setError("Could not verify ignore status. Try again.");
+      return;
+    }
+    if (ignoredEither) {
+      setError("This user isn't accepting friend requests.");
+      return;
+    }
     setBusyId(person.id);
     const { error: sendError } = await sendFriendRequest(userId, person.id);
     setBusyId(null);
     if (sendError) {
       const lower = sendError.toLowerCase();
       setError(
-        lower.includes("violates row-level security") ||
-          lower.includes("blocked")
-          ? "This user has blocked you."
-          : sendError,
+        lower.includes("isn't accepting friend requests") ||
+          lower.includes("ignore")
+          ? sendError
+          : lower.includes("violates row-level security") ||
+              lower.includes("blocked")
+            ? "This user has blocked you."
+            : sendError,
       );
       return;
     }
@@ -1020,6 +1069,7 @@ export function FriendsPanel({
                 {results.map((person) => {
                   const blocked = profileUi?.isBlocked(person.id) ?? false;
                   const ignored = profileUi?.isIgnored(person.id) ?? false;
+                  const ignoredByThem = searchIgnoredIds.has(person.id);
                   const blockedByThem =
                     inboundReady && inboundBlockedIds.includes(person.id);
                   const hideSearchPresence =
@@ -1051,7 +1101,9 @@ export function FriendsPanel({
                               ? "Blocked"
                               : ignored
                                 ? "Ignored"
-                                : blockedByThem
+                                : ignoredByThem
+                                  ? "Unavailable"
+                                  : blockedByThem
                                   ? "Blocked you"
                                   : hideSearchPresence
                                     ? statusLabel("offline")
@@ -1097,7 +1149,7 @@ export function FriendsPanel({
                           <Ban className="h-3.5 w-3.5" strokeWidth={2} />
                           They Blocked You
                         </button>
-                      ) : (
+                      ) : ignoredByThem ? null : (
                         <>
                           {rel.status === "none" && (
                             <button

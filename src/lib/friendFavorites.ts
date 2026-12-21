@@ -16,10 +16,10 @@ export async function loadFavoriteFriendIds() {
     .select("friend_id")
     .eq("user_id", user.id);
   if (error) {
-    return { ids: [] as string[], error: error.message };
+    return { ids: null as string[] | null, error: error.message };
   }
   return {
-    ids: (data ?? []).map((row) => row.friend_id),
+    ids: (data ?? []).map((row) => row.friend_id) as string[] | null,
     error: null as string | null,
   };
 }

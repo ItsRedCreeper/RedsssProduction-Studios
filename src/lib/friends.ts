@@ -300,6 +300,22 @@ export async function sendFriendRequest(fromUserId: string, toUserId: string) {
       error: "Unignore this user before sending a friend request.",
     };
   }
+  const { data: ignoredEither, error: ignoreErr } = await supabase.rpc(
+    "are_users_ignored",
+    { a: fromUserId, b: toUserId },
+  );
+  if (ignoreErr) {
+    return {
+      edge: null,
+      error: "Could not verify ignore status. Try again.",
+    };
+  }
+  if (ignoredEither) {
+    return {
+      edge: null,
+      error: "This user isn't accepting friend requests.",
+    };
+  }
 
   const { data, error } = await supabase
     .from("friends")

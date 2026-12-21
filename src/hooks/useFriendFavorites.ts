@@ -31,9 +31,10 @@ export function useFriendFavorites() {
       setLoading(false);
       return;
     }
-    const { ids: next } = await loadFavoriteFriendIds();
+    const { ids: next, error } = await loadFavoriteFriendIds();
     if (reqId !== reqRef.current || viewerRef.current !== uid) return;
-    setIds(new Set(next));
+    // Keep the previous stars when the fetch fails.
+    if (!error && next) setIds(new Set(next));
     setLoading(false);
   }, []);
 
