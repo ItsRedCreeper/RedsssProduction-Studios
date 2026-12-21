@@ -13285,6 +13285,16 @@ export function MessengerShell({
           )}
           actorRoleIds={myRoleIds}
           actorUserId={user.id}
+          canDuplicate={
+            isServerOwner ||
+            !!myPerms.ADMINISTRATOR ||
+            !channels.find((channel) => channel.id === editChannelId)
+              ?.category_id ||
+            manageableCategoryIds.has(
+              channels.find((channel) => channel.id === editChannelId)
+                ?.category_id ?? "",
+            )
+          }
           actorIsAdmin={
             activeServer.owner_id === user.id ||
             serverRoles.some(

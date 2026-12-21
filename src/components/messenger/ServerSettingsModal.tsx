@@ -596,16 +596,19 @@ export function ServerSettingsModal({
       setChannelCategoryId("");
       return;
     }
+    const firstManageable = [...categories]
+      .sort(byPosition)
+      .find((category) => canFullyManageCategory(category.id));
     if (!channelCategoryPicked.current) {
-      setChannelCategoryId(categories[0].id);
+      setChannelCategoryId(firstManageable?.id ?? "");
       channelCategoryPicked.current = true;
       return;
     }
     if (
       channelCategoryId &&
-      !categories.some((category) => category.id === channelCategoryId)
+      !canFullyManageCategory(channelCategoryId)
     ) {
-      setChannelCategoryId(categories[0].id);
+      setChannelCategoryId(firstManageable?.id ?? "");
     }
   }, [open, categories, channelCategoryId]);
 
@@ -904,6 +907,10 @@ export function ServerSettingsModal({
 
   async function createRole(event: FormEvent) {
     event.preventDefault();
+    if (writesLocked) {
+      setError("You are timed out in this server.");
+      return;
+    }
     const trimmed = roleName.trim();
     if (trimmed.length < ROLE_NAME_MIN) {
       setError(`Role name must be at least ${ROLE_NAME_MIN} characters.`);
@@ -1505,6 +1512,10 @@ export function ServerSettingsModal({
   }
 
   async function syncChannelToCategory(channel: Channel) {
+    if (writesLocked) {
+      setError("You are timed out in this server.");
+      return;
+    }
     if (!channel.category_id) return;
     if (!canManageChannelPerm(channel, PERMISSIONS.MANAGE_CHANNELS)) {
       setError("You don't have permission to manage this channel.");
@@ -1550,6 +1561,10 @@ export function ServerSettingsModal({
 
   async function createCategory(event: FormEvent) {
     event.preventDefault();
+    if (writesLocked) {
+      setError("You are timed out in this server.");
+      return;
+    }
     const trimmed = categoryName.trim();
     if (trimmed.length < CATEGORY_NAME_MIN) {
       setError(`Category name must be at least ${CATEGORY_NAME_MIN} characters.`);
@@ -1671,6 +1686,11 @@ export function ServerSettingsModal({
   }
 
   async function createChannel(event: FormEvent) {
+    if (writesLocked) {
+      event.preventDefault();
+      setError("You are timed out in this server.");
+      return;
+    }
     event.preventDefault();
     const trimmed = channelName.trim().toLowerCase().replace(/\s+/g, "-");
     if (trimmed.length < CHANNEL_NAME_MIN) {
@@ -1949,6 +1969,10 @@ export function ServerSettingsModal({
   }
 
   async function renameChannel(channelId: string) {
+    if (writesLocked) {
+      setError("You are timed out in this server.");
+      return;
+    }
     const channel = channels.find((item) => item.id === channelId);
     if (!channel || !canManageChannelPerm(channel, PERMISSIONS.MANAGE_CHANNELS)) {
       setError("You don't have permission to manage this channel.");
@@ -1990,6 +2014,10 @@ export function ServerSettingsModal({
   }
 
   async function deleteChannel(channelId: string) {
+    if (writesLocked) {
+      setError("You are timed out in this server.");
+      return;
+    }
     setError(null);
     const supabase = createClient();
     const { data: deletedRows, error: deleteError } = await supabase
@@ -2772,7 +2800,7 @@ export function ServerSettingsModal({
                     />
                     <button
                       type="submit"
-                      disabled={saving || !roleName.trim()}
+                      disabled={saving || writesLocked || !roleName.trim()}
                       className="flex w-full items-center justify-center gap-1 rounded-md bg-[#3f4147] px-2 py-1.5 text-sm font-medium text-white hover:bg-[#4e5058] disabled:opacity-50"
                     >
                       <Plus className="h-4 w-4" strokeWidth={2} />
@@ -3473,7 +3501,7 @@ export function ServerSettingsModal({
                   </label>
                   <button
                     type="submit"
-                    disabled={saving || !categoryName.trim()}
+                    disabled={saving || writesLocked || !categoryName.trim()}
                     className="inline-flex items-center gap-1 rounded-md bg-[#3f4147] px-3 py-2 text-sm font-medium text-white hover:bg-[#4e5058] disabled:opacity-50"
                   >
                     <Plus className="h-4 w-4" strokeWidth={2} />
@@ -3683,7 +3711,7 @@ export function ServerSettingsModal({
                     </label>
                     <button
                       type="submit"
-                      disabled={saving || !channelName.trim()}
+                      disabled={saving || writesLocked || !channelName.trim()}
                       className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
                     >
                       Create channel
@@ -3808,7 +3836,7 @@ export function ServerSettingsModal({
                               {channel.category_id && canEditChannelSettings ? (
                                 <button
                                   type="button"
-                                  disabled={saving}
+                                  disabled={saving || writesLocked}
                                   title="Use the same access rules as this channel’s category"
                                   onClick={() =>
                                     void syncChannelToCategory(channel)
@@ -3820,7 +3848,7 @@ export function ServerSettingsModal({
                                     : "Match category"}
                                 </button>
                               ) : null}
-                              {canEditChannelSettings ? (
+                              {canEditChannelSettings && !writesLocked ? (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -3851,7 +3879,7 @@ export function ServerSettingsModal({
                                     Cancel
                                   </button>
                                 </>
-                              ) : (
+                              ) : canEditChannelSettings && !writesLocked ? (
                                 <button
                                   type="button"
                                   onClick={() => setConfirmChannelId(channel.id)}
@@ -3863,7 +3891,7 @@ export function ServerSettingsModal({
                                     strokeWidth={1.75}
                                   />
                                 </button>
-                              )}
+                              ) : null}
                             </>
                           )}
                         </div>

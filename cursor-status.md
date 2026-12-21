@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 composer mention, search pin, and Arrow-up edit)
+**Last updated:** 2026-12-20 (Pass 33 category insert inherit and timed-out settings locks)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -128,6 +128,10 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-115** | Med | Pinning a thread reply from main-channel search left the search row stale | Pin, rollback, and server-mismatch paths also patch `searchExtraHits` |
 | **P33-116** | Med | Open main-channel search missed live thread replies | Channel INSERT appends matching thread replies into the extra-hit list |
 | **P33-117** | Med | Arrow-up edit ignored the active search filter | Empty-composer Arrow-up uses the visible search results |
+| **P33-118** | High | Category channel inserts could skip sync and ignore private category overrides | Inserts into a category inherit the live map unless the actor writes a nonempty unsynced custom map |
+| **P33-119** | High | Duplicating a synced channel unsynced the copy when the actor had Manage Permissions | Synced sources stay inherited, and Duplicate hides when the category is not fully viewable |
+| **P33-120** | Med | Server Settings Create Channel could default onto a mixed-visibility category | The default is the first fully manageable category, otherwise No category |
+| **P33-121** | Med | Timed-out managers still saw enabled channel and role write controls | Create, rename, delete, match category, and New Role stay locked while timed out |
 
 ## Pass 32
 

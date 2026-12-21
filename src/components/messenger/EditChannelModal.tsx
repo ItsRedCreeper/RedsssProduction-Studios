@@ -54,6 +54,8 @@ type EditChannelModalProps = {
   actorIsAdmin?: boolean;
   /** When false, overview stays editable and permission overwrites stay locked. */
   canEditPermissions?: boolean;
+  /** When false, Duplicate is hidden because the category is not fully viewable. */
+  canDuplicate?: boolean;
   /** Sibling channel names for duplicate rename checks. */
   existingNames?: string[];
   onClose: () => void;
@@ -113,6 +115,7 @@ export function EditChannelModal({
   actorUserId,
   actorIsAdmin = false,
   canEditPermissions = true,
+  canDuplicate = true,
   existingNames = [],
   onClose,
   onSaved,
@@ -384,13 +387,19 @@ export function EditChannelModal({
       copyName = `${baseName.slice(0, CHANNEL_NAME_MAX - tail.length)}${tail}`;
       suffix += 1;
     }
+    if (!canDuplicate) {
+      setSaving(false);
+      setError("You cannot duplicate a channel in a category you cannot fully view.");
+      return;
+    }
+    const keepSynced = Boolean(channel.permissions_synced && categoryFilter);
     let inheritedOverrides = categoryFilter
       ? asChannelOverrides(
           categories.find((item) => item.id === categoryFilter)
             ?.permission_overrides,
         )
       : {};
-    if (!canEditPermissions && categoryFilter) {
+    if ((keepSynced || !canEditPermissions) && categoryFilter) {
       const { data: liveCategory } = await supabase
         .from("channel_categories")
         .select("permission_overrides")
@@ -411,13 +420,12 @@ export function EditChannelModal({
         category_id: categoryFilter,
         topic: topic.trim() || channel.topic,
         position: insertPosition,
-        // Unsynced overwrite copies need Manage Permissions. Otherwise inherit.
-        permission_overrides: canEditPermissions
-          ? overrides
-          : inheritedOverrides,
+        // Synced sources stay inherited. Unsynced copies keep their overwrite map.
+        permission_overrides:
+          keepSynced || !canEditPermissions ? inheritedOverrides : overrides,
         slowmode_seconds: slowmode,
         nsfw,
-        permissions_synced: canEditPermissions ? false : Boolean(categoryFilter),
+        permissions_synced: keepSynced || (!canEditPermissions && Boolean(categoryFilter)),
       })
       .select("*")
       .single();
@@ -600,7 +608,7 @@ export function EditChannelModal({
                 </span>
               </label>
               <div className="flex flex-wrap justify-between gap-2 pt-1">
-                {onDuplicated ? (
+                {onDuplicated && canDuplicate ? (
                   <button
                     type="button"
                     disabled={saving}
