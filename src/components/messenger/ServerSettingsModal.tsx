@@ -1340,17 +1340,20 @@ export function ServerSettingsModal({
         : new Date(
             Date.now() + Number(banDurationHours) * 60 * 60 * 1000,
           ).toISOString();
-    const { error: banError } = await supabase.from("server_bans").upsert({
-      server_id: server.id,
-      user_id: memberId,
-      banned_by: userId,
-      reason: banReason.trim() || null,
-      delete_message_seconds: deleteSeconds,
-      expires_at: expiresAt,
-    });
-    if (banError) {
+    const { data: bannedRows, error: banError } = await supabase
+      .from("server_bans")
+      .upsert({
+        server_id: server.id,
+        user_id: memberId,
+        banned_by: userId,
+        reason: banReason.trim() || null,
+        delete_message_seconds: deleteSeconds,
+        expires_at: expiresAt,
+      })
+      .select("user_id");
+    if (banError || !bannedRows?.length) {
       setSaving(false);
-      setError(banError.message);
+      setError(banError?.message ?? "Could not ban that member.");
       return;
     }
     if (deleteSeconds > 0) {

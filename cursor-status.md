@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 synced channel insert inheritance)
+**Last updated:** 2026-12-20 (Pass 33 timeout, AutoMod, DM, ban, and password fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -97,6 +97,14 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-84** | High | Ignored occupants were audible and visible in server voice until block and ignore lists loaded | Voice join and restore wait for those lists, and remote media stays detached until they are ready |
 | **P33-85** | High | Granting Speak mid-session unlocked the UI without reminting the LiveKit token | Speak restore remints a publish token and reconnects before mic, camera, and screen unlock |
 | **P33-86** | High | Synced channel create and duplicate could keep a stale client overwrite map and unsync the new channel | Synced inserts inherit the live category map, create and duplicate re-read that category first, and the sync trigger runs before manage-scope checks |
+| **P33-87** | High | Ban upsert treated a 0-row write as success and could kick without an active ban | Ban requires a returned `server_bans` row before membership delete, message purge, or UI updates |
+| **P33-88** | High | A failed other-session revoke after password change retried with the old password | After a successful password update, retry only signs out other sessions |
+| **P33-89** | High | Avatar and banner GIF blocking was client-only | `profile-assets` rejects GIF uploads, and profile URL checks reject `.gif` paths |
+| **P33-90** | High | Timed-out members could delete channel attachments after leave or kick | `member_is_timed_out` also honors unexpired `timeout_carryover` rows |
+| **P33-91** | High | Closed DM URLs still loaded history into the client | History, reconnect, realtime, and older paging wait until the conversation is actually open |
+| **P33-92** | High | Unread badges could include blocked or ignored senders before relation lists loaded | DM and channel INSERT handlers skip unread bumps until those lists are ready, then refresh |
+| **P33-93** | High | AutoMod mention expansion ignored Unicode-blank nicknames and rewrote `\\` in labels | Expansion uses the same trim as the UI and plain token replace |
+| **P33-94** | High | Manage Messages could insert arbitrary channel system messages | Client `is_system` inserts must match the pin-notice suffix |
 
 ## Pass 32
 

@@ -102,6 +102,8 @@ export function AccountSettingsModal({
   );
 
   const [currentPassword, setCurrentPassword] = useState("");
+  const [passwordUpdatedPendingRevoke, setPasswordUpdatedPendingRevoke] =
+    useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -139,6 +141,7 @@ export function AccountSettingsModal({
     setCurrentPassword("");
     setNewPassword("");
     setConfirmPassword("");
+    setPasswordUpdatedPendingRevoke(false);
     setError(null);
     setSuccess(null);
     setBusy(false);
@@ -341,50 +344,55 @@ export function AccountSettingsModal({
       setError("No email on this account.");
       return;
     }
-    if (!currentPassword || !newPassword || !confirmPassword) {
-      setError("All password fields are required.");
-      return;
-    }
-    if (newPassword.length < PASSWORD_MIN) {
-      setError(`New password must be at least ${PASSWORD_MIN} characters.`);
-      return;
-    }
-    if (newPassword.length > PASSWORD_MAX) {
-      setError(`New password must be ${PASSWORD_MAX} characters or fewer.`);
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setError("New password and confirmation do not match.");
-      return;
-    }
-    if (newPassword === currentPassword) {
-      setError("New password must be different from your current password.");
-      return;
+    if (!passwordUpdatedPendingRevoke) {
+      if (!currentPassword || !newPassword || !confirmPassword) {
+        setError("All password fields are required.");
+        return;
+      }
+      if (newPassword.length < PASSWORD_MIN) {
+        setError(`New password must be at least ${PASSWORD_MIN} characters.`);
+        return;
+      }
+      if (newPassword.length > PASSWORD_MAX) {
+        setError(`New password must be ${PASSWORD_MAX} characters or fewer.`);
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        setError("New password and confirmation do not match.");
+        return;
+      }
+      if (newPassword === currentPassword) {
+        setError("New password must be different from your current password.");
+        return;
+      }
     }
 
     setBusy(true);
     const supabase = createClient();
     try {
-      const { error: verifyError } = await supabase.auth.signInWithPassword({
-        email,
-        password: currentPassword,
-      });
-      if (verifyError) {
-        setError(
-          verifyError.message.toLowerCase().includes("invalid login")
-            ? "Current password is incorrect."
-            : verifyError.message,
-        );
-        return;
-      }
+      if (!passwordUpdatedPendingRevoke) {
+        const { error: verifyError } = await supabase.auth.signInWithPassword({
+          email,
+          password: currentPassword,
+        });
+        if (verifyError) {
+          setError(
+            verifyError.message.toLowerCase().includes("invalid login")
+              ? "Current password is incorrect."
+              : verifyError.message,
+          );
+          return;
+        }
 
-      const { error: updateError } = await supabase.auth.updateUser({
-        password: newPassword,
-        current_password: currentPassword,
-      });
-      if (updateError) {
-        setError(updateError.message);
-        return;
+        const { error: updateError } = await supabase.auth.updateUser({
+          password: newPassword,
+          current_password: currentPassword,
+        });
+        if (updateError) {
+          setError(updateError.message);
+          return;
+        }
+        setPasswordUpdatedPendingRevoke(true);
       }
 
       const { error: revokeError } = await supabase.auth.signOut({
@@ -400,6 +408,7 @@ export function AccountSettingsModal({
         return;
       }
 
+      setPasswordUpdatedPendingRevoke(false);
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
@@ -663,7 +672,11 @@ export function AccountSettingsModal({
                     disabled={actionBusy}
                     className="rounded-md bg-accent px-4 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-60"
                   >
-                    {busy ? "Updating…" : "Update Password"}
+                    {busy
+                      ? "Updating…"
+                      : passwordUpdatedPendingRevoke
+                        ? "Sign out other sessions"
+                        : "Update Password"}
                   </button>
                 </form>
               ) : (

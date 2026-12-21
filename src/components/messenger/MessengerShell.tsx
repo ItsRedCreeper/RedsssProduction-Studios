@@ -949,6 +949,8 @@ export function MessengerShell({
       (!!activeThread && !activeThread.isGroup && !activeThread.otherUserId));
   const dmConversationUnavailable =
     dmInboxPending || dmThreadMissing || dmPeerHidden;
+  const dmConversationUnavailableRef = useRef(dmConversationUnavailable);
+  dmConversationUnavailableRef.current = dmConversationUnavailable;
   const dmRelationPending =
     dmMode &&
     (!activeThread || !activeThread.isGroup) &&
@@ -1344,7 +1346,7 @@ export function MessengerShell({
           }
         }
       }
-      if (activeConversationId) {
+      if (activeConversationId && !dmConversationUnavailableRef.current) {
         const conversationId = activeConversationId;
         const dmFetchStartedAt = Date.now();
         const supabase = createClient();
@@ -2100,11 +2102,14 @@ export function MessengerShell({
             user_id?: string | null;
             is_system?: boolean | null;
           };
+          const listsReady =
+            relationListsReadyRef.current && inboundReadyRef.current;
           const hiddenSender =
-            !!row.user_id &&
-            (blockedIdsRef.current.includes(row.user_id) ||
-              ignoredIdsRef.current.includes(row.user_id) ||
-              inboundBlockedIdsRef.current.includes(row.user_id));
+            !listsReady ||
+            (!!row.user_id &&
+              (blockedIdsRef.current.includes(row.user_id) ||
+                ignoredIdsRef.current.includes(row.user_id) ||
+                inboundBlockedIdsRef.current.includes(row.user_id)));
           // Still refresh inbox for new threads; skip preview/unread for hidden senders.
           if (!hiddenSender) {
             patchThreadPreview(row);
@@ -2308,6 +2313,11 @@ export function MessengerShell({
     },
     [user, refreshThreads],
   );
+
+  useEffect(() => {
+    if (!relationListsReady || !inboundReady) return;
+    void unreadFeedRef.current?.refresh();
+  }, [relationListsReady, inboundReady]);
 
   useEffect(() => {
     if (!user || pane !== "home" || !activeConversationId) return;
@@ -3499,10 +3509,12 @@ export function MessengerShell({
             )
           ) {
             if (
-              row.user_id &&
-              (blockedIdsRef.current.includes(row.user_id) ||
-                ignoredIdsRef.current.includes(row.user_id) ||
-                inboundBlockedIdsRef.current.includes(row.user_id))
+              !relationListsReadyRef.current ||
+              !inboundReadyRef.current ||
+              (row.user_id &&
+                (blockedIdsRef.current.includes(row.user_id) ||
+                  ignoredIdsRef.current.includes(row.user_id) ||
+                  inboundBlockedIdsRef.current.includes(row.user_id)))
             ) {
               return;
             }
@@ -5063,6 +5075,13 @@ export function MessengerShell({
       setReactions([]);
       return;
     }
+    if (dmConversationUnavailable) {
+      setDmMessages([]);
+      setReactions([]);
+      setDmHasMore(false);
+      setLoadingDmMessages(false);
+      return;
+    }
     const conversationId = activeConversationId;
     const requestId = ++dmMessagesRequest.current;
     const supabase = createClient();
@@ -5154,16 +5173,20 @@ export function MessengerShell({
     return () => {
       cancelled = true;
     };
-  }, [activeConversationId]);
+  }, [activeConversationId, dmConversationUnavailable]);
 
   useEffect(() => {
-    if (!activeConversationId) return;
+    if (!activeConversationId || dmConversationUnavailable) return;
     const conversationId = activeConversationId;
     const supabase = createClient();
     let cancelled = false;
 
     function stillCurrent() {
-      return !cancelled && conversationRef.current === conversationId;
+      return (
+        !cancelled &&
+        conversationRef.current === conversationId &&
+        !dmConversationUnavailableRef.current
+      );
     }
 
     const channel = supabase
@@ -5362,7 +5385,7 @@ export function MessengerShell({
       cancelled = true;
       void supabase.removeChannel(channel);
     };
-  }, [activeConversationId, realtimeEpoch]);
+  }, [activeConversationId, dmConversationUnavailable, realtimeEpoch]);
 
   const activeLast = activeChannelId ? lastMessageAt[activeChannelId] : undefined;
 
@@ -7873,7 +7896,14 @@ export function MessengerShell({
   }, [activeThreadId, activeChannelId, previewMode, channelThreads, reconnectTick]);
 
   const loadOlderDm = useCallback(async () => {
-    if (!activeConversationId || loadingOlderMessages || !dmHasMore) return;
+    if (
+      !activeConversationId ||
+      loadingOlderMessages ||
+      !dmHasMore ||
+      dmConversationUnavailable
+    ) {
+      return;
+    }
     const conversationId = activeConversationId;
     const oldest = dmMessages[0]?.created_at;
     if (!oldest) return;
