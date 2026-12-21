@@ -161,6 +161,7 @@ import {
   groupReactions,
   hydrateDmMessageRows,
   fillHiddenReplyAuthors,
+  hydrateMessageRows,
   hydrateMessages,
   loadChannelMessages,
   loadThreadMessages,
@@ -234,6 +235,7 @@ import {
   encodeMentions,
   mentionUsersForEncode,
   uniqueMentionPickerLabel,
+  uniqueRolePickerLabel,
   stripUnauthorizedEveryoneMentions,
   type MentionMaps,
 } from "@/lib/mentions";
@@ -7096,14 +7098,25 @@ export function MessengerShell({
       username: member.username,
       nickname: member.nickname,
     }));
+    const reservedRoleNames = mentionableRoles.map((role) => role.name);
+    const userReservedNames = mentionMembers.flatMap((member) => {
+      const names = [member.username];
+      const nick = member.nickname?.trim();
+      if (nick) names.push(nick);
+      return names;
+    });
     const users = mentionMembers.map((member) => ({
       id: member.id,
-      label: uniqueMentionPickerLabel(member, mentionMembers),
+      label: uniqueMentionPickerLabel(
+        member,
+        mentionMembers,
+        reservedRoleNames,
+      ),
       kind: "user" as const,
     }));
     const roles = mentionableRoles.map((role) => ({
       id: role.id,
-      label: role.name,
+      label: uniqueRolePickerLabel(role, mentionableRoles, userReservedNames),
       kind: "role" as const,
     }));
     const channelItems = visibleChannels
@@ -8288,7 +8301,8 @@ export function MessengerShell({
     void (async () => {
       const supabase = createClient();
       const safeNeedle = searchNeedle.replace(/[%_]/g, "");
-      const [{ data: contentHits, error: contentError }, { data: recentHits, error: recentError }] =
+      const cutoff = enforceLiveHistoryWindow ? Date.now() - 60_000 : null;
+      const [{ data: contentHits, error: contentError }, { data: pollHits, error: pollError }] =
         await Promise.all([
           supabase
             .from("messages")
@@ -8297,28 +8311,71 @@ export function MessengerShell({
             .not("thread_id", "is", null)
             .ilike("content", `%${safeNeedle}%`)
             .order("created_at", { ascending: false })
-            .limit(40),
+            .limit(80),
           supabase
             .from("messages")
             .select("*")
             .eq("channel_id", channelId)
             .not("thread_id", "is", null)
+            .filter("poll::text", "ilike", `%${safeNeedle}%`)
             .order("created_at", { ascending: false })
-            .limit(80),
+            .limit(40),
         ]);
-      if (cancelled || (contentError && recentError)) return;
-      const merged = new Map<string, (typeof recentHits extends (infer R)[] | null ? R : never)>();
-      for (const row of [...(contentHits ?? []), ...(recentHits ?? [])]) {
+      if (cancelled || (contentError && pollError)) return;
+      const merged = new Map<string, NonNullable<typeof contentHits>[number]>();
+      for (const row of [...(contentHits ?? []), ...(pollHits ?? [])]) {
         merged.set(row.id, row);
       }
-      const cutoff = enforceLiveHistoryWindow ? Date.now() - 60_000 : null;
+      const pageSize = 80;
+      for (let page = 0; page < 20; page += 1) {
+        const from = page * pageSize;
+        const { data: pageRows, error: pageError } = await supabase
+          .from("messages")
+          .select("*")
+          .eq("channel_id", channelId)
+          .not("thread_id", "is", null)
+          .order("created_at", { ascending: false })
+          .range(from, from + pageSize - 1);
+        if (cancelled) return;
+        if (pageError) break;
+        for (const row of pageRows ?? []) merged.set(row.id, row);
+        if (!pageRows || pageRows.length < pageSize) break;
+        const oldest = pageRows[pageRows.length - 1];
+        if (
+          cutoff != null &&
+          oldest &&
+          Date.parse(oldest.created_at) < cutoff
+        ) {
+          break;
+        }
+      }
       const rows = [...merged.values()].filter(
         (row) =>
           cutoff == null || Date.parse(row.created_at) >= cutoff,
       );
-      const profiles = await loadProfiles(rows.map((row) => row.user_id));
+      const extrasHydrated = await hydrateMessageRows(rows);
       if (cancelled) return;
-      const extras = hydrateMessages(rows, profiles);
+      const extras = extrasHydrated.map((message) => {
+        if (!cutoff || !message.reply_to) return message;
+        const parent =
+          extrasHydrated.find((row) => row.id === message.reply_to?.id) ??
+          messagesRef.current.find((row) => row.id === message.reply_to?.id) ??
+          rows.find((row) => row.id === message.reply_to?.id);
+        const parentAt = parent ? Date.parse(parent.created_at) : NaN;
+        if (
+          message.reply_to.content !== "Original message was deleted." &&
+          (Number.isNaN(parentAt) || parentAt < cutoff)
+        ) {
+          return {
+            ...message,
+            reply_to: {
+              ...message.reply_to,
+              content: "Original message was deleted.",
+            },
+          };
+        }
+        return message;
+      });
       setSearchExtraHits(extras);
       const extraIds = extras.map((row) => row.id);
       if (extraIds.length === 0) return;
@@ -8560,9 +8617,14 @@ export function MessengerShell({
       searchPageRef.current = { key: "", count: 0 };
       return;
     }
+    const mainChannelMatchCount = threadScopedMessages.filter((message) =>
+      messageMatchesSearch(message, searchNeedle),
+    ).length;
     const matchCount = dmMode
       ? visibleDmMessages.length
-      : visibleMessages.length;
+      : activeThreadId
+        ? visibleMessages.length
+        : mainChannelMatchCount;
     if (matchCount > 0 || loadingOlderMessages) return;
     const canPage = dmMode
       ? dmHasMore
@@ -8583,6 +8645,7 @@ export function MessengerShell({
     dmMode,
     visibleDmMessages.length,
     visibleMessages.length,
+    threadScopedMessages,
     loadingOlderMessages,
     dmHasMore,
     activeThreadId,
@@ -9244,7 +9307,7 @@ export function MessengerShell({
     const encoded = withEmojis
       ? encodeMentions(withEmojis, {
           users: mentionUsersForEncode(
-            members
+            visibleMembers
               .filter((member) => !isMessageHidden(member.user_id))
               .map((member) => ({
                 id: member.user_id,
@@ -9697,7 +9760,9 @@ export function MessengerShell({
         : thread?.otherUserId
           ? [thread.otherUserId, user.id]
           : [user.id]
-      ).map((id) => ({
+      )
+        .filter((id) => id === user.id || !isMessageHidden(id))
+        .map((id) => ({
         id,
         username:
           id === user.id
@@ -10064,7 +10129,7 @@ export function MessengerShell({
     );
     const encoded = encodeMentions(withEmojis, {
       users: mentionUsersForEncode(
-        members
+        visibleMembers
           .filter((member) => !isMessageHidden(member.user_id))
           .map((member) => ({
             id: member.user_id,
@@ -10184,6 +10249,7 @@ export function MessengerShell({
               : [user?.id ?? ""]
           )
             .filter(Boolean)
+            .filter((id) => id === user?.id || !isMessageHidden(id))
             .map((id) => ({
               id,
               username:

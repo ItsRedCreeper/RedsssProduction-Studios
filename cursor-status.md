@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 Friends and DM ignore/inbox fixes)
+**Last updated:** 2026-12-20 (Pass 33 search, mention, and extra-hit fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -71,6 +71,12 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-56** | High | A conversation missing from the inbox, including a newly created group, showed Unavailable | New groups wait for the inbox refresh, and a participant row that is not loaded yet stays on Checking |
 | **P33-57** | Med | A group DM not yet in the inbox painted as a 1:1 unread | Unknown conversations skip the optimistic unread row and wait for the summary refresh |
 | **P33-58** | Med | A failed favorites fetch cleared every star | Failed favorite loads keep the previous set |
+| **P33-59** | High | A matching thread extra hit stopped main-channel search from paging older history | Main-channel search pages while loaded main-channel matches are empty, ignoring extra hits |
+| **P33-60** | High | Thread extra hits only searched the newest content window, so older decoded or poll matches never appeared | Extra hits query poll text and page older thread rows, then match decoded text like the timeline |
+| **P33-61** | High | Extra thread hits stubbed reply parents as deleted, so jump-to-reply died | Extra hits hydrate with parent fetch and the same history-window quote stub as the timeline |
+| **P33-63** | High | Channel mention encode used every server member, including people who cannot view the channel | Send and edit encode against the same visible, unhidden members as the picker |
+| **P33-64** | High | A unique user nick that matched a role name encoded as a role ping | Picker uniqueness counts role names, colliding labels insert ID tokens, and encode skips colliding user labels and duplicate role names |
+| **P33-65** | Med | DM mention encode still bound hidden members the picker had dropped | DM send and edit encode only unhidden participants |
 
 ## Pass 32
 

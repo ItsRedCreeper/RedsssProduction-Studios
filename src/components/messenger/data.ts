@@ -384,7 +384,7 @@ export async function hydrateDmMessageRows(
   );
 }
 
-async function hydrateMessageRows(
+export async function hydrateMessageRows(
   rowsNewestFirst: Tables<"messages">[],
 ) {
   const rows = [...rowsNewestFirst].reverse();

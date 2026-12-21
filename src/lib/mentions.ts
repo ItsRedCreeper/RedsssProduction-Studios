@@ -16,6 +16,7 @@ export type MentionUser = { id: string; username: string };
 export function uniqueMentionPickerLabel(
   member: { id: string; username: string; nickname?: string | null },
   members: { id: string; username: string; nickname?: string | null }[],
+  reservedNames: string[] = [],
 ): string {
   const counts = new Map<string, number>();
   for (const row of members) {
@@ -28,12 +29,33 @@ export function uniqueMentionPickerLabel(
       if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
     }
   }
+  for (const reserved of reservedNames) {
+    const key = reserved.trim().toLowerCase();
+    if (!key) continue;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
   const nick = member.nickname?.trim() ?? "";
   if (nick && (counts.get(nick.toLowerCase()) ?? 0) === 1) return nick;
   if ((counts.get(member.username.trim().toLowerCase()) ?? 0) === 1) {
     return member.username;
   }
   return `<@${member.id}>`;
+}
+
+export function uniqueRolePickerLabel(
+  role: { id: string; name: string },
+  roles: { id: string; name: string }[],
+  reservedNames: string[] = [],
+): string {
+  const key = role.name.trim().toLowerCase();
+  if (!key) return `<@&${role.id}>`;
+  const duplicate =
+    roles.filter((row) => row.name.trim().toLowerCase() === key).length !== 1;
+  const reserved = reservedNames.some(
+    (name) => name.trim().toLowerCase() === key,
+  );
+  if (duplicate || reserved) return `<@&${role.id}>`;
+  return role.name;
 }
 
 export function mentionUsersForEncode(
@@ -117,9 +139,16 @@ export function encodeMentions(
       next = next.replace(re, `<#${channel.id}>`);
     }
 
+    const roleCounts = new Map<string, number>();
+    for (const role of opts.roles) {
+      const key = role.name.trim().toLowerCase();
+      if (!key) continue;
+      roleCounts.set(key, (roleCounts.get(key) ?? 0) + 1);
+    }
     const roles = [...opts.roles].sort((a, b) => b.name.length - a.name.length);
     for (const role of roles) {
       if (!role.name || isBroadcastMentionName(role.name)) continue;
+      if ((roleCounts.get(role.name.trim().toLowerCase()) ?? 0) !== 1) continue;
       const re = new RegExp(
         `@${escapeRegExp(role.name)}(?=$|[\\s.,!?;:])`,
         "gi",
@@ -127,6 +156,11 @@ export function encodeMentions(
       next = next.replace(re, `<@&${role.id}>`);
     }
 
+    const reservedRoleNames = new Set(
+      opts.roles
+        .map((role) => role.name.trim().toLowerCase())
+        .filter(Boolean),
+    );
     const labelCounts = new Map<string, number>();
     for (const user of opts.users) {
       const key = user.username.trim().toLowerCase();
@@ -139,6 +173,9 @@ export function encodeMentions(
     for (const user of users) {
       if (!user.username || isBroadcastMentionName(user.username)) continue;
       if ((labelCounts.get(user.username.trim().toLowerCase()) ?? 0) !== 1) {
+        continue;
+      }
+      if (reservedRoleNames.has(user.username.trim().toLowerCase())) {
         continue;
       }
       const re = new RegExp(
