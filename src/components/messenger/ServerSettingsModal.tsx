@@ -84,6 +84,7 @@ import {
   canModerateMember,
   NEUTRAL_ROLE_COLOR,
 } from "@/lib/roles";
+import { loadFullyManageableCategoryIds } from "@/lib/category-access";
 import type {
   Category,
   Channel,
@@ -138,11 +139,16 @@ type ServerSettingsModalProps = {
   canManageEmojis?: boolean;
   /** Caller's role ids — used for Discord-style hierarchy checks. */
   actorRoleIds?: string[];
+  /** Timed-out managers can open settings, but writes stay locked. */
+  isTimedOut?: boolean;
   onClose: () => void;
   onServerUpdated: (server: Server) => void;
   /** Owner deleted the server — parent should leave settings and refresh rail. */
   onServerDeleted?: (serverId: string) => void;
-  onChannelsChanged: (channels: Channel[], categories: Category[]) => void;
+  onChannelsChanged: (
+    channels: Channel[] | ((prev: Channel[]) => Channel[]),
+    categories: Category[] | ((prev: Category[]) => Category[]),
+  ) => void;
   onMembersChanged: (members: MemberView[]) => void;
   onRolesChanged?: (roles: Role[]) => void;
   onEmojisChanged?: () => void;
@@ -169,6 +175,7 @@ export function ServerSettingsModal({
   canCreateInvites = false,
   canManageEmojis = false,
   actorRoleIds = [],
+  isTimedOut = false,
   onClose,
   onServerUpdated,
   onServerDeleted,
@@ -253,8 +260,12 @@ export function ServerSettingsModal({
       expires_at: string | null;
       created_at: string;
       username?: string;
+      banned_by?: string | null;
     }[]
   >([]);
+  const [manageableCategoryIds, setManageableCategoryIds] = useState<Set<string>>(
+    new Set(),
+  );
   const [inviteExpiryHours, setInviteExpiryHours] = useState<number | "never">(
     168,
   );
@@ -266,6 +277,7 @@ export function ServerSettingsModal({
   const emojiFileRef = useRef<HTMLInputElement | null>(null);
   const creatingInvite = useRef(false);
 
+  const writesLocked = isTimedOut && !isOwner;
   const canEditOverview = isOwner || canManageServer;
   const actorPerms = isOwner
     ? (Object.fromEntries(
@@ -396,7 +408,7 @@ export function ServerSettingsModal({
             .order("name", { ascending: true }),
           supabase
             .from("server_bans")
-            .select("user_id, reason, expires_at, created_at")
+            .select("user_id, reason, expires_at, created_at, banned_by")
             .eq("server_id", server.id)
             .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
             .order("created_at", { ascending: false }),
@@ -492,6 +504,17 @@ export function ServerSettingsModal({
 
   useEffect(() => {
     if (!open) return;
+    let cancelled = false;
+    void loadFullyManageableCategoryIds(server.id).then((ids) => {
+      if (!cancelled) setManageableCategoryIds(ids);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, server.id, categories]);
+
+  useEffect(() => {
+    if (!open) return;
     const supabase = createClient();
     const channel = supabase
       .channel(`settings-roles:${server.id}`)
@@ -575,6 +598,11 @@ export function ServerSettingsModal({
   if (!open) return null;
 
   async function saveOverview(event: FormEvent) {
+    if (writesLocked) {
+      event.preventDefault();
+      setError("You are timed out in this server.");
+      return;
+    }
     event.preventDefault();
     const trimmed = name.trim();
     if (trimmed.length < SERVER_NAME_MIN) {
@@ -815,6 +843,21 @@ export function ServerSettingsModal({
   }
 
   async function clearTimeout(memberId: string) {
+    if (writesLocked) {
+      setError("You are timed out in this server.");
+      return;
+    }
+    if (memberId === server.owner_id || memberId === userId) return;
+    const target = members.find((member) => member.user_id === memberId);
+    if (
+      target &&
+      !canModerateMember(roles, actorRoleIds, target.roleIds, { isOwner })
+    ) {
+      setError(
+        "You can't remove a timeout from someone with an equal or higher role than yours.",
+      );
+      return;
+    }
     setError(null);
     const supabase = createClient();
     const { data: updatedRows, error: updateError } = await supabase
@@ -1068,8 +1111,48 @@ export function ServerSettingsModal({
     setConfirmRoleId(null);
   }
 
+  function canEditMemberRoles(member: MemberView) {
+    if (writesLocked) return false;
+    if (!(canManageRoles || isOwner)) return false;
+    if (isOwner) return true;
+    if (member.user_id === server.owner_id) return false;
+    if (member.user_id === userId) return true;
+    return canModerateMember(roles, actorRoleIds, member.roleIds, { isOwner });
+  }
+
+  function canUnbanRow(ban: { banned_by?: string | null }) {
+    if (writesLocked) return false;
+    if (!(canBanMembers || isOwner)) return false;
+    if (isOwner || actorPerms.ADMINISTRATOR) return true;
+    if (!ban.banned_by || ban.banned_by === userId) return true;
+    if (ban.banned_by === server.owner_id) return false;
+    const banner = members.find((member) => member.user_id === ban.banned_by);
+    if (!banner) return true;
+    return canModerateMember(roles, actorRoleIds, banner.roleIds, { isOwner });
+  }
+
+  function canDeleteInviteRow(invite: Invite) {
+    if (writesLocked) return false;
+    return isOwner || canManageServer || invite.creator_id === userId;
+  }
+
+  function canFullyManageCategory(categoryId: string) {
+    if (writesLocked) return false;
+    if (isOwner || actorPerms.ADMINISTRATOR) return true;
+    return manageableCategoryIds.has(categoryId);
+  }
+
   async function assignRole(memberId: string, roleId: string) {
     if (!roleId) return;
+    if (writesLocked) {
+      setError("You are timed out in this server.");
+      return;
+    }
+    const targetMember = members.find((item) => item.user_id === memberId);
+    if (targetMember && !canEditMemberRoles(targetMember)) {
+      setError("You can only manage roles for members below your highest role.");
+      return;
+    }
     const targetRole = roles.find((role) => role.id === roleId);
     if (
       targetRole &&
@@ -1125,6 +1208,15 @@ export function ServerSettingsModal({
   }
 
   async function removeRole(memberId: string, roleId: string) {
+    if (writesLocked) {
+      setError("You are timed out in this server.");
+      return;
+    }
+    const targetMember = members.find((item) => item.user_id === memberId);
+    if (targetMember && !canEditMemberRoles(targetMember)) {
+      setError("You can only manage roles for members below your highest role.");
+      return;
+    }
     const target = roles.find((role) => role.id === roleId);
     if (target?.is_default) {
       setError("The @everyone role cannot be removed from members.");
@@ -1281,6 +1373,11 @@ export function ServerSettingsModal({
 
   async function unbanMember(memberId: string) {
     if (!canBanMembers && !isOwner) return;
+    const ban = bans.find((row) => row.user_id === memberId);
+    if (ban && !canUnbanRow(ban)) {
+      setError("You can't lift a ban placed by the owner or a member at or above your highest role.");
+      return;
+    }
     setError(null);
     const supabase = createClient();
     const { data: deletedBans, error: deleteError } = await supabase
@@ -1336,6 +1433,11 @@ export function ServerSettingsModal({
   }
 
   async function deleteInvite(inviteId: string) {
+    const invite = invites.find((row) => row.id === inviteId);
+    if (invite && !canDeleteInviteRow(invite)) {
+      setError("You can only revoke invites you created.");
+      return;
+    }
     setError(null);
     const supabase = createClient();
     const { data: deletedRows, error: deleteError } = await supabase
@@ -1405,8 +1507,8 @@ export function ServerSettingsModal({
       return;
     }
     onChannelsChanged(
-      channels.map((item) => (item.id === channel.id ? data : item)),
-      categories,
+      (prev) => prev.map((item) => (item.id === channel.id ? data : item)),
+      (prev) => prev,
     );
   }
 
@@ -1448,11 +1550,18 @@ export function ServerSettingsModal({
       setError(insertError?.message ?? "Could not create category.");
       return;
     }
-    onChannelsChanged(channels, [...categories, data].sort(byPosition));
+    onChannelsChanged(
+      (prev) => prev,
+      (prev) => [...prev, data].sort(byPosition),
+    );
     setCategoryName("");
   }
 
   async function renameCategory(category: Category, nextName: string) {
+    if (!canFullyManageCategory(category.id)) {
+      setError("You cannot manage a category that has a channel you cannot view.");
+      return;
+    }
     const trimmed = nextName.trim();
     if (!trimmed || trimmed === category.name) return;
     if (trimmed.length < CATEGORY_NAME_MIN) {
@@ -1472,16 +1581,25 @@ export function ServerSettingsModal({
       .select("*")
       .single();
     if (updateError || !data) {
-      setError(updateError?.message ?? "Could not rename category.");
+      setError(
+        /permission|row-level security|0 rows/i.test(updateError?.message ?? "")
+          ? "You cannot manage a category that has a channel you cannot view."
+          : (updateError?.message ?? "Could not rename category."),
+      );
       return;
     }
     onChannelsChanged(
-      channels,
-      categories.map((item) => (item.id === category.id ? data : item)).sort(byPosition),
+      (prev) => prev,
+      (prev) =>
+        prev.map((item) => (item.id === category.id ? data : item)).sort(byPosition),
     );
   }
 
   async function deleteCategory(categoryId: string) {
+    if (!canFullyManageCategory(categoryId)) {
+      setError("You cannot manage a category that has a channel you cannot view.");
+      return;
+    }
     setError(null);
     const supabase = createClient();
     // Delete the category only. The BEFORE DELETE trigger materializes synced
@@ -1492,21 +1610,37 @@ export function ServerSettingsModal({
       .eq("id", categoryId)
       .select("id");
     if (deleteError || !deletedRows?.length) {
-      setError(deleteError?.message ?? "Could not delete that category.");
+      setError(
+        /permission|row-level security|0 rows/i.test(deleteError?.message ?? "")
+          ? "You cannot manage a category that has a channel you cannot view."
+          : (deleteError?.message ?? "Could not delete that category."),
+      );
       return;
     }
-    const { data: refreshedChannels } = await supabase
-      .from("channels")
-      .select("*")
-      .eq("server_id", server.id);
+    const [{ data: refreshedChannels }, { data: refreshedCategories }] =
+      await Promise.all([
+        supabase.from("channels").select("*").eq("server_id", server.id),
+        supabase.from("channel_categories").select("*").eq("server_id", server.id),
+      ]);
+    if (refreshedChannels && refreshedCategories) {
+      onChannelsChanged(
+        refreshedChannels as Channel[],
+        (refreshedCategories as Category[]).sort(byPosition),
+      );
+      return;
+    }
     onChannelsChanged(
-      (refreshedChannels as typeof channels | null) ??
-        channels.map((channel) =>
+      (prev) =>
+        prev.map((channel) =>
           channel.category_id === categoryId
-            ? { ...channel, category_id: null }
+            ? {
+                ...channel,
+                category_id: null,
+                permissions_synced: false,
+              }
             : channel,
         ),
-      categories.filter((category) => category.id !== categoryId),
+      (prev) => prev.filter((category) => category.id !== categoryId),
     );
   }
 
@@ -1534,6 +1668,11 @@ export function ServerSettingsModal({
     setSaving(true);
     setError(null);
     const supabase = createClient();
+    if (channelCategoryId && !canFullyManageCategory(channelCategoryId)) {
+      setSaving(false);
+      setError("You cannot place a channel in a category you cannot fully view.");
+      return;
+    }
     const categoryForChannel = channelCategoryId
       ? categories.find((item) => item.id === channelCategoryId)
       : null;
@@ -1594,7 +1733,10 @@ export function ServerSettingsModal({
       );
       return;
     }
-    onChannelsChanged([...channels, data].sort(byPosition), categories);
+    onChannelsChanged(
+      (prev) => [...prev, data].sort(byPosition),
+      (prev) => prev,
+    );
     setChannelName("");
     setNewChannelPrivate(false);
     if (newChannelPrivate) setPermsChannelId(data.id);
@@ -1608,9 +1750,40 @@ export function ServerSettingsModal({
       setError("You don't have permission to manage category permissions.");
       return;
     }
+    if (!canFullyManageCategory(category.id)) {
+      setError("You cannot manage a category that has a channel you cannot view.");
+      return;
+    }
     setSaving(true);
     setError(null);
     const supabase = createClient();
+    const { data: liveCategory, error: liveError } = await supabase
+      .from("channel_categories")
+      .select("*")
+      .eq("id", category.id)
+      .maybeSingle();
+    if (liveError || !liveCategory) {
+      setSaving(false);
+      setError(liveError?.message ?? "Could not update category permissions.");
+      return;
+    }
+    if (
+      JSON.stringify(liveCategory.permission_overrides ?? {}) !==
+      JSON.stringify(category.permission_overrides ?? {})
+    ) {
+      onChannelsChanged(
+        (prev) => prev,
+        (prev) =>
+          prev
+            .map((item) =>
+              item.id === liveCategory.id ? (liveCategory as Category) : item,
+            )
+            .sort(byPosition),
+      );
+      setSaving(false);
+      setError("This category's permissions changed. Review them and save again.");
+      return;
+    }
     const { data, error: updateError } = await supabase
       .from("channel_categories")
       .update({ permission_overrides: nextOverrides })
@@ -1627,7 +1800,6 @@ export function ServerSettingsModal({
       (channel) =>
         channel.category_id === category.id && channel.permissions_synced,
     );
-    let nextChannels = channels;
     if (synced.length > 0) {
       const { data: syncedRows, error: syncError } = await supabase
         .from("channels")
@@ -1661,21 +1833,22 @@ export function ServerSettingsModal({
         );
         return;
       }
-      nextChannels = channels.map((channel) =>
-        channel.category_id === category.id && channel.permissions_synced
-          ? {
-              ...channel,
-              permission_overrides: data.permission_overrides ?? nextOverrides,
-              permissions_synced: true,
-            }
-          : channel,
-      );
     }
-    setSaving(false);
     onChannelsChanged(
-      nextChannels,
-      categories.map((item) => (item.id === category.id ? data : item)).sort(byPosition),
+      (prev) =>
+        prev.map((channel) =>
+          channel.category_id === category.id && channel.permissions_synced
+            ? {
+                ...channel,
+                permission_overrides: data.permission_overrides ?? nextOverrides,
+                permissions_synced: true,
+              }
+            : channel,
+        ),
+      (prev) =>
+        prev.map((item) => (item.id === category.id ? data : item)).sort(byPosition),
     );
+    setSaving(false);
   }
 
   async function saveChannelOverrides(
@@ -1686,9 +1859,39 @@ export function ServerSettingsModal({
       setError("You don't have permission to manage channel permissions.");
       return;
     }
+    if (writesLocked) {
+      setError("You are timed out in this server.");
+      return;
+    }
     setSaving(true);
     setError(null);
     const supabase = createClient();
+    const { data: liveChannel, error: liveError } = await supabase
+      .from("channels")
+      .select("*")
+      .eq("id", channel.id)
+      .maybeSingle();
+    if (liveError || !liveChannel) {
+      setSaving(false);
+      setError(liveError?.message ?? "Could not update channel permissions.");
+      return;
+    }
+    if (
+      JSON.stringify(liveChannel.permission_overrides ?? {}) !==
+        JSON.stringify(channel.permission_overrides ?? {}) ||
+      Boolean(liveChannel.permissions_synced) !== Boolean(channel.permissions_synced)
+    ) {
+      onChannelsChanged(
+        (prev) =>
+          prev.map((item) =>
+            item.id === liveChannel.id ? (liveChannel as Channel) : item,
+          ),
+        (prev) => prev,
+      );
+      setSaving(false);
+      setError("This channel's permissions changed. Review them and save again.");
+      return;
+    }
     const { data, error: updateError } = await supabase
       .from("channels")
       .update({
@@ -1699,15 +1902,16 @@ export function ServerSettingsModal({
       .eq("id", channel.id)
       .select("*")
       .single();
-    setSaving(false);
     if (updateError || !data) {
+      setSaving(false);
       setError(updateError?.message ?? "Could not update channel permissions.");
       return;
     }
     onChannelsChanged(
-      channels.map((item) => (item.id === channel.id ? data : item)),
-      categories,
+      (prev) => prev.map((item) => (item.id === channel.id ? data : item)),
+      (prev) => prev,
     );
+    setSaving(false);
   }
 
   async function renameChannel(channelId: string) {
@@ -1744,8 +1948,9 @@ export function ServerSettingsModal({
       return;
     }
     onChannelsChanged(
-      channels.map((channel) => (channel.id === channelId ? data : channel)),
-      categories,
+      (prev) =>
+        prev.map((channel) => (channel.id === channelId ? data : channel)),
+      (prev) => prev,
     );
     setEditingChannelId(null);
   }
@@ -1764,8 +1969,8 @@ export function ServerSettingsModal({
       return;
     }
     onChannelsChanged(
-      channels.filter((channel) => channel.id !== channelId),
-      categories,
+      (prev) => prev.filter((channel) => channel.id !== channelId),
+      (prev) => prev,
     );
     setConfirmChannelId(null);
   }
@@ -2163,6 +2368,11 @@ export function ServerSettingsModal({
           </div>
 
           <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-5 py-4 sm:max-w-[45rem]">
+            {writesLocked ? (
+              <p className="mb-3 rounded-md border border-[#f0b232]/40 bg-[#f0b232]/10 px-3 py-2 text-sm text-[#f0b232]">
+                You are timed out in this server. Settings are read-only until the timeout ends.
+              </p>
+            ) : null}
             {error && (
               <p className="mb-3 rounded-md border border-accent/40 bg-accent-muted px-3 py-2 text-sm text-accent">
                 {error}
@@ -2541,12 +2751,14 @@ export function ServerSettingsModal({
                     (() => {
                       const role = roles.find((r) => r.id === selectedRoleId)!;
                       const index = roles.findIndex((r) => r.id === selectedRoleId);
-                      const canEdit = canManageRoleTarget(
-                        roles,
-                        actorRoleIds,
-                        role,
-                        { isOwner },
-                      );
+                      const canEdit =
+                        !writesLocked &&
+                        canManageRoleTarget(
+                          roles,
+                          actorRoleIds,
+                          role,
+                          { isOwner },
+                        );
                       const belowIsDefault =
                         index < roles.length - 1 &&
                         Boolean(roles[index + 1]?.is_default);
@@ -2556,6 +2768,8 @@ export function ServerSettingsModal({
                           role={role}
                           confirm={confirmRoleId === role.id}
                           canEdit={canEdit}
+                          actorPerms={actorPerms}
+                          actorIsAdmin={isOwner || Boolean(actorPerms.ADMINISTRATOR)}
                           canDelete={!role.is_default && canEdit}
                           canMoveUp={
                             !role.is_default &&
@@ -2640,13 +2854,15 @@ export function ServerSettingsModal({
                               </span>
                             ) : null}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => void unbanMember(ban.user_id)}
-                            className="shrink-0 rounded-md px-2 py-1 text-xs hover:bg-white/10"
-                          >
-                            Unban
-                          </button>
+                          {canUnbanRow(ban) ? (
+                            <button
+                              type="button"
+                              onClick={() => void unbanMember(ban.user_id)}
+                              className="shrink-0 rounded-md px-2 py-1 text-xs hover:bg-white/10"
+                            >
+                              Unban
+                            </button>
+                          ) : null}
                         </li>
                       ))}
                     </ul>
@@ -2799,7 +3015,16 @@ export function ServerSettingsModal({
                             Timed out until{" "}
                             {new Date(member.timed_out_until).toLocaleString()}
                           </span>
-                          {(canTimeoutMembers || isOwner) && (
+                          {(canTimeoutMembers || isOwner) &&
+                          !writesLocked &&
+                          member.user_id !== server.owner_id &&
+                          member.user_id !== userId &&
+                          canModerateMember(
+                            roles,
+                            actorRoleIds,
+                            member.roleIds,
+                            { isOwner },
+                          ) ? (
                             <button
                               type="button"
                               onClick={() => void clearTimeout(member.user_id)}
@@ -2807,7 +3032,7 @@ export function ServerSettingsModal({
                             >
                               Remove
                             </button>
-                          )}
+                          ) : null}
                         </div>
                       ) : null}
                       {nickEditId === member.user_id ? (
@@ -2935,7 +3160,12 @@ export function ServerSettingsModal({
                           const role = roleById.get(roleId);
                           // Default Member / @everyone is a permission baseline, not a badge.
                           if (!role || role.is_default) return null;
-                          if (!canManageRoles && !isOwner) {
+                          if (
+                            !canEditMemberRoles(member) ||
+                            !canManageRoleTarget(roles, actorRoleIds, role, {
+                              isOwner,
+                            })
+                          ) {
                             return (
                               <span
                                 key={roleId}
@@ -2972,7 +3202,7 @@ export function ServerSettingsModal({
                             </button>
                           );
                         })}
-                        {(canManageRoles || isOwner) &&
+                        {canEditMemberRoles(member) &&
                           roles.some(
                             (role) =>
                               !role.is_default &&
@@ -3168,14 +3398,16 @@ export function ServerSettingsModal({
                           )}
                           {copiedCode === invite.code ? "Copied" : "Copy"}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => void deleteInvite(invite.id)}
-                          className="rounded-md p-1 text-accent hover:bg-accent-muted"
-                          aria-label="Delete invite"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                        </button>
+                        {canDeleteInviteRow(invite) ? (
+                          <button
+                            type="button"
+                            onClick={() => void deleteInvite(invite.id)}
+                            className="rounded-md p-1 text-accent hover:bg-accent-muted"
+                            aria-label="Delete invite"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          </button>
+                        ) : null}
                       </div>
                       <p className="mt-2 text-xs text-[var(--ms-text-faint)]">
                         {invite.uses}
@@ -3235,10 +3467,12 @@ export function ServerSettingsModal({
                           <CategoryRow
                             category={category}
                             privateCategory={privateCategory}
+                            canManage={canFullyManageCategory(category.id)}
                             onSave={(name) => void renameCategory(category, name)}
                             onDelete={() => void deleteCategory(category.id)}
                             onTogglePerms={
-                              canManageRoles || isOwner
+                              (canManageRoles || isOwner) &&
+                              canFullyManageCategory(category.id)
                                 ? () =>
                                     setPermsCategoryId(
                                       permsOpen ? null : category.id,
@@ -3402,7 +3636,11 @@ export function ServerSettingsModal({
                         className="block min-w-[10rem] rounded-md border border-[#3f4147] bg-[var(--ms-border)] px-3 py-2 text-sm outline-none focus:border-accent/60"
                       >
                         <option value="">No category</option>
-                        {sortedCategories.map((category) => (
+                        {sortedCategories
+                          .filter((category) =>
+                            canFullyManageCategory(category.id),
+                          )
+                          .map((category) => (
                           <option key={category.id} value={category.id}>
                             {category.name}
                           </option>
@@ -4057,6 +4295,8 @@ function RoleRow({
   canDelete = true,
   canMoveUp = false,
   canMoveDown = false,
+  actorPerms,
+  actorIsAdmin = false,
   onMoveUp,
   onMoveDown,
   onSave,
@@ -4070,6 +4310,8 @@ function RoleRow({
   canDelete?: boolean;
   canMoveUp?: boolean;
   canMoveDown?: boolean;
+  actorPerms?: PermissionMap;
+  actorIsAdmin?: boolean;
   onMoveUp: () => void;
   onMoveDown: () => void;
   onSave: (
@@ -4272,7 +4514,12 @@ function RoleRow({
                     <input
                       type="checkbox"
                       checked={Boolean(perms[option.key])}
-                      disabled={!canEdit}
+                      disabled={
+                        !canEdit ||
+                        (!actorIsAdmin &&
+                          Boolean(actorPerms) &&
+                          !actorPerms?.[option.key])
+                      }
                       onChange={(event) =>
                         setPerms((current) => ({
                           ...current,
@@ -4308,12 +4555,14 @@ function RoleRow({
 function CategoryRow({
   category,
   privateCategory,
+  canManage = true,
   onSave,
   onDelete,
   onTogglePerms,
 }: {
   category: Category;
   privateCategory?: boolean;
+  canManage?: boolean;
   onSave: (name: string) => void;
   onDelete: () => void;
   onTogglePerms?: () => void;
@@ -4343,14 +4592,17 @@ function CategoryRow({
         value={name}
         onChange={(event) => setName(event.target.value)}
         maxLength={ROLE_NAME_MAX}
-        className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm uppercase tracking-wide text-white outline-none focus:border-accent/60"
+        disabled={!canManage}
+        className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 text-sm uppercase tracking-wide text-white outline-none focus:border-accent/60 disabled:opacity-70"
       />
-      <DirtySaveButton
-        size="sm"
-        dirty={dirty}
-        label="Save"
-        onClick={() => onSave(name)}
-      />
+      {canManage ? (
+        <DirtySaveButton
+          size="sm"
+          dirty={dirty}
+          label="Save"
+          onClick={() => onSave(name)}
+        />
+      ) : null}
       {onTogglePerms ? (
         <button
           type="button"
@@ -4360,7 +4612,7 @@ function CategoryRow({
           Permissions
         </button>
       ) : null}
-      {confirm ? (
+      {canManage && confirm ? (
         <>
           <button
             type="button"
@@ -4377,7 +4629,7 @@ function CategoryRow({
             Cancel
           </button>
         </>
-      ) : (
+      ) : canManage ? (
         <button
           type="button"
           onClick={() => setConfirm(true)}
@@ -4385,7 +4637,7 @@ function CategoryRow({
         >
           Delete
         </button>
-      )}
+      ) : null}
     </div>
   );
 }

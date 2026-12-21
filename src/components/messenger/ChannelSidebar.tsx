@@ -44,6 +44,8 @@ type ChannelSidebarProps = {
   loading: boolean;
   canLeave: boolean;
   canManageChannels?: boolean;
+  /** Category ids the viewer can rename. Mixed-visibility categories stay read-only. */
+  manageableCategoryIds?: ReadonlySet<string>;
   /** Discover preview: browse channels only. */
   previewMode?: boolean;
   connectedVoiceChannelId: string | null;
@@ -165,6 +167,7 @@ export function ChannelSidebar({
   loading,
   canLeave,
   canManageChannels = false,
+  manageableCategoryIds,
   previewMode = false,
   connectedVoiceChannelId,
   onSelectChannel,
@@ -467,7 +470,15 @@ export function ChannelSidebar({
                         type="button"
                         onClick={() => toggle(section.id)}
                         onDoubleClick={() => {
-                          if (!section.real || !canManageChannels || !onRenameCategory) return;
+                          if (
+                            !section.real ||
+                            !canManageChannels ||
+                            !onRenameCategory ||
+                            (manageableCategoryIds &&
+                              !manageableCategoryIds.has(section.id))
+                          ) {
+                            return;
+                          }
                           setEditingCategoryId(section.id);
                           setEditName(section.name);
                         }}
@@ -484,7 +495,12 @@ export function ChannelSidebar({
                       </button>
                     </HoverTip>
                   )}
-                  {section.real && canManageChannels && onRenameCategory && !editing && (
+                  {section.real &&
+                    canManageChannels &&
+                    onRenameCategory &&
+                    !editing &&
+                    (!manageableCategoryIds ||
+                      manageableCategoryIds.has(section.id)) && (
                     <HoverTip label="Edit Category" delayMs={40}>
                       <button
                         type="button"

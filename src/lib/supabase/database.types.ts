@@ -1013,6 +1013,10 @@ export type Database = {
           type: string
         }[]
       }
+      list_fully_manageable_category_ids: {
+        Args: { p_server_id: string }
+        Returns: string[]
+      }
       list_channel_threads: {
         Args: { p_server_id: string }
         Returns: {

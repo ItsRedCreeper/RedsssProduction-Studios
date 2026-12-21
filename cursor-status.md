@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 routing fixes)
+**Last updated:** 2026-12-20 (Pass 33 settings fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -20,6 +20,16 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-5** | High | A server switch could keep the previous server’s channels and rewrite the URL onto them | Chrome, roles, and catalog use separate generations, the shell stays pending until channels belong to the new server, and catalog errors fall back to the chrome snapshot |
 | **P33-6** | High | Discover preview dropped `preview=1` and `?msg=` / `?thread=` when the open channel disappeared | The preview poll replaces onto the fallback channel with `preview=1` and keeps those deep-link params |
 | **P33-7** | Med | Previous-server stickers and AutoMod rules stayed live after a switch or Home | Server changes and Home clear stickers and AutoMod before the next fetch |
+| **P33-8** | High | Channel and category permission saves wrote a stale overwrite map and could replace a newer catalog | Saves re-read the live row and abort on drift, and catalog updates merge functionally |
+| **P33-9** | High | Category delete still failed when the FK unlink hit Manage Channel scope | The materialize flag stays on through the unlink, and a missing category skip covers the same write |
+| **P33-10** | High | Mixed-visibility categories still offered rename, Delete, and Permissions | Those actions hide unless `list_fully_manageable_category_ids` includes the category |
+| **P33-11** | Med | Channel create and move pickers listed categories the actor cannot place into | Pickers keep only fully viewable categories, and Create Channel maps the placement error |
+| **P33-12** | High | Members could add or remove roles on the owner or equal/higher members | Role pills and Add role follow the same hierarchy as kick and ban |
+| **P33-13** | Med | Timeout Remove ignored hierarchy | Remove shows only for members the actor can moderate |
+| **P33-14** | Med | Unban was offered for bans the actor cannot lift | Bans load `banned_by`, and Unban hides unless the actor placed the ban or outranks the banner |
+| **P33-15** | Med | Role permission toggles looked editable for bits the actor does not hold | Those toggles disable unless the actor is owner or admin |
+| **P33-16** | Med | Invite Delete showed on invites the actor cannot revoke | Delete shows only for the creator, owner, or Manage Server |
+| **P33-17** | High | Timed-out managers still got a fully enabled Server Settings UI | Settings stay open read-only with a timeout notice, and manage actions stay locked |
 
 ## Pass 32
 

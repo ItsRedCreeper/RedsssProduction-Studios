@@ -268,21 +268,53 @@ export function EditChannelModal({
 
   async function savePermissions() {
     if (!channel || !canEditPermissions) return;
-    const live = liveOverrides(channel);
-    if (
-      channel.permissions_synced &&
-      JSON.stringify(overrides) ===
-        JSON.stringify(asChannelOverrides(channel.permission_overrides)) &&
-      JSON.stringify(overrides) !== JSON.stringify(live)
-    ) {
-      setOverrides(live);
-      loadedPermsRef.current = JSON.stringify(live);
-      setError("This channel's permissions changed. Review them and save again.");
-      return;
-    }
     setSaving(true);
     setError(null);
     const supabase = createClient();
+    const { data: liveChannel, error: liveError } = await supabase
+      .from("channels")
+      .select("*")
+      .eq("id", channel.id)
+      .maybeSingle();
+    if (liveError || !liveChannel) {
+      setSaving(false);
+      setError(liveError?.message ?? "Could not save permissions.");
+      return;
+    }
+    let liveCategoryOverrides = categories;
+    if (liveChannel.category_id) {
+      const { data: liveCategory } = await supabase
+        .from("channel_categories")
+        .select("*")
+        .eq("id", liveChannel.category_id)
+        .maybeSingle();
+      if (liveCategory) {
+        liveCategoryOverrides = categories.map((item) =>
+          item.id === liveCategory.id ? (liveCategory as Category) : item,
+        );
+      }
+    }
+    const started = liveOverrides(channel);
+    const current = asChannelOverrides(
+      effectiveChannelOverrides(liveChannel as Channel, liveCategoryOverrides),
+    );
+    if (
+      JSON.stringify(liveChannel.permission_overrides ?? {}) !==
+        JSON.stringify(channel.permission_overrides ?? {}) ||
+      Boolean(liveChannel.permissions_synced) !==
+        Boolean(channel.permissions_synced) ||
+      JSON.stringify(current) !== JSON.stringify(started)
+    ) {
+      const nextLive = asChannelOverrides(
+        effectiveChannelOverrides(liveChannel as Channel, liveCategoryOverrides),
+      );
+      setOverrides(nextLive);
+      loadedPermsRef.current = JSON.stringify(nextLive);
+      onSaved(liveChannel as Channel);
+      setSaving(false);
+      setError("This channel's permissions changed. Review them and save again.");
+      return;
+    }
     const { data, error: updateError } = await supabase
       .from("channels")
       .update({
@@ -292,8 +324,8 @@ export function EditChannelModal({
       .eq("id", channel.id)
       .select("*")
       .single();
-    setSaving(false);
     if (updateError || !data) {
+      setSaving(false);
       setError(updateError?.message ?? "Could not save permissions.");
       return;
     }
@@ -301,6 +333,7 @@ export function EditChannelModal({
     setOverrides(saved);
     loadedPermsRef.current = JSON.stringify(saved);
     onSaved(data);
+    setSaving(false);
   }
 
   async function duplicateChannel() {

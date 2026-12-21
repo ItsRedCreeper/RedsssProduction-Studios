@@ -219,6 +219,7 @@ import {
   mergeRolePermissions,
   PERMISSIONS,
 } from "@/lib/permissions";
+import { loadFullyManageableCategoryIds } from "@/lib/category-access";
 import {
   SESSION_EXPIRED_MESSAGE,
   userFacingActionError,
@@ -588,6 +589,9 @@ export function MessengerShell({
   const [servers, setServers] = useState<Server[]>([]);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [manageableCategoryIds, setManageableCategoryIds] = useState<Set<string>>(
+    new Set(),
+  );
   const [serverRoles, setServerRoles] = useState<Role[]>([]);
   const [members, setMembers] = useState<MemberView[]>([]);
   const [typingUsers, setTypingUsers] = useState<
@@ -759,6 +763,10 @@ export function MessengerShell({
     categories: Category[];
   } | null>(null);
   const catalogReloadRef = useRef<(() => void) | null>(null);
+  const channelsCatalogRef = useRef<Channel[]>([]);
+  const categoriesCatalogRef = useRef<Category[]>([]);
+  channelsCatalogRef.current = channels;
+  categoriesCatalogRef.current = categories;
   const sendRequest = useRef(0);
   const sendLock = useRef(0);
   const sendingRef = useRef(false);
@@ -2631,6 +2639,20 @@ export function MessengerShell({
     router,
     searchParams,
   ]);
+
+  useEffect(() => {
+    if (!activeServerId || !user || previewMode) {
+      setManageableCategoryIds(new Set());
+      return;
+    }
+    let cancelled = false;
+    void loadFullyManageableCategoryIds(activeServerId).then((ids) => {
+      if (!cancelled) setManageableCategoryIds(ids);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeServerId, user, previewMode, categories, channelCatalogTick]);
 
   useEffect(() => {
     if (!activeServerId) {
@@ -8389,6 +8411,14 @@ export function MessengerShell({
       setError("You don't have permission to manage channels.");
       return false;
     }
+    if (isTimedOut) {
+      setError("You are timed out in this server.");
+      return false;
+    }
+    if (!isServerOwner && !myPerms.ADMINISTRATOR && !manageableCategoryIds.has(categoryId)) {
+      setError("You cannot manage a category that has a channel you cannot view.");
+      return false;
+    }
     const trimmed = name.trim();
     if (trimmed.length < CATEGORY_NAME_MIN) {
       setError(
@@ -11191,7 +11221,8 @@ export function MessengerShell({
             loading={false}
             previewMode={previewMode}
             canLeave={manageUiAllowed && activeServer.owner_id !== user?.id}
-            canManageChannels={manageUiAllowed && canManageChannels}
+            canManageChannels={manageUiAllowed && canManageChannels && !isTimedOut}
+            manageableCategoryIds={manageableCategoryIds}
             connectedVoiceChannelId={
               previewMode ? null : connection?.channelId ?? null
             }
@@ -11205,20 +11236,22 @@ export function MessengerShell({
                 : undefined
             }
             onCreateChannel={
-              manageUiAllowed && canManageChannels
+              manageUiAllowed && canManageChannels && !isTimedOut
                 ? openCreateChannel
                 : undefined
             }
             onCreateCategory={
-              manageUiAllowed && canManageChannels
+              manageUiAllowed && canManageChannels && !isTimedOut
                 ? openCreateCategory
                 : undefined
             }
             onRenameCategory={
-              manageUiAllowed && canManageChannels ? renameCategory : undefined
+              manageUiAllowed && canManageChannels && !isTimedOut
+                ? renameCategory
+                : undefined
             }
             onEditChannel={
-              manageUiAllowed && canManageChannels
+              manageUiAllowed && canManageChannels && !isTimedOut
                 ? (channelId) => {
                     const channel = channels.find((row) => row.id === channelId);
                     const allowed = can(myPerms, PERMISSIONS.MANAGE_CHANNELS, {
@@ -11317,12 +11350,12 @@ export function MessengerShell({
                     : undefined
                 }
                 onCreateChannel={
-                  manageUiAllowed && canManageChannels
+                  manageUiAllowed && canManageChannels && !isTimedOut
                     ? () => openCreateChannel()
                     : undefined
                 }
                 onCreateCategory={
-                  manageUiAllowed && canManageChannels
+                  manageUiAllowed && canManageChannels && !isTimedOut
                     ? openCreateCategory
                     : undefined
                 }
@@ -12399,7 +12432,12 @@ export function MessengerShell({
         <CreateChannelModal
           open={createChannelOpen}
           serverId={activeServer.id}
-          categories={categories}
+          categories={categories.filter(
+            (category) =>
+              isServerOwner ||
+              !!myPerms.ADMINISTRATOR ||
+              manageableCategoryIds.has(category.id),
+          )}
           channelCount={channels.length}
           existingNames={channels.map(
             (channel) => `${channel.type}:${channel.name}`,
@@ -12442,7 +12480,15 @@ export function MessengerShell({
             channels.find((channel) => channel.id === editChannelId) ?? null
           }
           roles={serverRoles}
-          categories={categories}
+          categories={categories.filter(
+            (category) =>
+              isServerOwner ||
+              !!myPerms.ADMINISTRATOR ||
+              manageableCategoryIds.has(category.id) ||
+              category.id ===
+                channels.find((channel) => channel.id === editChannelId)
+                  ?.category_id,
+          )}
           actorRoleIds={myRoleIds}
           actorUserId={user.id}
           actorIsAdmin={
@@ -12556,6 +12602,7 @@ export function MessengerShell({
           canCreateInvites={canCreateServerInvites}
           canManageEmojis={canManageEmojis || !!myPerms.ADMINISTRATOR}
           actorRoleIds={myRoleIds}
+          isTimedOut={isTimedOut}
           onClose={() => {
             setSettingsOpen(false);
             setSettingsServerId(null);
@@ -12573,11 +12620,23 @@ export function MessengerShell({
             navigate(messengerHomePath());
           }}
           onChannelsChanged={(nextChannels, nextCategories) => {
-            setChannels(nextChannels);
-            setCategories(nextCategories);
+            const resolvedChannels =
+              typeof nextChannels === "function"
+                ? nextChannels(channelsCatalogRef.current)
+                : nextChannels;
+            const resolvedCategories =
+              typeof nextCategories === "function"
+                ? nextCategories(categoriesCatalogRef.current)
+                : nextCategories;
+            channelsCatalogRef.current = resolvedChannels;
+            categoriesCatalogRef.current = resolvedCategories;
+            setChannels(resolvedChannels);
+            setCategories(resolvedCategories);
             setChannelServerMap((prev) => {
               const next = { ...prev };
-              for (const channel of nextChannels) next[channel.id] = activeServer.id;
+              for (const channel of resolvedChannels) {
+                next[channel.id] = activeServer.id;
+              }
               return next;
             });
           }}

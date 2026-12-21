@@ -153,7 +153,11 @@ export function CreateChannelModal({
           ? "A channel with that name already exists."
           : /Manage Permissions/i.test(insertError?.message ?? "")
             ? "You need Manage Permissions to create a private channel."
-            : (insertError?.message ?? "Could not create channel."),
+            : /cannot place a channel in a category/i.test(
+                  insertError?.message ?? "",
+                )
+              ? "You cannot place a channel in a category you cannot fully view."
+              : (insertError?.message ?? "Could not create channel."),
       );
       return;
     }
