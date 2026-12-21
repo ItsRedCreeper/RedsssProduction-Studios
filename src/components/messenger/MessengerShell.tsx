@@ -7950,6 +7950,9 @@ export function MessengerShell({
     const prune = () => {
       const cutoff = Date.now() - 60_000;
       setHistoryWindowTick((tick) => tick + 1);
+      setOpenThreadStarter((prev) =>
+        prev && Date.parse(prev.created_at) < cutoff ? null : prev,
+      );
       setMessages((prev) => {
         const kept = prev.filter(
           (message) => Date.parse(message.created_at) >= cutoff,
@@ -8296,7 +8299,9 @@ export function MessengerShell({
               openThreadStarter &&
               openThreadStarter.id === activeThreadMeta?.starter_message_id &&
               !rows.some((row) => row.id === openThreadStarter.id) &&
-              !isMessageHidden(openThreadStarter.user_id)
+              !isMessageHidden(openThreadStarter.user_id) &&
+              (!enforceLiveHistoryWindow ||
+                Date.parse(openThreadStarter.created_at) >= Date.now() - 60_000)
             ) {
               return [openThreadStarter, ...rows];
             }
@@ -8314,6 +8319,8 @@ export function MessengerShell({
       activeChannelId,
       openThreadStarter,
       isMessageHidden,
+      enforceLiveHistoryWindow,
+      historyWindowTick,
     ],
   );
 
@@ -10463,6 +10470,9 @@ export function MessengerShell({
       setMessages((prev) =>
         prev.map((item) => (item.id === message.id ? { ...item, pinned: next } : item)),
       );
+      setOpenThreadStarter((prev) =>
+        prev?.id === message.id ? { ...prev, pinned: next } : prev,
+      );
     }
     setPinnedExtra((prev) => {
       const updated = prev.map((item) =>
@@ -10498,6 +10508,9 @@ export function MessengerShell({
               item.id === message.id ? { ...item, pinned: message.pinned } : item,
             ),
           );
+          setOpenThreadStarter((prev) =>
+            prev?.id === message.id ? { ...prev, pinned: message.pinned } : prev,
+          );
         }
         setPinnedExtra((prev) => {
           const updated = prev.map((item) =>
@@ -10525,6 +10538,9 @@ export function MessengerShell({
           prev.map((item) =>
             item.id === message.id ? { ...item, pinned: serverPinned } : item,
           ),
+        );
+        setOpenThreadStarter((prev) =>
+          prev?.id === message.id ? { ...prev, pinned: serverPinned } : prev,
         );
       }
     }

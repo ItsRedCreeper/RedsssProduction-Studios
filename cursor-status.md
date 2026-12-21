@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 deep-link and session fixes)
+**Last updated:** 2026-12-20 (Pass 33 thread starter fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -60,6 +60,8 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-45** | High | `?msg=` jumps could burn while the timeline was still gated | Jumps wait for relation lists, inbound lists, and 1:1 DM readiness before highlighting or giving up |
 | **P33-46** | High | A closed DM URL still painted hidden conversation content | Home DMs stay unavailable until the inbox row exists and unhide succeeds |
 | **P33-47** | High | Session expiry could skip login while the messenger shell was not actually mounted | `MessengerShell` sets the mounted flag itself, and the guard redirects unless that real shell is up |
+| **P33-48** | High | An open-thread starter stayed visible after the live history window closed | Starter injection and the history pruner drop a starter older than 60 seconds |
+| **P33-49** | High | Pinning an off-page thread starter left the thread pane stale | Pin toggles patch `openThreadStarter` the same way edits and deletes already do |
 
 ## Pass 32
 
