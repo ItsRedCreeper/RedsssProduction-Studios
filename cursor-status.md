@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 overlay fixes)
+**Last updated:** 2026-12-20 (Pass 33 reactions and polls fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -35,6 +35,12 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-20** | High | Mobile channel sheet closed on Escape outside the overlay stack | The sheet registers on the shared Escape stack and keeps the Tab trap |
 | **P33-21** | Med | Minimized call bar covered thread Close, preview banners, and phone mini chrome | The bar offsets for search, server chrome, thread, preview/view-as, and phone mini |
 | **P33-22** | Med | Site mobile nav ignored the Escape stack | Open mobile nav closes on Escape through the shared stack |
+| **P33-23** | High | Off-page thread starters missed live votes, reactions, edits, and deletes | Starter and search rows join the same lookup and realtime patch path as timeline messages |
+| **P33-24** | High | Main-channel search hits never loaded reactions or poll votes | Search extras fetch reactions and votes, and vote/react resolve against those rows |
+| **P33-25** | High | Archived thread replies in search stayed writable in the UI | Archived replies lock the same way archived starters do |
+| **P33-26** | Med | Poll options stayed clickable when the timeline was read-only | Poll cards disable voting when the timeline or row is read-only |
+| **P33-27** | Med | Losing Add Reactions also blocked removing your own reaction | Existing pills stay removable; new reactions still need Add Reactions |
+| **P33-28** | High | Timeout still showed edit, delete, reply, and poll controls | Timed-out timelines are read-only, and delete refuses timeout before the optimistic remove |
 
 ## Pass 32
 

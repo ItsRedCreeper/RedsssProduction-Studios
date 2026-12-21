@@ -166,6 +166,8 @@ type MessageItemProps = {
   roleColorByUserId?: Record<string, string>;
   /** Discover preview: look around only — no reply/edit/react/delete. */
   readOnly?: boolean;
+  /** When false, existing pills can still remove your reaction. */
+  canAddReactions?: boolean;
   /** Managers who can already see hidden authors should also see their quotes. */
   revealHiddenAuthors?: boolean;
   customEmojis?: ServerEmoji[];
@@ -210,6 +212,7 @@ export function MessageItem({
   serverNickByUserId,
   roleColorByUserId,
   readOnly = false,
+  canAddReactions = true,
   revealHiddenAuthors = false,
   customEmojis = [],
   emojiCatalog,
@@ -722,6 +725,7 @@ export function MessageItem({
                   votes={pollVotes}
                   currentUserId={currentUserId}
                   onVote={(index) => onPollVote?.(message.id, index)}
+                  disabled={readOnly || !onPollVote}
                 />
               );
             })()}
@@ -758,7 +762,7 @@ export function MessageItem({
                   reactorNamesById={reactorNamesById}
                   currentUserId={currentUserId}
                 >
-                  {readOnly ? (
+                  {readOnly || !onReact ? (
                     <span className={pillClass}>{body}</span>
                   ) : (
                     <button
@@ -772,7 +776,7 @@ export function MessageItem({
                 </ReactionInfoTip>
               );
             })}
-            {showToolbar && onReact && (
+            {showToolbar && onReact && canAddReactions && (
               <button
                 type="button"
                 onClick={() => {
@@ -798,7 +802,7 @@ export function MessageItem({
               : "hidden group-hover:flex group-focus-within:flex"
           }`}
         >
-          {onReact && (
+          {onReact && canAddReactions && (
             <>
               {QUICK_REACTION_EMOJIS.map((emoji) => (
                 <button

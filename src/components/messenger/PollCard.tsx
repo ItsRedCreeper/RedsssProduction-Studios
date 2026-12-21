@@ -13,6 +13,7 @@ type PollCardProps = {
   votes: { user_id: string; option_index: number }[];
   currentUserId: string | null;
   onVote: (optionIndex: number) => void;
+  disabled?: boolean;
 };
 
 export function PollCard({
@@ -20,6 +21,7 @@ export function PollCard({
   votes,
   currentUserId,
   onVote,
+  disabled = false,
 }: PollCardProps) {
   const counts = useMemo(() => {
     const map = new Map<number, number>();
@@ -53,12 +55,15 @@ export function PollCard({
             <li key={index}>
               <button
                 type="button"
-                onClick={() => onVote(index)}
+                disabled={disabled}
+                onClick={() => {
+                  if (!disabled) onVote(index);
+                }}
                 className={`relative w-full overflow-hidden rounded-xl border px-3 py-2 text-left text-sm ${
                   selected
                     ? "border-accent/60 bg-accent/10 text-white"
                     : "border-[#3f4147] text-[var(--ms-text)] hover:bg-white/5"
-                }`}
+                } disabled:cursor-default disabled:hover:bg-transparent`}
               >
                 <span
                   className="pointer-events-none absolute inset-y-0 left-0 bg-accent/20"

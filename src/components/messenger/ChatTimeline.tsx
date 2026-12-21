@@ -44,6 +44,7 @@ type ChatTimelineProps = {
   roleColorByUserId?: Record<string, string>;
   readOnly?: boolean;
   lockedMessageIds?: ReadonlySet<string>;
+  canAddReactions?: boolean;
   revealHiddenAuthors?: boolean;
   /** When false, hide the Discord-style channel/DM start header (e.g. search). */
   showChannelStart?: boolean;
@@ -154,6 +155,7 @@ export function ChatTimeline({
   roleColorByUserId,
   readOnly = false,
   lockedMessageIds,
+  canAddReactions = true,
   revealHiddenAuthors = false,
   showChannelStart = true,
   disableGrouping = false,
@@ -547,6 +549,7 @@ export function ChatTimeline({
                     serverNickByUserId={serverNickByUserId}
                     roleColorByUserId={roleColorByUserId}
                     readOnly={readOnly || !!lockedMessageIds?.has(message.id)}
+                    canAddReactions={canAddReactions}
                     revealHiddenAuthors={revealHiddenAuthors}
                     reactions={reactionMap[message.id] ?? []}
                     customEmojis={customEmojis}

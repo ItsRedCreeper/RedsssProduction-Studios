@@ -742,6 +742,8 @@ export function MessengerShell({
   const activeChannelRef = useRef(activeChannelId);
   const activeThreadIdRef = useRef<string | null>(null);
   const messagesRef = useRef(messages);
+  const openThreadStarterRef = useRef(openThreadStarter);
+  const searchExtraHitsRef = useRef(searchExtraHits);
   const conversationRef = useRef(activeConversationId);
   const voiceLeftTombstonesRef = useRef(new Map<string, number>());
   const userIdRef = useRef<string | null>(user?.id ?? null);
@@ -805,6 +807,8 @@ export function MessengerShell({
   activeChannelRef.current = activeChannelId;
   activeThreadIdRef.current = activeThreadId;
   messagesRef.current = messages;
+  openThreadStarterRef.current = openThreadStarter;
+  searchExtraHitsRef.current = searchExtraHits;
   dmMessagesRef.current = dmMessages;
   conversationRef.current = activeConversationId;
   userIdRef.current = user?.id ?? null;
@@ -812,7 +816,11 @@ export function MessengerShell({
   messageIdsRef.current = new Set(
     pane === "home"
       ? dmMessages.map((message) => message.id)
-      : messages.map((message) => message.id),
+      : [
+          ...messages.map((message) => message.id),
+          ...(openThreadStarter ? [openThreadStarter.id] : []),
+          ...searchExtraHits.map((message) => message.id),
+        ],
   );
 
   // Drop the previous conversation before paint. The history effect runs after
@@ -4514,6 +4522,40 @@ export function MessengerShell({
         (payload) => {
           if (!stillCurrent()) return;
           const row = payload.new as Tables<"messages">;
+          const patchLiveMessage = (message: ChatMessage) => {
+            if (message.id === row.id) {
+              const kept = keepNewerEdit(message, {
+                ...message,
+                content: row.content,
+                edited_at: row.edited_at,
+                attachment_url: row.attachment_url,
+                attachment_type: row.attachment_type,
+                attachments: row.attachments ?? [],
+              });
+              return {
+                ...kept,
+                pinned: row.pinned,
+                reply_to_id: row.reply_to_id,
+              };
+            }
+            if (message.reply_to_id === row.id && message.reply_to) {
+              const hideQuote =
+                historyLimitedRef.current &&
+                Date.parse(row.created_at) < Date.now() - 60_000;
+              return {
+                ...message,
+                reply_to: {
+                  ...message.reply_to,
+                  content: hideQuote
+                    ? "Original message was deleted."
+                    : row.content,
+                },
+              };
+            }
+            return message;
+          };
+          setOpenThreadStarter((prev) => (prev ? patchLiveMessage(prev) : prev));
+          setSearchExtraHits((prev) => prev.map(patchLiveMessage));
           setMessages((prev) =>
             prev.map((message) => {
               if (message.id === row.id) {
@@ -4606,6 +4648,12 @@ export function MessengerShell({
             prev.some((m) => m.id === row.id)
               ? prev.filter((m) => m.id !== row.id)
               : prev,
+          );
+          setOpenThreadStarter((prev) =>
+            prev?.id === row.id ? null : prev,
+          );
+          setSearchExtraHits((prev) =>
+            prev.filter((message) => message.id !== row.id),
           );
           setMessages((prev) =>
             prev
@@ -4712,9 +4760,16 @@ export function MessengerShell({
             );
             // Single-choice polls historically had one row per user; drop other
             // options for this user when a new vote lands (multi keeps many).
-            const pollMsg = messagesRef.current.find(
-              (message) => message.id === row.message_id,
-            );
+            const pollMsg =
+              messagesRef.current.find(
+                (message) => message.id === row.message_id,
+              ) ??
+              (openThreadStarterRef.current?.id === row.message_id
+                ? openThreadStarterRef.current
+                : null) ??
+              searchExtraHitsRef.current.find(
+                (message) => message.id === row.message_id,
+              );
             const allowMultiple = Boolean(
               pollMsg?.poll &&
                 typeof pollMsg.poll === "object" &&
@@ -8057,7 +8112,53 @@ export function MessengerShell({
           cutoff == null || Date.parse(row.created_at) >= cutoff,
       );
       const profiles = await loadProfiles(rows.map((row) => row.user_id));
-      if (!cancelled) setSearchExtraHits(hydrateMessages(rows, profiles));
+      if (cancelled) return;
+      const extras = hydrateMessages(rows, profiles);
+      setSearchExtraHits(extras);
+      const extraIds = extras.map((row) => row.id);
+      if (extraIds.length === 0) return;
+      const pollIds = extras
+        .filter((row) => row.message_kind === "poll")
+        .map((row) => row.id);
+      const [{ data: extraReactions }, extraVotes] = await Promise.all([
+        supabase.from("message_reactions").select("*").in("message_id", extraIds),
+        pollIds.length > 0
+          ? supabase
+              .from("poll_votes")
+              .select("message_id, user_id, option_index")
+              .in("message_id", pollIds)
+          : Promise.resolve({
+              data: [] as {
+                message_id: string;
+                user_id: string;
+                option_index: number;
+              }[],
+            }),
+      ]);
+      if (cancelled) return;
+      if (extraReactions) {
+        setReactions((prev) => {
+          let next = prev.filter((row) => !extraIds.includes(row.message_id));
+          for (const row of extraReactions) next = upsertReaction(next, row);
+          return next;
+        });
+      }
+      if (extraVotes.data) {
+        setPollVotesByMessage((prev) => {
+          const next = { ...prev };
+          for (const id of pollIds) next[id] = [];
+          for (const vote of extraVotes.data ?? []) {
+            next[vote.message_id] = [
+              ...(next[vote.message_id] ?? []),
+              {
+                user_id: vote.user_id,
+                option_index: vote.option_index,
+              },
+            ];
+          }
+          return next;
+        });
+      }
     })();
     return () => {
       cancelled = true;
@@ -8119,9 +8220,23 @@ export function MessengerShell({
     if (isServerOwner || !!myPerms.ADMINISTRATOR || canManageMessages) {
       return ids;
     }
+    const archivedThreadIds = new Set(
+      channelThreads
+        .filter((thread) => thread.archived)
+        .map((thread) => thread.id),
+    );
     for (const thread of channelThreads) {
       if (thread.archived && thread.starter_message_id) {
         ids.add(thread.starter_message_id);
+      }
+    }
+    for (const message of [
+      ...messages,
+      ...searchExtraHits,
+      ...(openThreadStarter ? [openThreadStarter] : []),
+    ]) {
+      if (message.thread_id && archivedThreadIds.has(message.thread_id)) {
+        ids.add(message.id);
       }
     }
     return ids;
@@ -8130,7 +8245,17 @@ export function MessengerShell({
     isServerOwner,
     myPerms.ADMINISTRATOR,
     canManageMessages,
+    messages,
+    searchExtraHits,
+    openThreadStarter,
   ]);
+  function findDisplayedChannelMessage(messageId: string) {
+    return (
+      messages.find((message) => message.id === messageId) ??
+      (openThreadStarter?.id === messageId ? openThreadStarter : undefined) ??
+      searchExtraHits.find((message) => message.id === messageId)
+    );
+  }
   function messageMatchesSearch(message: ChatMessage, needle: string) {
     const nick = dmMode
       ? profileUi?.nicknameFor(message.user_id)
@@ -9659,7 +9784,7 @@ export function MessengerShell({
 
   async function editChannel(messageId: string, content: string) {
     if (viewAsRoleId || previewMode) return false;
-    if (!canPostInActiveThread) {
+    if (!canPostInActiveThread || archivedStarterIds.has(messageId)) {
       setError("This thread is archived.");
       return false;
     }
@@ -9671,7 +9796,7 @@ export function MessengerShell({
       );
       return false;
     }
-    const previous = messages.find((message) => message.id === messageId);
+    const previous = findDisplayedChannelMessage(messageId);
     const previousQuotes = messages
       .filter((message) => message.reply_to_id === messageId)
       .map((message) => ({ id: message.id, reply_to: message.reply_to }));
@@ -9711,20 +9836,21 @@ export function MessengerShell({
       ? encoded
       : stripUnauthorizedEveryoneMentions(encoded);
     const editedAt = new Date().toISOString();
-    setMessages((prev) =>
-      prev.map((message) => {
-        if (message.id === messageId) {
-          return { ...message, content: nextContent, edited_at: editedAt };
-        }
-        if (message.reply_to_id === messageId && message.reply_to) {
-          return {
-            ...message,
-            reply_to: { ...message.reply_to, content: nextContent },
-          };
-        }
-        return message;
-      }),
-    );
+    const applyEdit = (message: ChatMessage) => {
+      if (message.id === messageId) {
+        return { ...message, content: nextContent, edited_at: editedAt };
+      }
+      if (message.reply_to_id === messageId && message.reply_to) {
+        return {
+          ...message,
+          reply_to: { ...message.reply_to, content: nextContent },
+        };
+      }
+      return message;
+    };
+    setMessages((prev) => prev.map(applyEdit));
+    setOpenThreadStarter((prev) => (prev ? applyEdit(prev) : prev));
+    setSearchExtraHits((prev) => prev.map(applyEdit));
     const supabase = createClient();
     const { data: updatedRows, error: updateError } = await supabase
       .from("messages")
@@ -9735,29 +9861,26 @@ export function MessengerShell({
       // Only roll back our optimistic edit — don't clobber concurrent realtime updates
       // or resurrect a message deleted while we were editing.
       if (previous) {
-        setMessages((prev) => {
-          const current = prev.find((message) => message.id === messageId);
-          if (!current) return prev;
-          if (
-            current.content !== nextContent ||
-            current.edited_at !== editedAt
-          ) {
-            return prev;
-          }
-          return prev.map((message) => {
-            if (message.id === messageId) {
-              return {
-                ...message,
-                content: previous.content,
-                edited_at: previous.edited_at,
-              };
+        const rollback = (message: ChatMessage) => {
+          if (message.id === messageId) {
+            if (
+              message.content !== nextContent ||
+              message.edited_at !== editedAt
+            ) {
+              return message;
             }
-            const quote = previousQuotes.find((row) => row.id === message.id);
-            return quote
-              ? { ...message, reply_to: quote.reply_to }
-              : message;
-          });
-        });
+            return {
+              ...message,
+              content: previous.content,
+              edited_at: previous.edited_at,
+            };
+          }
+          const quote = previousQuotes.find((row) => row.id === message.id);
+          return quote ? { ...message, reply_to: quote.reply_to } : message;
+        };
+        setMessages((prev) => prev.map(rollback));
+        setOpenThreadStarter((prev) => (prev ? rollback(prev) : prev));
+        setSearchExtraHits((prev) => prev.map(rollback));
       }
       setError(updateError?.message ?? "Could not edit that message.");
       return false;
@@ -9879,17 +10002,33 @@ export function MessengerShell({
 
   async function deleteChannel(messageId: string) {
     if (viewAsRoleId || previewMode) return;
+    if (isTimedOut) {
+      setError("You are timed out.");
+      return;
+    }
+    if (!canPostInActiveThread || archivedStarterIds.has(messageId)) {
+      setError("This thread is archived.");
+      return;
+    }
     // Optimistic / failed ghosts never hit the DB — drop locally only.
     if (messageId.startsWith("temp-")) {
       setReplyTo((prev) => (prev?.id === messageId ? null : prev));
       setMessages((prev) => prev.filter((message) => message.id !== messageId));
+      setOpenThreadStarter((prev) => (prev?.id === messageId ? null : prev));
+      setSearchExtraHits((prev) =>
+        prev.filter((message) => message.id !== messageId),
+      );
       return;
     }
-    const snapshotRow = messages.find((message) => message.id === messageId);
+    const snapshotRow = findDisplayedChannelMessage(messageId);
     const childQuotes = messages
       .filter((message) => message.reply_to_id === messageId)
       .map((message) => ({ id: message.id, reply_to: message.reply_to }));
     setReplyTo((prev) => (prev?.id === messageId ? null : prev));
+    setOpenThreadStarter((prev) => (prev?.id === messageId ? null : prev));
+    setSearchExtraHits((prev) =>
+      prev.filter((message) => message.id !== messageId),
+    );
     setMessages((prev) =>
       prev
         .filter((message) => message.id !== messageId)
@@ -9917,6 +10056,22 @@ export function MessengerShell({
       setError(deleteError?.message ?? "Could not delete that message.");
       // Restore only if the row is still missing (avoid resurrecting after realtime DELETE).
       if (snapshotRow && messagesChannelRef.current === snapshotRow.channel_id) {
+        if (
+          openThreadStarterRef.current == null &&
+          activeThreadIdRef.current &&
+          snapshotRow.id ===
+            channelThreads.find((thread) => thread.id === activeThreadIdRef.current)
+              ?.starter_message_id
+        ) {
+          setOpenThreadStarter(snapshotRow);
+        }
+        if (searchNeedle) {
+          setSearchExtraHits((prev) =>
+            prev.some((message) => message.id === snapshotRow.id)
+              ? prev
+              : [snapshotRow, ...prev],
+          );
+        }
         setMessages((prev) => {
           const restored = prev.some((message) => message.id === messageId)
             ? prev
@@ -10036,7 +10191,10 @@ export function MessengerShell({
       setError("You are timed out in this server.");
       return;
     }
-    if (!dmMode && !canPostInActiveThread) {
+    if (
+      !dmMode &&
+      (!canPostInActiveThread || archivedStarterIds.has(messageId))
+    ) {
       setError("This thread is archived.");
       return;
     }
@@ -10556,7 +10714,10 @@ export function MessengerShell({
 
   async function votePoll(messageId: string, optionIndex: number) {
     if (viewAsRoleId || previewMode) return;
-    if (!dmMode && !canPostInActiveThread) {
+    if (
+      !dmMode &&
+      (!canPostInActiveThread || archivedStarterIds.has(messageId))
+    ) {
       setError("This thread is archived.");
       return;
     }
@@ -10569,7 +10730,7 @@ export function MessengerShell({
       );
       return;
     }
-    const pollMessage = messages.find((message) => message.id === messageId);
+    const pollMessage = findDisplayedChannelMessage(messageId);
     const allowMultiple = Boolean(
       pollMessage?.poll &&
         typeof pollMessage.poll === "object" &&
@@ -11853,7 +12014,13 @@ export function MessengerShell({
                 hasMore={activeThreadId ? threadHasMore : channelHasMore}
                 loadingOlder={loadingOlderMessages}
                 onLoadOlder={() => void loadOlderChannel()}
-                readOnly={previewMode || !!viewAsRoleId || !canPostInActiveThread}
+                readOnly={
+                  previewMode ||
+                  !!viewAsRoleId ||
+                  !canPostInActiveThread ||
+                  isTimedOut
+                }
+                canAddReactions={canAddReactions}
                 showChannelStart={!searchNeedle && !activeThreadId}
                 disableGrouping={!!searchNeedle}
                 firstUnreadMessageId={
@@ -11867,7 +12034,7 @@ export function MessengerShell({
                 onDelete={deleteChannel}
                 onJumpToReply={jumpToMessage}
                 onReact={
-                  previewMode || viewAsRoleId || !canAddReactions || isTimedOut
+                  previewMode || viewAsRoleId || isTimedOut
                     ? undefined
                     : (messageId, emoji) => void toggleReaction(messageId, emoji)
                 }
@@ -11900,13 +12067,15 @@ export function MessengerShell({
                 }
                 allowLinkEmbeds={authorCanEmbedLinks}
                 onPollVote={
-                  previewMode || viewAsRoleId
+                  previewMode || viewAsRoleId || isTimedOut
                     ? undefined
                     : (messageId, optionIndex) =>
                         void votePoll(messageId, optionIndex)
                 }
                 requestEditMessageId={
-                  previewMode || viewAsRoleId ? null : requestEditMessageId
+                  previewMode || viewAsRoleId || isTimedOut
+                    ? null
+                    : requestEditMessageId
                 }
                 onRequestEditConsumed={() => setRequestEditMessageId(null)}
               />
@@ -12271,16 +12440,19 @@ export function MessengerShell({
                 onLoadOlder={() => void loadOlderChannel()}
                 jumpPending={!!jumpTarget || deepLinkJumpPending}
                 disableGrouping={!!searchNeedle}
-                readOnly={previewMode || !!viewAsRoleId || !canPostInActiveThread}
+                readOnly={
+                  previewMode ||
+                  !!viewAsRoleId ||
+                  !canPostInActiveThread ||
+                  isTimedOut
+                }
+                canAddReactions={canAddReactions}
                 onReply={setReplyTo}
                 onEdit={editChannel}
                 onDelete={deleteChannel}
                 onJumpToReply={jumpToMessage}
                 onReact={
-                  !viewAsRoleId &&
-                  canAddReactions &&
-                  canPostInActiveThread &&
-                  !isTimedOut
+                  !viewAsRoleId && canPostInActiveThread && !isTimedOut
                     ? (messageId, emoji) => void toggleReaction(messageId, emoji)
                     : undefined
                 }
@@ -12309,13 +12481,15 @@ export function MessengerShell({
                 pollVotesByMessage={visiblePollVotesByMessage}
                 allowLinkEmbeds={authorCanEmbedLinks}
                 onPollVote={
-                  viewAsRoleId
+                  viewAsRoleId || isTimedOut
                     ? undefined
                     : (messageId, optionIndex) =>
                         void votePoll(messageId, optionIndex)
                 }
                 requestEditMessageId={
-                  previewMode || viewAsRoleId ? null : requestEditMessageId
+                  previewMode || viewAsRoleId || isTimedOut
+                    ? null
+                    : requestEditMessageId
                 }
                 onRequestEditConsumed={() => setRequestEditMessageId(null)}
               />
