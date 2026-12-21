@@ -298,6 +298,15 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
         setError("Could not cancel Google linking.");
         return;
       }
+      // Drop Google-era sessions before unlink so the identity timestamp is
+      // still readable. Keep this browser's session for unlink + local sign-out.
+      const { error: revokeError } = await supabase.rpc(
+        "revoke_pending_google_link_sessions",
+      );
+      if (revokeError) {
+        setError("Could not cancel Google linking.");
+        return;
+      }
       const { error: unlinkError } =
         await supabase.auth.unlinkIdentity(googleIdentity);
       if (unlinkError) {

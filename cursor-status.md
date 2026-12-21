@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 thread starter fixes)
+**Last updated:** 2026-12-20 (Pass 33 Google-link cancel and heartbeat fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -62,6 +62,8 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-47** | High | Session expiry could skip login while the messenger shell was not actually mounted | `MessengerShell` sets the mounted flag itself, and the guard redirects unless that real shell is up |
 | **P33-48** | High | An open-thread starter stayed visible after the live history window closed | Starter injection and the history pruner drop a starter older than 60 seconds |
 | **P33-49** | High | Pinning an off-page thread starter left the thread pane stale | Pin toggles patch `openThreadStarter` the same way edits and deletes already do |
+| **P33-50** | High | Canceling a pending Google link left the Google-login session alive, so that browser could enter the app after unlink | Cancel revokes other sessions created at or after the Google identity, then unlinks and signs out locally |
+| **P33-51** | Med | A transient heartbeat or `getUser` failure treated the seat as lost and signed the real session out | Heartbeat returns lost only for 401/403 or a missing session; transport errors leave the seat alone |
 
 ## Pass 32
 

@@ -155,6 +155,16 @@ function parseClaim(data: unknown): ClaimResult {
   return { ok: !!row.ok, error: row.error ?? null };
 }
 
+/** Match AccountSessionGuard: only 401/403 or a missing session count as lost. */
+function authUserLost(
+  user: unknown,
+  error: { status?: number } | null | undefined,
+): boolean {
+  if (user) return false;
+  if (!error) return true;
+  return error.status === 401 || error.status === 403;
+}
+
 /**
  * After a successful Supabase sign-in, claim the single active seat.
  * On conflict: sign out and return the user-facing error string.
@@ -196,8 +206,9 @@ export async function heartbeatAccountSession(): Promise<"ok" | "lost"> {
     p_session_key: sessionKey,
   });
   if (error) {
-    const { data: userData } = await supabase.auth.getUser();
-    return userData.user ? "ok" : "lost";
+    const { data: userData, error: userError } = await supabase.auth.getUser();
+    if (userData.user) return "ok";
+    return authUserLost(userData.user, userError) ? "lost" : "ok";
   }
   const result = parseClaim(data);
   if (!result.ok && (result.error === "already_in_use" || result.error === "no_seat")) {
@@ -213,12 +224,16 @@ export async function heartbeatAccountSession(): Promise<"ok" | "lost"> {
     }
     // Reclaim only while Auth still has a live user. A revoked JWT must not
     // recreate the seat after password reset or remote sign-out.
-    const { data: userData } = await supabase.auth.getUser();
-    if (!userData.user || isAccountSignOutInProgress()) return "lost";
+    const { data: userData, error: userError } = await supabase.auth.getUser();
+    if (isAccountSignOutInProgress()) return "lost";
+    if (!userData.user) {
+      return authUserLost(userData.user, userError) ? "lost" : "ok";
+    }
     const claimKey = adopted ?? sessionKey;
     const claimed = await supabase.rpc("claim_account_session", {
       p_session_key: claimKey,
     });
+    if (claimed.error) return "ok";
     if (parseClaim(claimed.data).ok) return "ok";
     return "lost";
   }
