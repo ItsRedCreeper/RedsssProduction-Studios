@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 profile card switch, save, and list-load fixes)
+**Last updated:** 2026-12-20 (Pass 33 voice hide-list and Speak remint fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -94,6 +94,8 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-81** | High | Switching big profiles could show the previous friend’s note and favorite | The modal remounts per profile, clears note and favorite immediately, and ignores stale save completions |
 | **P33-82** | Med | Saving your profile dropped tags and presence fields on the open card | Save keeps tags and presence fields, and the open card merges instead of replacing |
 | **P33-83** | Med | The small profile card offered Block or Unignore before those lists loaded | Block, Unblock, Ignore, and Unignore wait until the lists are ready |
+| **P33-84** | High | Ignored occupants were audible and visible in server voice until block and ignore lists loaded | Voice join and restore wait for those lists, and remote media stays detached until they are ready |
+| **P33-85** | High | Granting Speak mid-session unlocked the UI without reminting the LiveKit token | Speak restore remints a publish token and reconnects before mic, camera, and screen unlock |
 
 ## Pass 32
 

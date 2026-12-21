@@ -83,8 +83,8 @@ function writeSkipChannels(channels: Set<string>) {
 
 export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const { user } = useCurrentProfile();
-  const { blockedIds } = useBlockedUsers();
-  const { ignoredIds } = useIgnoredUsers();
+  const { blockedIds, loading: blockedLoading } = useBlockedUsers();
+  const { ignoredIds, loading: ignoredLoading } = useIgnoredUsers();
   const devices = useAudioDevices();
   const mediaQuality = useMediaQualityPrefs();
   const mediaQualityRef = useRef(mediaQuality.prefs);
@@ -134,6 +134,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const ignoredIdsRef = useRef(ignoredIds);
   const inboundBlockedRef = useRef(inboundBlockedIds);
   const speakLockedRef = useRef(false);
+  const listsReadyRef = useRef(false);
   const speakingLocalRef = useRef(false);
   const persistMediaFlagsRef = useRef<
     ((camera: boolean, screen: boolean) => Promise<void>) | null
@@ -148,6 +149,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   ignoredIdsRef.current = ignoredIds;
   inboundBlockedRef.current = inboundBlockedIds;
   speakLockedRef.current = speakLocked;
+  listsReadyRef.current = !blockedLoading && !ignoredLoading;
   userIdRef.current = user?.id ?? null;
   cameraOnRef.current = cameraOn;
   screenSharingRef.current = screenSharing;
@@ -235,6 +237,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const tempMutedPeerIdsRef = useRef<Set<string>>(new Set());
 
   const applyEffectiveVoiceMutes = useCallback(() => {
+    sessionRef.current?.setFailClosedRemoteMute(!listsReadyRef.current);
     sessionRef.current?.setBlockedPeerIds([
       ...new Set([
         ...blockedIdsRef.current,
@@ -243,6 +246,15 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         ...tempMutedPeerIdsRef.current,
       ]),
     ]);
+  }, []);
+
+  const waitForHideLists = useCallback(async () => {
+    const started = Date.now();
+    while (!listsReadyRef.current) {
+      if (Date.now() - started > 15_000) return false;
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    }
+    return true;
   }, []);
 
   const checkPeerBlock = useCallback(async (peerId: string) => {
@@ -311,6 +323,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     async (channelId: string, op?: number): Promise<boolean> => {
       const userId = userIdRef.current;
       if (!userId) return false;
+      if (op != null && op !== voiceOpRef.current) return false;
+      if (!(await waitForHideLists())) {
+        setMicError("Could not load block and ignore lists. Try again.");
+        return false;
+      }
       if (op != null && op !== voiceOpRef.current) return false;
       await stopSession();
       if (op != null && op !== voiceOpRef.current) return false;
@@ -560,6 +577,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       devices.outputVolume,
       setLocalSpeaking,
       stopSession,
+      waitForHideLists,
     ],
   );
 
@@ -746,6 +764,10 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (pendingLeave) await pendingLeave;
       const userId = userIdRef.current;
       if (!userId) return;
+      if (!(await waitForHideLists())) {
+        setMicError("Could not load block and ignore lists. Try again.");
+        return;
+      }
       const already =
         connectionRef.current?.channelId === args.channelId &&
         connectionRef.current?.serverId === args.serverId;
@@ -988,7 +1010,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       }
       void publishVoiceRoster(args.serverId, { type: "upsert", state: row });
     },
-    [attachBroadcast, detachBroadcast, leaveVoice, startSession, stopSession],
+    [attachBroadcast, detachBroadcast, leaveVoice, startSession, stopSession, waitForHideLists],
   );
 
   const toggleMute = useCallback(() => {
@@ -1618,9 +1640,38 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (canSpeak !== true) {
         void lockSpeakPublish();
       } else if (speakLockedRef.current) {
+        const session = sessionRef.current;
+        const liveChannelId = connectionRef.current?.channelId;
+        if (!session || !liveChannelId) return;
+        try {
+          const { token, url } = await fetchLiveKitToken(
+            voiceRoomName(liveChannelId),
+          );
+          if (
+            sessionRef.current !== session ||
+            connectionRef.current?.channelId !== liveChannelId
+          ) {
+            return;
+          }
+          await session.connect({ url, token, identity: userId });
+          if (
+            sessionRef.current !== session ||
+            connectionRef.current?.channelId !== liveChannelId
+          ) {
+            return;
+          }
+          session.setMuted(mutedRef.current);
+          session.setDeafened(deafenedRef.current);
+          session.setOutputDeviceId(devices.outputDeviceId);
+          session.setOutputVolume(devices.outputVolume);
+          session.setInputVolume(devices.inputVolume);
+          applyEffectiveVoiceMutes();
+        } catch {
+          return;
+        }
         speakLockedRef.current = false;
         setSpeakLocked(false);
-        sessionRef.current?.setPublishLocked(false);
+        session.setPublishLocked(false);
       }
     }
 
@@ -1775,7 +1826,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     applyEffectiveVoiceMutes();
-  }, [audioBlockedPeerIds, applyEffectiveVoiceMutes]);
+  }, [audioBlockedPeerIds, applyEffectiveVoiceMutes, blockedLoading, ignoredLoading]);
 
   useEffect(() => {
     if (connection) return;

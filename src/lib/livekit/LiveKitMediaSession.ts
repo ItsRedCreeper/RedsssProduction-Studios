@@ -262,6 +262,7 @@ export class LiveKitMediaSession {
   private inputGainProcessor: InputGainProcessor | null = null;
   private outputDeviceId = "";
   private blockedPeerIds = new Set<string>();
+  private failClosedRemoteMute = false;
   private audioEls = new Map<string, HTMLAudioElement>();
   private remoteMedia = new Map<string, LiveKitRemoteMedia>();
   private knownPeers = new Set<string>();
@@ -548,12 +549,21 @@ export class LiveKitMediaSession {
     this.applyRemoteAudio();
   }
 
+  setFailClosedRemoteMute(on: boolean) {
+    this.failClosedRemoteMute = on;
+    this.setBlockedPeerIds(this.blockedPeerIds);
+  }
+
+  private peerHidden(peerId: string) {
+    return this.failClosedRemoteMute || this.blockedPeerIds.has(peerId);
+  }
+
   setBlockedPeerIds(ids: Iterable<string>) {
     this.blockedPeerIds = new Set(ids);
     this.applyRemoteAudio();
     for (const peerId of this.knownPeers) {
       this.publishPeerMedia(peerId);
-      if (this.blockedPeerIds.has(peerId)) {
+      if (this.peerHidden(peerId)) {
         this.removePeerAudioElements(peerId);
         this.disposeRemoteProbe(peerId);
         this.setSpeaking(peerId, false);
@@ -1089,7 +1099,7 @@ export class LiveKitMediaSession {
       lk.RoomEvent.DataReceived,
       (payload: Uint8Array, participant?: Participant) => {
         if (!participant?.identity) return;
-        if (this.blockedPeerIds.has(participant.identity)) return;
+        if (this.peerHidden(participant.identity)) return;
         try {
           const raw = new TextDecoder().decode(payload);
           const msg = JSON.parse(raw) as { t?: string; s?: boolean };
@@ -1287,7 +1297,7 @@ export class LiveKitMediaSession {
 
   private ensureRemoteMicAttached(peerId: string) {
     const room = this.room;
-    if (!room || this.blockedPeerIds.has(peerId)) return;
+    if (!room || this.peerHidden(peerId)) return;
     const participant = room.remoteParticipants.get(peerId);
     if (!participant) return;
     for (const [, pub] of participant.trackPublications) {
@@ -1305,7 +1315,7 @@ export class LiveKitMediaSession {
   }
 
   private attachRemoteMicAudio(peerId: string, track: RemoteTrack) {
-    if (this.blockedPeerIds.has(peerId)) return;
+    if (this.peerHidden(peerId)) return;
     const key = this.micAudioKey(peerId);
     let el = this.audioEls.get(key);
     if (!el) {
@@ -1334,7 +1344,7 @@ export class LiveKitMediaSession {
     const room = this.room;
     if (!room) return;
     const participant = room.remoteParticipants.get(peerId);
-    if (!participant || this.blockedPeerIds.has(peerId)) {
+    if (!participant || this.peerHidden(peerId)) {
       this.remoteMedia.delete(peerId);
       this.opts.onRemoteMedia?.(peerId, null);
       return;
@@ -1389,7 +1399,7 @@ export class LiveKitMediaSession {
   private applyRemoteAudio() {
     for (const [key, el] of this.audioEls) {
       const peerId = key.slice(0, key.lastIndexOf(":"));
-      const blocked = this.blockedPeerIds.has(peerId) || this.deafened;
+      const blocked = this.peerHidden(peerId) || this.deafened;
       el.muted = blocked;
       el.volume = blocked ? 0 : this.outputVolume;
       if (this.outputDeviceId && "setSinkId" in el) {
@@ -1439,7 +1449,7 @@ export class LiveKitMediaSession {
     }
 
     for (const peerId of this.knownPeers) {
-      if (this.blockedPeerIds.has(peerId)) {
+      if (this.peerHidden(peerId)) {
         this.applySpeakingFromLevel(peerId, 0, now);
         continue;
       }
