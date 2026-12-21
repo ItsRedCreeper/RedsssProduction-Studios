@@ -41,6 +41,7 @@ async function ensurePermanentInvite(serverId: string, userId: string) {
     .select("*")
     .eq("server_id", serverId)
     .eq("is_permanent", true)
+    .is("channel_id", null)
     .maybeSingle();
   if (existing) return existing;
 
@@ -58,7 +59,22 @@ async function ensurePermanentInvite(serverId: string, userId: string) {
     })
     .select("*")
     .single();
-  if (error || !data) throw new Error(error?.message ?? "Could not create invite link.");
+  if (error || !data) {
+    const duplicate =
+      error?.code === "23505" ||
+      /duplicate key|invites_one_permanent_per_server/i.test(error?.message ?? "");
+    if (duplicate) {
+      const { data: raced } = await supabase
+        .from("invites")
+        .select("*")
+        .eq("server_id", serverId)
+        .eq("is_permanent", true)
+        .is("channel_id", null)
+        .maybeSingle();
+      if (raced) return raced;
+    }
+    throw new Error(error?.message ?? "Could not create invite link.");
+  }
   return data;
 }
 

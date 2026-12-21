@@ -461,7 +461,9 @@ export function ServerSettingsModal({
       if (!invitesResult.error) setInvites(loadedInvites);
 
       // Ensure the single permanent invite exists for older servers.
-      const permanent = loadedInvites.find((invite) => invite.is_permanent);
+      const permanent = loadedInvites.find(
+        (invite) => invite.is_permanent && !invite.channel_id,
+      );
       if (
         (isOwner || canCreateInvites) &&
         !invitesResult.error &&
@@ -488,7 +490,28 @@ export function ServerSettingsModal({
             loadedInvites = [data, ...loadedInvites];
             setInvites(loadedInvites);
           } else if (!cancelled && insertError) {
-            setError(insertError.message);
+            const duplicate =
+              insertError.code === "23505" ||
+              /duplicate key|invites_one_permanent_per_server/i.test(
+                insertError.message,
+              );
+            if (duplicate) {
+              const { data: raced } = await supabase
+                .from("invites")
+                .select("*")
+                .eq("server_id", server.id)
+                .eq("is_permanent", true)
+                .is("channel_id", null)
+                .maybeSingle();
+              if (!cancelled && raced) {
+                loadedInvites = [raced, ...loadedInvites];
+                setInvites(loadedInvites);
+              } else if (!cancelled) {
+                setError(insertError.message);
+              }
+            } else {
+              setError(insertError.message);
+            }
           }
         } finally {
           creatingInvite.current = false;

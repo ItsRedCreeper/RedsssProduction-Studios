@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 search, mention, and extra-hit fixes)
+**Last updated:** 2026-12-20 (Pass 33 invite leave and permanent-link fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -77,6 +77,10 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-63** | High | Channel mention encode used every server member, including people who cannot view the channel | Send and edit encode against the same visible, unhidden members as the picker |
 | **P33-64** | High | A unique user nick that matched a role name encoded as a role ping | Picker uniqueness counts role names, colliding labels insert ID tokens, and encode skips colliding user labels and duplicate role names |
 | **P33-65** | Med | DM mention encode still bound hidden members the picker had dropped | DM send and edit encode only unhidden participants |
+| **P33-66** | High | Friend invites stayed Invited after the inviter left, so a rejoin could not send again | Leave, kick, and ban also delete friend invites the departing member sent |
+| **P33-67** | High | A non-owner leaving deleted the server permanent invite they had created | Permanent invites reassign to the owner on leave, kick, or ban; only temporary invites are deleted |
+| **P33-68** | High | Channel-only Create Invite could mint the server permanent invite | Permanent inserts need server Create Invites and no channel, and lookups ignore channel-scoped rows |
+| **P33-69** | Med | Two permanent-invite creates racing showed an error instead of the winning link | A unique conflict reloads the existing server permanent invite |
 
 ## Pass 32
 
