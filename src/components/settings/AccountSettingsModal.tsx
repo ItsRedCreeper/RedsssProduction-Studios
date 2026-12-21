@@ -390,7 +390,10 @@ export function AccountSettingsModal({
       const { error: revokeError } = await supabase.auth.signOut({
         scope: "others",
       });
-      if (revokeError) {
+      const { error: revokeRpcError } = await supabase.rpc(
+        "revoke_other_auth_sessions",
+      );
+      if (revokeError || revokeRpcError) {
         setError(
           "Password updated, but other sessions could not be signed out. Try again.",
         );

@@ -902,6 +902,10 @@ export type Database = {
         Args: Record<string, never>
         Returns: boolean
       }
+      revoke_other_auth_sessions: {
+        Args: Record<string, never>
+        Returns: number
+      }
       confirm_google_email_link: {
         Args: Record<string, never>
         Returns: boolean
