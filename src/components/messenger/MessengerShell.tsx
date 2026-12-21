@@ -10391,6 +10391,9 @@ export function MessengerShell({
       setSearchExtraHits((prev) =>
         prev.filter((message) => message.id !== messageId),
       );
+      setPinnedExtra((prev) =>
+        prev.filter((message) => message.id !== messageId),
+      );
       return;
     }
     const snapshotRow = findDisplayedChannelMessage(messageId);
@@ -10401,6 +10404,11 @@ export function MessengerShell({
     setOpenThreadStarter((prev) => (prev?.id === messageId ? null : prev));
     setSearchExtraHits((prev) =>
       prev.filter((message) => message.id !== messageId),
+    );
+    setPinnedExtra((prev) =>
+      prev.some((message) => message.id === messageId)
+        ? prev.filter((message) => message.id !== messageId)
+        : prev,
     );
     setMessages((prev) =>
       prev
@@ -10459,6 +10467,13 @@ export function MessengerShell({
               : message,
           );
         });
+        if (snapshotRow.pinned) {
+          setPinnedExtra((prev) =>
+            prev.some((message) => message.id === snapshotRow.id)
+              ? prev
+              : [snapshotRow, ...prev],
+          );
+        }
       }
     }
   }
@@ -10656,6 +10671,17 @@ export function MessengerShell({
     if (viewAsRoleId || previewMode) return;
     if (pane === "server" && isTimedOut) {
       setError("You are timed out in this server.");
+      return;
+    }
+    if (
+      dmMode &&
+      !activeThread?.isGroup &&
+      (dmBlocked ||
+        dmIgnored ||
+        dmBlockedByThem !== false ||
+        dmIgnoredByThem !== false)
+    ) {
+      setError("This conversation isn't accepting messages.");
       return;
     }
     if (message.id.startsWith("temp-")) return;
@@ -10961,6 +10987,19 @@ export function MessengerShell({
     forwardingRef.current = true;
     try {
       const supabase = createClient();
+      if (target.kind === "channel") {
+        const { data: allowed, error: listError } = await supabase.rpc(
+          "list_forward_channels",
+        );
+        if (
+          listError ||
+          !(allowed ?? []).some((row) => row.id === target.id)
+        ) {
+          setError("You can't forward to that channel.");
+          setToast("Could not forward message to channel.");
+          return;
+        }
+      }
       const media = attachmentsFromMessage(forwardMessage);
       const content =
         forwardMessage.content ||
@@ -12341,7 +12380,16 @@ export function MessengerShell({
               onReact={(messageId, emoji) =>
                 void toggleReaction(messageId, emoji)
               }
-              onTogglePin={(message) => void togglePin(message)}
+              onTogglePin={
+                dmRelationPending ||
+                (!activeThread?.isGroup &&
+                  (dmBlocked ||
+                    dmIgnored ||
+                    dmBlockedByThem !== false ||
+                    dmIgnoredByThem !== false))
+                  ? undefined
+                  : (message) => void togglePin(message)
+              }
               onForward={(message) => setForwardMessage(message)}
               onMarkUnread={undefined}
               onCopyLink={undefined}
@@ -13134,7 +13182,11 @@ export function MessengerShell({
       )}
 
       <ForwardMessageModal
-        open={!!forwardMessage && (dmMode || canViewActiveChannel)}
+        open={
+          !!forwardMessage &&
+          (dmMode || canViewActiveChannel) &&
+          !(pane === "server" && isTimedOut)
+        }
         preview={
           forwardMessage?.content
             ? redactSpoilers(
