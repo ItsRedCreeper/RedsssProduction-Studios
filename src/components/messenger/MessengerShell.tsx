@@ -752,6 +752,12 @@ export function MessengerShell({
   const pinToggleGenRef = useRef(new Map<string, number>());
   const rolesReloadRequest = useRef(0);
   const channelApplySeqRef = useRef(0);
+  const catalogApplySeqRef = useRef(0);
+  const chromeSnapshotRef = useRef<{
+    serverId: string;
+    channels: Channel[];
+    categories: Category[];
+  } | null>(null);
   const catalogReloadRef = useRef<(() => void) | null>(null);
   const sendRequest = useRef(0);
   const sendLock = useRef(0);
@@ -926,6 +932,7 @@ export function MessengerShell({
     !!activeServerId &&
     (loadingChannels ||
       loadedServerId !== activeServerId ||
+      channels.some((channel) => channel.server_id !== activeServerId) ||
       (!previewMode && timeoutsReadyFor !== activeServerId));
   const connection = voice.connection;
   const muted = voice.muted;
@@ -2638,6 +2645,9 @@ export function MessengerShell({
       setReactions([]);
       setChannelThreads([]);
       setActiveThreadId(null);
+      setServerStickers([]);
+      setAutomodRules([]);
+      chromeSnapshotRef.current = null;
       messagesChannelRef.current = null;
       return;
     }
@@ -2666,6 +2676,8 @@ export function MessengerShell({
       setChannelThreads([]);
       setThreadsReadyFor(null);
       setActiveThreadId(null);
+      setServerStickers([]);
+      setAutomodRules([]);
     }
 
     async function loadPreview() {
@@ -2799,6 +2811,16 @@ export function MessengerShell({
         if (!sameServer) setChannels([]);
       } else if (channelsAreCurrent) {
         setChannels(nextChannels);
+        chromeSnapshotRef.current = {
+          serverId,
+          channels: nextChannels,
+          categories:
+            categoryResult.data && !categoryResult.error
+              ? (categoryResult.data as Category[])
+              : (chromeSnapshotRef.current?.serverId === serverId
+                  ? chromeSnapshotRef.current.categories
+                  : []),
+        };
         setChannelServerMap((prev) => {
           const next = { ...prev };
           for (const channel of nextChannels) next[channel.id] = serverId;
@@ -2810,6 +2832,12 @@ export function MessengerShell({
         if (!sameServer) setCategories([]);
       } else if (channelsAreCurrent && categoryResult.data) {
         setCategories(categoryResult.data);
+        if (chromeSnapshotRef.current?.serverId === serverId) {
+          chromeSnapshotRef.current = {
+            ...chromeSnapshotRef.current,
+            categories: categoryResult.data as Category[],
+          };
+        }
       }
       if (rolesTable.error) {
         if (!sameServer) setServerRoles([]);
@@ -3580,7 +3608,7 @@ export function MessengerShell({
 
     async function reloadRoles() {
       const requestId = ++rolesReloadRequest.current;
-      const channelApplyId = ++channelApplySeqRef.current;
+      const channelApplyId = ++catalogApplySeqRef.current;
       const [roleResult, rolesTable, channelResult, categoryResult] =
         await Promise.all([
           supabase.from("member_roles").select("*").eq("server_id", serverId),
@@ -3597,7 +3625,7 @@ export function MessengerShell({
       // A failed refresh must not wipe roles and drop private voice access.
       if (roleResult.error || rolesTable.error || !rolesTable.data || !roleResult.data) {
         if (
-          channelApplyId === channelApplySeqRef.current &&
+          channelApplyId === catalogApplySeqRef.current &&
           channelResult.data &&
           !channelResult.error
         ) {
@@ -3611,7 +3639,7 @@ export function MessengerShell({
           setChannelCatalogTick((n) => n + 1);
         }
         if (
-          channelApplyId === channelApplySeqRef.current &&
+          channelApplyId === catalogApplySeqRef.current &&
           categoryResult.data &&
           !categoryResult.error
         ) {
@@ -3622,7 +3650,7 @@ export function MessengerShell({
       const nextRoles = rolesTable.data as Role[];
       setServerRoles(nextRoles);
       if (
-        channelApplyId === channelApplySeqRef.current &&
+        channelApplyId === catalogApplySeqRef.current &&
         channelResult.data &&
         !channelResult.error
       ) {
@@ -3636,7 +3664,7 @@ export function MessengerShell({
         setChannelCatalogTick((n) => n + 1);
       }
       if (
-        channelApplyId === channelApplySeqRef.current &&
+        channelApplyId === catalogApplySeqRef.current &&
         categoryResult.data &&
         !categoryResult.error
       ) {
@@ -3703,7 +3731,7 @@ export function MessengerShell({
     let cancelled = false;
 
     async function reloadChannelsAndCategories() {
-      const requestId = ++channelApplySeqRef.current;
+      const requestId = ++catalogApplySeqRef.current;
       const [channelResult, categoryResult] = await Promise.all([
         supabase.from("channels").select("*").eq("server_id", serverId),
         supabase
@@ -3713,9 +3741,25 @@ export function MessengerShell({
       ]);
       if (
         cancelled ||
-        requestId !== channelApplySeqRef.current ||
+        requestId !== catalogApplySeqRef.current ||
         routeServerRef.current !== serverId
       ) {
+        return;
+      }
+      if (channelResult.error || categoryResult.error) {
+        const chrome = chromeSnapshotRef.current;
+        if (chrome?.serverId === serverId) {
+          if (channelResult.error) {
+            setChannels(chrome.channels);
+            setChannelServerMap((prev) => {
+              const next = { ...prev };
+              for (const row of chrome.channels) next[row.id] = serverId;
+              return next;
+            });
+            setChannelCatalogTick((n) => n + 1);
+          }
+          if (categoryResult.error) setCategories(chrome.categories);
+        }
         return;
       }
       if (channelResult.data && !channelResult.error) {
@@ -5167,14 +5211,36 @@ export function MessengerShell({
       if (openId && !preview.channels.some((channel) => channel.id === openId)) {
         const next = preview.channels[0];
         if (next) {
-          navigate(messengerChannelPath(serverId, next.id), "replace");
+          const nextPath = withPreviewQuery(
+            messengerChannelPath(serverId, next.id),
+            true,
+          );
+          const keep = new URLSearchParams();
+          const msg = searchParams.get("msg");
+          const thread = searchParams.get("thread");
+          if (msg) keep.set("msg", msg);
+          if (thread) keep.set("thread", thread);
+          const qs = keep.toString();
+          navigate(
+            qs
+              ? `${nextPath}${nextPath.includes("?") ? "&" : "?"}${qs}`
+              : nextPath,
+            "replace",
+          );
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [previewMode, activeServerId, reconnectTick, previewPollTick, navigate]);
+  }, [
+    previewMode,
+    activeServerId,
+    reconnectTick,
+    previewPollTick,
+    navigate,
+    searchParams,
+  ]);
 
   useEffect(() => {
     if (!previewMode || !activeChannelId) return;
@@ -6258,18 +6324,24 @@ export function MessengerShell({
     const roleIds = viewAsRoleId
       ? [...new Set([everyone?.id, viewAsRoleId].filter((id): id is string => !!id))]
       : myRoleIds;
-    return filterViewableChannels(channels, {
-      categories,
-      base,
-      isOwner: viewAsRoleId ? false : isServerOwner,
-      roleIds,
-      userId: viewAsRoleId ? null : user?.id,
-      everyoneRoleId,
-      previewMode,
-    });
+    return filterViewableChannels(
+      channels.filter(
+        (channel) => !activeServerId || channel.server_id === activeServerId,
+      ),
+      {
+        categories,
+        base,
+        isOwner: viewAsRoleId ? false : isServerOwner,
+        roleIds,
+        userId: viewAsRoleId ? null : user?.id,
+        everyoneRoleId,
+        previewMode,
+      },
+    );
   }, [
     channels,
     categories,
+    activeServerId,
     previewMode,
     isServerOwner,
     myPerms,
@@ -6541,6 +6613,7 @@ export function MessengerShell({
   useEffect(() => {
     if (pane !== "server" || !routeServerId) return;
     if (loadingChannels || loadedServerId !== routeServerId) return;
+    if (channels.some((channel) => channel.server_id !== routeServerId)) return;
 
     const channelValid =
       !!routeChannelId &&
@@ -6612,6 +6685,7 @@ export function MessengerShell({
     visibleChannels,
     loadingChannels,
     loadedServerId,
+    channels,
     previewMode,
     pathname,
     navigate,

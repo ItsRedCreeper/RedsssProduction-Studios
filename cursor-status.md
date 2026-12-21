@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 presence fixes)
+**Last updated:** 2026-12-20 (Pass 33 routing fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -17,6 +17,9 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-2** | High | Other tabs kept heartbeating Online after another tab signed out | Every tab treats the sign-out flag as Offline, and `storage` on `redsss-signout` closes writes immediately |
 | **P33-3** | High | Session kick, failed claim, and Google-link cancel signed out without writing Offline | Those exits use the same Offline-and-close sequence as Navbar sign-out |
 | **P33-4** | Med | PresenceFeed kept stale Online when the profiles query failed, and activity-only patches could seed Online | Profiles errors fail closed like presence errors, missing profile rows go Offline, and activity is not applied onto the Online placeholder |
+| **P33-5** | High | A server switch could keep the previous server’s channels and rewrite the URL onto them | Chrome, roles, and catalog use separate generations, the shell stays pending until channels belong to the new server, and catalog errors fall back to the chrome snapshot |
+| **P33-6** | High | Discover preview dropped `preview=1` and `?msg=` / `?thread=` when the open channel disappeared | The preview poll replaces onto the fallback channel with `preview=1` and keeps those deep-link params |
+| **P33-7** | Med | Previous-server stickers and AutoMod rules stayed live after a switch or Home | Server changes and Home clear stickers and AutoMod before the next fetch |
 
 ## Pass 32
 
