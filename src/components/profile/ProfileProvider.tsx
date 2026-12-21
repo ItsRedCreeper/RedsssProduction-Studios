@@ -1101,6 +1101,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
 
       {big && (
         <BigProfileModal
+          key={big.profile.id}
           profile={big.profile}
           ready={big.ready}
           isSelf={!!user && big.profile.id === user.id}
@@ -1149,12 +1150,12 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           onSaved={(next) => {
             setBig((prev) =>
               prev && prev.profile.id === next.id
-                ? { ...prev, profile: next }
+                ? { ...prev, profile: { ...prev.profile, ...next } }
                 : prev,
             );
             setSmall((prev) =>
               prev && prev.profile.id === next.id
-                ? { ...prev, profile: next }
+                ? { ...prev, profile: { ...prev.profile, ...next } }
                 : prev,
             );
           }}

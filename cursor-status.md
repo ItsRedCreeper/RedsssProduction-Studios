@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 pin delete, ignored DM pin, and forward timeout fixes)
+**Last updated:** 2026-12-20 (Pass 33 profile card switch, save, and list-load fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -91,6 +91,9 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-78** | High | Channel deletes left stale pins in the pins panel until a reload | Channel delete drops the pin extra immediately and restores it if the delete fails |
 | **P33-79** | Med | Ignored 1:1 DMs still showed Pin even though the server rejects those pins | Pin is hidden and refused while a 1:1 is blocked, ignored, or still checking |
 | **P33-80** | High | Forward still listed channels in servers where you are timed out | `list_forward_channels` skips timed-out servers, and Forward stays closed while the current server timeout is active |
+| **P33-81** | High | Switching big profiles could show the previous friend’s note and favorite | The modal remounts per profile, clears note and favorite immediately, and ignores stale save completions |
+| **P33-82** | Med | Saving your profile dropped tags and presence fields on the open card | Save keeps tags and presence fields, and the open card merges instead of replacing |
+| **P33-83** | Med | The small profile card offered Block or Unignore before those lists loaded | Block, Unblock, Ignore, and Unignore wait until the lists are ready |
 
 ## Pass 32
 

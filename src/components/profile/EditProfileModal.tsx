@@ -178,15 +178,21 @@ export function EditProfileModal({
       profile.id,
     );
     onSaved({
+      ...profile,
       id: data.id,
       username: data.username,
       avatar_url: data.avatar_url,
       status: presence.status,
       status_text: presence.status_text,
+      last_seen_at: presence.last_seen_at,
+      manual_status: presence.manual_status,
+      manual_status_expires_at: presence.manual_status_expires_at,
+      status_text_expires_at: presence.status_text_expires_at,
       bio: data.bio,
       banner_url: data.banner_url,
       banner_color: data.banner_color,
       created_at: data.created_at,
+      profile_tags: profile.profile_tags,
     });
     notifyProfileUpdated();
     onClose();

@@ -377,25 +377,27 @@ export function SmallProfileCard({
           )}
           {!isSelf && (
             <div className="flex flex-wrap gap-2">
-              {isBlocked ? (
-                <button
-                  type="button"
-                  onClick={onUnblock}
-                  className="inline-flex flex-1 items-center justify-center rounded-lg bg-[#3f4147] px-3 py-2 text-sm font-medium text-white hover:bg-[#4e5058]"
-                >
-                  Unblock
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onBlock}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#3f4147] px-3 py-2 text-sm font-medium text-[#f2b8b5] hover:bg-[#4e5058]"
-                >
-                  <Ban className="h-4 w-4" strokeWidth={1.75} />
-                  Block
-                </button>
-              )}
-              {!isBlocked &&
+              {!listsPending &&
+                (isBlocked ? (
+                  <button
+                    type="button"
+                    onClick={onUnblock}
+                    className="inline-flex flex-1 items-center justify-center rounded-lg bg-[#3f4147] px-3 py-2 text-sm font-medium text-white hover:bg-[#4e5058]"
+                  >
+                    Unblock
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onBlock}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#3f4147] px-3 py-2 text-sm font-medium text-[#f2b8b5] hover:bg-[#4e5058]"
+                  >
+                    <Ban className="h-4 w-4" strokeWidth={1.75} />
+                    Block
+                  </button>
+                ))}
+              {!listsPending &&
+                !isBlocked &&
                 !restricted &&
                 (isIgnored ? (
                   <button

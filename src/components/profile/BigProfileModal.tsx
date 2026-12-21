@@ -250,12 +250,20 @@ export function BigProfileModal({
     setNickError(null);
   }, [nickname, profile.id]);
 
+  const profileIdRef = useRef(profile.id);
+  profileIdRef.current = profile.id;
+
   useEffect(() => {
     setShowAllFriends(false);
     setShowAllServers(false);
     setHighlight(null);
     setEditingNote(false);
     setNoteError(null);
+    setNote("");
+    setNoteDraft("");
+    setIsFavorite(false);
+    setNoteBusy(false);
+    setFavoriteBusy(false);
   }, [profile.id]);
 
   useEffect(() => {
@@ -365,9 +373,11 @@ export function BigProfileModal({
 
   async function saveNickname() {
     if (!onSaveNickname) return;
+    const targetId = profile.id;
     setNickBusy(true);
     setNickError(null);
     const { error } = await onSaveNickname(nickDraft.trim());
+    if (profileIdRef.current !== targetId) return;
     setNickBusy(false);
     if (error) {
       setNickError(error);
@@ -377,12 +387,14 @@ export function BigProfileModal({
   }
 
   async function persistNote(next: string) {
+    const targetId = profile.id;
     setNoteBusy(true);
     setNoteError(null);
     const cleaned = next.trim().slice(0, NOTE_MAX);
     const previous = note;
     setNote(cleaned);
-    const { error } = await saveFriendNote(profile.id, cleaned);
+    const { error } = await saveFriendNote(targetId, cleaned);
+    if (profileIdRef.current !== targetId) return;
     setNoteBusy(false);
     if (error) {
       setNote(previous);
@@ -397,10 +409,12 @@ export function BigProfileModal({
 
   async function toggleFavorite() {
     if (!isFriend || favoriteBusy) return;
+    const targetId = profile.id;
     const next = !isFavorite;
     setFavoriteBusy(true);
     setIsFavorite(next);
-    const { error } = await setFriendFavorite(profile.id, next);
+    const { error } = await setFriendFavorite(targetId, next);
+    if (profileIdRef.current !== targetId) return;
     setFavoriteBusy(false);
     if (error) {
       setIsFavorite(!next);
