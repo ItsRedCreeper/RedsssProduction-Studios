@@ -2999,17 +2999,13 @@ export function MessengerShell({
           if (leftAt >= memberFetchStarted) return [];
           const live = previous.get(row.user_id);
           if (!live) return [];
-          const joinedAt = memberJoinAtRef.current.get(row.user_id) ?? 0;
-          const keepLive = joinedAt >= memberFetchStarted || !!live.username;
           return [
             {
               ...row,
-              nickname: keepLive ? live.nickname : row.nickname,
-              timed_out_until: keepLive
-                ? (live.timed_out_until ?? null)
-                : row.timed_out_until,
-              roleIds:
-                keepLive && live.roleIds.length > 0 ? live.roleIds : row.roleIds,
+              nickname: live.nickname,
+              joined_at: live.joined_at,
+              timed_out_until: live.timed_out_until ?? null,
+              roleIds: live.roleIds.length > 0 ? live.roleIds : row.roleIds,
               username: live.username || row.username,
               avatar_url: live.avatar_url,
               status: live.status,

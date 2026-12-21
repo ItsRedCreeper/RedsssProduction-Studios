@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 realtime race fixes)
+**Last updated:** 2026-12-20 (Pass 33 role hierarchy fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -46,6 +46,8 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-31** | Med | Role reload could wipe a newly joined member’s roles | A live member missing from the role snapshot keeps their current roles |
 | **P33-32** | Med | A voice DELETE refetch could hide a fast rejoin | An empty refetch removes the seat only when the local row is not newer than the DELETE |
 | **P33-33** | Med | Overlapping last-message recomputes could resurrect channel unread | Each channel keeps a recompute sequence and ignores stale writes |
+| **P33-34** | High | Administrators could reorder roles at or above their rank through `swap_server_role_positions` | The swap RPC applies the same hierarchy check to Administrators; only the owner skips it |
+| **P33-35** | Med | Same-server member stub merge could still overwrite live nicknames before hydration | Same-server stub merge keeps live nickname, join time, timeout, and roles |
 
 ## Pass 32
 
