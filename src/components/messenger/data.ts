@@ -1054,21 +1054,35 @@ export async function saveChannelRead(
   opts?: { rewind?: boolean },
 ) {
   const supabase = createClient();
+  const row = { user_id: userId, channel_id: channelId, last_read_at: at };
   if (!opts?.rewind) {
+    const advanced = await supabase
+      .from("user_channel_reads")
+      .update({ last_read_at: at })
+      .eq("user_id", userId)
+      .eq("channel_id", channelId)
+      .lt("last_read_at", at)
+      .select("user_id");
+    if (!advanced.error && (advanced.data?.length ?? 0) > 0) return null;
     const { data: existing } = await supabase
       .from("user_channel_reads")
       .select("last_read_at")
       .eq("user_id", userId)
       .eq("channel_id", channelId)
       .maybeSingle();
-    if (
-      existing?.last_read_at &&
-      Date.parse(existing.last_read_at) >= Date.parse(at)
-    ) {
-      return null;
-    }
+    if (existing) return null;
+    const inserted = await supabase.from("user_channel_reads").insert(row);
+    if (!inserted.error) return null;
+    const retried = await supabase
+      .from("user_channel_reads")
+      .update({ last_read_at: at })
+      .eq("user_id", userId)
+      .eq("channel_id", channelId)
+      .lt("last_read_at", at)
+      .select("user_id");
+    if (!retried.error) return null;
+    return inserted.error.message;
   }
-  const row = { user_id: userId, channel_id: channelId, last_read_at: at };
   const upserted = await supabase
     .from("user_channel_reads")
     .upsert(row, { onConflict: "user_id,channel_id" });
@@ -1103,25 +1117,39 @@ export async function saveDmRead(
   opts?: { rewind?: boolean },
 ) {
   const supabase = createClient();
+  const row = {
+    user_id: userId,
+    conversation_id: conversationId,
+    last_read_at: at,
+  };
   if (!opts?.rewind) {
+    const advanced = await supabase
+      .from("user_dm_reads")
+      .update({ last_read_at: at })
+      .eq("user_id", userId)
+      .eq("conversation_id", conversationId)
+      .lt("last_read_at", at)
+      .select("user_id");
+    if (!advanced.error && (advanced.data?.length ?? 0) > 0) return null;
     const { data: existing } = await supabase
       .from("user_dm_reads")
       .select("last_read_at")
       .eq("user_id", userId)
       .eq("conversation_id", conversationId)
       .maybeSingle();
-    if (
-      existing?.last_read_at &&
-      Date.parse(existing.last_read_at) >= Date.parse(at)
-    ) {
-      return null;
-    }
+    if (existing) return null;
+    const inserted = await supabase.from("user_dm_reads").insert(row);
+    if (!inserted.error) return null;
+    const retried = await supabase
+      .from("user_dm_reads")
+      .update({ last_read_at: at })
+      .eq("user_id", userId)
+      .eq("conversation_id", conversationId)
+      .lt("last_read_at", at)
+      .select("user_id");
+    if (!retried.error) return null;
+    return inserted.error.message;
   }
-  const row = {
-    user_id: userId,
-    conversation_id: conversationId,
-    last_read_at: at,
-  };
   const upserted = await supabase
     .from("user_dm_reads")
     .upsert(row, { onConflict: "user_id,conversation_id" });

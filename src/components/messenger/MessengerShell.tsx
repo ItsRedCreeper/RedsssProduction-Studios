@@ -2634,7 +2634,10 @@ export function MessengerShell({
           ...channelIds,
         ])) {
           const current = next[id];
-          if (!current || Date.parse(current) < Date.parse(at)) next[id] = at;
+          if (!current || Date.parse(current) < Date.parse(at)) {
+            next[id] = at;
+            readWriteAtRef.current[id] = Date.now();
+          }
         }
         return next;
       });
@@ -2646,7 +2649,10 @@ export function MessengerShell({
           ...dmIds,
         ])) {
           const current = next[id];
-          if (!current || Date.parse(current) < Date.parse(at)) next[id] = at;
+          if (!current || Date.parse(current) < Date.parse(at)) {
+            next[id] = at;
+            dmReadWriteAtRef.current[id] = Date.now();
+          }
         }
         return next;
       });
@@ -5714,6 +5720,8 @@ export function MessengerShell({
     attentionTick,
     previewMode,
     voiceChatOpen,
+    unreadFeed?.notifications,
+    unreadFeed?.channels,
   ]);
 
   const typingApplyGenRef = useRef(0);
@@ -8196,6 +8204,7 @@ export function MessengerShell({
       setDmReadAt((prev) => {
         const current = prev[conversationId];
         if (current && Date.parse(current) >= Date.parse(at)) return prev;
+        dmReadWriteAtRef.current[conversationId] = Date.now();
         return { ...prev, [conversationId]: at };
       });
       void unreadFeedRef.current?.markDmRead(conversationId, at);
@@ -8209,6 +8218,8 @@ export function MessengerShell({
     attentionTick,
     dmConversationUnavailable,
     dmRelationPending,
+    unreadFeed?.notifications,
+    unreadFeed?.dms,
   ]);
 
   // Keep suppressAutoMark across leave/re-enter until the unread divider is

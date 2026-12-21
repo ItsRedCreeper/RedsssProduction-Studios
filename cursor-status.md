@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 Discover preview poll and stats auth fixes)
+**Last updated:** 2026-12-20 (Pass 33 unread auto-mark and read-cursor fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -85,6 +85,9 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-72** | High | Preview poll kept deleted or edited older messages after the guest paged up | Each poll re-fetches public history through the oldest loaded timestamp and reloads reactions and tallies |
 | **P33-73** | Med | A recovered preview could keep the first-load error banner | A successful preview poll clears the error the same way the first load does |
 | **P33-74** | High | `discover_server_stats` was executable by `anon` and leaked public-server presence aggregates | Execute is revoked from `anon`, and the function returns rows only for a signed-in user |
+| **P33-75** | High | Channel auto-mark never retried when mention or reply rows loaded or arrived late | Auto-mark also depends on unread notifications and channel/DM rows, so a focused chat clears late bell items |
+| **P33-76** | High | Read-cursor upserts could still rewind across tabs | Non-rewind writes update only when the stored cursor is older, and insert only when no row exists |
+| **P33-77** | High | DM mark-read and mark-all could snap back on reconnect because write times were not stamped | DM auto-mark and mark-all stamp the same write-time refs channel reads already use |
 
 ## Pass 32
 
