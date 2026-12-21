@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 role hierarchy fixes)
+**Last updated:** 2026-12-20 (Pass 33 message rendering fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -48,6 +48,10 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-33** | Med | Overlapping last-message recomputes could resurrect channel unread | Each channel keeps a recompute sequence and ignores stale writes |
 | **P33-34** | High | Administrators could reorder roles at or above their rank through `swap_server_role_positions` | The swap RPC applies the same hierarchy check to Administrators; only the owner skips it |
 | **P33-35** | Med | Same-server member stub merge could still overwrite live nicknames before hydration | Same-server stub merge keeps live nickname, join time, timeout, and roles |
+| **P33-36** | High | Spoiler text inside markdown link labels rendered in the clear | Link labels run through the same inline parser as the rest of the message |
+| **P33-37** | High | Copy Text copied unrevealed spoilers and spoiler attachment URLs | Copy redacts spoilers and skips attachment URLs when any file is marked spoiler |
+| **P33-38** | High | Forwarded messages still printed hidden authors’ names | Forwards stamp `userId`, and the timeline omits the name when that author is hidden |
+| **P33-39** | Med | Unrevealed spoiler covers left inner links, videos, and downloads keyboard-reachable | Hidden spoiler content is `inert` until reveal |
 
 ## Pass 32
 

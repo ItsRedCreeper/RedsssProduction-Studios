@@ -10678,6 +10678,7 @@ export function MessengerShell({
       const forwardedFrom = {
         from: forwardMessage.profiles?.username ?? "unknown",
         messageId: forwardMessage.id,
+        userId: forwardMessage.user_id,
       };
       if (target.kind === "channel") {
         const { error: insertError } = await supabase.from("messages").insert({

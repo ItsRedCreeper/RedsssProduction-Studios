@@ -78,6 +78,7 @@ import {
   type ChatMessage,
   type ReactionGroup,
 } from "@/components/messenger/types";
+import { attachmentsFromMessage } from "@/lib/message-media";
 
 /** Fixed portal menu so dropdowns never stretch the chat scroll area. */
 function MessageFloatingMenu({
@@ -363,9 +364,13 @@ export function MessageItem({
   async function copyText() {
     // Prefer display form (@Name / #channel / :emoji:) over raw storage tokens.
     let value = message.content
-      ? displayUserFacingText(message.content, mentionMaps)
+      ? redactSpoilers(displayUserFacingText(message.content, mentionMaps))
       : "";
-    if (!value.trim()) value = message.attachment_url || "";
+    if (!value.trim()) {
+      const media = attachmentsFromMessage(message);
+      const hasSpoilerAttachment = media.some((item) => item.spoiler);
+      value = hasSpoilerAttachment ? "" : message.attachment_url || "";
+    }
     try {
       await navigator.clipboard.writeText(value);
       setCopied(true);
@@ -665,9 +670,26 @@ export function MessageItem({
             !Array.isArray(message.forwarded_from) ? (
               <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-[var(--ms-text-muted)]">
                 Forwarded
-                {(message.forwarded_from as { from?: string }).from
-                  ? ` from ${(message.forwarded_from as { from?: string }).from}`
-                  : ""}
+                {(() => {
+                  const forwarded = message.forwarded_from as {
+                    from?: string;
+                    userId?: string;
+                  };
+                  const forwardedId = forwarded.userId;
+                  const forwardedHidden =
+                    !forwardedId ||
+                    (!revealHiddenAuthors &&
+                      (!profileUi ||
+                        profileUi.blockedLoading ||
+                        profileUi.ignoredLoading ||
+                        profileUi.blockedIds?.includes(forwardedId) ||
+                        profileUi.ignoredIds?.includes(forwardedId) ||
+                        !inboundReady ||
+                        inboundBlockedIds.includes(forwardedId)));
+                  return !forwardedHidden && forwarded.from
+                    ? ` from ${forwarded.from}`
+                    : "";
+                })()}
               </p>
             ) : null}
             {message.content && message.message_kind !== "poll" && (

@@ -358,7 +358,13 @@ function parseInline(
     // Masked link [label](url)
     const masked = slice.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/i);
     if (masked) {
-      parts.push(linkNode(nextKey(), masked[1], masked[2]));
+      parts.push(
+        linkNode(
+          nextKey(),
+          parseInline(masked[1], opts, namedPatterns, emojiSize, nextKey),
+          masked[2],
+        ),
+      );
       i += masked[0].length;
       continue;
     }
@@ -609,7 +615,7 @@ function findClosingSingle(slice: string, marker: string, from: number) {
   return -1;
 }
 
-function linkNode(key: number, label: string, href: string) {
+function linkNode(key: number, label: ReactNode, href: string) {
   return (
     <a
       key={key}

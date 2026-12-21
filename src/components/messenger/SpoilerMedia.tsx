@@ -46,7 +46,10 @@ export function SpoilerMedia({
         className={`group relative block max-w-full cursor-pointer overflow-hidden rounded-md text-left ${className}`}
         aria-label="Reveal spoiler"
       >
-        <div className="pointer-events-none select-none blur-[28px] brightness-75 saturate-50 transition group-hover:brightness-90">
+        <div
+          inert
+          className="pointer-events-none select-none blur-[28px] brightness-75 saturate-50 transition group-hover:brightness-90"
+        >
           {children}
         </div>
         <div className="absolute inset-0 flex items-center justify-center bg-black/45 transition group-hover:bg-black/35">
