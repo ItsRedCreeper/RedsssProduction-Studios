@@ -12,6 +12,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { useBlockedUsers } from "@/hooks/useBlockedUsers";
 import { useIgnoredUsers } from "@/hooks/useIgnoredUsers";
+import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
 import { useAudioDevices } from "@/hooks/useAudioDevices";
 import { useVoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
 import { useMediaQualityPrefs } from "@/hooks/useMediaQualityPrefs";
@@ -85,6 +86,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const { user } = useCurrentProfile();
   const { blockedIds, loading: blockedLoading } = useBlockedUsers();
   const { ignoredIds, loading: ignoredLoading } = useIgnoredUsers();
+  const { inboundBlockedIds: inboundBlockedFromStore, inboundReady } =
+    useInboundBlockedUsers();
   const devices = useAudioDevices();
   const mediaQuality = useMediaQualityPrefs();
   const mediaQualityRef = useRef(mediaQuality.prefs);
@@ -148,9 +151,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   muteLinkedRef.current = muteLinked;
   blockedIdsRef.current = blockedIds;
   ignoredIdsRef.current = ignoredIds;
-  inboundBlockedRef.current = inboundBlockedIds;
+  inboundBlockedRef.current = [
+    ...new Set([...inboundBlockedIds, ...inboundBlockedFromStore]),
+  ];
   speakLockedRef.current = speakLocked;
-  listsReadyRef.current = !blockedLoading && !ignoredLoading;
+  listsReadyRef.current =
+    !blockedLoading && !ignoredLoading && inboundReady;
   userIdRef.current = user?.id ?? null;
   cameraOnRef.current = cameraOn;
   screenSharingRef.current = screenSharing;
@@ -159,8 +165,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     const ids = new Set(blockedIds);
     for (const id of ignoredIds) ids.add(id);
     for (const id of inboundBlockedIds) ids.add(id);
+    for (const id of inboundBlockedFromStore) ids.add(id);
     return ids;
-  }, [blockedIds, ignoredIds, inboundBlockedIds]);
+  }, [blockedIds, ignoredIds, inboundBlockedIds, inboundBlockedFromStore]);
 
   const quality = useVoiceConnectionQuality(!!connection);
 
@@ -244,10 +251,24 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         ...blockedIdsRef.current,
         ...ignoredIdsRef.current,
         ...inboundBlockedRef.current,
+        ...inboundBlockedFromStore,
         ...tempMutedPeerIdsRef.current,
       ]),
     ]);
   }, []);
+
+  useEffect(() => {
+    applyEffectiveVoiceMutes();
+  }, [
+    applyEffectiveVoiceMutes,
+    blockedIds,
+    ignoredIds,
+    inboundBlockedIds,
+    inboundBlockedFromStore,
+    inboundReady,
+    blockedLoading,
+    ignoredLoading,
+  ]);
 
   const waitForHideLists = useCallback(async () => {
     const started = Date.now();
@@ -358,6 +379,10 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         },
         onPeerJoined: (peerId) => {
           if (gen !== sessionGenRef.current) return;
+          if (peerId && peerId !== userIdRef.current) {
+            tempMutedPeerIdsRef.current.add(peerId);
+            applyEffectiveVoiceMutes();
+          }
           void checkPeerBlock(peerId);
           if (peersLive) playSound("voice-user-join");
         },
@@ -448,7 +473,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
                 : "Disconnected from voice.",
             );
             playSound("voice-leave");
-            if (left) {
+            if (left && !isDuplicate) {
               for (const id of readSkipChannels()) {
                 skipAutoJoinRef.current.add(id);
               }
@@ -460,7 +485,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             muteLinkedRef.current = false;
             setLocalSpeaking(false);
             setMicLevel(0);
-            if (left) disconnectLiveKitRoom(voiceRoomName(left.channelId));
+            if (left && !isDuplicate) {
+              disconnectLiveKitRoom(voiceRoomName(left.channelId));
+            }
             await stopSession();
             // stopSession bumps sessionGenRef — do not treat that as a newer join.
             if (
@@ -574,6 +601,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       return false;
     },
     [
+      applyEffectiveVoiceMutes,
       applyRemoteMedia,
       checkPeerBlock,
       detachBroadcast,
@@ -821,6 +849,22 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       }
       if (op !== voiceOpRef.current) return;
 
+      if (
+        previous &&
+        (previous.channelId !== args.channelId ||
+          previous.serverId !== args.serverId)
+      ) {
+        disconnectLiveKitRoom(voiceRoomName(previous.channelId));
+        await stopSession();
+        if (op !== voiceOpRef.current) return;
+        void publishVoiceRoster(previous.serverId, {
+          type: "remove",
+          user_id: userId,
+          server_id: previous.serverId,
+          channel_id: previous.channelId,
+        });
+      }
+
       seatReadyRef.current = false;
       // Stay publish-locked until the first SPEAK check. The join token is
       // subscribe-only without SPEAK, but the picker can still open first.
@@ -903,21 +947,26 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       }
       if (voiceError) {
         // Seat write failed after we already pointed the UI at the new channel.
-        // Tear down any previous LiveKit session so audio cannot keep running
-        // with no heartbeat.
+        // Tear down only if this join still owns the session.
+        if (op !== voiceOpRef.current) return;
         setMicError("Could not join voice channel.");
         try {
           await stopSession();
         } catch {
           /* ignore teardown errors */
         }
+        if (op !== voiceOpRef.current) return;
         setConnection(null);
         connectionRef.current = null;
         speakLockedRef.current = false;
         setSpeakLocked(false);
         detachBroadcast();
         try {
-          await createClient().from("voice_states").delete().eq("user_id", userId);
+          await createClient()
+            .from("voice_states")
+            .delete()
+            .eq("user_id", userId)
+            .eq("channel_id", args.channelId);
         } catch {
           /* best-effort */
         }
@@ -1793,6 +1842,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           filter: `blocked_id=eq.${user.id}`,
         },
         () => {
+          const peers = sessionRef.current?.peerIds() ?? [];
+          for (const peerId of peers) {
+            if (!peerId || peerId === userIdRef.current) continue;
+            tempMutedPeerIdsRef.current.add(peerId);
+          }
+          applyEffectiveVoiceMutes();
           void rescanPeers();
         },
       )

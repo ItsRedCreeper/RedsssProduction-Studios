@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-21 (Pass 34 realtime member, catalog, and history races)
+**Last updated:** 2026-12-21 (Pass 34 voice inbound mute, duplicate tab, and join races)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -24,6 +24,10 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-9** | Med | Pin reload could restore a pin that was unpinned during the fetch | Fetched pins mutated after fetch start stay dropped when the live row is unpinned or gone |
 | **P34-10** | Med | Poll vote snapshots wiped votes that arrived during the fetch | Vote merges keep live votes stamped after fetch start |
 | **P34-11** | Med | Reaction snapshots dropped live inserts and restored live deletes | Reaction merges reapply inserts and deletes stamped after fetch start |
+| **P34-12** | High | Inbound-blocked peers stayed audible until the per-peer block scan finished | Voice waits for the inbound block list, temp-mutes new peers until the scan returns, and mutes first on inbound block events |
+| **P34-13** | High | A second tab’s duplicate-identity teardown kicked the surviving LiveKit session and could delete the shared seat | Duplicate identity tears down locally only: no room kick, no seat delete, and no skip that later restore uses |
+| **P34-14** | Med | A failed voice join could wipe a newer join’s LiveKit session and seat | Failed join teardown rechecks the join generation and deletes only that channel’s seat |
+| **P34-15** | Med | Switching voice channels moved the roster seat before the old LiveKit room was torn down | The old session and room drop before the seat moves to the new channel |
 
 ## Pass 33
 
