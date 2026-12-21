@@ -384,6 +384,24 @@ export function EditChannelModal({
       copyName = `${baseName.slice(0, CHANNEL_NAME_MAX - tail.length)}${tail}`;
       suffix += 1;
     }
+    let inheritedOverrides = categoryFilter
+      ? asChannelOverrides(
+          categories.find((item) => item.id === categoryFilter)
+            ?.permission_overrides,
+        )
+      : {};
+    if (!canEditPermissions && categoryFilter) {
+      const { data: liveCategory } = await supabase
+        .from("channel_categories")
+        .select("permission_overrides")
+        .eq("id", categoryFilter)
+        .maybeSingle();
+      if (liveCategory) {
+        inheritedOverrides = asChannelOverrides(
+          liveCategory.permission_overrides,
+        );
+      }
+    }
     const { data, error: insertError } = await supabase
       .from("channels")
       .insert({
@@ -396,12 +414,7 @@ export function EditChannelModal({
         // Unsynced overwrite copies need Manage Permissions. Otherwise inherit.
         permission_overrides: canEditPermissions
           ? overrides
-          : categoryFilter
-            ? asChannelOverrides(
-                categories.find((item) => item.id === categoryFilter)
-                  ?.permission_overrides,
-              )
-            : {},
+          : inheritedOverrides,
         slowmode_seconds: slowmode,
         nsfw,
         permissions_synced: canEditPermissions ? false : Boolean(categoryFilter),

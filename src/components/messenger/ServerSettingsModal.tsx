@@ -1699,18 +1699,26 @@ export function ServerSettingsModal({
     const categoryForChannel = channelCategoryId
       ? categories.find((item) => item.id === channelCategoryId)
       : null;
+    let categoryOverrides = categoryForChannel?.permission_overrides ?? {};
+    if (channelCategoryId) {
+      const { data: liveCategory } = await supabase
+        .from("channel_categories")
+        .select("permission_overrides")
+        .eq("id", channelCategoryId)
+        .maybeSingle();
+      if (liveCategory) {
+        categoryOverrides = liveCategory.permission_overrides ?? {};
+      }
+    }
     if (newChannelPrivate && !canManageRoles && !isOwner) {
       setSaving(false);
       setError("You need Manage Permissions to create a private channel.");
       return;
     }
     let overrides = newChannelPrivate
-      ? setChannelPrivate(
-          categoryForChannel?.permission_overrides ?? {},
-          true,
-        )
+      ? setChannelPrivate(categoryOverrides, true)
       : categoryForChannel
-        ? asChannelOverrides(categoryForChannel.permission_overrides)
+        ? asChannelOverrides(categoryOverrides)
         : undefined;
     if (newChannelPrivate && overrides) {
       const actorIsAdmin =

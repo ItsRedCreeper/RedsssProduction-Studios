@@ -114,17 +114,28 @@ export function CreateChannelModal({
     const nextCategoryId = categoryId || null;
 
     const categoryForChannel = nextCategoryId
-      ? nextCategories.find((item) => item.id === nextCategoryId)
+      ? nextCategories.find((item) => item.id === nextCategoryId) ?? null
       : null;
+    let categoryOverrides = categoryForChannel?.permission_overrides ?? {};
+    if (nextCategoryId) {
+      const { data: liveCategory } = await supabase
+        .from("channel_categories")
+        .select("permission_overrides")
+        .eq("id", nextCategoryId)
+        .maybeSingle();
+      if (liveCategory) {
+        categoryOverrides = liveCategory.permission_overrides ?? {};
+      }
+    }
     if (isPrivate && !canManagePermissions && !creatorIsAdmin) {
       setSaving(false);
       setError("You need Manage Permissions to create a private channel.");
       return;
     }
     let overrides = isPrivate
-      ? setChannelPrivate(categoryForChannel?.permission_overrides ?? {}, true)
+      ? setChannelPrivate(categoryOverrides, true)
       : categoryForChannel
-        ? asChannelOverrides(categoryForChannel.permission_overrides)
+        ? asChannelOverrides(categoryOverrides)
         : undefined;
     void creatorRoleIds;
     if (isPrivate && overrides && creatorUserId && !creatorIsAdmin) {
