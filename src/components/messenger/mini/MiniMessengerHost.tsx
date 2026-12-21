@@ -71,13 +71,6 @@ export function MiniMessengerHost() {
     return titleFromPath(mini.path);
   }, [mini.path, voice?.connection, call?.connection]);
 
-  const shellReady = mini.allowed && mini.open && !mini.minimized && !!voice;
-  const setShellMounted = mini.setShellMounted;
-  useEffect(() => {
-    setShellMounted(shellReady);
-    return () => setShellMounted(false);
-  }, [setShellMounted, shellReady]);
-
   if (!mini.allowed || !mini.open) return null;
 
   // Voice stack may still be loading on first open outside /messenger.

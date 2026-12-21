@@ -21,6 +21,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
 import { loginPath } from "@/lib/login-url";
+import { markMessengerShellMounted } from "@/lib/messenger-shell-mounted";
 import {
   clearAccountSessionKey,
   releaseAccountSession,
@@ -514,6 +515,7 @@ export function MessengerShell({
   const params = useParams<{ serverId?: string; channelId?: string }>();
   const nextSearchParams = useSearchParams();
   const isMini = variant === "mini";
+  useEffect(() => markMessengerShellMounted(), []);
 
   const controlled = controlledPath ?? messengerHomePath();
   const controlledPathname = controlled.split("?")[0] || messengerHomePath();
@@ -933,15 +935,16 @@ export function MessengerShell({
   const textMode = pane === "server" && activeChannel?.type === "text";
   const voiceMode = pane === "server" && activeChannel?.type === "voice";
   const dmMode = pane === "home" && !!activeConversationId;
+  const dmInboxPending = dmMode && !dmThreadsReady;
   const dmPeerHidden =
     dmMode &&
     dmThreadsReady &&
     (!activeThread || (!activeThread.isGroup && !activeThread.otherUserId));
+  const dmConversationUnavailable = dmInboxPending || dmPeerHidden;
   const dmRelationPending =
     dmMode &&
-    !!activeThread &&
-    !activeThread.isGroup &&
-    (!relationListsReady || !inboundReady);
+    (!activeThread || !activeThread.isGroup) &&
+    (!relationListsReady || !inboundReady || dmConversationUnavailable);
 
   // Voice channels use chat (not the member list); close chat when leaving voice.
   useEffect(() => {
@@ -8030,6 +8033,7 @@ export function MessengerShell({
     if (!user || pane !== "home" || !activeConversationId || !activeDmLatestAt) {
       return;
     }
+    if (dmConversationUnavailable || dmRelationPending) return;
     const conversationId = activeConversationId;
     const at = activeDmLatestAt;
     const timer = window.setTimeout(() => {
@@ -8042,7 +8046,15 @@ export function MessengerShell({
       void unreadFeedRef.current?.markDmRead(conversationId, at);
     }, 1600);
     return () => window.clearTimeout(timer);
-  }, [user, pane, activeConversationId, activeDmLatestAt, attentionTick]);
+  }, [
+    user,
+    pane,
+    activeConversationId,
+    activeDmLatestAt,
+    attentionTick,
+    dmConversationUnavailable,
+    dmRelationPending,
+  ]);
 
   // Keep suppressAutoMark across leave/re-enter until the unread divider is
   // dismissed (user scrolled) or the channel is explicitly marked read.
@@ -8410,7 +8422,7 @@ export function MessengerShell({
     ],
   );
   const visibleDmMessages = useMemo(() => {
-    if (dmRelationPending) return [];
+    if (dmRelationPending || dmConversationUnavailable) return [];
     const scoped = activeConversationId
       ? unblockedDmMessages.filter(
           (message) =>
@@ -8427,6 +8439,7 @@ export function MessengerShell({
     activeConversationId,
     dmMode,
     dmRelationPending,
+    dmConversationUnavailable,
     profileUi,
     serverNickByUserId,
     mentionMaps,
@@ -8805,6 +8818,8 @@ export function MessengerShell({
       return;
     }
     if (loadingChannelMessages || loadingDmMessages) return;
+    if (!relationListsReady || !inboundReady) return;
+    if (dmMode && (dmRelationPending || dmConversationUnavailable)) return;
     if (highlightMessageNode(jumpTarget.id)) {
       setJumpTarget(null);
       setDeepLinkJumpPending(false);
@@ -8834,7 +8849,7 @@ export function MessengerShell({
     if (dmMode) void loadOlderDm();
     else void loadOlderChannel();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally drives one page per fresh render
-  }, [jumpTarget, loadingOlderMessages, loadingChannelMessages, loadingDmMessages, dmMode, dmHasMore, activeThreadId, threadHasMore, channelHasMore, messages.length, dmMessages.length, threadMessagesLoadedFor, searchOpen, voiceMode, voiceChatOpen]);
+  }, [jumpTarget, loadingOlderMessages, loadingChannelMessages, loadingDmMessages, dmMode, dmHasMore, activeThreadId, threadHasMore, channelHasMore, messages.length, dmMessages.length, threadMessagesLoadedFor, searchOpen, voiceMode, voiceChatOpen, relationListsReady, inboundReady, dmRelationPending, dmConversationUnavailable, unblockedDmMessages, unblockedMessages]);
 
   // Deep-link ?msg= / ?thread= from copied message links.
   // Thread-only (?thread= without ?msg=) must still open the thread pane —
@@ -8876,6 +8891,8 @@ export function MessengerShell({
     if (loadingChannels || loadingChannelMessages) return;
     // DM ?msg= must wait for the first page — otherwise the link burns empty.
     if (dmMode && loadingDmMessages) return;
+    if (!relationListsReady || !inboundReady) return;
+    if (dmMode && (dmRelationPending || dmConversationUnavailable)) return;
     // Channel threads only apply on server panes — ignore on home/DM routes.
     if (threadId && pane !== "server") return;
 
@@ -9012,10 +9029,15 @@ export function MessengerShell({
     loadOlderChannel,
     channelThreads,
     unblockedMessages,
+    unblockedDmMessages,
     navigate,
     searchOpen,
     voiceMode,
     voiceChatOpen,
+    relationListsReady,
+    inboundReady,
+    dmRelationPending,
+    dmConversationUnavailable,
   ]);
 
   async function sendChannel(contentOverride?: string) {
@@ -11890,7 +11912,9 @@ export function MessengerShell({
             </div>
           ) : null}
 
-          {searchOpen && !channelPending && (dmMode || canViewActiveChannel) && (
+          {searchOpen &&
+            !channelPending &&
+            (dmMode ? !dmConversationUnavailable : canViewActiveChannel) && (
             <div className="border-b border-black/20 px-4 py-2">
               <input
                 value={searchQuery}
@@ -11960,7 +11984,7 @@ export function MessengerShell({
             </div>
           )}
 
-          {scopeSettled && pinsOpen && (dmMode || ((textMode || voiceMode) && canViewActiveChannel)) && pinsAnchor && typeof document !== "undefined"
+          {scopeSettled && pinsOpen && (dmMode ? !dmConversationUnavailable : ((textMode || voiceMode) && canViewActiveChannel)) && pinsAnchor && typeof document !== "undefined"
             ? createPortal(
                 <div
                   ref={pinsPanelRef}
@@ -12020,7 +12044,9 @@ export function MessengerShell({
             <ChatTimeline
               revealHiddenAuthors={moderationReveal}
               messages={visibleDmMessages}
-              loading={loadingDmMessages || dmRelationPending}
+              loading={
+                loadingDmMessages || dmRelationPending || dmConversationUnavailable
+              }
               emptyIcon="dm"
               emptyTitle={
                 searchNeedle

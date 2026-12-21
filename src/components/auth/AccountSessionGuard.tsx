@@ -1,9 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { useOptionalMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
 import {
   clearAccountSessionKey,
   clearAccountSignOutFlag,
@@ -15,6 +14,7 @@ import {
 } from "@/lib/account-session";
 import { loginPath } from "@/lib/login-url";
 import { writeOfflineAndClosePresence } from "@/lib/presence";
+import { isMessengerShellMounted } from "@/lib/messenger-shell-mounted";
 
 const HEARTBEAT_MS = 20_000;
 
@@ -25,12 +25,6 @@ const HEARTBEAT_MS = 20_000;
  */
 export function AccountSessionGuard() {
   const router = useRouter();
-  const pathname = usePathname();
-  const mini = useOptionalMiniMessenger();
-  const messengerShellMounted =
-    pathname === "/messenger" ||
-    pathname.startsWith("/messenger/") ||
-    !!mini?.shellMounted;
 
   useEffect(() => {
     let cancelled = false;
@@ -82,7 +76,7 @@ export function AccountSessionGuard() {
       if (event !== "SIGNED_OUT") return;
       void releaseAccountSession();
       clearAccountSessionKey();
-      if (messengerShellMounted) return;
+      if (isMessengerShellMounted()) return;
       if (isAccountSignOutInProgress()) {
         clearAccountSignOutFlag();
         return;
@@ -102,7 +96,7 @@ export function AccountSessionGuard() {
       window.clearInterval(timer);
       subscription.unsubscribe();
     };
-  }, [router, messengerShellMounted]);
+  }, [router]);
 
   return null;
 }
