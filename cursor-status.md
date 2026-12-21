@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-21 (Pass 34 mention encode and search decode)
+**Last updated:** 2026-12-21 (Pass 34 realtime member, catalog, and history races)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -17,6 +17,13 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-2** | High | Mention encode treated mid-word `@` and `#` as mentions, so `contact@bob` pinged Bob | Encode requires a start or non-word boundary before `@` and `#` |
 | **P34-3** | Med | `#channel` encode could bind a same-named voice channel | Channel mentions encode from visible text channels only |
 | **P34-4** | High | Search and copy decoded hidden and non-viewable member names | Decode maps use the visible unhidden member set, and search no longer matches raw mention tokens |
+| **P34-5** | High | Same-server member reloads dropped missed joins and kept stale nicknames | Snapshot membership is truth except leave tombstones, and snapshot nicknames apply unless a live nick write landed after fetch start |
+| **P34-6** | High | A slower chrome fetch could overwrite a newer channel or role catalog | Chrome, catalog, and role reloads share one apply generation |
+| **P34-7** | High | History, older pages, preview, thread, and search loaders could resurrect deleted messages | In-window rows missing from the fetch are pruned, and delete tombstones skip resurrected ids |
+| **P34-8** | High | Server Settings role reloads could apply a stale snapshot after overlap or unmount | Role fetches ignore cancelled, stale, or wrong-server results |
+| **P34-9** | Med | Pin reload could restore a pin that was unpinned during the fetch | Fetched pins mutated after fetch start stay dropped when the live row is unpinned or gone |
+| **P34-10** | Med | Poll vote snapshots wiped votes that arrived during the fetch | Vote merges keep live votes stamped after fetch start |
+| **P34-11** | Med | Reaction snapshots dropped live inserts and restored live deletes | Reaction merges reapply inserts and deletes stamped after fetch start |
 
 ## Pass 33
 

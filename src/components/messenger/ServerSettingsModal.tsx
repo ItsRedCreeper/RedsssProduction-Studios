@@ -539,23 +539,28 @@ export function ServerSettingsModal({
   useEffect(() => {
     if (!open) return;
     const supabase = createClient();
+    const serverId = server.id;
+    let cancelled = false;
+    let requestId = 0;
     const channel = supabase
-      .channel(`settings-roles:${server.id}`)
+      .channel(`settings-roles:${serverId}`)
       .on(
         "postgres_changes",
         {
           event: "*",
           schema: "public",
           table: "roles",
-          filter: `server_id=eq.${server.id}`,
+          filter: `server_id=eq.${serverId}`,
         },
         () => {
+          const currentRequest = ++requestId;
           void supabase
             .from("roles")
             .select("*")
-            .eq("server_id", server.id)
+            .eq("server_id", serverId)
             .order("position", { ascending: true })
             .then(({ data, error: rolesError }) => {
+              if (cancelled || currentRequest !== requestId) return;
               if (rolesError || !data) return;
               const next = [...data].sort(compareRolePositionDesc);
               setRoles(next);
@@ -565,6 +570,7 @@ export function ServerSettingsModal({
       )
       .subscribe();
     return () => {
+      cancelled = true;
       void supabase.removeChannel(channel);
     };
   }, [open, server.id, onRolesChanged]);
