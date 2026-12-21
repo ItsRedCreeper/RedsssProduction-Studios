@@ -1,8 +1,10 @@
 import { createClient } from "@/lib/supabase/client";
 import { getClientUser } from "@/lib/supabase/auth-user";
 import type { Json } from "@/lib/supabase/database.types";
+import { SITE_OWNER_USER_ID } from "@/lib/site-owner";
 
 export const REPORTS_OWNER_USERNAME = "Red Creeper";
+export const REPORTS_OWNER_USER_ID = SITE_OWNER_USER_ID;
 export const REPORT_ATTACHMENT_BUCKET = "report-attachments";
 export const REPORT_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
 export const REPORT_ATTACHMENT_MAX_COUNT = 8;
@@ -122,6 +124,10 @@ export type ReportComment = {
 
 export function isReportsOwnerUsername(username: string | null | undefined) {
   return username === REPORTS_OWNER_USERNAME;
+}
+
+export function isReportsOwnerUserId(userId: string | null | undefined) {
+  return !!userId && userId === REPORTS_OWNER_USER_ID;
 }
 
 /** Flatten searchable text from a report (title, description, category extras). */
@@ -417,7 +423,7 @@ export async function loadReports(opts: {
       category,
       details: parseReportDetails(category, row.extra),
       author,
-      authored_by_owner: isReportsOwnerUsername(author?.username),
+      authored_by_owner: isReportsOwnerUserId(row.user_id),
       upvote_count,
       downvote_count,
       score: upvote_count - downvote_count,
@@ -569,7 +575,7 @@ export async function loadReportDetail(
     category,
     details: parseReportDetails(category, data.extra),
     author,
-    authored_by_owner: isReportsOwnerUsername(author?.username),
+    authored_by_owner: isReportsOwnerUserId(data.user_id),
     upvote_count: visibility === "public" ? upvote_count : 0,
     downvote_count: visibility === "public" ? downvote_count : 0,
     score: visibility === "public" ? upvote_count - downvote_count : 0,
@@ -587,7 +593,7 @@ export async function loadReportDetail(
       body: row.body,
       created_at: row.created_at,
       author: commentAuthor,
-      is_owner_comment: isReportsOwnerUsername(commentAuthor?.username),
+      is_owner_comment: isReportsOwnerUserId(row.user_id),
       attachments: attachmentsByComment.get(row.id) ?? [],
     };
   });
@@ -765,7 +771,7 @@ export async function addReportComment(
   reportId: string,
   body: string,
   files: File[] = [],
-): Promise<{ error: string | null }> {
+): Promise<{ error: string | null; warning?: string | null }> {
   const user = await getClientUser();
   if (!user) return { error: "You must be signed in." };
 
@@ -797,7 +803,12 @@ export async function addReportComment(
       data.id,
       files,
     );
-    if (uploadError) return { error: uploadError };
+    if (uploadError) {
+      return {
+        error: null,
+        warning: `Comment posted, but images could not be uploaded: ${uploadError}`,
+      };
+    }
   }
 
   return { error: null };

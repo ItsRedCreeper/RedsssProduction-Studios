@@ -865,7 +865,7 @@ export function ReportsPage() {
     if (!detail) return;
     setCommentBusy(true);
     setCommentError(null);
-    const { error } = await addReportComment(
+    const { error, warning } = await addReportComment(
       detail.id,
       commentBody,
       commentFiles,
@@ -877,6 +877,7 @@ export function ReportsPage() {
     }
     setCommentBody("");
     setCommentFiles([]);
+    if (warning) setCommentError(warning);
     await syncDetail(detail.id, { quiet: true, resetEditor: false });
     await refreshList();
   }

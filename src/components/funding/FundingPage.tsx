@@ -66,6 +66,8 @@ export function FundingPage() {
   const [contributions, setContributions] = useState<FundingContribution[]>([]);
   const [listError, setListError] = useState<string | null>(null);
   const [totalRaised, setTotalRaised] = useState(0);
+  const [totalError, setTotalError] = useState<string | null>(null);
+  const totalLoadedRef = useRef(false);
   const [goal, setGoal] = useState<FundingGoal | null>(null);
 
   const [pickerUsers, setPickerUsers] = useState<FundingFunderProfile[]>([]);
@@ -110,7 +112,15 @@ export function FundingPage() {
       setContributions(listResult.contributions);
     }
 
-    if (!totalResult.error) setTotalRaised(totalResult.total);
+    if (totalResult.error) {
+      if (!totalLoadedRef.current) {
+        setTotalError(totalResult.error);
+      }
+    } else {
+      totalLoadedRef.current = true;
+      setTotalError(null);
+      setTotalRaised(totalResult.total);
+    }
     if (!goalResult.error) {
       setGoal(goalResult.goal);
       if (goalResult.goal && !goalFormDirtyRef.current) {
@@ -362,10 +372,15 @@ export function FundingPage() {
         <section className="mt-8 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 text-center sm:p-6">
           <p className={LABEL}>Total raised</p>
           <p className="mt-2 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-            {goal
-              ? `${formatUsd(totalRaised)} of ${formatUsd(goal.target_amount)}`
-              : formatUsd(totalRaised)}
+            {totalError
+              ? "Could not load total"
+              : goal
+                ? `${formatUsd(totalRaised)} of ${formatUsd(goal.target_amount)}`
+                : formatUsd(totalRaised)}
           </p>
+          {totalError ? (
+            <p className="mt-2 text-sm text-[#ed4245]">{totalError}</p>
+          ) : null}
           {goal ? (
             <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--ms-text-muted,#949ba4)]">
               {goal.description}

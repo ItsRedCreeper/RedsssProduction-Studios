@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 AutoMod replace, pin notices, and GIF asset locks)
+**Last updated:** 2026-12-20 (Pass 33 reports owner UUID, comments, and funding total)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -118,6 +118,11 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-105** | High | Pin-notice system messages still accepted arbitrary prefixes | Client system inserts must match the actor username notice and cannot carry attachments, polls, or threads |
 | **P33-106** | Med | Server icons still accepted GIFs on the server | `server-icons` rejects GIF uploads and `.gif` icon URLs, and `/api/server-asset` will not serve icon GIFs |
 | **P33-107** | Med | Stickers could still be GIFs through the shared emoji bucket | Sticker URLs must be PNG or WebP under that server’s `stickers/` folder |
+| **P33-108** | High | Reports owner power still keyed off the username `Red Creeper` | `is_reports_owner` uses the owner UUID, owner badges use that UUID, and the owner username cannot be renamed |
+| **P33-109** | High | Image-only report comments failed the DB body check | Empty comment bodies are allowed when the client still requires text or an image |
+| **P33-110** | Med | A failed comment image upload left the comment posted, so retry duplicated it | A successful insert clears the composer and shows an upload warning |
+| **P33-111** | Med | Owner password-help polling could wipe the request list and clear errors | Quiet polls keep the previous list and error until a successful refresh |
+| **P33-112** | Low | Funding “Total raised” stayed `$0` if the total RPC failed | A failed first total load shows an error, and later failures keep the last good total |
 
 ## Pass 32
 

@@ -37,8 +37,10 @@ export function PasswordResetOwnerPanel() {
   const [copied, setCopied] = useState(false);
 
   const refresh = useCallback(async (opts?: { quiet?: boolean }) => {
-    if (!opts?.quiet) setLoading(true);
-    setError(null);
+    if (!opts?.quiet) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const res = await fetch("/api/password-reset/requests", {
         cache: "no-store",
@@ -48,14 +50,18 @@ export function PasswordResetOwnerPanel() {
         error?: string;
       };
       if (!res.ok) {
-        setError(data.error ?? "Could not load requests.");
-        setRequests([]);
+        if (!opts?.quiet) {
+          setError(data.error ?? "Could not load requests.");
+          setRequests([]);
+        }
         return;
       }
       setRequests(data.requests ?? []);
     } catch {
-      setError("Network error. Try again.");
-      setRequests([]);
+      if (!opts?.quiet) {
+        setError("Network error. Try again.");
+        setRequests([]);
+      }
     } finally {
       if (!opts?.quiet) setLoading(false);
     }

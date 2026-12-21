@@ -17,6 +17,7 @@ import {
   resolveBannerColor,
 } from "@/lib/profile-banner";
 import { notifyProfileUpdated } from "@/hooks/useCurrentProfile";
+import { isSiteOwnerUserId } from "@/lib/site-owner";
 import {
   loadProfilePresence,
   presenceOrOffline,
@@ -132,6 +133,10 @@ export function EditProfileModal({
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     const trimmed = username.trim();
+    if (isSiteOwnerUserId(profile.id) && trimmed !== profile.username) {
+      setError("The site owner username cannot be changed.");
+      return;
+    }
     if (trimmed.length < USERNAME_MIN) {
       setError(`Username must be at least ${USERNAME_MIN} characters.`);
       return;
