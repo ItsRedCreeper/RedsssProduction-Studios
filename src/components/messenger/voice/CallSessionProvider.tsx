@@ -10,6 +10,7 @@ import {
 } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { useAudioDevices } from "@/hooks/useAudioDevices";
 import { useVoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
 import { useMediaQualityPrefs } from "@/hooks/useMediaQualityPrefs";
@@ -2258,6 +2259,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       stopIncomingAlerts();
     };
   }, [incoming, connection, startIncomingAlerts, stopIncomingAlerts]);
+
+  useEscapeToClose(!!incoming && !connection, declineCall);
 
   // Mute blocked/ignored peers in group calls; hang up 1:1 when either side blocks/ignores.
   useEffect(() => {

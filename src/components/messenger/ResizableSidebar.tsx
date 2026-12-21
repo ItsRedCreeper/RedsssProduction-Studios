@@ -6,6 +6,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { pushOverlayEscape } from "@/lib/overlay-escape";
 
 type ResizableSidebarProps = {
   width: number;
@@ -63,12 +64,11 @@ export function ResizableSidebar({
     const nodes = focusable();
     nodes[0]?.focus();
 
+    const unregisterEscape = pushOverlayEscape(() => {
+      onMobileCloseRef.current?.();
+    });
+
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onMobileCloseRef.current?.();
-        return;
-      }
       if (event.key !== "Tab" || !sheet) return;
       const list = focusable();
       if (list.length === 0) return;
@@ -85,6 +85,7 @@ export function ResizableSidebar({
 
     window.addEventListener("keydown", onKey);
     return () => {
+      unregisterEscape();
       window.removeEventListener("keydown", onKey);
       previouslyFocused.current?.focus();
     };

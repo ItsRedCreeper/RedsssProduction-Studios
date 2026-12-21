@@ -199,6 +199,7 @@ import {
   seedEmojiCache,
 } from "@/lib/emoji-resolve";
 import { pushOverlayEscape } from "@/lib/overlay-escape";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import {
   CATEGORY_NAME_MAX,
   CATEGORY_NAME_MIN,
@@ -702,6 +703,7 @@ export function MessengerShell({
   const [inviteOpen, setInviteOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);
+  useEscapeToClose(leaveOpen, () => setLeaveOpen(false));
   const [loadingServers, setLoadingServers] = useState(true);
   const [loadingChannels, setLoadingChannels] = useState(false);
   const [loadedServerId, setLoadedServerId] = useState<string | null>(null);
@@ -11075,6 +11077,10 @@ export function MessengerShell({
           contained={isMini}
           searchOpen={searchOpen}
           serverChrome={pane === "server"}
+          threadOpen={!!activeThreadId}
+          extraBanner={
+            (!!viewAsRoleId && !previewMode) || (previewMode && !!activeServer)
+          }
         />
       ) : null}
       <ServerRail

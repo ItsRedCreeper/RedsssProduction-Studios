@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import {
   Expand,
@@ -218,16 +218,39 @@ function CallTile({
   );
 }
 
+function minimizedCallBarTop(opts: {
+  searchOpen: boolean;
+  serverChrome: boolean;
+  threadOpen: boolean;
+  extraBanner: boolean;
+}) {
+  let mobile = opts.searchOpen ? 13 : opts.serverChrome ? 9 : 7;
+  let desktop = opts.searchOpen ? 6.5 : 3;
+  if (opts.extraBanner) {
+    mobile += 2.75;
+    desktop += 2.75;
+  }
+  if (opts.threadOpen) {
+    mobile += 2.5;
+    desktop += 2.5;
+  }
+  return { mobile, desktop };
+}
+
 export function CallOverlay({
   contained = false,
   searchOpen = false,
   serverChrome = false,
+  threadOpen = false,
+  extraBanner = false,
 }: {
   /** Keep the stage inside mini messenger instead of covering the page. */
   contained?: boolean;
   searchOpen?: boolean;
   /** Phone server view stacks a server header and channel chips above chat. */
   serverChrome?: boolean;
+  threadOpen?: boolean;
+  extraBanner?: boolean;
 }) {
   const call = useCallSession();
   const [peerNames, setPeerNames] = useState<Record<string, string>>({});
@@ -417,17 +440,23 @@ export function CallOverlay({
   // Mini bar stays top-anchored so it never covers the composer or
   // collides with the sidebar VoiceConnectionBar footer.
   if (!call.stageExpanded) {
+    const barTop = minimizedCallBarTop({
+      searchOpen,
+      serverChrome,
+      threadOpen,
+      extraBanner,
+    });
     return (
       <div
-        className={`absolute z-40 w-auto max-w-[18rem] overflow-hidden rounded-2xl border border-white/[0.08] bg-[var(--ms-rail)]/95 shadow-xl shadow-black/50 ring-1 ring-accent/15 backdrop-blur-sm sm:left-auto sm:right-3 sm:w-[min(100%-1.5rem,18rem)] sm:max-w-none ${
-          contained
-            ? "left-2 right-2 top-12"
-            : searchOpen
-              ? "left-14 right-2 top-52 sm:top-[6.5rem]"
-              : serverChrome
-                ? "left-14 right-2 top-36 sm:top-12"
-                : "left-14 right-2 top-28 sm:top-12"
+        className={`absolute z-40 w-auto max-w-[18rem] overflow-hidden rounded-2xl border border-white/[0.08] bg-[var(--ms-rail)]/95 shadow-xl shadow-black/50 ring-1 ring-accent/15 backdrop-blur-sm top-[var(--call-bar-top)] sm:left-auto sm:right-3 sm:top-[var(--call-bar-top-sm)] sm:w-[min(100%-1.5rem,18rem)] sm:max-w-none ${
+          contained ? "left-2 right-2" : "left-14 right-2"
         }`}
+        style={
+          {
+            "--call-bar-top": `${barTop.mobile}rem`,
+            "--call-bar-top-sm": `${barTop.desktop}rem`,
+          } as CSSProperties
+        }
       >
         <div className="flex items-center gap-2 px-3 py-2">
           <div className="min-w-0 flex-1">

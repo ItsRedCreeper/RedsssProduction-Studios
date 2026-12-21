@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 settings fixes)
+**Last updated:** 2026-12-20 (Pass 33 overlay fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -30,6 +30,11 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-15** | Med | Role permission toggles looked editable for bits the actor does not hold | Those toggles disable unless the actor is owner or admin |
 | **P33-16** | Med | Invite Delete showed on invites the actor cannot revoke | Delete shows only for the creator, owner, or Manage Server |
 | **P33-17** | High | Timed-out managers still got a fully enabled Server Settings UI | Settings stay open read-only with a timeout notice, and manage actions stay locked |
+| **P33-18** | High | Incoming call ring ignored the Escape stack, so Escape closed a layer underneath | The ring registers Decline on the overlay Escape stack |
+| **P33-19** | Med | Leave Server dialog ignored the Escape stack | Escape closes the Leave dialog before lower sheets |
+| **P33-20** | High | Mobile channel sheet closed on Escape outside the overlay stack | The sheet registers on the shared Escape stack and keeps the Tab trap |
+| **P33-21** | Med | Minimized call bar covered thread Close, preview banners, and phone mini chrome | The bar offsets for search, server chrome, thread, preview/view-as, and phone mini |
+| **P33-22** | Med | Site mobile nav ignored the Escape stack | Open mobile nav closes on Escape through the shared stack |
 
 ## Pass 32
 

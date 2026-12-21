@@ -16,6 +16,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { SiteLogo } from "@/components/layout/SiteLogo";
 import type { FriendListItem } from "@/components/layout/FriendsPanel";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { createClient } from "@/lib/supabase/client";
 import { useOptionalVoiceSession } from "@/components/messenger/voice/voiceSessionContext";
 import { useOptionalCallSession } from "@/components/messenger/voice/callSessionContext";
@@ -95,6 +96,8 @@ export function Navbar() {
   // While session is hydrating, keep full nav (auth gate already protects routes).
   const sessionPending = profileLoading && !user;
   const navLinks = navLinksForViewer(!!user || profileLoading);
+
+  useEscapeToClose(navOpen, () => setNavOpen(false));
 
   useEffect(() => {
     setNavOpen(false);
