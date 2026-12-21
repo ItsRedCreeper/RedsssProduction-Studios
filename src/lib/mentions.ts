@@ -65,7 +65,10 @@ export function mentionUsersForEncode(
   for (const member of members) {
     const nick = member.nickname?.trim() ?? "";
     if (nick) users.push({ id: member.id, username: nick });
-    if (!nick || nick.toLowerCase() !== member.username.toLowerCase()) {
+    if (
+      member.username.trim() &&
+      (!nick || nick.toLowerCase() !== member.username.toLowerCase())
+    ) {
       users.push({ id: member.id, username: member.username });
     }
   }
@@ -133,10 +136,10 @@ export function encodeMentions(
     for (const channel of channels) {
       if (!channel.name) continue;
       const re = new RegExp(
-        `#${escapeRegExp(channel.name)}(?=$|[\\s.,!?;:])`,
+        `(^|[^A-Za-z0-9_])#${escapeRegExp(channel.name)}(?=$|[\\s.,!?;:])`,
         "gi",
       );
-      next = next.replace(re, `<#${channel.id}>`);
+      next = next.replace(re, `$1<#${channel.id}>`);
     }
 
     const roleCounts = new Map<string, number>();
@@ -150,10 +153,10 @@ export function encodeMentions(
       if (!role.name || isBroadcastMentionName(role.name)) continue;
       if ((roleCounts.get(role.name.trim().toLowerCase()) ?? 0) !== 1) continue;
       const re = new RegExp(
-        `@${escapeRegExp(role.name)}(?=$|[\\s.,!?;:])`,
+        `(^|[^A-Za-z0-9_])@${escapeRegExp(role.name)}(?=$|[\\s.,!?;:])`,
         "gi",
       );
-      next = next.replace(re, `<@&${role.id}>`);
+      next = next.replace(re, `$1<@&${role.id}>`);
     }
 
     const reservedRoleNames = new Set(
@@ -179,10 +182,10 @@ export function encodeMentions(
         continue;
       }
       const re = new RegExp(
-        `@${escapeRegExp(user.username)}(?=$|[\\s.,!?;:])`,
+        `(^|[^A-Za-z0-9_])@${escapeRegExp(user.username)}(?=$|[\\s.,!?;:])`,
         "gi",
       );
-      next = next.replace(re, `<@${user.id}>`);
+      next = next.replace(re, `$1<@${user.id}>`);
     }
 
     return next;

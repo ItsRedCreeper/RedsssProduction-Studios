@@ -716,6 +716,9 @@ export function MessengerShell({
   const [loadingChannels, setLoadingChannels] = useState(false);
   const [loadedServerId, setLoadedServerId] = useState<string | null>(null);
   const [timeoutsReadyFor, setTimeoutsReadyFor] = useState<string | null>(null);
+  const [membersHydratedFor, setMembersHydratedFor] = useState<string | null>(
+    null,
+  );
   /** Public server chrome while Discover preview (?preview=1) is active. */
   const [previewServer, setPreviewServer] = useState<Server | null>(null);
   const [previewUnavailable, setPreviewUnavailable] = useState(false);
@@ -986,7 +989,9 @@ export function MessengerShell({
     (loadingChannels ||
       loadedServerId !== activeServerId ||
       channels.some((channel) => channel.server_id !== activeServerId) ||
-      (!previewMode && timeoutsReadyFor !== activeServerId));
+      (!previewMode &&
+        (timeoutsReadyFor !== activeServerId ||
+          membersHydratedFor !== activeServerId)));
   const connection = voice.connection;
   const muted = voice.muted;
   const deafened = voice.deafened;
@@ -2877,6 +2882,7 @@ export function MessengerShell({
     if (loadedServerId !== serverId) {
       setLoadingChannels(true);
       setTimeoutsReadyFor(null);
+      setMembersHydratedFor(null);
       // Drop prior server's thread index immediately so affordances don't leak.
       setChannelThreads([]);
       setThreadsReadyFor(null);
@@ -3233,6 +3239,8 @@ export function MessengerShell({
         );
         return [...hydrated, ...joinedDuringLoad];
       });
+      if (cancelled || routeServerRef.current !== serverId) return;
+      setMembersHydratedFor(serverId);
     }
 
     if (previewLoadReady) {
@@ -7277,11 +7285,18 @@ export function MessengerShell({
 
   const mentionMaps = useMemo<MentionMaps>(() => {
     const usersById: MentionMaps["usersById"] = {};
-    for (const member of members) {
+    const decodeMembers =
+      dmMode || previewMode || pane !== "server"
+        ? members.filter((member) => !isMessageHidden(member.user_id))
+        : visibleMembers.filter((member) => !isMessageHidden(member.user_id));
+    for (const member of decodeMembers) {
       usersById[member.user_id] = {
         id: member.user_id,
         username: member.nickname?.trim() || member.username,
       };
+    }
+    if (user?.id && profile?.username && !usersById[user.id]) {
+      usersById[user.id] = { id: user.id, username: profile.username };
     }
     for (const thread of threads) {
       const ids = thread.isGroup
@@ -7290,7 +7305,7 @@ export function MessengerShell({
           ? [thread.otherUserId]
           : [];
       for (const id of ids) {
-        if (usersById[id]) continue;
+        if (usersById[id] || isMessageHidden(id)) continue;
         usersById[id] = {
           id,
           username:
@@ -7310,7 +7325,20 @@ export function MessengerShell({
       channelsById[channel.id] = { id: channel.id, name: channel.name };
     }
     return { usersById, rolesById, channelsById };
-  }, [members, serverRoles, visibleChannels, threads, profileUi]);
+  }, [
+    members,
+    visibleMembers,
+    serverRoles,
+    visibleChannels,
+    threads,
+    profileUi,
+    dmMode,
+    previewMode,
+    pane,
+    isMessageHidden,
+    user?.id,
+    profile?.username,
+  ]);
 
   const roleNames = useMemo(
     () => serverRoles.map((role) => role.name),
@@ -8685,9 +8713,7 @@ export function MessengerShell({
             : ""
         }`
       : "";
-    return `${shown} ${message.content} ${name} ${pollText}`
-      .toLowerCase()
-      .includes(needle);
+    return `${shown} ${name} ${pollText}`.toLowerCase().includes(needle);
   }
   const visibleMessages = useMemo(
     () =>
@@ -9488,10 +9514,12 @@ export function MessengerShell({
             id: role.id,
             name: role.name,
           })),
-          channels: visibleChannels.map((channel) => ({
-            id: channel.id,
-            name: channel.name,
-          })),
+          channels: visibleChannels
+            .filter((channel) => channel.type === "text")
+            .map((channel) => ({
+              id: channel.id,
+              name: channel.name,
+            })),
         })
       : "";
     // Belt-and-suspenders: strip @everyone/@here and role tokens without permission.
@@ -10271,7 +10299,7 @@ export function MessengerShell({
   }
 
   async function editChannel(messageId: string, content: string) {
-    if (viewAsRoleId || previewMode) return false;
+    if (viewAsRoleId || previewMode || channelPending) return false;
     if (!canPostInActiveThread || archivedStarterIds.has(messageId)) {
       setError("This thread is archived.");
       return false;
@@ -10319,10 +10347,12 @@ export function MessengerShell({
         id: role.id,
         name: role.name,
       })),
-      channels: visibleChannels.map((channel) => ({
-        id: channel.id,
-        name: channel.name,
-      })),
+      channels: visibleChannels
+        .filter((channel) => channel.type === "text")
+        .map((channel) => ({
+          id: channel.id,
+          name: channel.name,
+        })),
     });
     const nextContent = canMentionEveryone
       ? encoded

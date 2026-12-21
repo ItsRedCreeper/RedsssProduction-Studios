@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-21 (Pass 34 hunt started)
+**Last updated:** 2026-12-21 (Pass 34 mention encode and search decode)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -13,6 +13,10 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 
 | ID | Severity | Issue | Fix |
 |---|---|---|---|
+| **P34-1** | High | Channel send and edit could run before member usernames loaded, so `@username` stayed plain text | Channel chrome stays pending until member profiles hydrate |
+| **P34-2** | High | Mention encode treated mid-word `@` and `#` as mentions, so `contact@bob` pinged Bob | Encode requires a start or non-word boundary before `@` and `#` |
+| **P34-3** | Med | `#channel` encode could bind a same-named voice channel | Channel mentions encode from visible text channels only |
+| **P34-4** | High | Search and copy decoded hidden and non-viewable member names | Decode maps use the visible unhidden member set, and search no longer matches raw mention tokens |
 
 ## Pass 33
 
