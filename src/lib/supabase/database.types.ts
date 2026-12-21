@@ -1021,6 +1021,10 @@ export type Database = {
         Args: { p_server_id: string }
         Returns: string[]
       }
+      list_inbound_ignorers: {
+        Args: Record<string, never>
+        Returns: string[]
+      }
       list_channel_threads: {
         Args: { p_server_id: string }
         Returns: {

@@ -241,19 +241,23 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       void refresh();
       return;
     }
-    const [blocked, ignored, inbound] = await Promise.all([
+    const [blocked, ignored, inbound, inboundIgnored] = await Promise.all([
       loadBlockedIds(),
       loadIgnoredIds(),
       createClient()
         .from("blocked_users")
         .select("blocker_id")
         .eq("blocked_id", user.id),
+      createClient().rpc("list_inbound_ignorers"),
     ]);
     if (requestId !== refreshRequestRef.current) return;
-    if (blocked.error || ignored.error || inbound.error) {
+    if (blocked.error || ignored.error || inbound.error || inboundIgnored.error) {
       setLoading(false);
       return;
     }
+    const inboundIgnoredIds = new Set(
+      Array.isArray(inboundIgnored.data) ? inboundIgnored.data : [],
+    );
     const hideActors = new Set([
       ...blocked.ids,
       ...ignored.ids,
@@ -331,6 +335,13 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     );
     setDms(
       nextDms.filter((row) => {
+        if (
+          !row.is_group &&
+          row.other_user_id &&
+          inboundIgnoredIds.has(row.other_user_id)
+        ) {
+          return false;
+        }
         const pending = pendingDmReadsRef.current.get(row.conversation_id);
         if (!pending) return true;
         if (Date.parse(pending) >= Date.parse(row.latest_at)) {

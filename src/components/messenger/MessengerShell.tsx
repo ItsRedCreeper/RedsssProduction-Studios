@@ -20,6 +20,7 @@ import { Hash, MessagesSquare, Volume2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
+import { useInboundIgnoredUsers } from "@/hooks/useInboundIgnoredUsers";
 import { loginPath } from "@/lib/login-url";
 import { markMessengerShellMounted } from "@/lib/messenger-shell-mounted";
 import {
@@ -552,7 +553,10 @@ export function MessengerShell({
   const ignoredIds = profileUi?.ignoredIds ?? EMPTY_BLOCKED_IDS;
   const relationListsReady =
     !!profileUi && !profileUi.blockedLoading && !profileUi.ignoredLoading;
-  const { inboundBlockedIds, inboundReady } = useInboundBlockedUsers();
+  const { inboundBlockedIds, inboundReady: inboundBlocksReady } =
+    useInboundBlockedUsers();
+  const { inboundIgnoredIds, inboundIgnoreReady } = useInboundIgnoredUsers();
+  const inboundReady = inboundBlocksReady && inboundIgnoreReady;
   const isBlocked = useCallback(
     (userId: string | null | undefined) =>
       !!userId && blockedIds.includes(userId),
@@ -797,6 +801,7 @@ export function MessengerShell({
   const blockedIdsRef = useRef(blockedIds);
   const ignoredIdsRef = useRef(ignoredIds);
   const inboundBlockedIdsRef = useRef(inboundBlockedIds);
+  const inboundIgnoredIdsRef = useRef(inboundIgnoredIds);
   const inboundReadyRef = useRef(inboundReady);
   const relationListsReadyRef = useRef(relationListsReady);
   const threadsRef = useRef(threads);
@@ -809,6 +814,7 @@ export function MessengerShell({
   blockedIdsRef.current = blockedIds;
   ignoredIdsRef.current = ignoredIds;
   inboundBlockedIdsRef.current = inboundBlockedIds;
+  inboundIgnoredIdsRef.current = inboundIgnoredIds;
   inboundReadyRef.current = inboundReady;
   relationListsReadyRef.current = relationListsReady;
   threadsRef.current = threads;
@@ -919,8 +925,8 @@ export function MessengerShell({
       if (!inboundReady && userId !== user?.id) return true;
       if (inboundBlockedIds.includes(userId)) return true;
       if (!dmOtherId || userId !== dmOtherId) return false;
-      // While the blocked-by check is in flight, treat peer content as hidden.
-      return dmBlockedByThem !== false;
+      // While the blocked-by or ignored-by check is in flight, treat peer content as hidden.
+      return dmBlockedByThem !== false || dmIgnoredByThem !== false;
     },
     [
       moderationReveal,
@@ -931,6 +937,7 @@ export function MessengerShell({
       relationListsReady,
       user?.id,
       dmBlockedByThem,
+      dmIgnoredByThem,
       dmOtherId,
     ],
   );
@@ -947,8 +954,13 @@ export function MessengerShell({
     dmThreadsReady &&
     ((dmThreadMissing && dmMissingThreadState === "unavailable") ||
       (!!activeThread && !activeThread.isGroup && !activeThread.otherUserId));
+  const dmIgnoreLocked =
+    dmMode &&
+    !!activeThread &&
+    !activeThread.isGroup &&
+    (dmIgnored || dmIgnoredByThem !== false);
   const dmConversationUnavailable =
-    dmInboxPending || dmThreadMissing || dmPeerHidden;
+    dmInboxPending || dmThreadMissing || dmPeerHidden || dmIgnoreLocked;
   const dmConversationUnavailableRef = useRef(dmConversationUnavailable);
   dmConversationUnavailableRef.current = dmConversationUnavailable;
   const dmRelationPending =
@@ -1436,11 +1448,13 @@ export function MessengerShell({
     }
     let cancelled = false;
     setDmIgnoredByThem(null);
-    void (async () => {
+    const viewerId = user.id;
+    const peerId = dmOtherId;
+    async function refreshIgnoredByThem() {
       const supabase = createClient();
       const { data, error } = await supabase.rpc("are_users_ignored", {
-        a: user.id,
-        b: dmOtherId,
+        a: viewerId,
+        b: peerId,
       });
       if (cancelled) return;
       // Fail closed while the check is unknown.
@@ -1448,12 +1462,23 @@ export function MessengerShell({
         setDmIgnoredByThem(true);
         return;
       }
-      setDmIgnoredByThem(Boolean(data) && !isIgnored(dmOtherId));
-    })();
+      setDmIgnoredByThem(Boolean(data) && !isIgnored(peerId));
+    }
+    void refreshIgnoredByThem();
+    const poll = window.setInterval(() => {
+      void refreshIgnoredByThem();
+    }, 4_000);
     return () => {
       cancelled = true;
+      window.clearInterval(poll);
     };
   }, [dmMode, dmOtherId, user, isIgnored]);
+
+  useEffect(() => {
+    if (!dmMode || !dmOtherId || dmIgnoredByThem !== true) return;
+    setError("This conversation isn't accepting messages.");
+    navigate(messengerHomePath(), "replace");
+  }, [dmMode, dmOtherId, dmIgnoredByThem, navigate]);
 
   useEffect(() => {
     if (!dmMode || !dmOtherId || dmBlocked || dmIgnored || !user) {
@@ -1919,7 +1944,8 @@ export function MessengerShell({
           !!last?.user_id &&
           (blockedIdsRef.current.includes(last.user_id) ||
             ignoredIdsRef.current.includes(last.user_id) ||
-            inboundBlockedIdsRef.current.includes(last.user_id));
+            inboundBlockedIdsRef.current.includes(last.user_id) ||
+            inboundIgnoredIdsRef.current.includes(part.user_id));
         fetched.push({
           id: conversationId,
           otherUserId: part.user_id,
@@ -2027,7 +2053,7 @@ export function MessengerShell({
       return;
     }
     void refreshThreads();
-  }, [user, refreshThreads, blockedIds, ignoredIds, inboundBlockedIds]);
+  }, [user, refreshThreads, blockedIds, ignoredIds, inboundBlockedIds, inboundIgnoredIds]);
 
   // Realtime gaps drop inbox inserts. Remounting the subscription does not
   // replay them, so refill previews and unread after reconnect or resubscribe.
@@ -2104,12 +2130,18 @@ export function MessengerShell({
           };
           const listsReady =
             relationListsReadyRef.current && inboundReadyRef.current;
+          const threadForHide = row.conversation_id
+            ? threadsRef.current.find((t) => t.id === row.conversation_id)
+            : undefined;
           const hiddenSender =
             !listsReady ||
             (!!row.user_id &&
               (blockedIdsRef.current.includes(row.user_id) ||
                 ignoredIdsRef.current.includes(row.user_id) ||
-                inboundBlockedIdsRef.current.includes(row.user_id)));
+                inboundBlockedIdsRef.current.includes(row.user_id) ||
+                (!!threadForHide &&
+                  !threadForHide.isGroup &&
+                  inboundIgnoredIdsRef.current.includes(row.user_id))));
           // Still refresh inbox for new threads; skip preview/unread for hidden senders.
           if (!hiddenSender) {
             patchThreadPreview(row);
@@ -2317,7 +2349,7 @@ export function MessengerShell({
   useEffect(() => {
     if (!relationListsReady || !inboundReady) return;
     void unreadFeedRef.current?.refresh();
-  }, [relationListsReady, inboundReady]);
+  }, [relationListsReady, inboundReady, inboundIgnoredIds]);
 
   useEffect(() => {
     if (!user || pane !== "home" || !activeConversationId) return;
@@ -3348,6 +3380,7 @@ export function MessengerShell({
 
   useEffect(() => {
     if (servers.length === 0) return;
+    if (!relationListsReady || !inboundReady) return;
     const supabase = createClient();
     let cancelled = false;
     void (async () => {
@@ -3404,7 +3437,7 @@ export function MessengerShell({
     return () => {
       cancelled = true;
     };
-  }, [servers, reconnectTick, blockedIds, ignoredIds, inboundBlockedIds, channelCatalogTick]);
+  }, [servers, reconnectTick, blockedIds, ignoredIds, inboundBlockedIds, inboundIgnoredIds, channelCatalogTick, relationListsReady, inboundReady]);
 
   // Channel creates on other servers, and View Channel grants, do not change
   // `servers`. Without this, last-message and unread maps miss those rows.
@@ -3443,6 +3476,7 @@ export function MessengerShell({
 
   useEffect(() => {
     if (!user) return;
+    if (!relationListsReady || !inboundReady) return;
     const supabase = createClient();
     async function recomputeLastMessage(channelId: string) {
       const seq = (lastMessageSeqRef.current.get(channelId) ?? 0) + 1;
@@ -3484,11 +3518,13 @@ export function MessengerShell({
           if (!serverId) return;
           // Don't light unread dots for authors you've blocked/ignored.
           if (
-            row.user_id &&
-            row.user_id !== user.id &&
-            (blockedIdsRef.current.includes(row.user_id) ||
-              ignoredIdsRef.current.includes(row.user_id) ||
-              inboundBlockedIdsRef.current.includes(row.user_id))
+            !relationListsReadyRef.current ||
+            !inboundReadyRef.current ||
+            (row.user_id &&
+              row.user_id !== user.id &&
+              (blockedIdsRef.current.includes(row.user_id) ||
+                ignoredIdsRef.current.includes(row.user_id) ||
+                inboundBlockedIdsRef.current.includes(row.user_id)))
           ) {
             return;
           }
@@ -3580,7 +3616,7 @@ export function MessengerShell({
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [user, realtimeEpoch]);
+  }, [user, realtimeEpoch, relationListsReady, inboundReady]);
 
   // Kick / leave / ban: eject self immediately; refresh peer member lists.
   useEffect(() => {
@@ -4882,6 +4918,9 @@ export function MessengerShell({
                   : message,
               ),
           );
+          if (!relationListsReadyRef.current || !inboundReadyRef.current) {
+            return;
+          }
           const lastSeq = (lastMessageSeqRef.current.get(channelId) ?? 0) + 1;
           lastMessageSeqRef.current.set(channelId, lastSeq);
           void fetchLastMessageMap(
@@ -7379,7 +7418,8 @@ export function MessengerShell({
           return (
             !isBlocked(thread.otherUserId) &&
             !isIgnored(thread.otherUserId) &&
-            !inboundBlockedIds.includes(thread.otherUserId)
+            !inboundBlockedIds.includes(thread.otherUserId) &&
+            !inboundIgnoredIds.includes(thread.otherUserId)
           );
         })
         .slice()
@@ -7392,6 +7432,7 @@ export function MessengerShell({
       relationListsReady,
       inboundReady,
       inboundBlockedIds,
+      inboundIgnoredIds,
     ],
   );
 
@@ -12099,6 +12140,7 @@ export function MessengerShell({
               !dmBlocked &&
               !dmRelationPending &&
               dmBlockedByThem === false &&
+              dmIgnoredByThem === false &&
               !(
                 !!activeThread.otherUserId &&
                 !activeThread.isGroup &&
@@ -12111,6 +12153,7 @@ export function MessengerShell({
               !dmBlocked &&
               !dmRelationPending &&
               dmBlockedByThem === false &&
+              dmIgnoredByThem === false &&
               !(
                 !!activeThread?.otherUserId &&
                 !activeThread.isGroup &&

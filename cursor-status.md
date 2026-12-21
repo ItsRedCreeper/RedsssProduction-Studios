@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 timeout, AutoMod, DM, ban, and password fixes)
+**Last updated:** 2026-12-20 (Pass 33 inbound-ignore inbox and unread fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -105,6 +105,10 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-92** | High | Unread badges could include blocked or ignored senders before relation lists loaded | DM and channel INSERT handlers skip unread bumps until those lists are ready, then refresh |
 | **P33-93** | High | AutoMod mention expansion ignored Unicode-blank nicknames and rewrote `\\` in labels | Expansion uses the same trim as the UI and plain token replace |
 | **P33-94** | High | Manage Messages could insert arbitrary channel system messages | Client `is_system` inserts must match the pin-notice suffix |
+| **P33-95** | High | 1:1s stayed in inbox, previews, and unread after the peer ignored you | `list_inbound_ignorers` loads those peers, inbox and unread hide them, and `get_unread_summary` uses either-side ignore |
+| **P33-96** | High | Ignored 1:1 URLs still loaded history and could paint inbound-ignore messages | History, realtime, pins, and the timeline wait until the 1:1 is neither ignored nor still checking ignore |
+| **P33-97** | Med | An open 1:1 did not notice a mid-chat inbound ignore | Ignore is polled every 4s, Call stays hidden until the check is false, and a true result bounces Home |
+| **P33-98** | Med | Channel INSERT still advanced sidebar unread dots before block and ignore lists loaded | `lastMessageAt` and last-message fetches wait for those lists |
 
 ## Pass 32
 
