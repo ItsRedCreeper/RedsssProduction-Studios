@@ -1,13 +1,22 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 password revoke retry and remaining timeout locks)
+**Last updated:** 2026-12-21 (Pass 34 hunt started)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
 
+## Pass 34
+
+Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default model only. Hunt is in progress.
+
+### Issues found and fixed
+
+| ID | Severity | Issue | Fix |
+|---|---|---|---|
+
 ## Pass 33
 
-Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default model only. Hunt is in progress.
+Pass 33 closed at `30c1c22` with 121 fixes, 31 commits, and 13 migrations. Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits used the default model only.
 
 ### Issues found and fixed
 
