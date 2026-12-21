@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 inbound-ignore inbox and unread fixes)
+**Last updated:** 2026-12-20 (Pass 33 voice remint, call freshness, and signaling recovery)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -109,6 +109,11 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-96** | High | Ignored 1:1 URLs still loaded history and could paint inbound-ignore messages | History, realtime, pins, and the timeline wait until the 1:1 is neither ignored nor still checking ignore |
 | **P33-97** | Med | An open 1:1 did not notice a mid-chat inbound ignore | Ignore is polled every 4s, Call stays hidden until the check is false, and a true result bounces Home |
 | **P33-98** | Med | Channel INSERT still advanced sidebar unread dots before block and ignore lists loaded | `lastMessageAt` and last-message fetches wait for those lists |
+| **P33-99** | High | Speak remint ran on every join and could drop a live LiveKit session | Remint only when the current token cannot publish, overlapping remints are blocked, and a failed remint leaves voice |
+| **P33-100** | High | Live 1:1 calls hung up when a peer heartbeat was older than 50s | Answered calls use the 90s seat window, heartbeat on wake, and stay up while the LiveKit peer is present |
+| **P33-101** | High | Friends → Call could no-op before block and ignore lists loaded | `startCall` waits for those lists and returns whether the call started, and Navbar retries until it does |
+| **P33-102** | Med | Call inbox and control channels had no `CHANNEL_ERROR` recovery | Those channels resubscribe and recover missed invites, including after hide lists become ready |
+| **P33-103** | Med | Voice restore could leave a ghost seat if hide lists timed out | Restore leaves voice when `startSession` fails |
 
 ## Pass 32
 

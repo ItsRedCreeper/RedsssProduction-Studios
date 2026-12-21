@@ -533,6 +533,21 @@ export class LiveKitMediaSession {
     this.publishLocked = locked;
   }
 
+  canPublishNow() {
+    const room = this.room;
+    if (!room) return false;
+    try {
+      const perms = (
+        room.localParticipant as unknown as {
+          permissions?: { canPublish?: boolean };
+        }
+      ).permissions;
+      return perms?.canPublish === true;
+    } catch {
+      return false;
+    }
+  }
+
   setOutputVolume(volume: number) {
     this.outputVolume = Math.min(1, Math.max(0, volume));
     this.applyRemoteAudio();

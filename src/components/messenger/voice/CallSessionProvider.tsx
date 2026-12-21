@@ -57,6 +57,7 @@ export {
 /** Discord-style: ~30s ring, then missed-call notice. Decline ends earlier with no chat message. */
 const RING_TIMEOUT_MS = 30_000;
 const CALL_SEAT_FRESH_MS = 50_000;
+const CALL_LIVE_SEAT_FRESH_MS = 90_000;
 /** Keep a local decline sticky through resends and recover for the callee timeout window. */
 const DECLINED_RING_TTL_MS = 45_000 + 8_000;
 
@@ -65,9 +66,10 @@ function callSeatIsFresh(
     | { updated_at?: string | null; joined_at?: string | null }
     | null
     | undefined,
+  maxAgeMs = CALL_SEAT_FRESH_MS,
 ) {
   const stamped = Date.parse(row?.updated_at || row?.joined_at || "");
-  return !Number.isNaN(stamped) && stamped >= Date.now() - CALL_SEAT_FRESH_MS;
+  return !Number.isNaN(stamped) && stamped >= Date.now() - maxAgeMs;
 }
 
 type RemoteMedia = CallRemoteMedia;
@@ -218,6 +220,14 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const listsReady = !blockedLoading && !ignoredLoading;
   const listsReadyRef = useRef(listsReady);
   listsReadyRef.current = listsReady;
+  const waitForCallLists = useCallback(async () => {
+    const started = Date.now();
+    while (!listsReadyRef.current) {
+      if (Date.now() - started > 15_000) return false;
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+    }
+    return true;
+  }, []);
   const devices = useAudioDevices();
   const mediaQuality = useMediaQualityPrefs();
   const mediaQualityRef = useRef(mediaQuality.prefs);
@@ -1052,10 +1062,14 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       isGroup?: boolean;
       withVideo?: boolean;
     }) => {
-      if (!user || callOpBusyRef.current) return;
-      if (!listsReadyRef.current) return;
+      if (!user || callOpBusyRef.current) return false;
+      if (!(await waitForCallLists())) {
+        setMicError("Could not load block and ignore lists. Try again.");
+        return false;
+      }
       callOpBusyRef.current = true;
       const opGen = sessionGenRef.current;
+      let started = false;
       try {
       const withVideo = !!args.withVideo;
       const isGroup = !!args.isGroup;
@@ -1067,42 +1081,42 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           peerId &&
           (isBlockedRef.current?.(peerId) || isIgnoredRef.current?.(peerId))
         ) {
-          return;
+          return false;
         }
         if (peerId) {
           const { blockedByThem, error: blockErr } = await loadIsBlockedBy(peerId);
-          if (opGen !== sessionGenRef.current) return;
+          if (opGen !== sessionGenRef.current) return false;
           if (blockErr) {
             setMicError("Could not verify block status. Try again.");
-            return;
+            return false;
           }
-          if (blockedByThem) return;
+          if (blockedByThem) return false;
           const { data: ignoredEither, error: ignoreErr } = await createClient().rpc(
             "are_users_ignored",
             { a: user.id, b: peerId },
           );
-          if (opGen !== sessionGenRef.current) return;
-          if (ignoreErr || ignoredEither) return;
+          if (opGen !== sessionGenRef.current) return false;
+          if (ignoreErr || ignoredEither) return false;
         }
       }
 
       const supabase = createClient();
       // Sweep stale DM call seats/sessions so crashed calls don't block ringing.
       const { error: cleanupErr } = await supabase.rpc("cleanup_stale_dm_calls" as never);
-      if (opGen !== sessionGenRef.current) return;
+      if (opGen !== sessionGenRef.current) return false;
       if (cleanupErr) {
         setMicError("Could not start call. Try again.");
-        return;
+        return false;
       }
       const { data: existing, error: existingError } = await supabase
         .from("dm_call_sessions")
         .select("conversation_id, with_video, started_by")
         .eq("conversation_id", args.conversationId)
         .maybeSingle();
-      if (opGen !== sessionGenRef.current) return;
+      if (opGen !== sessionGenRef.current) return false;
       if (existingError) {
         setMicError("Could not start call. Try again.");
-        return;
+        return false;
       }
 
       if (existing) {
@@ -1110,10 +1124,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           .from("dm_call_participants")
           .select("user_id, updated_at, joined_at")
           .eq("conversation_id", args.conversationId);
-        if (opGen !== sessionGenRef.current) return;
+        if (opGen !== sessionGenRef.current) return false;
         if (seatedError) {
           setMicError("Could not start call. Try again.");
-          return;
+          return false;
         }
         // A crashed peer can leave a seat until the 90s sweep. Only a recently
         // heartbeating seat means the call was actually answered.
@@ -1151,12 +1165,13 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               }
             }, 8_000);
           }
-          return;
+          started = joined;
+          return started;
         }
       }
 
       if (isGroup) {
-        await joinMesh({
+        started = await joinMesh({
           conversationId: args.conversationId,
           label: args.label,
           withVideo,
@@ -1164,14 +1179,14 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           peerUserIds: args.peerUserIds,
           peerNames: args.peerNames,
         });
-        return;
+        return started;
       }
 
       // 1:1 — ring then connect locally while waiting
       clearRingTimer();
       await ensureLeftOtherSessions();
       const peerUserId = args.peerUserIds[0];
-      if (!peerUserId) return;
+      if (!peerUserId) return false;
       const nextOutgoing = {
         conversationId: args.conversationId,
         label: args.label,
@@ -1201,7 +1216,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         }
         if (joined) await leaveCall();
         else await removeSelfPresence(args.conversationId);
-        return;
+        return false;
       }
       // Re-check block after connect latency (peer may have blocked mid-join).
       if (
@@ -1209,18 +1224,18 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         isIgnoredRef.current?.(peerUserId)
       ) {
         await leaveCall();
-        return;
+        return false;
       }
       {
         const { blockedByThem, error: blockErr } = await loadIsBlockedBy(peerUserId);
         if (blockErr) {
           setMicError("Could not verify block status. Try again.");
           await leaveCall();
-          return;
+          return false;
         }
         if (blockedByThem) {
           await leaveCall();
-          return;
+          return false;
         }
       }
       const invitePayload: CtrlPayload = {
@@ -1320,9 +1335,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           await leaveCall();
         })();
       }, RING_TIMEOUT_MS);
+      started = true;
       } finally {
         callOpBusyRef.current = false;
       }
+      return started;
     },
     [
       clearRingTimer,
@@ -1332,6 +1349,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       profile?.username,
       removeSelfPresence,
       user,
+      waitForCallLists,
     ],
   );
 
@@ -1344,7 +1362,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       isGroup?: boolean;
     }) => {
       if (callOpBusyRef.current) return;
-      if (!listsReadyRef.current) return;
+      if (!(await waitForCallLists())) {
+        setMicError("Could not load block and ignore lists. Try again.");
+        return;
+      }
       callOpBusyRef.current = true;
       const opGen = sessionGenRef.current;
       try {
@@ -1445,7 +1466,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         callOpBusyRef.current = false;
       }
     },
-    [joinMesh],
+    [joinMesh, waitForCallLists],
   );
 
   const cancelOutgoing = useCallback(async () => {
@@ -1468,7 +1489,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const acceptCall = useCallback(async () => {
     const invite = incomingRef.current ?? incoming;
     if (!invite || !user || callOpBusyRef.current) return;
-    if (!listsReadyRef.current) return;
+    if (!(await waitForCallLists())) {
+      setMicError("Could not load block and ignore lists. Try again.");
+      return;
+    }
     if (isRingDeclined(invite.conversationId)) return;
     callOpBusyRef.current = true;
     try {
@@ -1599,7 +1623,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     } finally {
       callOpBusyRef.current = false;
     }
-  }, [clearDeclinedRing, clearRingTimer, incoming, isRingDeclined, joinMesh, markRingDeclined, stopIncomingAlerts, user]);
+  }, [clearDeclinedRing, clearRingTimer, incoming, isRingDeclined, joinMesh, markRingDeclined, stopIncomingAlerts, user, waitForCallLists]);
 
   const declineCall = useCallback(() => {
     const invite = incomingRef.current ?? incoming;
@@ -2477,13 +2501,27 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           .eq("user_id", peerId)
           .maybeSingle();
         if (connectionRef.current?.conversationId !== convId) return;
-        if (!peerError && (!peerSeat || !callSeatIsFresh(peerSeat))) {
+        if (!peerError && (!peerSeat || !callSeatIsFresh(peerSeat, CALL_LIVE_SEAT_FRESH_MS))) {
+          if (callJoinedPeersRef.current.has(peerId)) return;
           void leaveCallRef.current();
         }
       }
     };
+    void beat();
     const timer = window.setInterval(() => void beat(), 25_000);
-    return () => window.clearInterval(timer);
+    function onWake() {
+      if (document.visibilityState === "hidden") return;
+      void beat();
+    }
+    document.addEventListener("visibilitychange", onWake);
+    window.addEventListener("focus", onWake);
+    window.addEventListener("online", onWake);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onWake);
+      window.removeEventListener("focus", onWake);
+      window.removeEventListener("online", onWake);
+    };
   }, [connection?.conversationId, user?.id, connection, user]);
 
   // Callee-side safety timeout: stop ringing if caller's cancel was lost.
@@ -2623,6 +2661,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
    * Background tabs often miss ephemeral invite broadcasts. When the user
    * returns, discover any still-ringing 1:1 call from the DB and show the modal.
    */
+  const [callSignalEpoch, setCallSignalEpoch] = useState(0);
+
   const recoverMissedInvites = useCallback(async () => {
     if (!user) return;
     if (!listsReadyRef.current) return;
@@ -2927,11 +2967,16 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         if (!msg || msg.conversationId !== watchId) return;
         handleCtrlMessage(msg);
       })
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          setCallSignalEpoch((n) => n + 1);
+          void recoverMissedInvites();
+        }
+      });
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [handleCtrlMessage, user, watchId]);
+  }, [callSignalEpoch, handleCtrlMessage, recoverMissedInvites, user, watchId]);
 
   useEffect(() => {
     if (!user) return;
@@ -2943,11 +2988,21 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       .on("broadcast", { event: "ctrl" }, ({ payload }) => {
         handleCtrlMessage(payload as CtrlPayload);
       })
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          setCallSignalEpoch((n) => n + 1);
+          void recoverMissedInvites();
+        }
+      });
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [handleCtrlMessage, user]);
+  }, [callSignalEpoch, handleCtrlMessage, recoverMissedInvites, user]);
+
+  useEffect(() => {
+    if (!listsReady) return;
+    void recoverMissedInvites();
+  }, [listsReady, recoverMissedInvites]);
 
   // leaveCall identity changes often — keep stable refs for listeners/teardown.
   const leaveCallRef = useRef(leaveCall);

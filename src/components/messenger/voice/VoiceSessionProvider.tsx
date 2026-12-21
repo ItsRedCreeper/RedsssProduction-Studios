@@ -134,6 +134,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const ignoredIdsRef = useRef(ignoredIds);
   const inboundBlockedRef = useRef(inboundBlockedIds);
   const speakLockedRef = useRef(false);
+  const speakRemintInflightRef = useRef(false);
   const listsReadyRef = useRef(false);
   const speakingLocalRef = useRef(false);
   const persistMediaFlagsRef = useRef<
@@ -527,6 +528,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           void session.setInputDeviceId(devices.inputDeviceId);
         }
         session.setInputVolume(devices.inputVolume);
+        if (session.canPublishNow()) {
+          speakLockedRef.current = false;
+          setSpeakLocked(false);
+          session.setPublishLocked(false);
+        }
         return true;
       } catch (error) {
         if (gen === sessionGenRef.current) {
@@ -1395,7 +1401,10 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       setConnection(next);
       connectionRef.current = next;
       attachBroadcast(data.channel_id);
-      void startSession(data.channel_id);
+      const restored = await startSession(data.channel_id);
+      if (!restored && connectionRef.current?.channelId === data.channel_id) {
+        void leaveVoice();
+      }
     }
 
     const defer = window.setTimeout(() => {
@@ -1642,7 +1651,21 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       } else if (speakLockedRef.current) {
         const session = sessionRef.current;
         const liveChannelId = connectionRef.current?.channelId;
-        if (!session || !liveChannelId) return;
+        if (!session || !liveChannelId) {
+          window.setTimeout(() => void enforcePermissions(), 250);
+          return;
+        }
+        if (session.canPublishNow()) {
+          speakLockedRef.current = false;
+          setSpeakLocked(false);
+          session.setPublishLocked(false);
+          if (devices.inputDeviceId) {
+            void session.setInputDeviceId(devices.inputDeviceId);
+          }
+          return;
+        }
+        if (speakRemintInflightRef.current) return;
+        speakRemintInflightRef.current = true;
         try {
           const { token, url } = await fetchLiveKitToken(
             voiceRoomName(liveChannelId),
@@ -1665,9 +1688,15 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           session.setOutputDeviceId(devices.outputDeviceId);
           session.setOutputVolume(devices.outputVolume);
           session.setInputVolume(devices.inputVolume);
+          if (devices.inputDeviceId) {
+            void session.setInputDeviceId(devices.inputDeviceId);
+          }
           applyEffectiveVoiceMutes();
         } catch {
+          void leaveVoice();
           return;
+        } finally {
+          speakRemintInflightRef.current = false;
         }
         speakLockedRef.current = false;
         setSpeakLocked(false);

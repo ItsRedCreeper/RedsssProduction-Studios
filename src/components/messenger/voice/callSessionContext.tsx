@@ -73,7 +73,7 @@ export type CallSessionContextValue = {
     peerNames?: Record<string, string>;
     isGroup?: boolean;
     withVideo?: boolean;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   joinCall: (args: {
     conversationId: string;
     label: string;

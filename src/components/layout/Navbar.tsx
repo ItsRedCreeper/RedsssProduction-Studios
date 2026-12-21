@@ -169,30 +169,30 @@ export function Navbar() {
           router.push(href);
         }
         // Voice stack may still be lazy-loading off /messenger — wait for startCall.
-        const tryStart = () => {
+        const tryStart = async () => {
           const start = callRef.current?.startCall;
           if (!start) return false;
-          void start({
+          return start({
             conversationId,
             label: friend.username,
             peerUserIds: [friend.id],
             peerNames: { [friend.id]: friend.username },
             isGroup: false,
           });
-          return true;
         };
-        if (tryStart()) return;
+        if (await tryStart()) return;
         const startedAt = Date.now();
-        await new Promise<void>((resolve) => {
-          const timer = window.setInterval(() => {
-            if (tryStart() || Date.now() - startedAt >= 8000) {
-              window.clearInterval(timer);
-              resolve();
-            }
-          }, 150);
-        });
-        if (!callRef.current?.startCall) {
-          setToast("Voice is still loading — open Messenger and try again.");
+        let started = false;
+        while (!started && Date.now() - startedAt < 8000) {
+          await new Promise((resolve) => window.setTimeout(resolve, 150));
+          started = await tryStart();
+        }
+        if (!started) {
+          setToast(
+            callRef.current?.startCall
+              ? "Could not start the call. Try again."
+              : "Voice is still loading — open Messenger and try again.",
+          );
         }
       })();
     },
