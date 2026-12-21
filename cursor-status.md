@@ -108,6 +108,7 @@ Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default 
 | **P32-93** | Med | Channel Create Invite allows could not create invites, and Invite People kept stale Joined/Invited rows | Channel Create Invite can mint a channel invite, and the modal follows the live member list |
 | **P32-94** | Med | Deleted DM pins stayed listed, mark-unread could snap back on reconnect, and thread replies offered a no-op Mark Unread | DM deletes drop pin extras, mark-unread keeps the local rewind while the write is in flight, and thread replies hide Mark Unread |
 | **P32-95** | High | AutoMod missed visible mention labels and thread names, and re-forwarding a scoped file required the original channel or DM | AutoMod expands mention labels and scans thread names, and forwards succeed when the sender can read any copy |
+| **P32-97** | Med | AutoMod still skipped legacy `attachment_url` names, and thread-name scans exempted the original creator instead of the member renaming the thread | Message AutoMod scans legacy attachment URLs and basenames, mention expansion is case-insensitive, and thread AutoMod uses the acting member |
 | **P32-96** | High | A pending Google-link session could change password or email, and Account Settings changed passwords without the current password or signing out other sessions | Auth user updates reject password/email changes while the Google link is pending, and password change requires the current password and signs out other sessions |
 
 ## Pass 31
