@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 reactions and polls fixes)
+**Last updated:** 2026-12-20 (Pass 33 realtime race fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -41,6 +41,11 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-26** | Med | Poll options stayed clickable when the timeline was read-only | Poll cards disable voting when the timeline or row is read-only |
 | **P33-27** | Med | Losing Add Reactions also blocked removing your own reaction | Existing pills stay removable; new reactions still need Add Reactions |
 | **P33-28** | High | Timeout still showed edit, delete, reply, and poll controls | Timed-out timelines are read-only, and delete refuses timeout before the optimistic remove |
+| **P33-29** | High | Same-server member reloads could drop joins, revive leaves, and restore stale roles | Member snapshots merge with live joins, leaves, nicknames, timeouts, and roles |
+| **P33-30** | High | An in-flight server-list load could put a kicked public server back on the rail | Self leave bumps the membership epoch, tombstones the server, and drops it from later GETs |
+| **P33-31** | Med | Role reload could wipe a newly joined member’s roles | A live member missing from the role snapshot keeps their current roles |
+| **P33-32** | Med | A voice DELETE refetch could hide a fast rejoin | An empty refetch removes the seat only when the local row is not newer than the DELETE |
+| **P33-33** | Med | Overlapping last-message recomputes could resurrect channel unread | Each channel keeps a recompute sequence and ignores stale writes |
 
 ## Pass 32
 

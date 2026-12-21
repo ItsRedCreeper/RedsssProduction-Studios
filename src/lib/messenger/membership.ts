@@ -3,8 +3,8 @@ import { onceInflight } from "@/lib/supabase/inflight";
 import type { Tables } from "@/lib/supabase/database.types";
 
 /** Shared membership lookup — StrictMode / Presence / emoji loaders share one GET. */
-export function loadMyServerIds(userId: string) {
-  return onceInflight(`server_members:user:${userId}`, async () => {
+export function loadMyServerIds(userId: string, epoch = 0) {
+  return onceInflight(`server_members:user:${userId}:${epoch}`, async () => {
     const supabase = createClient();
     const { data, error } = await supabase
       .from("server_members")

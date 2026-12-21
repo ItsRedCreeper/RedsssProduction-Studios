@@ -751,6 +751,12 @@ export function MessengerShell({
   const messageIdsRef = useRef<Set<string>>(new Set());
   const dmLocks = useRef(new Map<string, Promise<string | null>>());
   const serversRequest = useRef(0);
+  const membershipEpochRef = useRef(0);
+  const leftServerIdsRef = useRef(new Set<string>());
+  const memberChromeSeqRef = useRef(0);
+  const memberJoinAtRef = useRef(new Map<string, number>());
+  const memberLeaveAtRef = useRef(new Map<string, number>());
+  const lastMessageSeqRef = useRef(new Map<string, number>());
   const messagesRequest = useRef(0);
   const timeoutRefreshSeq = useRef(0);
   const dmMessagesRequest = useRef(0);
@@ -1606,11 +1612,16 @@ export function MessengerShell({
       return;
     }
     const request = ++serversRequest.current;
+    const membershipEpoch = membershipEpochRef.current;
     setLoadingServers(true);
     const { loadMyServerIds, loadServersByIds } = await import(
       "@/lib/messenger/membership"
     );
-    let { serverIds, error: memberError } = await loadMyServerIds(user.id);
+    let { serverIds, error: memberError } = await loadMyServerIds(
+      user.id,
+      membershipEpoch,
+    );
+    serverIds = serverIds.filter((id) => !leftServerIdsRef.current.has(id));
 
     if (serversRequest.current !== request) return;
     // A membership GET that started before invite join can miss the new row.
@@ -1621,7 +1632,11 @@ export function MessengerShell({
     ) {
       await new Promise((resolve) => setTimeout(resolve, 350));
       if (serversRequest.current !== request) return;
-      ({ serverIds, error: memberError } = await loadMyServerIds(user.id));
+      ({ serverIds, error: memberError } = await loadMyServerIds(
+        user.id,
+        membershipEpoch,
+      ));
+      serverIds = serverIds.filter((id) => !leftServerIdsRef.current.has(id));
       if (serversRequest.current !== request) return;
     }
     if (memberError) {
@@ -2784,6 +2799,7 @@ export function MessengerShell({
 
     async function load() {
       const sameServer = loadedServerId === serverId;
+      const memberFetchStarted = Date.now();
       const channelApplyId = ++channelApplySeqRef.current;
       const { onceInflight } = await import("@/lib/supabase/inflight");
         const chrome = await onceInflight(
@@ -2978,22 +2994,42 @@ export function MessengerShell({
       setMembers((prev) => {
         if (!sameServer || prev.length === 0) return stubMembers;
         const previous = new Map(prev.map((member) => [member.user_id, member]));
-        return stubMembers.map((row) => {
+        const merged = stubMembers.flatMap((row) => {
+          const leftAt = memberLeaveAtRef.current.get(row.user_id) ?? 0;
+          if (leftAt >= memberFetchStarted) return [];
           const live = previous.get(row.user_id);
-          if (!live?.username) return row;
-          return {
-            ...row,
-            username: live.username,
-            avatar_url: live.avatar_url,
-            status: live.status,
-            status_text: live.status_text,
-            last_seen_at: live.last_seen_at,
-            bio: live.bio,
-            banner_url: live.banner_url,
-            banner_color: live.banner_color,
-            profile_tags: live.profile_tags,
-          };
+          if (!live) return [];
+          const joinedAt = memberJoinAtRef.current.get(row.user_id) ?? 0;
+          const keepLive = joinedAt >= memberFetchStarted || !!live.username;
+          return [
+            {
+              ...row,
+              nickname: keepLive ? live.nickname : row.nickname,
+              timed_out_until: keepLive
+                ? (live.timed_out_until ?? null)
+                : row.timed_out_until,
+              roleIds:
+                keepLive && live.roleIds.length > 0 ? live.roleIds : row.roleIds,
+              username: live.username || row.username,
+              avatar_url: live.avatar_url,
+              status: live.status,
+              status_text: live.status_text,
+              last_seen_at: live.last_seen_at,
+              bio: live.bio,
+              banner_url: live.banner_url,
+              banner_color: live.banner_color,
+              profile_tags: live.profile_tags,
+            },
+          ];
         });
+        const known = new Set(merged.map((row) => row.user_id));
+        const joinedDuringLoad = prev.filter(
+          (member) =>
+            !known.has(member.user_id) &&
+            (memberJoinAtRef.current.get(member.user_id) ?? 0) >=
+              memberFetchStarted,
+        );
+        return [...merged, ...joinedDuringLoad];
       });
 
       const profiles = await loadProfiles(memberRows.map((row) => row.user_id));
@@ -3002,17 +3038,22 @@ export function MessengerShell({
       setMembers((prev) => {
         const liveById = new Map(prev.map((member) => [member.user_id, member]));
         const hydrated = stubMembers.flatMap((row) => {
+          const leftAt = memberLeaveAtRef.current.get(row.user_id) ?? 0;
+          if (leftAt >= memberFetchStarted) return [];
           const live = liveById.get(row.user_id);
           // A leave that landed during hydration stays gone.
           if (!live) return [];
           const memberProfile = profileMap.get(row.user_id);
+          const joinedAt = memberJoinAtRef.current.get(row.user_id) ?? 0;
+          const keepLiveRoles =
+            joinedAt >= memberFetchStarted || live.roleIds.length > 0;
           return [
             {
               ...row,
               nickname: live.nickname,
               joined_at: live.joined_at,
               timed_out_until: live.timed_out_until ?? null,
-              roleIds: live.roleIds.length > 0 ? live.roleIds : row.roleIds,
+              roleIds: keepLiveRoles ? live.roleIds : row.roleIds,
               username:
                 memberProfile?.username || live.username || "Unknown",
               avatar_url: memberProfile?.avatar_url ?? live.avatar_url ?? null,
@@ -3028,9 +3069,13 @@ export function MessengerShell({
             },
           ];
         });
-        const known = new Set(stubMembers.map((row) => row.user_id));
+        const known = new Set(hydrated.map((row) => row.user_id));
         const joinedDuringLoad = prev.filter(
-          (member) => !known.has(member.user_id),
+          (member) =>
+            !known.has(member.user_id) &&
+            ((memberJoinAtRef.current.get(member.user_id) ?? 0) >=
+              memberFetchStarted ||
+              !stubMembers.some((row) => row.user_id === member.user_id)),
         );
         return [...hydrated, ...joinedDuringLoad];
       });
@@ -3282,6 +3327,8 @@ export function MessengerShell({
     if (!user) return;
     const supabase = createClient();
     async function recomputeLastMessage(channelId: string) {
+      const seq = (lastMessageSeqRef.current.get(channelId) ?? 0) + 1;
+      lastMessageSeqRef.current.set(channelId, seq);
       const { map: lastMap, failedIds } = await fetchLastMessageMap(
         [channelId],
         [
@@ -3292,6 +3339,7 @@ export function MessengerShell({
         ],
       );
       if (failedIds.has(channelId)) return;
+      if (lastMessageSeqRef.current.get(channelId) !== seq) return;
       setLastMessageAt((prev) => {
         const nextAt = lastMap[channelId];
         if (!nextAt) {
@@ -3423,6 +3471,23 @@ export function MessengerShell({
       .on(
         "postgres_changes",
         {
+          event: "INSERT",
+          schema: "public",
+          table: "server_members",
+          filter: `user_id=eq.${user.id}`,
+        },
+        (payload) => {
+          const row = payload.new as { server_id?: string } | null;
+          if (row?.server_id) {
+            leftServerIdsRef.current.delete(row.server_id);
+            membershipEpochRef.current += 1;
+          }
+          void loadServers();
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
           event: "DELETE",
           schema: "public",
           table: "server_members",
@@ -3436,9 +3501,14 @@ export function MessengerShell({
           // voice channel).
           const serverId = row?.server_id;
           if (!serverId) {
+            membershipEpochRef.current += 1;
+            serversRequest.current += 1;
             void loadServers();
             return;
           }
+          leftServerIdsRef.current.add(serverId);
+          membershipEpochRef.current += 1;
+          serversRequest.current += 1;
           if (voiceConnectionRef.current?.serverId === serverId) {
             void leaveVoiceRef.current();
           }
@@ -3471,6 +3541,9 @@ export function MessengerShell({
             } | null;
             if (!row?.user_id || row.server_id !== serverId) return;
             if (row.user_id === user.id) return;
+            memberLeaveAtRef.current.set(row.user_id, Date.now());
+            memberJoinAtRef.current.delete(row.user_id);
+            memberChromeSeqRef.current += 1;
             setMembers((prev) =>
               prev.filter((member) => member.user_id !== row.user_id),
             );
@@ -3543,6 +3616,9 @@ export function MessengerShell({
               timed_out_until?: string | null;
             } | null;
             if (!row?.user_id || row.user_id === user.id) return;
+            memberJoinAtRef.current.set(row.user_id, Date.now());
+            memberLeaveAtRef.current.delete(row.user_id);
+            memberChromeSeqRef.current += 1;
             void (async () => {
               const supabaseJoin = createClient();
               const [profiles, rolesResult] = await Promise.all([
@@ -3710,6 +3786,7 @@ export function MessengerShell({
       }
       setMembers((prev) =>
         prev.map((member) => {
+          if (!rolesByUser.has(member.user_id)) return member;
           const roleIds = [...new Set(rolesByUser.get(member.user_id) ?? [])];
           return { ...member, roleIds };
         }),
@@ -4113,7 +4190,20 @@ export function MessengerShell({
                     upsertLocal(data as VoiceState);
                     return;
                   }
-                  removeLocal(leftUserId, oldRow.updated_at);
+                  setVoiceStates((prev) => {
+                    const live = prev.find(
+                      (state) => state.user_id === leftUserId,
+                    );
+                    const liveTs = Date.parse(live?.updated_at || "") || 0;
+                    const deleteTs = Date.parse(oldRow.updated_at || "") || 0;
+                    if (live && liveTs > deleteTs) return prev;
+                    leftTombstones.set(
+                      leftUserId,
+                      deleteTs || Date.now(),
+                    );
+                    if (!live) return prev;
+                    return prev.filter((state) => state.user_id !== leftUserId);
+                  });
                 });
             }
             scheduleReconcile(2_000);
@@ -4672,6 +4762,8 @@ export function MessengerShell({
                   : message,
               ),
           );
+          const lastSeq = (lastMessageSeqRef.current.get(channelId) ?? 0) + 1;
+          lastMessageSeqRef.current.set(channelId, lastSeq);
           void fetchLastMessageMap(
             [channelId],
             [
@@ -4682,6 +4774,7 @@ export function MessengerShell({
             ],
           ).then(({ map: lastMap, failedIds }) => {
             if (!stillCurrent() || failedIds.has(channelId)) return;
+            if (lastMessageSeqRef.current.get(channelId) !== lastSeq) return;
             setLastMessageAt((prev) => {
               const nextAt = lastMap[channelId];
               if (!nextAt) {
@@ -8436,6 +8529,8 @@ export function MessengerShell({
       setError(joinError);
       return;
     }
+    leftServerIdsRef.current.delete(activeServerId);
+    membershipEpochRef.current += 1;
     const channelId = activeChannelId;
     const serverId = activeServerId;
     await loadServers();
@@ -10872,6 +10967,9 @@ export function MessengerShell({
       .eq("server_id", activeServer.id);
     setLeaveOpen(false);
     setToast(`Left ${activeServer.name}`);
+    leftServerIdsRef.current.add(activeServer.id);
+    membershipEpochRef.current += 1;
+    serversRequest.current += 1;
     navigate(messengerHomePath());
     void loadServers();
   }
@@ -11285,6 +11383,8 @@ export function MessengerShell({
           sidebarWidth={sidebarWidth}
           onSidebarResizeStart={beginResize}
           onJoined={(serverId) => {
+            leftServerIdsRef.current.delete(serverId);
+            membershipEpochRef.current += 1;
             void loadServers();
             setToast("Joined server");
             navigate(messengerServerPath(serverId));
@@ -12588,6 +12688,8 @@ export function MessengerShell({
           userId={user.id}
           onClose={() => setCreateOpen(false)}
           onCreated={(serverId) => {
+            leftServerIdsRef.current.delete(serverId);
+            membershipEpochRef.current += 1;
             void loadServers();
             navigate(messengerServerPath(serverId));
           }}
