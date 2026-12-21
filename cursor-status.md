@@ -1,13 +1,22 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 32 in progress)
+**Last updated:** 2026-12-20 (Pass 33 started)
 
 ## Localhost health
-**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Typecheck clean (`npx tsc --noEmit`). Login page renders. Signed-in messenger, voice, call, and Google-link flows were not exercised (no browser account session).
+**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed` and `/api/media-search` return 401; invalid `/api/preview-attachment` returns 400; `POST /api/livekit/token` and `POST /api/livekit/disconnect` return 401. Login page renders. Typecheck and signed-in flows will be rechecked after Pass 33 fixes.
+
+## Pass 33
+
+Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default model only. Hunt is in progress.
+
+### Issues found and fixed
+
+| ID | Severity | Issue | Fix |
+|---|---|---|---|
 
 ## Pass 32
 
-Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits use the default model only. Hunt is in progress.
+Pass 32 closed at `c93b2e9` with 99 fixes, 29 commits, and 14 migrations. Fresh full-site hunt after Pass 31 (`2b3c68b`). Parallel audits used the default model only.
 
 ### Issues found and fixed
 
