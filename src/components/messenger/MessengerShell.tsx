@@ -10807,10 +10807,12 @@ export function MessengerShell({
         (visibleChannels.length > 0 || !canViewActiveChannel)));
   const headerTitle = dmMode
     ? (activeThread
-        ? activeThread.isGroup
-          ? activeThread.groupName?.trim() || activeThread.username || "Group DM"
-          : profileUi?.nicknameFor(activeThread.otherUserId) ||
-            activeThread.username
+        ? dmRelationPending
+          ? "Direct Message"
+          : activeThread.isGroup
+            ? activeThread.groupName?.trim() || activeThread.username || "Group DM"
+            : profileUi?.nicknameFor(activeThread.otherUserId) ||
+              activeThread.username
         : "Direct Message")
     : homeEmpty
       ? "Direct Messages"
@@ -11610,22 +11612,26 @@ export function MessengerShell({
               emptyTitle={
                 searchNeedle
                   ? "No matches"
-                  : (activeThread?.groupName ||
-                      activeThread?.username ||
-                      "Direct message")
+                  : dmRelationPending
+                    ? "Direct message"
+                    : (activeThread?.groupName ||
+                        activeThread?.username ||
+                        "Direct message")
               }
               emptyBody={
                 searchNeedle
                   ? "No messages match that search."
-                  : activeThread?.isGroup
-                    ? "This is the beginning of the group DM."
-                    : `This is the beginning of your direct message history with ${
-                        (activeThread?.otherUserId
-                          ? profileUi?.nicknameFor(activeThread.otherUserId)
-                          : null) ||
-                        activeThread?.username ||
-                        "this user"
-                      }.`
+                  : dmRelationPending
+                    ? "Checking conversation…"
+                    : activeThread?.isGroup
+                      ? "This is the beginning of the group DM."
+                      : `This is the beginning of your direct message history with ${
+                          (activeThread?.otherUserId
+                            ? profileUi?.nicknameFor(activeThread.otherUserId)
+                            : null) ||
+                          activeThread?.username ||
+                          "this user"
+                        }.`
               }
               scrollKey={activeConversationId ?? ""}
               currentUserId={user?.id ?? null}
