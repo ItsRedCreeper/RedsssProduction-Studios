@@ -239,7 +239,10 @@ export function Navbar() {
               className="rounded-md p-2 text-muted hover:bg-surface-hover hover:text-foreground lg:hidden"
               aria-label={navOpen ? "Close menu" : "Open menu"}
               aria-expanded={navOpen}
-              onClick={() => setNavOpen((open) => !open)}
+              onClick={() => {
+                setVoiceMenuOpen(false);
+                setNavOpen((open) => !open);
+              }}
             >
               {navOpen ? (
                 <X className="h-5 w-5" strokeWidth={1.75} />
@@ -315,6 +318,7 @@ export function Navbar() {
                     aria-expanded={voiceConnected ? voiceMenuOpen : mini.open}
                     aria-haspopup={voiceConnected ? "menu" : undefined}
                     onClick={() => {
+                      setNavOpen(false);
                       if (voiceConnected) {
                         setVoiceMenuOpen((open) => !open);
                         return;
@@ -336,6 +340,7 @@ export function Navbar() {
                   anchorRef={messengerBtnRef}
                   onClose={() => setVoiceMenuOpen(false)}
                   onOpenMessenger={() => {
+                    setNavOpen(false);
                     setVoiceMenuOpen(false);
                     mini.openPanel();
                   }}

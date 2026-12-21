@@ -223,9 +223,16 @@ function minimizedCallBarTop(opts: {
   serverChrome: boolean;
   threadOpen: boolean;
   extraBanner: boolean;
+  discover: boolean;
 }) {
-  let mobile = opts.searchOpen ? 13 : opts.serverChrome ? 9 : 7;
-  let desktop = opts.searchOpen ? 6.5 : 3;
+  let mobile = opts.discover
+    ? 15
+    : opts.searchOpen
+      ? 13
+      : opts.serverChrome
+        ? 9
+        : 7;
+  let desktop = opts.discover ? 8 : opts.searchOpen ? 6.5 : 3;
   if (opts.extraBanner) {
     mobile += 2.75;
     desktop += 2.75;
@@ -243,6 +250,7 @@ export function CallOverlay({
   serverChrome = false,
   threadOpen = false,
   extraBanner = false,
+  discover = false,
 }: {
   /** Keep the stage inside mini messenger instead of covering the page. */
   contained?: boolean;
@@ -251,6 +259,8 @@ export function CallOverlay({
   serverChrome?: boolean;
   threadOpen?: boolean;
   extraBanner?: boolean;
+  /** Discover hero search and phone category chips sit under the default bar. */
+  discover?: boolean;
 }) {
   const call = useCallSession();
   const [peerNames, setPeerNames] = useState<Record<string, string>>({});
@@ -445,6 +455,7 @@ export function CallOverlay({
       serverChrome,
       threadOpen,
       extraBanner,
+      discover,
     });
     return (
       <div

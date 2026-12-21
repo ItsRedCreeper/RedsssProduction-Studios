@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-21 (Pass 34 voice inbound mute, duplicate tab, and join races)
+**Last updated:** 2026-12-21 (Pass 34 phone Leave, Discover call bar, and nav menus)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -28,6 +28,10 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-13** | High | A second tab’s duplicate-identity teardown kicked the surviving LiveKit session and could delete the shared seat | Duplicate identity tears down locally only: no room kick, no seat delete, and no skip that later restore uses |
 | **P34-14** | Med | A failed voice join could wipe a newer join’s LiveKit session and seat | Failed join teardown rechecks the join generation and deletes only that channel’s seat |
 | **P34-15** | Med | Switching voice channels moved the roster seat before the old LiveKit room was torn down | The old session and room drop before the seat moves to the new channel |
+| **P34-16** | Med | Phone server menu still offered Leave during role preview | Phone Leave uses the same `manageUiAllowed` gate as desktop, and `leaveServer` refuses view-as |
+| **P34-17** | Med | Minimized call bar covered Discover search and phone category chips | The bar drops below the Discover hero and phone chips |
+| **P34-18** | Low | Phone sheet stayed open when reselecting the current chat | `selectChannel` and `selectThread` close the mobile list even when the selection does not change |
+| **P34-19** | Low | Mobile site menu and voice menu could open together | Opening either menu closes the other |
 
 ## Pass 33
 

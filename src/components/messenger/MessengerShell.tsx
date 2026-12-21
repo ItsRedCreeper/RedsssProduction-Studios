@@ -9145,6 +9145,7 @@ export function MessengerShell({
 
   function selectChannel(channelId: string) {
     if (!activeServerId) return;
+    setMobileListOpen(false);
     if (previewMode) {
       if (channelId === activeChannelId) return;
       navigate(messengerServerPreviewPath(activeServerId, channelId));
@@ -9298,6 +9299,7 @@ export function MessengerShell({
   }
 
   function selectThread(threadId: string) {
+    setMobileListOpen(false);
     if (threadId === activeConversationId) return;
     navigate(messengerDmPath(threadId));
   }
@@ -11687,6 +11689,11 @@ export function MessengerShell({
 
   async function leaveServer() {
     if (!user || !activeServer) return;
+    if (viewAsRoleId) {
+      setError("Leave is off while previewing as a role.");
+      setLeaveOpen(false);
+      return;
+    }
     if (activeServer.owner_id === user.id) {
       setError("Owners can't leave their server yet.");
       setLeaveOpen(false);
@@ -12101,6 +12108,7 @@ export function MessengerShell({
           extraBanner={
             (!!viewAsRoleId && !previewMode) || (previewMode && !!activeServer)
           }
+          discover={discoverMode}
         />
       ) : null}
       <ServerRail
@@ -12394,7 +12402,7 @@ export function MessengerShell({
                     : undefined
                 }
                 onLeave={
-                  !previewMode && activeServer.owner_id !== user?.id
+                  manageUiAllowed && activeServer.owner_id !== user?.id
                     ? () => setLeaveOpen(true)
                     : undefined
                 }
