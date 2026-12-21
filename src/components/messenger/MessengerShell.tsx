@@ -828,6 +828,10 @@ export function MessengerShell({
   messagesRef.current = messages;
   openThreadStarterRef.current = openThreadStarter;
   searchExtraHitsRef.current = searchExtraHits;
+  const searchOpenRef = useRef(searchOpen);
+  const searchQueryRef = useRef(searchQuery);
+  searchOpenRef.current = searchOpen;
+  searchQueryRef.current = searchQuery;
   dmMessagesRef.current = dmMessages;
   conversationRef.current = activeConversationId;
   userIdRef.current = user?.id ?? null;
@@ -4696,6 +4700,27 @@ export function MessengerShell({
           if (full.channel_id && full.channel_id !== channelId) return;
           const nextMessage = full;
           setMessages((prev) => mergeIncoming(prev, nextMessage));
+          const liveNeedle = searchQueryRef.current.trim().toLowerCase();
+          if (
+            searchOpenRef.current &&
+            liveNeedle &&
+            !activeThreadIdRef.current &&
+            nextMessage.thread_id &&
+            nextMessage.channel_id === channelId &&
+            !isMessageHidden(nextMessage.user_id) &&
+            !(
+              historyLimitedRef.current &&
+              Date.parse(nextMessage.created_at) < Date.now() - 60_000
+            )
+          ) {
+            setSearchExtraHits((prev) =>
+              prev.some((message) => message.id === nextMessage.id)
+                ? prev.map((message) =>
+                    message.id === nextMessage.id ? nextMessage : message,
+                  )
+                : [nextMessage, ...prev],
+            );
+          }
           void (async () => {
             const supabaseLive = createClient();
             const [{ data: reactionRows }, voteResult] = await Promise.all([
@@ -9373,18 +9398,34 @@ export function MessengerShell({
       );
       return;
     }
+    if (!relationListsReady || !inboundReady) {
+      setError("Checking conversation…");
+      return;
+    }
+    const draftSnapshot = contentOverride ?? draft;
+    sendingRef.current = true;
+    setSending(true);
+    const releaseChannelSendLock = () => {
+      sendingRef.current = false;
+      setSending(false);
+    };
     if (!canPostInActiveThread) {
+      releaseChannelSendLock();
       setError("This thread is archived.");
       return;
     }
     await pendingPickRef.current;
     await chooseFilesChainRef.current;
-    if (scopeRef.current !== scope || sendingRef.current) return;
+    if (scopeRef.current !== scope) {
+      releaseChannelSendLock();
+      return;
+    }
     const slowmode = activeChannel.slowmode_seconds ?? 0;
     if (slowmode > 0 && !canBypassSlowmode) {
       const last = lastChannelSendAt.current[activeChannelId] ?? 0;
       const waitMs = slowmode * 1000 - (Date.now() - last);
       if (waitMs > 0) {
+        releaseChannelSendLock();
         setError(
           `Slowmode is on — wait ${Math.ceil(waitMs / 1000)}s before sending again.`,
         );
@@ -9392,16 +9433,21 @@ export function MessengerShell({
       }
     }
     const channelId = activeChannelId;
-    let content = (contentOverride ?? draft).trim();
+    let content = draftSnapshot.trim();
     if (/^\/poll$/i.test(content)) {
+      releaseChannelSendLock();
       setPollOpen(true);
       return;
     }
     const slashExpanded = content ? expandSlashCommand(content) : null;
     if (slashExpanded !== null) content = slashExpanded;
     const filesSnapshot = pendingFilesRef.current;
-    if (!content && filesSnapshot.length === 0) return;
+    if (!content && filesSnapshot.length === 0) {
+      releaseChannelSendLock();
+      return;
+    }
     if (filesSnapshot.length > 0 && !canAttachFiles) {
+      releaseChannelSendLock();
       setError("You don't have permission to attach files.");
       return;
     }
@@ -9414,10 +9460,12 @@ export function MessengerShell({
       automodRules,
     );
     if (automodHit && !isServerOwner && !myPerms.ADMINISTRATOR) {
+      releaseChannelSendLock();
       setError(`Message blocked by AutoMod (matched “${automodHit}”).`);
       return;
     }
     if (filesSnapshot.some((item) => item.file.size > MAX_ATTACHMENT_BYTES)) {
+      releaseChannelSendLock();
       setError("One or more files are too large.");
       return;
     }
@@ -9451,6 +9499,7 @@ export function MessengerShell({
       ? encoded
       : stripUnauthorizedEveryoneMentions(encoded);
     if (text.length > MESSAGE_MAX) {
+      releaseChannelSendLock();
       setError(MESSAGE_MAX_REACHED);
       return;
     }
@@ -9524,7 +9573,11 @@ export function MessengerShell({
       optimistic: true,
     };
 
-    setDraft("");
+    setDraft((cur) =>
+      cur === draftSnapshot || cur.startsWith(draftSnapshot)
+        ? cur.slice(draftSnapshot.length)
+        : cur,
+    );
     setReplyTo(null);
     setReplyPing(true);
     setPendingFiles([]);
@@ -9790,7 +9843,7 @@ export function MessengerShell({
       setError("This conversation is unavailable.");
       return;
     }
-    if (!isGroup && (!relationListsReady || !inboundReady)) {
+    if (!relationListsReady || !inboundReady) {
       setError("Checking conversation…");
       return;
     }
@@ -10231,6 +10284,10 @@ export function MessengerShell({
       );
       return false;
     }
+    if (!relationListsReady || !inboundReady) {
+      setError("Checking conversation…");
+      return false;
+    }
     const previous = findDisplayedChannelMessage(messageId);
     const previousQuotes = messages
       .filter((message) => message.reply_to_id === messageId)
@@ -10346,6 +10403,10 @@ export function MessengerShell({
   }
 
   async function editDm(messageId: string, content: string) {
+    if (!relationListsReady || !inboundReady) {
+      setError("Checking conversation…");
+      return false;
+    }
     if (
       dmBlocked ||
       dmIgnored ||
@@ -10621,13 +10682,17 @@ export function MessengerShell({
 
   function editLastOwnMessage() {
     if (!user) return;
-    const list = dmMode
-      ? activeConversationId
-        ? unblockedDmMessages.filter(
-            (message) => message.channel_id === activeConversationId,
-          )
-        : unblockedDmMessages
-      : threadScopedMessages;
+    const list = searchNeedle
+      ? dmMode
+        ? visibleDmMessages
+        : visibleMessages
+      : dmMode
+        ? activeConversationId
+          ? unblockedDmMessages.filter(
+              (message) => message.channel_id === activeConversationId,
+            )
+          : unblockedDmMessages
+        : threadScopedMessages;
     for (let i = list.length - 1; i >= 0; i -= 1) {
       const message = list[i];
       if (
@@ -10795,6 +10860,9 @@ export function MessengerShell({
       setOpenThreadStarter((prev) =>
         prev?.id === message.id ? { ...prev, pinned: next } : prev,
       );
+      setSearchExtraHits((prev) =>
+        prev.map((item) => (item.id === message.id ? { ...item, pinned: next } : item)),
+      );
     }
     setPinnedExtra((prev) => {
       const updated = prev.map((item) =>
@@ -10833,6 +10901,11 @@ export function MessengerShell({
           setOpenThreadStarter((prev) =>
             prev?.id === message.id ? { ...prev, pinned: message.pinned } : prev,
           );
+          setSearchExtraHits((prev) =>
+            prev.map((item) =>
+              item.id === message.id ? { ...item, pinned: message.pinned } : item,
+            ),
+          );
         }
         setPinnedExtra((prev) => {
           const updated = prev.map((item) =>
@@ -10863,6 +10936,11 @@ export function MessengerShell({
         );
         setOpenThreadStarter((prev) =>
           prev?.id === message.id ? { ...prev, pinned: serverPinned } : prev,
+        );
+        setSearchExtraHits((prev) =>
+          prev.map((item) =>
+            item.id === message.id ? { ...item, pinned: serverPinned } : item,
+          ),
         );
       }
     }
@@ -12829,7 +12907,14 @@ export function MessengerShell({
                 disabled={
                   !user ||
                   ((textMode || voiceMode) &&
-                    (!canSendMessages || !!viewAsRoleId || isTimedOut))
+                    (!canSendMessages ||
+                      !!viewAsRoleId ||
+                      isTimedOut ||
+                      !relationListsReady ||
+                      !inboundReady)) ||
+                  (dmMode &&
+                    !!activeThread?.isGroup &&
+                    (!relationListsReady || !inboundReady))
                 }
                 mentionSuggestions={
                   textMode || dmMode ? mentionSuggestions : []

@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 reports owner UUID, comments, and funding total)
+**Last updated:** 2026-12-20 (Pass 33 composer mention, search pin, and Arrow-up edit)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -123,6 +123,11 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-110** | Med | A failed comment image upload left the comment posted, so retry duplicated it | A successful insert clears the composer and shows an upload warning |
 | **P33-111** | Med | Owner password-help polling could wipe the request list and clear errors | Quiet polls keep the previous list and error until a successful refresh |
 | **P33-112** | Low | Funding “Total raised” stayed `$0` if the total RPC failed | A failed first total load shows an error, and later failures keep the last good total |
+| **P33-113** | High | Channel and group DM mentions encoded before hide lists loaded, so `@Name` stayed plain text | Those sends and edits wait for the lists, and the composers stay disabled until then |
+| **P33-114** | Med | Channel send wiped text typed while a GIF or sticker was still downloading | Send locks before that wait and keeps extra typed text |
+| **P33-115** | Med | Pinning a thread reply from main-channel search left the search row stale | Pin, rollback, and server-mismatch paths also patch `searchExtraHits` |
+| **P33-116** | Med | Open main-channel search missed live thread replies | Channel INSERT appends matching thread replies into the extra-hit list |
+| **P33-117** | Med | Arrow-up edit ignored the active search filter | Empty-composer Arrow-up uses the visible search results |
 
 ## Pass 32
 
