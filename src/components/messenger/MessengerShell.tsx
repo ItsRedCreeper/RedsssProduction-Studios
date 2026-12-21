@@ -5410,13 +5410,13 @@ export function MessengerShell({
 
   const [previewPollTick, setPreviewPollTick] = useState(0);
   useEffect(() => {
-    if (!previewMode || !activeChannelId) return;
+    if (!previewMode || !activeServerId) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       setPreviewPollTick((tick) => tick + 1);
     }, 8000);
     return () => window.clearInterval(timer);
-  }, [previewMode, activeChannelId]);
+  }, [previewMode, activeServerId]);
 
   useEffect(() => {
     if (!previewMode || !activeServerId) return;
@@ -5438,6 +5438,7 @@ export function MessengerShell({
         return;
       }
       setPreviewUnavailable(false);
+      setError(null);
       setPreviewServer(preview.server);
       setChannels(preview.channels);
       setCategories(preview.categories);
@@ -5523,16 +5524,48 @@ export function MessengerShell({
     void (async () => {
       const channelId = activeChannelId;
       const fetchStartedAt = Date.now();
-      const result = await loadPublicChannelMessages(channelId);
-      if (cancelled || result.error) return;
-      if (activeChannelRef.current !== channelId) return;
+      const loaded = messagesRef.current.filter(
+        (row) =>
+          row.channel_id === channelId && !row.id.startsWith("temp-"),
+      );
+      const oldestLoadedTs = loaded.reduce(
+        (min, row) => Math.min(min, Date.parse(row.created_at)),
+        Infinity,
+      );
+      const pageSize = 100;
+      const fetched: ChatMessage[] = [];
+      let before: string | null = null;
+      let hasMore = false;
+      for (let page = 0; page < 20; page += 1) {
+        const result = await loadPublicChannelMessages(channelId, {
+          limit: pageSize,
+          before,
+        });
+        if (cancelled || result.error) return;
+        if (activeChannelRef.current !== channelId) return;
+        const seen = new Set(fetched.map((row) => row.id));
+        fetched.unshift(
+          ...result.messages.filter((row) => !seen.has(row.id)),
+        );
+        hasMore = result.hasMore;
+        if (!result.hasMore || result.messages.length === 0) break;
+        const oldestPage = result.messages[0];
+        if (
+          !Number.isFinite(oldestLoadedTs) ||
+          (oldestPage && Date.parse(oldestPage.created_at) <= oldestLoadedTs)
+        ) {
+          break;
+        }
+        before = oldestPage?.created_at ?? null;
+        if (!before) break;
+      }
       const reactionRows = await loadPublicMessageReactions(
-        result.messages.map((message) => message.id),
+        fetched.map((message) => message.id),
       );
       if (cancelled || activeChannelRef.current !== channelId) return;
-      const fetchedIds = new Set(result.messages.map((row) => row.id));
-      const coversAll = !result.hasMore;
-      const oldestFetchedTs = result.messages.reduce(
+      const fetchedIds = new Set(fetched.map((row) => row.id));
+      const coversAll = !hasMore;
+      const oldestFetchedTs = fetched.reduce(
         (min, row) => Math.min(min, Date.parse(row.created_at)),
         Infinity,
       );
@@ -5545,7 +5578,7 @@ export function MessengerShell({
             !Number.isNaN(rowTs) && rowTs >= fetchStartedAt - 1000;
           const inWindow =
             coversAll ||
-            (result.messages.length > 0 && rowTs >= oldestFetchedTs);
+            (fetched.length > 0 && rowTs >= oldestFetchedTs);
           if (
             !isTemp &&
             !arrivedDuringFetch &&
@@ -5554,9 +5587,12 @@ export function MessengerShell({
           ) {
             continue;
           }
+          if (!isTemp && !arrivedDuringFetch && inWindow) {
+            continue;
+          }
           map.set(row.id, row);
         }
-        for (const row of result.messages) {
+        for (const row of fetched) {
           map.set(row.id, keepNewerEdit(map.get(row.id), row));
         }
         return [...map.values()].sort(
@@ -5564,18 +5600,14 @@ export function MessengerShell({
         );
       })();
       setMessages(merged);
-      const keptOlder = merged.some(
-        (row) => !fetchedIds.has(row.id) && !row.id.startsWith("temp-"),
-      );
-      // Latest-page polls must not clobber hasMore after the guest paged older.
-      if (!keptOlder) setChannelHasMore(result.hasMore);
+      setChannelHasMore(hasMore);
       setReactions((prev) => {
         const kept = prev.filter((row) => !fetchedIds.has(row.message_id));
         const map = new Map(kept.map((row) => [row.id, row]));
         for (const row of reactionRows) map.set(row.id, row);
         return [...map.values()];
       });
-      const pollIds = result.messages
+      const pollIds = fetched
         .filter((message) => message.message_kind === "poll")
         .map((message) => message.id);
       if (pollIds.length > 0) {
@@ -5583,6 +5615,12 @@ export function MessengerShell({
         if (!cancelled && activeChannelRef.current === channelId) {
           setPollVotesByMessage((prev) => ({ ...prev, ...votes }));
         }
+      } else if (!cancelled && activeChannelRef.current === channelId) {
+        setPollVotesByMessage((prev) => {
+          const next = { ...prev };
+          for (const id of fetchedIds) delete next[id];
+          return next;
+        });
       }
     })();
     return () => {
@@ -6933,7 +6971,7 @@ export function MessengerShell({
 
     const nextPath = withPreviewQuery(
       messengerChannelPath(routeServerId, target.id),
-      previewMode,
+      wantsPreview || previewMode,
     );
     // Keep deep-link params on a bare server landing. Drop them when the
     // requested channel itself is not viewable, so a private ?msg= does not
@@ -6961,6 +6999,7 @@ export function MessengerShell({
     loadedServerId,
     channels,
     previewMode,
+    wantsPreview,
     pathname,
     navigate,
     searchParams,

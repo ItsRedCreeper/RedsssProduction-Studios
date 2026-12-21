@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-20 (Pass 33 invite leave and permanent-link fixes)
+**Last updated:** 2026-12-20 (Pass 33 Discover preview poll and stats auth fixes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -81,6 +81,10 @@ Fresh full-site hunt after Pass 32 (`c93b2e9`). Parallel audits use the default 
 | **P33-67** | High | A non-owner leaving deleted the server permanent invite they had created | Permanent invites reassign to the owner on leave, kick, or ban; only temporary invites are deleted |
 | **P33-68** | High | Channel-only Create Invite could mint the server permanent invite | Permanent inserts need server Create Invites and no channel, and lookups ignore channel-scoped rows |
 | **P33-69** | Med | Two permanent-invite creates racing showed an error instead of the winning link | A unique conflict reloads the existing server permanent invite |
+| **P33-71** | High | The 8-second preview poll never started without an open channel | The poll runs for any preview server, even when no guest-visible channel is open |
+| **P33-72** | High | Preview poll kept deleted or edited older messages after the guest paged up | Each poll re-fetches public history through the oldest loaded timestamp and reloads reactions and tallies |
+| **P33-73** | Med | A recovered preview could keep the first-load error banner | A successful preview poll clears the error the same way the first load does |
+| **P33-74** | High | `discover_server_stats` was executable by `anon` and leaked public-server presence aggregates | Execute is revoked from `anon`, and the function returns rows only for a signed-in user |
 
 ## Pass 32
 
