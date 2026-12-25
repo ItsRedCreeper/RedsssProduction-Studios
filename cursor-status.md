@@ -80,6 +80,9 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-65** | Low | Server settings could apply a stale fully-manageable category id set | Settings sequences those loads, clears the old set while a reload is in flight, and ignores stale results |
 | **P35-66** | Med | Preview first loads could clobber a successful poll, and reaction reload failures could drop last-good history | Preview chrome and history share a generation with the poll, transient first-load misses keep the last good preview, and a failed reaction reload leaves the current snapshot |
 | **P35-67** | Low | Discover stats could apply a stale snapshot, a first membership error still showed Join, and preview poll stopped after 20 pages | Stats applies only the latest request, Join/Open stay hidden until membership loads, and the poll pages until the oldest loaded row is covered |
+| **P35-68** | High | Mid-word mentions still encoded after non-ASCII or invisible characters | Encode, chips, strip, and notify treat letters, numbers, `_`, and default-ignorables as word characters |
+| **P35-69** | High | Mention and reply notification previews still decoded hidden user names | Previews expand a user token only when the recipient may see that member |
+| **P35-70** | High | Polls skipped mention encode, notify, and `@everyone` strip | Poll question and options encode and strip like messages, and notify scans the stored poll text |
 
 ## Pass 34
 

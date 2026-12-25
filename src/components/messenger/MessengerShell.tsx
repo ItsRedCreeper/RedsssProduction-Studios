@@ -12903,6 +12903,50 @@ export function MessengerShell({
     }
     const channelId = activeChannelId;
     const supabase = createClient();
+    const mentionMaps = {
+      users: mentionUsersForEncode(
+        visibleMembers
+          .filter((member) => !isMessageHidden(member.user_id))
+          .map((member) => ({
+            id: member.user_id,
+            username: member.username,
+            nickname: member.nickname,
+          })),
+      ),
+      roles: mentionableRoles.map((role) => ({
+        id: role.id,
+        name: role.name,
+      })),
+      channels: visibleChannels
+        .filter((channel) => channel.type === "text")
+        .map((channel) => ({
+          id: channel.id,
+          name: channel.name,
+        })),
+    };
+    const encodePollText = (value: string) => {
+      const withEmojis = resolveEmojiShortcodes(
+        value,
+        customEmojis,
+        activeServer?.id,
+      );
+      const encoded = encodeMentions(withEmojis, mentionMaps);
+      return canMentionEveryone
+        ? encoded
+        : stripUnauthorizedEveryoneMentions(encoded);
+    };
+    const encodedPoll = {
+      question: encodePollText(poll.question),
+      options: poll.options.map((option) => encodePollText(option)),
+      allowMultiple: poll.allowMultiple,
+    };
+    if (
+      encodedPoll.question.length > 300 ||
+      encodedPoll.options.some((option) => option.length > 100)
+    ) {
+      setError("Poll text is too long after mentions are encoded.");
+      return false;
+    }
     if (slowmode > 0 && !canBypassSlowmode) {
       lastChannelSendAt.current[channelId] = Date.now();
     }
@@ -12911,9 +12955,9 @@ export function MessengerShell({
       .insert({
         channel_id: channelId,
         user_id: user.id,
-        content: poll.question,
+        content: encodedPoll.question,
         message_kind: "poll",
-        poll,
+        poll: encodedPoll,
         thread_id: activeThreadId,
       })
       .select("*")
@@ -12941,6 +12985,18 @@ export function MessengerShell({
               },
             ],
       );
+    }
+    const mentionBody = [
+      encodedPoll.question,
+      ...encodedPoll.options,
+    ].join(" ");
+    if (mentionBody.includes("<@") || mentionBody.includes("@")) {
+      void supabase.rpc("notify_message_mentions", {
+        p_message_id: data.id,
+        p_channel_id: channelId,
+        p_author_id: user.id,
+        p_content: mentionBody,
+      });
     }
     return true;
   }

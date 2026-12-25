@@ -10,7 +10,12 @@ import {
   type ServerEmoji,
 } from "@/lib/emoji";
 import { extractEmbeddableUrlInfos } from "@/lib/message-media";
-import type { MentionMaps } from "@/lib/mentions";
+import {
+  isMentionWordChar,
+  mentionChipLookbehind,
+  mentionEncodeSuffix,
+  type MentionMaps,
+} from "@/lib/mentions";
 
 type FormatOpts = {
   currentUserId?: string | null;
@@ -177,12 +182,18 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
 
   const namedPatterns: NamedPattern[] = [
     {
-      re: /(?<![A-Za-z0-9_])@everyone(?=$|[^A-Za-z0-9_])/i,
+      re: new RegExp(
+        `${mentionChipLookbehind()}@everyone${mentionEncodeSuffix()}`,
+        "iu",
+      ),
       kind: "everyone",
       label: "everyone",
     },
     {
-      re: /(?<![A-Za-z0-9_])@here(?=$|[^A-Za-z0-9_])/i,
+      re: new RegExp(
+        `${mentionChipLookbehind()}@here${mentionEncodeSuffix()}`,
+        "iu",
+      ),
       kind: "everyone",
       label: "here",
     },
@@ -195,8 +206,8 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
     if (/^(everyone|here)$/i.test(user.username)) continue;
     namedPatterns.push({
       re: new RegExp(
-        `(?<![A-Za-z0-9_])@${escapeRegExp(user.username)}(?=$|[^A-Za-z0-9_])`,
-        "i",
+        `${mentionChipLookbehind()}@${escapeRegExp(user.username)}${mentionEncodeSuffix()}`,
+        "iu",
       ),
       kind: "user",
       id: user.id,
@@ -207,8 +218,8 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
     if (!role.name || /^(everyone|here)$/i.test(role.name)) continue;
     namedPatterns.push({
       re: new RegExp(
-        `(?<![A-Za-z0-9_])@${escapeRegExp(role.name)}(?=$|[^A-Za-z0-9_])`,
-        "i",
+        `${mentionChipLookbehind()}@${escapeRegExp(role.name)}${mentionEncodeSuffix()}`,
+        "iu",
       ),
       kind: "role",
       id: role.id,
@@ -221,8 +232,8 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
     if (!channel.name) continue;
     namedPatterns.push({
       re: new RegExp(
-        `(?<![A-Za-z0-9_])#${escapeRegExp(channel.name)}(?=$|[^A-Za-z0-9_])`,
-        "i",
+        `${mentionChipLookbehind()}#${escapeRegExp(channel.name)}${mentionEncodeSuffix()}`,
+        "iu",
       ),
       kind: "channel",
       id: channel.id,
@@ -234,8 +245,8 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
     for (const name of [...roleNameList].sort((a, b) => b.length - a.length)) {
       namedPatterns.push({
         re: new RegExp(
-          `(?<![A-Za-z0-9_])@${escapeRegExp(name)}(?=$|[^A-Za-z0-9_])`,
-          "i",
+          `${mentionChipLookbehind()}@${escapeRegExp(name)}${mentionEncodeSuffix()}`,
+          "iu",
         ),
         kind: "role",
         label: name,
@@ -246,8 +257,8 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
     )) {
       namedPatterns.push({
         re: new RegExp(
-          `(?<![A-Za-z0-9_])#${escapeRegExp(name)}(?=$|[^A-Za-z0-9_])`,
-          "i",
+          `${mentionChipLookbehind()}#${escapeRegExp(name)}${mentionEncodeSuffix()}`,
+          "iu",
         ),
         kind: "channel",
         label: name,
@@ -394,7 +405,7 @@ function parseInline(
       id?: string;
     } | null = null;
     const prevChar = i > 0 ? content[i - 1]! : "";
-    const mentionBoundaryOk = i === 0 || !/[A-Za-z0-9_]/.test(prevChar);
+    const mentionBoundaryOk = i === 0 || !isMentionWordChar(prevChar);
     if (mentionBoundaryOk) {
       for (const pattern of namedPatterns) {
         const m = slice.match(pattern.re);

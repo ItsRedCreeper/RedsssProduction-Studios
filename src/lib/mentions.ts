@@ -85,6 +85,28 @@ export type MentionMaps = {
 
 const TOKEN_RE = /<@&([0-9a-f-]{36})>|<@([0-9a-f-]{36})>|<\#([0-9a-f-]{36})>/gi;
 
+/** Letters, numbers, `_`, marks, and default-ignorables keep a mention mid-word. */
+export const MENTION_WORD_CHAR_CLASS =
+  String.raw`\p{L}\p{N}\p{M}_\p{Cf}\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFF8\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}`;
+
+const MENTION_WORD_CHAR_RE = new RegExp(`[${MENTION_WORD_CHAR_CLASS}]`, "u");
+
+export function isMentionWordChar(value: string) {
+  return value.length > 0 && MENTION_WORD_CHAR_RE.test(value);
+}
+
+export function mentionEncodePrefix() {
+  return `(^|[^${MENTION_WORD_CHAR_CLASS}])`;
+}
+
+export function mentionEncodeSuffix() {
+  return `(?=$|[^${MENTION_WORD_CHAR_CLASS}])`;
+}
+
+export function mentionChipLookbehind() {
+  return `(?<![${MENTION_WORD_CHAR_CLASS}])`;
+}
+
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -136,8 +158,8 @@ export function encodeMentions(
     for (const channel of channels) {
       if (!channel.name) continue;
       const re = new RegExp(
-        `(^|[^A-Za-z0-9_])#${escapeRegExp(channel.name)}(?=$|[^A-Za-z0-9_])`,
-        "gi",
+        `${mentionEncodePrefix()}#${escapeRegExp(channel.name)}${mentionEncodeSuffix()}`,
+        "giu",
       );
       next = next.replace(re, `$1<#${channel.id}>`);
     }
@@ -153,8 +175,8 @@ export function encodeMentions(
       if (!role.name || isBroadcastMentionName(role.name)) continue;
       if ((roleCounts.get(role.name.trim().toLowerCase()) ?? 0) !== 1) continue;
       const re = new RegExp(
-        `(^|[^A-Za-z0-9_])@${escapeRegExp(role.name)}(?=$|[^A-Za-z0-9_])`,
-        "gi",
+        `${mentionEncodePrefix()}@${escapeRegExp(role.name)}${mentionEncodeSuffix()}`,
+        "giu",
       );
       next = next.replace(re, `$1<@&${role.id}>`);
     }
@@ -182,8 +204,8 @@ export function encodeMentions(
         continue;
       }
       const re = new RegExp(
-        `(^|[^A-Za-z0-9_])@${escapeRegExp(user.username)}(?=$|[^A-Za-z0-9_])`,
-        "gi",
+        `${mentionEncodePrefix()}@${escapeRegExp(user.username)}${mentionEncodeSuffix()}`,
+        "giu",
       );
       next = next.replace(re, `$1<@${user.id}>`);
     }
@@ -213,7 +235,13 @@ export function stripUnauthorizedEveryoneMentions(content: string): string {
   return withProtectedMarkup(content, (masked) =>
     masked
       .replace(/<@&[0-9a-f-]{36}>/gi, "")
-      .replace(/(^|[^A-Za-z0-9_])@(everyone|here)(?=$|[^A-Za-z0-9_])/gi, "$1"),
+      .replace(
+        new RegExp(
+          `${mentionEncodePrefix()}@(everyone|here)${mentionEncodeSuffix()}`,
+          "giu",
+        ),
+        "$1",
+      ),
   );
 }
 
@@ -221,7 +249,10 @@ export function contentHasMentionSignal(content: string): boolean {
   return (
     /<@[0-9a-f-]{36}>/i.test(content) ||
     /<@&[0-9a-f-]{36}>/i.test(content) ||
-    /(^|[^A-Za-z0-9_])@(everyone|here)(?=$|[^A-Za-z0-9_])/i.test(content) ||
+    new RegExp(
+      `${mentionEncodePrefix()}@(everyone|here)${mentionEncodeSuffix()}`,
+      "iu",
+    ).test(content) ||
     content.includes("@")
   );
 }
