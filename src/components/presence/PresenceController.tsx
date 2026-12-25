@@ -45,9 +45,11 @@ export function PresenceController() {
   const tabsRef = useRef<Map<string, TabPing>>(new Map());
   const lastWrittenRef = useRef<PresenceStatus | null>(null);
   const manualRef = useRef<ManualStatus>("online");
+  const profileReadyRef = useRef(false);
   const bcRef = useRef<BroadcastChannel | null>(null);
 
   useEffect(() => {
+    profileReadyRef.current = Boolean(profile);
     manualRef.current = readManual(
       (profile as { manual_status?: string | null } | null)?.manual_status ??
         profile?.status,
@@ -141,6 +143,7 @@ export function PresenceController() {
         await heartbeatPresence({ status: "offline" });
         return;
       }
+      if (!profileReadyRef.current) return;
       const next = desiredStatus(Date.now());
       if (!force && lastWrittenRef.current === next) {
         // Still heartbeat so last_seen_at stays fresh.
@@ -183,12 +186,14 @@ export function PresenceController() {
         /* ignore */
       }
       tabsRef.current.delete(tabId);
-      // If this was the last known tab, mark offline immediately.
-      pruneTabs(Date.now());
-      const others = [...tabsRef.current.keys()].filter((id) => id !== tabId);
-      if (others.length === 0) {
-        void heartbeatPresence({ status: "offline" });
-      }
+      // pagehide also fires on backgrounding, bfcache, and refresh.
+      // Idle comes from visibilitychange; a real close goes stale after 2 minutes.
+    }
+
+    function onPageShow() {
+      lastInputRef.current = Date.now();
+      publishLocal();
+      void writeStatus(true);
     }
 
     if (bc) bc.addEventListener("message", onMessage);
@@ -196,6 +201,7 @@ export function PresenceController() {
     window.addEventListener("focus", onVisibility);
     window.addEventListener("blur", onVisibility);
     window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
     window.addEventListener("beforeunload", onPageHide);
     function onStorage(event: StorageEvent) {
       if (event.key !== "redsss-signout" || !event.newValue) return;
@@ -240,6 +246,7 @@ export function PresenceController() {
       window.removeEventListener("focus", onVisibility);
       window.removeEventListener("blur", onVisibility);
       window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
       window.removeEventListener("beforeunload", onPageHide);
       window.removeEventListener("storage", onStorage);
       for (const name of inputEvents) {

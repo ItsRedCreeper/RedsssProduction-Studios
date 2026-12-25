@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Users, X } from "lucide-react";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { HoverTip } from "@/components/ui/HoverTip";
@@ -53,6 +53,12 @@ export function HomeSidebar({
   const { hidesPresence } = useInboundBlockedUsers();
   const feed = useOptionalPresenceFeed();
   void feed?.version;
+  // Recheck the two-minute stale window even if presence polls stall.
+  const [, setPresenceTick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setPresenceTick(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Keep MessengerShell order (previewAt + typing). A second unread-based sort
   // reordered rows and jumped the DM list scroll position.
@@ -156,12 +162,18 @@ export function HomeSidebar({
                       {!thread.isGroup ? (
                         <StatusPresenceBadge
                           status={
-                            hidePresence ? "offline" : (live?.status ?? thread.status)
+                            hidePresence
+                              ? "offline"
+                              : live
+                                ? live.status
+                                : thread.status
                           }
                           lastSeenAt={
                             hidePresence
                               ? null
-                              : (live?.lastSeenAt ?? thread.last_seen_at)
+                              : live
+                                ? live.lastSeenAt
+                                : thread.last_seen_at
                           }
                           typing={typing}
                           ringClassName="ring-[#2b2d31]"

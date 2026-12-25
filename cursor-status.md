@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 category map RLS, sync, and Match)
+**Last updated:** 2026-12-25 (Pass 34 Idle/DND heartbeats, pagehide, and Home DM dots)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -232,6 +232,9 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-219** | Med | Match/Reset was offered in mixed-visibility categories, then failed | Match/Reset copies the live category map through a permission-checked RPC |
 | **P34-220** | Med | Settings recovery applied empty category maps after a failed override RPC | A failed override read is treated as a failed category fetch |
 | **P34-221** | Low | Sidebar create still targeted mixed-visibility categories | The category create button shows only for fully manageable categories |
+| **P34-222** | High | Idle/DND could be overwritten by another session or a boot heartbeat | `heartbeat_presence` stores Idle/DND from `manual_status`, and the first heartbeat waits until that preference has loaded |
+| **P34-223** | Med | Last-tab `pagehide` wrote Offline when the page was only backgrounded | `pagehide` no longer writes Offline; Idle still comes from visibility, and a real close goes stale after two minutes |
+| **P34-224** | Low | Home DM dots never rechecked the two-minute stale window | The Home sidebar ticks every 30s and treats a live null `lastSeenAt` as authoritative |
 
 ## Pass 33
 
