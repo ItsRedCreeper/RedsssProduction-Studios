@@ -87,6 +87,7 @@ export async function POST(request: Request) {
         error?: string;
         code?: string;
         reopened?: boolean;
+        sessionsRevoked?: boolean;
       } = {};
       try {
         edgeData = (await edgeRes.json()) as typeof edgeData;
@@ -94,7 +95,7 @@ export async function POST(request: Request) {
         edgeData = { error: "Edge function returned a non-JSON response." };
       }
 
-      if (edgeRes.ok && edgeData.temporaryPassword) {
+      if (edgeRes.ok && edgeData.temporaryPassword && edgeData.sessionsRevoked) {
         return NextResponse.json({
           ok: true,
           temporaryPassword: edgeData.temporaryPassword,
@@ -102,6 +103,14 @@ export async function POST(request: Request) {
           identifier: edgeData.identifier ?? null,
           reopened: !!edgeData.reopened,
         });
+      }
+
+      // A stale Edge Function can set the password and return 200 without
+      // revoking sessions. Do not treat that as success.
+      if (edgeRes.ok && edgeData.temporaryPassword && !edgeData.sessionsRevoked) {
+        console.error(
+          "[password-reset/generate] edge skipped session revoke",
+        );
       }
 
       if (edgeData.temporaryPassword) {
@@ -114,7 +123,7 @@ export async function POST(request: Request) {
             username: edgeData.username ?? null,
             identifier: edgeData.identifier ?? null,
           },
-          { status: edgeRes.status || 502 },
+          { status: edgeRes.ok ? 502 : edgeRes.status || 502 },
         );
       }
 

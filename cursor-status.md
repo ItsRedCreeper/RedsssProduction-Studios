@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 archived Open Thread and starter reloads)
+**Last updated:** 2026-12-25 (Pass 34 password-reset session revoke and funding record gate)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -91,6 +91,8 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-76** | Low | View-only channels still showed Reply, Edit, and Create Thread | Those actions hide without Send Messages; Copy, Forward, and Pin keep their own permission gates |
 | **P34-77** | High | Archived starters could not be opened from the message menu | Locked archived starters keep Open Thread while write actions stay locked |
 | **P34-78** | Med | Thread-list reloads dropped an off-page starter | The thread loader keys on the open thread and keeps the current starter until the replacement load finishes |
+| **P34-79** | High | Live owner password reset left the target signed in because the deployed Edge Function skipped session revoke | Redeployed `generate-temp-password` so it revokes sessions, and generate refuses Edge success unless `sessionsRevoked` is true |
+| **P34-80** | High | Online funding Checkout could charge a donor while recording still needed a missing service-role key | Checkout stays unavailable until the server admin key is present, so a paid session cannot be created without a recorder |
 
 ## Pass 33
 

@@ -185,5 +185,6 @@ Deno.serve(async (req: Request) => {
     username: profile?.username ?? null,
     identifier: claimed.identifier ?? null,
     reopened,
+    sessionsRevoked: true,
   });
 });
