@@ -208,8 +208,7 @@ export function Navbar() {
 
   async function handleSignOut() {
     const {
-      releaseAccountSession,
-      clearAccountSessionKey,
+      releaseAndClearAccountSession,
       markAccountSignOut,
     } = await import("@/lib/account-session");
     markAccountSignOut();
@@ -225,8 +224,7 @@ export function Navbar() {
     } catch {
       /* ignore */
     }
-    await releaseAccountSession();
-    clearAccountSessionKey();
+    await releaseAndClearAccountSession();
     const supabase = createClient();
     const { error: signOutError } = await supabase.auth.signOut();
     if (signOutError) {

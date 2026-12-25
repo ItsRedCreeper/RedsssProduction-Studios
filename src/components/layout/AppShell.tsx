@@ -128,13 +128,18 @@ function AppShellInner({ children }: { children: ReactNode }) {
   // `data-cursor-ref` attrs can't mismatch SSR HTML. Pages under (app)
   // set `export const instant = false` because children are deferred.
   if (!mounted) {
-    return <AppShellFrame lockViewport={lockViewport} />;
+    return (
+      <AppShellFrame lockViewport={lockViewport}>
+        <AccountSessionGuard />
+      </AppShellFrame>
+    );
   }
 
   // Messenger needs voice/call context before shell mounts (useVoiceSession throws).
   if (lockViewport && !VoiceStack) {
     return (
       <AppShellFrame lockViewport>
+        <AccountSessionGuard />
         <header className="z-30 h-14 shrink-0 border-b border-[var(--ms-border,#1e1f22)] bg-[var(--ms-rail,#1a1b1e)]/95 backdrop-blur-md" />
         <main className="relative z-10 flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center overflow-hidden border-t-0 bg-[var(--ms-chat,#313338)] text-sm text-[var(--ms-text-muted,#949ba4)]">
           Opening messenger…

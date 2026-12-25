@@ -4,13 +4,12 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
-  clearAccountSessionKey,
   clearAccountSignOutFlag,
   getOrCreateAccountSessionKey,
   heartbeatAccountSession,
   isAccountSignOutInProgress,
   markAccountSignOut,
-  releaseAccountSession,
+  releaseAndClearAccountSession,
 } from "@/lib/account-session";
 import { loginPath } from "@/lib/login-url";
 import { writeOfflineAndClosePresence } from "@/lib/presence";
@@ -33,8 +32,7 @@ export function AccountSessionGuard() {
     async function kickToLogin() {
       markAccountSignOut();
       await writeOfflineAndClosePresence();
-      await releaseAccountSession();
-      clearAccountSessionKey();
+      await releaseAndClearAccountSession();
       await supabase.auth.signOut({ scope: "local" });
       const next = `${window.location.pathname}${window.location.search}`;
       router.replace(loginPath(next));
@@ -44,7 +42,13 @@ export function AccountSessionGuard() {
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      if (cancelled || !session) return;
+      if (cancelled) return;
+      if (!session) {
+        if (isAccountSignOutInProgress()) return;
+        const next = `${window.location.pathname}${window.location.search}`;
+        router.replace(loginPath(next));
+        return;
+      }
       if (isAccountSignOutInProgress()) return;
       const { data: userData, error: userError } = await supabase.auth.getUser();
       if (cancelled) return;
@@ -73,9 +77,15 @@ export function AccountSessionGuard() {
       if ((event === "SIGNED_IN" || event === "INITIAL_SESSION") && session) {
         clearAccountSignOutFlag();
       }
+      if (event === "INITIAL_SESSION" && !session) {
+        if (!isAccountSignOutInProgress()) {
+          const next = `${window.location.pathname}${window.location.search}`;
+          router.replace(loginPath(next));
+        }
+        return;
+      }
       if (event !== "SIGNED_OUT") return;
-      void releaseAccountSession();
-      clearAccountSessionKey();
+      void releaseAndClearAccountSession();
       if (isMessengerShellMounted()) return;
       if (isAccountSignOutInProgress()) {
         clearAccountSignOutFlag();

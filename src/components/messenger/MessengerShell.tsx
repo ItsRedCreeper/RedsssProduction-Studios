@@ -24,8 +24,7 @@ import { useInboundIgnoredUsers } from "@/hooks/useInboundIgnoredUsers";
 import { loginPath } from "@/lib/login-url";
 import { markMessengerShellMounted } from "@/lib/messenger-shell-mounted";
 import {
-  clearAccountSessionKey,
-  releaseAccountSession,
+  releaseAndClearAccountSession,
 } from "@/lib/account-session";
 import {
   isMessengerHomeId,
@@ -1364,8 +1363,7 @@ export function MessengerShell({
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event) => {
       if (event !== "SIGNED_OUT") return;
-      void releaseAccountSession();
-      clearAccountSessionKey();
+      void releaseAndClearAccountSession();
       try {
         if (
           localStorage.getItem("redsss-signout") ||

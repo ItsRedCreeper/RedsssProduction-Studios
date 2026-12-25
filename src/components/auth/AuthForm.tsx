@@ -16,10 +16,9 @@ import {
   ACCOUNT_ALREADY_IN_USE,
   adoptAccountSessionKeyFromCookie,
   claimOrRejectAccountSession,
-  clearAccountSessionKey,
   getOrCreateAccountSessionKey,
   markAccountSignOut,
-  releaseAccountSession,
+  releaseAndClearAccountSession,
 } from "@/lib/account-session";
 import { writeOfflineAndClosePresence } from "@/lib/presence";
 import {
@@ -319,8 +318,7 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
       clearPendingGoogleLinkCookie();
       markAccountSignOut();
       await writeOfflineAndClosePresence();
-      await releaseAccountSession();
-      clearAccountSessionKey();
+      await releaseAndClearAccountSession();
       // Local-only sign-out so canceling doesn't revoke active sessions on other devices.
       const { error: signOutError } = await supabase.auth.signOut({
         scope: "local",

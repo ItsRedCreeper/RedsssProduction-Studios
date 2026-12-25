@@ -240,7 +240,7 @@ export async function heartbeatAccountSession(): Promise<"ok" | "lost"> {
   return "ok";
 }
 
-export async function releaseAccountSession() {
+export async function releaseAccountSession(): Promise<boolean> {
   const supabase = createClient();
   let sessionKey: string | null = null;
   try {
@@ -250,12 +250,21 @@ export async function releaseAccountSession() {
   } catch {
     sessionKey = null;
   }
-  if (!sessionKey) return;
+  if (!sessionKey) return false;
   try {
-    await supabase.rpc("release_account_session", {
+    const { data, error } = await supabase.rpc("release_account_session", {
       p_session_key: sessionKey,
     });
+    if (error) return false;
+    return parseClaim(data).ok;
   } catch {
-    /* best effort */
+    return false;
   }
+}
+
+/** Clear the browser seat key only after the live seat was actually released. */
+export async function releaseAndClearAccountSession(): Promise<boolean> {
+  const released = await releaseAccountSession();
+  if (released) clearAccountSessionKey();
+  return released;
 }

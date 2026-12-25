@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 timeouts, role reloads, and invite gates)
+**Last updated:** 2026-12-25 (Pass 34 session expiry seat key, boot guard, and reset next)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -108,6 +108,9 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-93** | Med | Role reloads could wipe a grant or restore a revoke that landed during the fetch | `member_roles` writes are stamped, and a reload keeps live `roleIds` when that member changed after fetch start |
 | **P34-95** | Med | Timed-out members could still open Invite People and copy a permanent link | Invite People hides while timed out, and `openInvite()` refuses timeout |
 | **P34-96** | Med | Channel Invite People could reuse an expired invite or fail on duplicate rows | Channel invite lookup keeps only still-valid rows and mints a new never-expiring invite when none remain |
+| **P34-97** | High | Session expiry cleared the browser seat key after release could no longer run, locking the same browser out for up to 90 seconds | The seat key is cleared only after `release_account_session` succeeds, so the next login can reclaim the still-fresh seat |
+| **P34-98** | High | Session expiry during app or messenger boot never returned to login | `AccountSessionGuard` mounts for the whole AppShell lifetime, and a missing session redirects to login with the current path |
+| **P34-99** | Low | `/auth/reset-password` dropped `next` | The retired reset route keeps a safe `next` and still opens forgot-password mode |
 
 ## Pass 33
 
