@@ -322,7 +322,21 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
       await releaseAccountSession();
       clearAccountSessionKey();
       // Local-only sign-out so canceling doesn't revoke active sessions on other devices.
-      await supabase.auth.signOut({ scope: "local" });
+      const { error: signOutError } = await supabase.auth.signOut({
+        scope: "local",
+      });
+      if (signOutError) {
+        const { error: retryError } = await supabase.auth.signOut({
+          scope: "local",
+        });
+        if (retryError) {
+          const { data: leftover } = await supabase.auth.getSession();
+          if (leftover.session) {
+            setError("Could not finish canceling Google linking.");
+            return;
+          }
+        }
+      }
       setGoogleLinkPrompt(false);
       router.replace(loginPath(nextPath));
     } catch (err) {

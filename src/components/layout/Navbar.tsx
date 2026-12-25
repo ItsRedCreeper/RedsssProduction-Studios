@@ -31,6 +31,7 @@ import { ensureDmConversation } from "@/lib/friends";
 import { HoverTip } from "@/components/ui/HoverTip";
 import { UserPresenceBar } from "@/components/messenger/UserPresenceBar";
 import { useOptionalUnread } from "@/components/notifications/UnreadProvider";
+import { retryPendingOtherSessionRevoke } from "@/lib/other-session-revoke";
 import { formatUnreadCount, UNREAD_BADGE_RED } from "@/lib/unread";
 
 const FriendsPanel = dynamic(
@@ -110,6 +111,11 @@ export function Navbar() {
   useEffect(() => {
     if (!voiceConnected) setVoiceMenuOpen(false);
   }, [voiceConnected]);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    void retryPendingOtherSessionRevoke(user.id);
+  }, [user?.id]);
 
   useEffect(() => {
     if (!toast) return;

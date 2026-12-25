@@ -16,6 +16,12 @@ import {
 } from "@/lib/ui-sounds";
 import { isSiteOwnerUserId } from "@/lib/site-owner";
 import { clearOAuthIntentCookie } from "@/lib/auth-oauth";
+import {
+  readPendingOtherSessionRevoke,
+  retryPendingOtherSessionRevoke,
+  revokeOtherAuthSessions,
+  writePendingOtherSessionRevoke,
+} from "@/lib/other-session-revoke";
 
 type AccountSettingsModalProps = {
   open: boolean;
@@ -46,48 +52,6 @@ function flagsFromIdentities(
 
 function flagsFromUser(user: User | null, hasPassword = false): IdentityFlags {
   return flagsFromIdentities(user?.identities ?? [], hasPassword);
-}
-
-const PENDING_OTHER_SESSION_REVOKE_KEY =
-  "account-settings-pending-other-session-revoke";
-
-function pendingRevokeStorageKey(userId: string | undefined) {
-  return userId ? `${PENDING_OTHER_SESSION_REVOKE_KEY}:${userId}` : null;
-}
-
-function readPendingOtherSessionRevoke(userId: string | undefined) {
-  const key = pendingRevokeStorageKey(userId);
-  if (!key || typeof window === "undefined") return false;
-  try {
-    return sessionStorage.getItem(key) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function writePendingOtherSessionRevoke(
-  userId: string | undefined,
-  pending: boolean,
-) {
-  const key = pendingRevokeStorageKey(userId);
-  if (!key || typeof window === "undefined") return;
-  try {
-    if (pending) sessionStorage.setItem(key, "1");
-    else sessionStorage.removeItem(key);
-  } catch {
-    // Ignore storage failures; in-memory retry still works while the modal stays open.
-  }
-}
-
-async function revokeOtherAuthSessions() {
-  const supabase = createClient();
-  const { error: revokeError } = await supabase.auth.signOut({
-    scope: "others",
-  });
-  const { error: revokeRpcError } = await supabase.rpc(
-    "revoke_other_auth_sessions",
-  );
-  return !revokeError && !revokeRpcError;
 }
 
 async function loadLiveAuthFlags(): Promise<{
@@ -147,6 +111,10 @@ export function AccountSettingsModal({
   const [currentPassword, setCurrentPassword] = useState("");
   const [passwordUpdatedPendingRevoke, setPasswordUpdatedPendingRevoke] =
     useState(false);
+  const [googleDisconnectPendingRevoke, setGoogleDisconnectPendingRevoke] =
+    useState(false);
+  const pendingRevokeUserIdRef = useRef<string | undefined>(user?.id);
+  pendingRevokeUserIdRef.current = accountUser?.id ?? user?.id;
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -185,11 +153,14 @@ export function AccountSettingsModal({
     setNewPassword("");
     setConfirmPassword("");
     const pendingRevoke = readPendingOtherSessionRevoke(user?.id);
-    setPasswordUpdatedPendingRevoke(pendingRevoke);
+    setPasswordUpdatedPendingRevoke(pendingRevoke === "password");
+    setGoogleDisconnectPendingRevoke(pendingRevoke === "google-disconnect");
     setError(
-      pendingRevoke
+      pendingRevoke === "password"
         ? "Password updated, but other sessions could not be signed out. Try again."
-        : null,
+        : pendingRevoke === "google-disconnect"
+          ? "Google disconnected, but other sessions could not be signed out. Try again."
+          : null,
     );
     setSuccess(null);
     setBusy(false);
@@ -220,18 +191,24 @@ export function AccountSettingsModal({
     const userId = accountUser?.id ?? user?.id;
     if (
       passwordUpdatedPendingRevoke ||
+      googleDisconnectPendingRevoke ||
       readPendingOtherSessionRevoke(userId)
     ) {
       const revoked = await revokeOtherAuthSessions();
       if (revoked) {
-        setPasswordUpdatedPendingRevoke(false);
         writePendingOtherSessionRevoke(userId, false);
-      } else {
-        writePendingOtherSessionRevoke(userId, true);
+        setPasswordUpdatedPendingRevoke(false);
+        setGoogleDisconnectPendingRevoke(false);
       }
     }
     onClose();
   }
+
+  useEffect(() => {
+    return () => {
+      void retryPendingOtherSessionRevoke(pendingRevokeUserIdRef.current);
+    };
+  }, []);
 
   const settingsDialogRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(
@@ -354,6 +331,20 @@ export function AccountSettingsModal({
         return;
       }
 
+      const userId = accountUser?.id ?? user?.id;
+      writePendingOtherSessionRevoke(userId, "google-disconnect");
+      setGoogleDisconnectPendingRevoke(true);
+      const revoked = await revokeOtherAuthSessions();
+      if (!revoked) {
+        setDisconnectConfirmOpen(false);
+        setError(
+          "Google disconnected, but other sessions could not be signed out. Try again.",
+        );
+        return;
+      }
+      writePendingOtherSessionRevoke(userId, false);
+      setGoogleDisconnectPendingRevoke(false);
+
       setDisconnectConfirmOpen(false);
       setSuccess("Google disconnected. You can connect it again anytime.");
     } catch (err) {
@@ -463,7 +454,7 @@ export function AccountSettingsModal({
           return;
         }
         setPasswordUpdatedPendingRevoke(true);
-        writePendingOtherSessionRevoke(accountUser?.id ?? user?.id, true);
+        writePendingOtherSessionRevoke(accountUser?.id ?? user?.id, "password");
       }
 
       const revoked = await revokeOtherAuthSessions();
@@ -613,6 +604,42 @@ export function AccountSettingsModal({
                     </button>
                   ) : null}
                 </div>
+              ) : googleDisconnectPendingRevoke ? (
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => {
+                    void (async () => {
+                      setError(null);
+                      setSuccess(null);
+                      setGoogleBusy(true);
+                      try {
+                        const userId = accountUser?.id ?? user?.id;
+                        const revoked = await revokeOtherAuthSessions();
+                        if (!revoked) {
+                          writePendingOtherSessionRevoke(
+                            userId,
+                            "google-disconnect",
+                          );
+                          setError(
+                            "Google disconnected, but other sessions could not be signed out. Try again.",
+                          );
+                          return;
+                        }
+                        writePendingOtherSessionRevoke(userId, false);
+                        setGoogleDisconnectPendingRevoke(false);
+                        setSuccess(
+                          "Google disconnected. You can connect it again anytime.",
+                        );
+                      } finally {
+                        setGoogleBusy(false);
+                      }
+                    })();
+                  }}
+                  className="inline-flex w-full items-center justify-center rounded-md border border-[#3f4147] bg-[var(--ms-border)] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--ms-sidebar)] disabled:opacity-60"
+                >
+                  {googleBusy ? "Signing out other sessions…" : "Sign out other sessions"}
+                </button>
               ) : (
                 <button
                   type="button"

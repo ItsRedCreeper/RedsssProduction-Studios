@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 overlay Escape, sheets, and focus traps)
+**Last updated:** 2026-12-25 (Pass 34 Google-link cancel and session revoke)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -77,6 +77,10 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-62** | Med | Blocking dialogs did not trap focus | Shared focus trap, dialog roles, and background `inert` cover incoming call, Leave, confirms, crop, settings, and overlay sheets |
 | **P34-63** | Low | Server Settings kept Escape active during icon crop | Settings Escape unregisters while the crop dialog is open |
 | **P34-64** | Low | Empty Home told phone users to pick a chat on the left | Phone copy says to choose a chat from the list |
+| **P34-65** | High | Canceling a pending Google link could not revoke Google-era sessions | The pending-link PostgREST allowlist includes `revoke_pending_google_link_sessions` |
+| **P34-66** | High | Disconnect Google left other Auth sessions alive | Disconnect revokes every other session and fail-closes until that revoke succeeds |
+| **P34-67** | High | A failed other-session revoke after password change could be skipped or lost | The pending revoke lives in localStorage and retries on unmount and app load |
+| **P34-68** | Med | Cancel ignored a failed local sign-out after unlink | Cancel retries local sign-out and stays on the prompt while a session remains |
 
 ## Pass 33
 
