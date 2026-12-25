@@ -91,6 +91,8 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-76** | Med | Multiline spoiler and fence joining ignored code and ran before block markdown | Delimiter counts skip code, and joined spoiler lines still parse as headers, quotes, and lists |
 | **P35-77** | Low | Notification previews rewrote spoiler markers inside code | Previews hold fenced and inline code before spoiler replacement |
 | **P35-78** | Low | JSON POST bodies of `null` crashed password reset, LiveKit, media search, and funding routes | Those routes reject non-object bodies with 400 before reading fields |
+| **P35-79** | High | An open thread still re-ran mark-read on every inbox change, and thread deletes had no cutoff | Mark-read runs only while that thread still has inbox rows, and deletes only rows at or before the mark-read cutoff |
+| **P35-80** | Med | A failed starter delete could put an off-page starter back onto the main timeline | Failed deletes restore the open starter pane only, and put the row back on the main page only if it was already loaded there |
 
 ## Pass 34
 

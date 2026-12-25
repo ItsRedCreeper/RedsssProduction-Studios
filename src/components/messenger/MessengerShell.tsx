@@ -8975,12 +8975,11 @@ export function MessengerShell({
     const hasThreadInbox = (unreadFeed?.notifications ?? []).some(
       (item) => item.meta?.thread_id === threadId,
     );
-    if (!hasThreadInbox && !unreadFeed) return;
+    if (!hasThreadInbox) return;
     void unreadFeedRef.current?.markThreadRead(threadId);
   }, [
     activeThreadId,
     previewMode,
-    unreadFeed,
     unreadFeed?.notifications,
     voiceChatOpen,
     voiceMode,
@@ -12241,6 +12240,7 @@ export function MessengerShell({
       return;
     }
     const snapshotRow = findDisplayedChannelMessage(messageId);
+    const wasLoadedOnMain = messages.some((message) => message.id === messageId);
     const childQuotes = messages
       .filter((message) => message.reply_to_id === messageId)
       .map((message) => ({ id: message.id, reply_to: message.reply_to }));
@@ -12302,11 +12302,12 @@ export function MessengerShell({
           );
         }
         setMessages((prev) => {
-          const restored = prev.some((message) => message.id === messageId)
-            ? prev
-            : [...prev, snapshotRow].sort(
-                (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
-              );
+          const restored =
+            !wasLoadedOnMain || prev.some((message) => message.id === messageId)
+              ? prev
+              : [...prev, snapshotRow].sort(
+                  (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+                );
           if (childQuotes.length === 0) return restored;
           const quotes = new Map(childQuotes.map((row) => [row.id, row.reply_to]));
           return restored.map((message) =>

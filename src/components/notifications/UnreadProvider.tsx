@@ -206,6 +206,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   const pendingChannelNotifCutoffRef = useRef(new Map<string, string>());
   const pendingDmNotifCutoffRef = useRef(new Map<string, string>());
   const pendingThreadReadsRef = useRef(new Set<string>());
+  const pendingThreadNotifCutoffRef = useRef(new Map<string, string>());
 
   useEffect(() => {
     pendingChannelReadsRef.current.clear();
@@ -213,6 +214,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     pendingChannelNotifCutoffRef.current.clear();
     pendingDmNotifCutoffRef.current.clear();
     pendingThreadReadsRef.current.clear();
+    pendingThreadNotifCutoffRef.current.clear();
   }, [user?.id]);
 
   const refresh = useCallback(async () => {
@@ -315,7 +317,8 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         const threadId =
           typeof meta.thread_id === "string" ? meta.thread_id : null;
         if (threadId && pendingThreadReadsRef.current.has(threadId)) {
-          return false;
+          const cutoff = pendingThreadNotifCutoffRef.current.get(threadId);
+          if (!cutoff || item.created_at <= cutoff) return false;
         }
         const chId = typeof meta.channel_id === "string" ? meta.channel_id : null;
         // Channel mark-read leaves thread mention/reply rows. The watermark
@@ -917,13 +920,28 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   const markThreadRead = useCallback(
     async (threadId: string) => {
       if (!user || !threadId) return;
+      const cutoff = new Date().toISOString();
       pendingThreadReadsRef.current.add(threadId);
+      pendingThreadNotifCutoffRef.current.set(threadId, cutoff);
       const ids = notificationsRef.current
-        .filter((item) => item.meta?.thread_id === threadId)
+        .filter(
+          (item) =>
+            item.meta?.thread_id === threadId && item.created_at <= cutoff,
+        )
         .map((item) => item.id);
       setNotifications((prev) => {
-        if (!prev.some((item) => item.meta?.thread_id === threadId)) return prev;
-        return prev.filter((item) => item.meta?.thread_id !== threadId);
+        if (
+          !prev.some(
+            (item) =>
+              item.meta?.thread_id === threadId && item.created_at <= cutoff,
+          )
+        ) {
+          return prev;
+        }
+        return prev.filter(
+          (item) =>
+            item.meta?.thread_id !== threadId || item.created_at > cutoff,
+        );
       });
       const supabase = createClient();
       const deletes: PromiseLike<unknown>[] = [
@@ -931,7 +949,8 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
           .from("notifications")
           .delete()
           .eq("user_id", user.id)
-          .filter("meta->>thread_id", "eq", threadId),
+          .filter("meta->>thread_id", "eq", threadId)
+          .lte("created_at", cutoff),
       ];
       if (ids.length > 0) {
         deletes.push(
@@ -945,6 +964,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
 
   const releaseThreadRead = useCallback((threadId: string) => {
     pendingThreadReadsRef.current.delete(threadId);
+    pendingThreadNotifCutoffRef.current.delete(threadId);
   }, []);
 
   const markDmRead = useCallback(
