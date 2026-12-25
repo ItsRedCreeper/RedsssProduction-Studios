@@ -140,6 +140,7 @@ export function FriendsPanel({
   const [friendsLiveEpoch, setFriendsLiveEpoch] = useState(0);
   const lastFriendsResubAtRef = useRef(0);
   const [edges, setEdges] = useState<FriendEdge[]>([]);
+  const [edgesReady, setEdgesReady] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -197,6 +198,7 @@ export function FriendsPanel({
   const refresh = useCallback(async (opts?: { silent?: boolean }) => {
     if (!userId) {
       setEdges([]);
+      setEdgesReady(false);
       setBlockedUsers([]);
       setIgnoredUsers([]);
       return;
@@ -243,6 +245,7 @@ export function FriendsPanel({
             !blockedIds.has(edge.other.id) && !ignoredIds.has(edge.other.id),
         ),
       );
+      setEdgesReady(true);
     }
     setError(loadError ?? blockedResult.error ?? ignoredResult.error);
     if (!silent) setLoading(false);
@@ -1186,7 +1189,7 @@ export function FriendsPanel({
                           <Ban className="h-3.5 w-3.5" strokeWidth={2} />
                           They Blocked You
                         </button>
-                      ) : hideContactActions ? null : (
+                      ) : hideContactActions || !edgesReady ? null : (
                         <>
                           {rel.status === "none" && (
                             <button

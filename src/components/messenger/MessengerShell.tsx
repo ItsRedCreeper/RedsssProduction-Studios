@@ -2387,7 +2387,6 @@ export function MessengerShell({
           .order("name", { ascending: true });
         if (cancelled) return;
         if (emojiError) {
-          setCustomEmojis([]);
           return;
         }
         setCustomEmojis((data as ServerEmoji[]) ?? []);
@@ -3828,8 +3827,9 @@ export function MessengerShell({
         .from("server_stickers")
         .select("id, name, url")
         .eq("server_id", serverId)
-        .then(({ data }) => {
+        .then(({ data, error: stickersError }) => {
           if (cancelled || routeServerRef.current !== serverId) return;
+          if (stickersError) return;
           setServerStickers(data ?? []);
         });
 
@@ -3853,9 +3853,6 @@ export function MessengerShell({
         (timeoutRows ?? []).map((row) => [row.user_id, row.timed_out_until]),
       );
       const timeoutAppliedAt = Date.now();
-      for (const row of timeoutRows ?? []) {
-        memberTimeoutAtRef.current.set(row.user_id, timeoutAppliedAt);
-      }
       const stubMembers = memberRows.map((row) => {
         // Real role grants live on member_roles only — never trust legacy role_id.
         const roleIds = [...new Set(rolesByUser.get(row.user_id) ?? [])];
@@ -3890,6 +3887,12 @@ export function MessengerShell({
           const keepLiveNick = !!live && nickAt >= memberFetchStarted;
           const keepLiveTimeout = !!live && timeoutAt >= memberFetchStarted;
           const keepLiveRoles = !!live && roleAt >= memberFetchStarted;
+          const nextTimeout = keepLiveTimeout
+            ? (live.timed_out_until ?? null)
+            : (row.timed_out_until ?? null);
+          if ((live?.timed_out_until ?? null) !== nextTimeout) {
+            memberTimeoutAtRef.current.set(row.user_id, timeoutAppliedAt);
+          }
           return [
             {
               ...row,
@@ -4477,6 +4480,7 @@ export function MessengerShell({
               ),
             );
             const timeoutSeq = ++timeoutRefreshSeq.current;
+            const timeoutStarted = Date.now();
             void createClient()
               .rpc("get_server_member_timeouts", { p_server_id: serverId })
               .then(({ data }) => {
@@ -4487,6 +4491,9 @@ export function MessengerShell({
                 );
                 setMembers((prev) =>
                   prev.map((member) => {
+                    const timeoutAt =
+                      memberTimeoutAtRef.current.get(member.user_id) ?? 0;
+                    if (timeoutAt >= timeoutStarted) return member;
                     const nextUntil = timeoutByUser.has(member.user_id)
                       ? (timeoutByUser.get(member.user_id) ?? null)
                       : member.user_id === user.id
@@ -15444,7 +15451,14 @@ export function MessengerShell({
             setMembers((prev) => {
               const resolved = typeof next === "function" ? next(prev) : next;
               const prevById = new Map(prev.map((member) => [member.user_id, member]));
+              const nextIds = new Set(resolved.map((member) => member.user_id));
               const now = Date.now();
+              for (const member of prev) {
+                if (!nextIds.has(member.user_id)) {
+                  memberLeaveAtRef.current.set(member.user_id, now);
+                  memberJoinAtRef.current.delete(member.user_id);
+                }
+              }
               for (const member of resolved) {
                 const before = prevById.get(member.user_id);
                 if (!before) continue;
@@ -15471,7 +15485,8 @@ export function MessengerShell({
                 .select("*")
                 .in("server_id", serverIds)
                 .order("name", { ascending: true })
-                .then(({ data }) => {
+                .then(({ data, error: emojiError }) => {
+                  if (emojiError) return;
                   setCustomEmojis((data as ServerEmoji[]) ?? []);
                 });
             }
@@ -15481,7 +15496,8 @@ export function MessengerShell({
               .from("server_stickers")
               .select("id, name, url")
               .eq("server_id", activeServer.id)
-              .then(({ data }) => {
+              .then(({ data, error: stickersError }) => {
+                if (stickersError) return;
                 setServerStickers(data ?? []);
               });
           }}

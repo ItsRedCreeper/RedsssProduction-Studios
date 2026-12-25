@@ -170,9 +170,11 @@ export async function recordPaidCheckoutSession(
     userId,
     amount,
     name:
-      session.customer_details?.name?.trim() ||
-      session.metadata?.username?.trim() ||
-      null,
+      (
+        session.customer_details?.name?.trim() ||
+        session.metadata?.username?.trim() ||
+        ""
+      ).slice(0, 150) || null,
     checkoutSessionId: sessionId,
     paymentIntentId,
   });

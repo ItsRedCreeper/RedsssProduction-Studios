@@ -42,10 +42,11 @@ export async function resolveServerEmojisByIds(
   if (missing.length > 0) {
     const batch = (async () => {
       const supabase = createClient();
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("server_emojis")
         .select("*")
         .in("id", missing);
+      if (error) return;
       const found = new Map(
         ((data as ServerEmoji[]) ?? []).map((row) => [row.id, row]),
       );

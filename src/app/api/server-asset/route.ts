@@ -53,9 +53,10 @@ function isGifBytes(bytes: Uint8Array) {
 async function fileResponse(blob: Blob, bucket: string, path: string) {
   const rawType = (blob.type || "").split(";")[0]?.trim().toLowerCase() ?? "";
   const stickerPath = bucket === "server-emojis" && path.includes("/stickers/");
+  const sniffGifBytes = stickerPath || bucket === "server-icons";
   let body: Blob = blob;
   let sniffedGif = false;
-  if (stickerPath) {
+  if (sniffGifBytes) {
     const bytes = new Uint8Array(await blob.arrayBuffer());
     sniffedGif = isGifBytes(bytes) || rawType === "image/gif";
     body = new Blob([bytes], { type: blob.type });

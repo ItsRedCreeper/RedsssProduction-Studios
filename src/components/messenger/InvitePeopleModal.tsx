@@ -357,13 +357,17 @@ export function InvitePeopleModal({
         content: `You're invited to join ${server.name}: ${inviteUrl(inviteCode)}`,
       });
       if (dmError) throw new Error(dmError.message);
-      const { error: deliveredError } = await supabase
+      const { data: deliveredRows, error: deliveredError } = await supabase
         .from("server_friend_invites")
         .update({ delivered_at: new Date().toISOString() })
         .eq("server_id", server.id)
         .eq("inviter_id", userId)
-        .eq("invitee_id", friend.id);
+        .eq("invitee_id", friend.id)
+        .select("invitee_id");
       if (deliveredError) throw new Error(deliveredError.message);
+      if (!deliveredRows?.length) {
+        throw new Error("Could not mark that invite as delivered.");
+      }
     } catch (deliveryError) {
       await supabase
         .from("server_friend_invites")

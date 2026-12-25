@@ -94,6 +94,18 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-79** | High | An open thread still re-ran mark-read on every inbox change, and thread deletes had no cutoff | Mark-read runs only while that thread still has inbox rows, and deletes only rows at or before the mark-read cutoff |
 | **P35-80** | Med | A failed starter delete could put an off-page starter back onto the main timeline | Failed deletes restore the open starter pane only, and put the row back on the main page only if it was already loaded there |
 | **P35-81** | Med | Voice chat closed still treated the seated voice channel as read for live unread and mark-all | Live unread notes activity while voice chat is closed, and mark-all / mark-server-read also clear locally unread channel ids |
+| **P35-82** | Med | Server icon GIF bytes could be stored and served as a static image | Icon uploads sniff GIF magic, and `/api/server-asset` rejects GIF bytes on icons |
+| **P35-83** | Med | Cross-server emoji lookup cached fetch failures as missing | A failed emoji read leaves the cache untouched so the next render can retry |
+| **P35-84** | Low | Emoji and sticker catalogs cleared on load error | Failed catalog reads keep the last good emoji and sticker lists |
+| **P35-85** | Med | Timeout poll could skip a newer timeout after chrome stamped every row | Chrome stamps timeout writes only when the applied timeout actually changed |
+| **P35-86** | Med | Nickname or role realtime timeout refresh could wipe a newer timeout | That refresh ignores rows written after it started, matching the timeout poll |
+| **P35-87** | Med | Kick and ban did not stamp leave tombstones | Local member removals stamp leave tombstones so an in-flight chrome snapshot cannot restore them |
+| **P35-88** | Med | Server Settings live role reload could restore a stale snapshot | Live role reloads ignore results after a local roles save |
+| **P35-89** | Med | Profile friend button fail-opened when the ignore check errored | An ignore-check error keeps the previous status instead of painting Add Friend |
+| **P35-90** | Med | Friends Add search painted Add Friend before friend edges were known | Add/Accept stay hidden until friend edges load successfully |
+| **P35-91** | Low | Friend-invite delivery treated a 0-row delivered_at update as success | Delivery requires the updated invite row to come back |
+| **P35-92** | High | Guessable leftover invite codes still joined a private server | Preview and join accept only current minted codes, and leftover client-chosen codes were removed |
+| **P35-93** | High | Paid Checkout could be unrecordable for long donor names | Donor names may be up to 150 characters, matching Stripe Checkout |
 
 ## Pass 34
 

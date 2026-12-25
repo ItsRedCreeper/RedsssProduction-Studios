@@ -90,7 +90,11 @@ export function ProfileFriendButton({
       if (cancelled) return;
       const inboundIgnore = !ignoreError && !!ignoredEither && !ignored;
       setIgnoredByThem(inboundIgnore);
-      if (ignoreError || inboundIgnore) {
+      if (ignoreError) {
+        setRelationReady(true);
+        return;
+      }
+      if (inboundIgnore) {
         setStatus("none");
         setEdgeId(null);
         setRelationReady(true);

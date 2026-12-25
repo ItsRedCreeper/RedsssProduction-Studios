@@ -67,6 +67,7 @@ import {
   STICKER_IMAGE_ACCEPT,
   STICKER_IMAGE_HINT,
   isAllowedEmojiImage,
+  fileHasGifMagic,
   isAllowedStaticImage,
   isAllowedStickerImage,
 } from "@/lib/upload-image-types";
@@ -619,6 +620,7 @@ export function ServerSettingsModal({
     let requestId = 0;
     function reloadRoles() {
       const currentRequest = ++requestId;
+      const startedEpoch = catalogEpochRef.current.roles;
       void supabase
         .from("roles")
         .select("*")
@@ -626,6 +628,7 @@ export function ServerSettingsModal({
         .order("position", { ascending: true })
         .then(({ data, error: rolesError }) => {
           if (cancelled || currentRequest !== requestId) return;
+          if (catalogEpochRef.current.roles !== startedEpoch) return;
           if (rolesError || !data) return;
           const next = [...data].sort(compareRolePositionDesc);
           bumpCatalog("roles");
@@ -863,7 +866,7 @@ export function ServerSettingsModal({
   async function uploadServerIcon(file: File) {
     if (rejectIfWritesLocked()) return;
     if (!canEditOverview) return;
-    if (!isAllowedStaticImage(file)) {
+    if (!isAllowedStaticImage(file) || (await fileHasGifMagic(file))) {
       setError(GIF_NOT_ALLOWED_HERE);
       return;
     }
