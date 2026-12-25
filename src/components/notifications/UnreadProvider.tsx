@@ -57,6 +57,7 @@ type UnreadContextValue = {
   markAllNotificationsRead: () => Promise<void>;
   markChannelRead: (channelId: string, at?: string) => Promise<void>;
   markThreadRead: (threadId: string) => Promise<void>;
+  releaseThreadRead: (threadId: string) => void;
   markDmRead: (conversationId: string, at?: string) => Promise<void>;
   markServerRead: (serverId: string) => Promise<void>;
   deleteNotification: (id: string) => Promise<void>;
@@ -204,12 +205,14 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   /** Separate client-clock-clamped cutoff for filtering refreshed notifications only. */
   const pendingChannelNotifCutoffRef = useRef(new Map<string, string>());
   const pendingDmNotifCutoffRef = useRef(new Map<string, string>());
+  const pendingThreadReadsRef = useRef(new Set<string>());
 
   useEffect(() => {
     pendingChannelReadsRef.current.clear();
     pendingDmReadsRef.current.clear();
     pendingChannelNotifCutoffRef.current.clear();
     pendingDmNotifCutoffRef.current.clear();
+    pendingThreadReadsRef.current.clear();
   }, [user?.id]);
 
   const refresh = useCallback(async () => {
@@ -282,8 +285,15 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     if (!notifs.error) {
       const filteredNotifs = nextNotifs.filter((item) => {
         const meta = item.meta ?? {};
+        const threadId =
+          typeof meta.thread_id === "string" ? meta.thread_id : null;
+        if (threadId && pendingThreadReadsRef.current.has(threadId)) {
+          return false;
+        }
         const chId = typeof meta.channel_id === "string" ? meta.channel_id : null;
-        if (chId) {
+        // Channel mark-read leaves thread mention/reply rows. The watermark
+        // must not hide those rows on the next inbox refresh.
+        if (chId && !threadId) {
           const c1 = pendingChannelNotifCutoffRef.current.get(chId);
           const c2 = pendingChannelReadsRef.current.get(chId);
           const wm = c1 && c2 ? (c1 > c2 ? c1 : c2) : (c1 ?? c2);
@@ -864,6 +874,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   const markThreadRead = useCallback(
     async (threadId: string) => {
       if (!user || !threadId) return;
+      pendingThreadReadsRef.current.add(threadId);
       const ids = notificationsRef.current
         .filter((item) => item.meta?.thread_id === threadId)
         .map((item) => item.id);
@@ -887,6 +898,10 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     },
     [user],
   );
+
+  const releaseThreadRead = useCallback((threadId: string) => {
+    pendingThreadReadsRef.current.delete(threadId);
+  }, []);
 
   const markDmRead = useCallback(
     async (conversationId: string, at?: string) => {
@@ -1154,6 +1169,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       markAllNotificationsRead,
       markChannelRead,
       markThreadRead,
+      releaseThreadRead,
       cancelChannelRead,
       markDmRead,
       markServerRead,
@@ -1177,6 +1193,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       markAllNotificationsRead,
       markChannelRead,
       markThreadRead,
+      releaseThreadRead,
       cancelChannelRead,
       markDmRead,
       markServerRead,

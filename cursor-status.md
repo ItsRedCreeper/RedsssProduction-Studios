@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 composer drafts, optimistic media, and caption edits)
+**Last updated:** 2026-12-25 (Pass 34 thread inbox and reply quotes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -202,6 +202,9 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-189** | Med | An aborted upload could lose the draft after switching back to the original chat | Failed drafts and files are always stashed on the send scope and restored when that composer is empty |
 | **P34-190** | Med | Optimistic attachment sends rendered a blank bubble | Temp rows use local preview URLs until the signed attachments replace them |
 | **P34-191** | Low | An empty edit was treated as cancel, so an attachment caption could not be cleared | Attachment messages can save an empty caption |
+| **P34-192** | High | Channel mark-read refresh hid thread mention and reply inbox rows | Refresh keeps thread notifications after the parent channel is marked read |
+| **P34-193** | Med | Opening a thread did not keep that thread’s inbox cleared when notifications loaded or arrived later | Open threads re-clear their inbox rows, and refresh ignores those thread ids until the thread closes |
+| **P34-194** | Med | The 60s history window rewrote live off-page and thread-starter reply quotes as deleted | Quotes stay jumpable unless the parent is actually older than the live window |
 
 ## Pass 33
 

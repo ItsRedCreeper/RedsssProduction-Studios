@@ -8514,10 +8514,19 @@ export function MessengerShell({
   }, [activeThreadId, activeChannelId, activeConversationId]);
 
   // Opening a thread clears that thread's mention/reply inbox rows.
+  // Re-run when the inbox changes so a late load or a new ping cannot
+  // restore those rows while the thread is still open.
+  useEffect(() => {
+    if (!activeThreadId || previewMode) return;
+    const threadId = activeThreadId;
+    return () => {
+      unreadFeedRef.current?.releaseThreadRead(threadId);
+    };
+  }, [activeThreadId, previewMode]);
   useEffect(() => {
     if (!activeThreadId || previewMode) return;
     void unreadFeedRef.current?.markThreadRead(activeThreadId);
-  }, [activeThreadId, previewMode]);
+  }, [activeThreadId, previewMode, unreadFeed?.notifications]);
 
   // Channel pages omit thread replies, so load the open thread on its own.
   useEffect(() => {
@@ -8995,17 +9004,25 @@ export function MessengerShell({
         const kept = prev.filter(
           (message) => Date.parse(message.created_at) >= cutoff,
         );
-        const visibleIds = new Set(kept.map((message) => message.id));
         let changed = kept.length !== prev.length;
         const next = kept.map((message) => {
           if (!message.reply_to) return message;
-          const parent = kept.find((row) => row.id === message.reply_to?.id);
+          const parent =
+            prev.find((row) => row.id === message.reply_to?.id) ??
+            (openThreadStarterRef.current?.id === message.reply_to.id
+              ? openThreadStarterRef.current
+              : null) ??
+            searchExtraHitsRef.current.find(
+              (row) => row.id === message.reply_to?.id,
+            ) ??
+            null;
           const parentAt = parent ? Date.parse(parent.created_at) : NaN;
+          // Off-page parents are still live. Only stub when the parent is
+          // actually older than the 60s window.
           if (
             message.reply_to.content !== "Original message was deleted." &&
-            (!visibleIds.has(message.reply_to.id) ||
-              Number.isNaN(parentAt) ||
-              parentAt < cutoff)
+            parent &&
+            (Number.isNaN(parentAt) || parentAt < cutoff)
           ) {
             changed = true;
             return {
@@ -9035,12 +9052,19 @@ export function MessengerShell({
         return [];
       }
       const parent = message.reply_to
-        ? messages.find((row) => row.id === message.reply_to?.id)
+        ? (messages.find((row) => row.id === message.reply_to?.id) ??
+          (openThreadStarter?.id === message.reply_to.id
+            ? openThreadStarter
+            : null) ??
+          searchExtraHits.find((row) => row.id === message.reply_to?.id) ??
+          pinnedExtra.find((row) => row.id === message.reply_to?.id) ??
+          null)
         : null;
       const parentAt = parent ? Date.parse(parent.created_at) : NaN;
       if (
         cutoff !== null &&
         message.reply_to &&
+        parent &&
         (Number.isNaN(parentAt) || parentAt < cutoff)
       ) {
         return [
@@ -9055,7 +9079,15 @@ export function MessengerShell({
       }
       return [message];
     });
-  }, [messages, isMessageHidden, enforceLiveHistoryWindow, historyWindowTick]);
+  }, [
+    messages,
+    isMessageHidden,
+    enforceLiveHistoryWindow,
+    historyWindowTick,
+    openThreadStarter,
+    searchExtraHits,
+    pinnedExtra,
+  ]);
   const unblockedDmMessages = useMemo(
     () => dmMessages.filter((message) => !isMessageHidden(message.user_id)),
     [dmMessages, isMessageHidden],
@@ -9189,9 +9221,14 @@ export function MessengerShell({
       )
       .map((message) => {
         if (cutoff === null || !message.reply_to) return message;
-        const parent = messages.find((row) => row.id === message.reply_to?.id);
+        const parent =
+          messages.find((row) => row.id === message.reply_to?.id) ??
+          pinnedExtra.find((row) => row.id === message.reply_to?.id) ??
+          (openThreadStarter?.id === message.reply_to.id
+            ? openThreadStarter
+            : null);
         const parentAt = parent ? Date.parse(parent.created_at) : NaN;
-        if (Number.isNaN(parentAt) || parentAt < cutoff) {
+        if (parent && (Number.isNaN(parentAt) || parentAt < cutoff)) {
           return {
             ...message,
             reply_to: {
@@ -9218,6 +9255,7 @@ export function MessengerShell({
     activeConversationId,
     dmConversationUnavailable,
     dmRelationPending,
+    openThreadStarter,
   ]);
 
   const searchNeedle =
@@ -9292,10 +9330,14 @@ export function MessengerShell({
         const parent =
           extrasHydrated.find((row) => row.id === message.reply_to?.id) ??
           messagesRef.current.find((row) => row.id === message.reply_to?.id) ??
-          rows.find((row) => row.id === message.reply_to?.id);
+          rows.find((row) => row.id === message.reply_to?.id) ??
+          (openThreadStarterRef.current?.id === message.reply_to.id
+            ? openThreadStarterRef.current
+            : null);
         const parentAt = parent ? Date.parse(parent.created_at) : NaN;
         if (
           message.reply_to.content !== "Original message was deleted." &&
+          parent &&
           (Number.isNaN(parentAt) || parentAt < cutoff)
         ) {
           return {
