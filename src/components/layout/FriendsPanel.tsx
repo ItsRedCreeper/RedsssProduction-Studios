@@ -27,6 +27,7 @@ import { LiveStatusDot } from "@/components/presence/LiveStatusDot";
 import { useOptionalPresenceFeed } from "@/components/presence/PresenceFeed";
 import { useOptionalProfileUi, type FriendsTab } from "@/components/profile/ProfileProvider";
 import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
+import { useInboundIgnoredUsers } from "@/hooks/useInboundIgnoredUsers";
 import { ProfileTagsPills } from "@/components/profile/ProfileTagsPills";
 import { resolveDisplayStatus } from "@/lib/presence";
 import {
@@ -120,6 +121,8 @@ export function FriendsPanel({
   const presenceFeed = useOptionalPresenceFeed();
   const { inboundBlockedIds, inboundReady, hidesPresence } =
     useInboundBlockedUsers();
+  const { inboundIgnoredIds, inboundIgnoreReady } = useInboundIgnoredUsers();
+  const inboundListsReady = inboundReady && inboundIgnoreReady;
   const { isFavorite, setFavorite } = useFriendFavorites();
   const { width, beginResize } = useFriendsPanelWidth();
   const panelRef = useRef<HTMLElement | null>(null);
@@ -348,9 +351,10 @@ export function FriendsPanel({
     const timer = window.setTimeout(() => {
       void (async () => {
         setSearching(true);
+        setResults([]);
+        setSearchIgnoredIds(new Set());
         const { results: next, error: searchError } = await searchProfiles(q, userId);
         if (cancelled) return;
-        setResults(next);
         if (searchError) setError(searchError);
         const supabase = createClient();
         const ignored = new Set<string>();
@@ -360,10 +364,12 @@ export function FriendsPanel({
               a: userId,
               b: person.id,
             });
-            if (!error && data) ignored.add(person.id);
+            // Fail closed: a failed ignore check must not offer Add Friend.
+            if (error || data) ignored.add(person.id);
           }),
         );
         if (cancelled) return;
+        setResults(next);
         setSearchIgnoredIds(ignored);
         setSearching(false);
       })();
@@ -905,6 +911,10 @@ export function FriendsPanel({
                         />
                       </button>
                     </HoverTip>
+                    {inboundListsReady &&
+                    !inboundBlockedIds.includes(edge.other.id) &&
+                    !inboundIgnoredIds.includes(edge.other.id) ? (
+                      <>
                     <HoverTip label="Message" delayMs={40}>
                       <button
                         type="button"
@@ -925,6 +935,8 @@ export function FriendsPanel({
                         <Phone className="h-4 w-4" strokeWidth={1.75} />
                       </button>
                     </HoverTip>
+                      </>
+                    ) : null}
                     <HoverTip label="Remove Friend" delayMs={40}>
                       <button
                         type="button"
@@ -1070,12 +1082,17 @@ export function FriendsPanel({
                 </p>
               )}
               <ul>
-                {results.map((person) => {
+                {!searching && results.map((person) => {
                   const blocked = profileUi?.isBlocked(person.id) ?? false;
                   const ignored = profileUi?.isIgnored(person.id) ?? false;
                   const ignoredByThem = searchIgnoredIds.has(person.id);
                   const blockedByThem =
-                    inboundReady && inboundBlockedIds.includes(person.id);
+                    inboundListsReady &&
+                    inboundBlockedIds.includes(person.id);
+                  const hideContactActions =
+                    !inboundListsReady ||
+                    ignoredByThem ||
+                    blockedByThem;
                   const hideSearchPresence =
                     hidesPresence(person.id) || blockedByThem;
                   const rel = userId
@@ -1153,7 +1170,7 @@ export function FriendsPanel({
                           <Ban className="h-3.5 w-3.5" strokeWidth={2} />
                           They Blocked You
                         </button>
-                      ) : ignoredByThem ? null : (
+                      ) : hideContactActions ? null : (
                         <>
                           {rel.status === "none" && (
                             <button

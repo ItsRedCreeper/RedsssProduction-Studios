@@ -12472,12 +12472,14 @@ export function MessengerShell({
             onCreateGroup={() => {
               if (!user) return;
               void (async () => {
+                if (!inboundReadyRef.current) return;
                 const { edges } = await loadFriendEdges(user.id);
                 const { friends } = splitFriendEdges(user.id, edges);
                 const hidden = new Set([
                   ...blockedIdsRef.current,
                   ...ignoredIdsRef.current,
                   ...inboundBlockedIdsRef.current,
+                  ...inboundIgnoredIdsRef.current,
                 ]);
                 setFriendsForGroup(
                   friends

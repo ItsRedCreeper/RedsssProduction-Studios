@@ -40,6 +40,7 @@ type SmallProfileCardProps = {
   isSelf: boolean;
   isBlocked?: boolean;
   isIgnored?: boolean;
+  ignoredByThem?: boolean;
   listsPending?: boolean;
   displayName?: string;
   nicknameFor?: (userId: string | null | undefined) => string | null;
@@ -67,6 +68,7 @@ export function SmallProfileCard({
   isSelf,
   isBlocked = false,
   isIgnored = false,
+  ignoredByThem = false,
   listsPending = false,
   displayName,
   nicknameFor,
@@ -358,7 +360,7 @@ export function SmallProfileCard({
           )}
           {!isSelf && !isBlocked && !restricted && !listsPending && (
             <div className="flex gap-2">
-              {!isIgnored && (
+              {!isIgnored && !ignoredByThem && (
                 <button
                   type="button"
                   onClick={onMessage}
@@ -368,6 +370,7 @@ export function SmallProfileCard({
                   Message
                 </button>
               )}
+              {!isIgnored && !ignoredByThem ? (
               <ProfileFriendButton
                 otherUserId={profile.id}
                 size="sm"
@@ -375,6 +378,7 @@ export function SmallProfileCard({
                 initialEdgeId={friendEdgeId}
                 initialBlockedByThem={restricted}
               />
+              ) : null}
             </div>
           )}
           {!isSelf && (

@@ -175,21 +175,24 @@ export function InvitePeopleModal({
         const otherIds = (friendRows ?? []).map((row) =>
           row.user_id === userId ? row.friend_id : row.user_id,
         );
-        const [blocked, ignored, inbound] = await Promise.all([
+        const [blocked, ignored, inbound, inboundIgnored] = await Promise.all([
           loadBlockedIds(),
           loadIgnoredIds(),
           supabase
             .from("blocked_users")
             .select("blocker_id")
             .eq("blocked_id", userId),
+          supabase.rpc("list_inbound_ignorers"),
         ]);
         if (blocked.error) throw new Error(blocked.error);
         if (ignored.error) throw new Error(ignored.error);
         if (inbound.error) throw new Error(inbound.error.message);
+        if (inboundIgnored.error) throw new Error(inboundIgnored.error.message);
         const hidden = new Set([
           ...blocked.ids,
           ...ignored.ids,
           ...(inbound.data ?? []).map((row) => row.blocker_id),
+          ...(Array.isArray(inboundIgnored.data) ? inboundIgnored.data : []),
         ]);
         const profiles = await loadProfiles(
           otherIds.filter((id) => !hidden.has(id)),

@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 Google-link cancel and session revoke)
+**Last updated:** 2026-12-25 (Pass 34 inbound ignore reactions, forwards, and pickers)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -81,6 +81,11 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-66** | High | Disconnect Google left other Auth sessions alive | Disconnect revokes every other session and fail-closes until that revoke succeeds |
 | **P34-67** | High | A failed other-session revoke after password change could be skipped or lost | The pending revoke lives in localStorage and retries on unmount and app load |
 | **P34-68** | Med | Cancel ignored a failed local sign-out after unlink | Cancel retries local sign-out and stays on the prompt while a session remains |
+| **P34-69** | High | Inbound ignore still left 1:1 DM reactions readable and those messages forwardable | Reaction SELECT and 1:1 forwards use either-side ignore; history and attachments were already gated |
+| **P34-70** | Med | Friends Add search painted Add Friend before ignore and inbound lists settled | Search waits for ignore checks, fail-closes on RPC errors, and hides contact actions until inbound lists are ready |
+| **P34-71** | Med | Profile cards treated inbound ignore as your own ignore | Ignore vs Unignore follows outbound ignore; Message and Friend hide on either-side ignore |
+| **P34-72** | Med | Group DM and Invite People pickers still listed inbound-ignored friends | Both pickers omit inbound ignorers, matching inbound blockers |
+| **P34-73** | Med | Friends list still offered Message and Call after the peer ignored you | Those actions hide until inbound lists are ready and stay hidden for inbound ignorers |
 
 ## Pass 33
 

@@ -1098,11 +1098,8 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
               requestBlock(small.profile.id, small.profile.username)
             }
             onUnblock={() => void unblockUserFn(small.profile.id)}
-            isIgnored={
-              ignoredLoading ||
-              isIgnored(small.profile.id) ||
-              !!small.ignoredByThem
-            }
+            isIgnored={isIgnored(small.profile.id)}
+            ignoredByThem={!!small.ignoredByThem}
             displayName={profileDisplayName(
               small.profile.id,
               small.profile.username,
@@ -1130,11 +1127,8 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           isSelf={!!user && big.profile.id === user.id}
           isBlocked={isBlocked(big.profile.id)}
           listsPending={blockedLoading || ignoredLoading}
-          isIgnored={
-            ignoredLoading ||
-            isIgnored(big.profile.id) ||
-            !!big.ignoredByThem
-          }
+          isIgnored={isIgnored(big.profile.id)}
+          ignoredByThem={!!big.ignoredByThem}
           displayName={profileDisplayName(big.profile.id, big.profile.username)}
           nickname={nicknameFor(big.profile.id)}
           nicknameFor={nicknameFor}

@@ -77,6 +77,7 @@ type BigProfileModalProps = {
   ready: BigProfileReadyData;
   isBlocked?: boolean;
   isIgnored?: boolean;
+  ignoredByThem?: boolean;
   listsPending?: boolean;
   displayName?: string;
   nickname?: string | null;
@@ -103,6 +104,7 @@ export function BigProfileModal({
   ready,
   isBlocked = false,
   isIgnored = false,
+  ignoredByThem = false,
   listsPending = false,
   displayName,
   nickname = null,
@@ -635,13 +637,15 @@ export function BigProfileModal({
                     Ignore
                   </button>
                 )}
+                {!isIgnored && !ignoredByThem ? (
                 <ProfileFriendButton
                   otherUserId={profile.id}
                   initialStatus={ready.friendStatus}
                   initialEdgeId={ready.friendEdgeId}
                   initialBlockedByThem={restricted}
                 />
-                {isFriend && !isIgnored && (
+                ) : null}
+                {isFriend && !isIgnored && !ignoredByThem && (
                   <button
                     type="button"
                     disabled={favoriteBusy}
@@ -661,7 +665,7 @@ export function BigProfileModal({
                     {isFavorite ? "Favorited" : "Favorite"}
                   </button>
                 )}
-                {!isIgnored && (
+                {!isIgnored && !ignoredByThem && (
                   <button
                     type="button"
                     onClick={onMessage}
