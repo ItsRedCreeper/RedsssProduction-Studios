@@ -428,6 +428,12 @@ function mergePollVoteSnapshot(
   return next;
 }
 
+function pollAllowsMultiple(poll: unknown) {
+  if (!poll || typeof poll !== "object" || Array.isArray(poll)) return false;
+  const raw = poll as { allowMultiple?: unknown; allow_multiple?: unknown };
+  return raw.allowMultiple === true || raw.allow_multiple === true;
+}
+
 function mergeReactionSnapshot(
   prev: Reaction[],
   fetchedIds: Set<string>,
@@ -5222,16 +5228,18 @@ export function MessengerShell({
           messageDeletedAtRef.current,
         ),
       );
-      setReactions((prev) =>
-        mergeReactionSnapshot(
-          prev,
-          new Set(nextMessages.map((message) => message.id)),
-          reactionRows ?? [],
-          fetchStartedAt,
-          reactionMutatedAtRef.current,
-          reactionDeletedAtRef.current,
-        ),
-      );
+      if (reactionRows) {
+        setReactions((prev) =>
+          mergeReactionSnapshot(
+            prev,
+            new Set(nextMessages.map((message) => message.id)),
+            reactionRows,
+            fetchStartedAt,
+            reactionMutatedAtRef.current,
+            reactionDeletedAtRef.current,
+          ),
+        );
+      }
       setChannelHasMore(hasMore);
       const listsReady =
         relationListsReadyRef.current && inboundReadyRef.current;
@@ -5370,16 +5378,17 @@ export function MessengerShell({
         setLoadingChannelMessages(false);
         return;
       }
-      let reactionRows = result.reactions ?? [];
+      let reactionRows: Tables<"message_reactions">[] | null =
+        result.reactions ?? [];
       if ("reactionsLoaded" in result && result.reactionsLoaded === false) {
         const ids = result.messages.map((message) => message.id);
         if (ids.length > 0) {
-          const { data } = await supabase
+          const { data, error: reactionError } = await supabase
             .from("message_reactions")
             .select("*")
             .in("message_id", ids);
           if (!stillCurrent()) return;
-          reactionRows = data ?? [];
+          reactionRows = reactionError ? null : (data ?? []);
         }
       }
       await applyMessages(
@@ -5393,10 +5402,19 @@ export function MessengerShell({
         .filter((message) => message.message_kind === "poll")
         .map((message) => message.id);
       if (pollIds.length > 0) {
-        const { data: votes, error: votesError } = await supabase
-          .from("poll_votes")
-          .select("message_id, user_id, option_index")
-          .in("message_id", pollIds);
+        let votes:
+          | { message_id: string; user_id: string; option_index: number }[]
+          | null = null;
+        let votesError: { message: string } | null = null;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const resultVotes = await supabase
+            .from("poll_votes")
+            .select("message_id, user_id, option_index")
+            .in("message_id", pollIds);
+          votes = resultVotes.data;
+          votesError = resultVotes.error;
+          if (!votesError) break;
+        }
         if (!stillCurrent() || votesError) return;
         setPollVotesByMessage((prev) =>
           mergePollVoteSnapshot(
@@ -5673,10 +5691,24 @@ export function MessengerShell({
           // from pinnedExtra until the panel is reopened.
           if (row.pinned && pinsOpenRef.current) {
             void (async () => {
+              const mutatedAtStart = pinMutatedAtRef.current.get(row.id) ?? 0;
               const full = await loadSingleMessage(row.id);
               if (!stillCurrent() || !full?.pinned) return;
               if (full.channel_id && full.channel_id !== channelId) return;
+              if ((messageDeletedAtRef.current.get(full.id) ?? 0) > 0) return;
               setPinnedExtra((prev) => {
+                const livePinned =
+                  messagesRef.current.find((message) => message.id === full.id)
+                    ?.pinned ??
+                  prev.find((message) => message.id === full.id)?.pinned;
+                if (livePinned === false) return prev;
+                if (
+                  (pinMutatedAtRef.current.get(full.id) ?? 0) !==
+                    mutatedAtStart &&
+                  !livePinned
+                ) {
+                  return prev;
+                }
                 if (prev.some((message) => message.id === full.id)) {
                   return prev.map((message) =>
                     message.id === full.id
@@ -5843,13 +5875,7 @@ export function MessengerShell({
               searchExtraHitsRef.current.find(
                 (message) => message.id === row.message_id,
               );
-            const allowMultiple = Boolean(
-              pollMsg?.poll &&
-                typeof pollMsg.poll === "object" &&
-                !Array.isArray(pollMsg.poll) &&
-                ((pollMsg.poll as { allowMultiple?: boolean }).allowMultiple ||
-                  (pollMsg.poll as { allow_multiple?: boolean }).allow_multiple),
-            );
+            const allowMultiple = pollAllowsMultiple(pollMsg?.poll);
             const cleaned = allowMultiple
               ? without
               : without.filter((vote) => vote.user_id !== row.user_id);
@@ -6001,14 +6027,15 @@ export function MessengerShell({
         [...rows, ...parents].map((row) => row.user_id),
       );
       const ids = rows.map((row) => row.id).filter((id) => !id.startsWith("temp-"));
-      const { data: reactionRows } =
+      const reactionQuery =
         ids.length > 0
           ? await supabase
               .from("dm_message_reactions")
               .select("*")
               .in("message_id", ids)
-          : { data: [] as Tables<"dm_message_reactions">[] };
+          : { data: [] as Tables<"dm_message_reactions">[], error: null };
       if (!stillCurrent()) return;
+      const reactionRows = reactionQuery.error ? null : reactionQuery.data;
       const hydrated = await fillHiddenReplyAuthors(
         hydrateMessages(rows, profiles, parents),
       );
@@ -6061,16 +6088,18 @@ export function MessengerShell({
           messageDeletedAtRef.current,
         ),
       );
-      setReactions((prev) =>
-        mergeReactionSnapshot(
-          prev,
-          new Set(ids),
-          (reactionRows as Reaction[]) ?? [],
-          fetchStartedAt,
-          reactionMutatedAtRef.current,
-          reactionDeletedAtRef.current,
-        ),
-      );
+      if (reactionRows) {
+        setReactions((prev) =>
+          mergeReactionSnapshot(
+            prev,
+            new Set(ids),
+            reactionRows as Reaction[],
+            fetchStartedAt,
+            reactionMutatedAtRef.current,
+            reactionDeletedAtRef.current,
+          ),
+        );
+      }
       setDmHasMore(data.length >= CHANNEL_MESSAGE_PAGE_SIZE);
       setLoadingDmMessages(false);
     }
@@ -6228,6 +6257,7 @@ export function MessengerShell({
           });
           if (row.pinned && pinsOpenRef.current) {
             void (async () => {
+              const mutatedAtStart = pinMutatedAtRef.current.get(row.id) ?? 0;
               const { data } = await supabase
                 .from("dm_messages")
                 .select("*")
@@ -6236,7 +6266,23 @@ export function MessengerShell({
               if (!stillCurrent() || !data?.pinned) return;
               const [hydrated] = await hydrateDmMessageRows([data]);
               if (!hydrated || !stillCurrent() || !hydrated.pinned) return;
+              if ((messageDeletedAtRef.current.get(hydrated.id) ?? 0) > 0) {
+                return;
+              }
               setPinnedExtra((prev) => {
+                const livePinned =
+                  dmMessagesRef.current.find(
+                    (message) => message.id === hydrated.id,
+                  )?.pinned ??
+                  prev.find((message) => message.id === hydrated.id)?.pinned;
+                if (livePinned === false) return prev;
+                if (
+                  (pinMutatedAtRef.current.get(hydrated.id) ?? 0) !==
+                    mutatedAtStart &&
+                  !livePinned
+                ) {
+                  return prev;
+                }
                 if (prev.some((message) => message.id === hydrated.id)) {
                   return prev.map((message) =>
                     message.id === hydrated.id
@@ -8720,7 +8766,7 @@ export function MessengerShell({
       const ids = result.messages.map((message) => message.id);
       if (ids.length > 0) {
         const supabase = createClient();
-        const { data } = await supabase
+        const { data, error: reactionError } = await supabase
           .from("message_reactions")
           .select("*")
           .in("message_id", ids);
@@ -8728,7 +8774,11 @@ export function MessengerShell({
           setLoadingOlderMessages(false);
           return;
         }
-        olderReactions = data ?? [];
+        if (reactionError) {
+          olderReactions = [];
+        } else {
+          olderReactions = data ?? [];
+        }
       }
     }
     if (olderReactions.length) {
@@ -12812,13 +12862,7 @@ export function MessengerShell({
       return;
     }
     const pollMessage = findDisplayedChannelMessage(messageId);
-    const allowMultiple = Boolean(
-      pollMessage?.poll &&
-        typeof pollMessage.poll === "object" &&
-        !Array.isArray(pollMessage.poll) &&
-        ((pollMessage.poll as { allowMultiple?: boolean }).allowMultiple ||
-          (pollMessage.poll as { allow_multiple?: boolean }).allow_multiple),
-    );
+    const allowMultiple = pollAllowsMultiple(pollMessage?.poll);
     const supabase = createClient();
     const existing = pollVotesByMessage[messageId] ?? [];
     const mine = existing.filter((vote) => vote.user_id === user.id);

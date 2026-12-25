@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { normalizeAutomodText } from "@/lib/automod";
 
 type CreatePollModalProps = {
   open: boolean;
@@ -50,8 +51,8 @@ export function CreatePollModal({
     const seen = new Set<string>();
     const unique: string[] = [];
     for (const option of cleaned) {
-      const key = option.toLowerCase();
-      if (seen.has(key)) continue;
+      const key = normalizeAutomodText(option).trim();
+      if (!key || seen.has(key)) continue;
       seen.add(key);
       unique.push(option);
     }

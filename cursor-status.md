@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-25 (Pass 35 in progress)
 
 ## Localhost health
-**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
+**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` and `/api/profile-asset` without `src` return 400. Login page renders. `npx tsc --noEmit` passes.
 
 ## Pass 35
 
@@ -41,6 +41,13 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-26** | Med | Member and voice-chat sheets inerted the still-visible site navbar | Focus traps skip the site header so hamburger, notifications, friends, and settings stay tappable |
 | **P35-27** | Med | Mini voice chat inerted the panel Close and Minimize buttons | Mini traps stop at the mini root and skip the mini header |
 | **P35-28** | Med | Close DM stayed hover-only on touch | Close DM stays visible and tappable on coarse pointers |
+| **P35-29** | Med | Open-pins live hydrate could resurrect an unpin | Pin hydrates drop rows mutated or unpinned after fetch start |
+| **P35-30** | Med | Preview, member fallback, and DM reaction query errors wiped reactions | Failed reaction reads keep the previous snapshot |
+| **P35-31** | Med | First channel load left poll tallies empty if the vote query failed | Vote reads retry once and keep last good tallies on failure |
+| **P35-32** | Med | Poll shape accepted non-boolean `allow_multiple` | `allow_multiple` must be boolean, and voting uses the same `=== true` check as the card |
+| **P35-33** | Low | Poll option uniqueness ignored default-ignorables | Options compare after NFKC and default-ignorable strip on client and server |
+| **P35-34** | Med | Forwarding a non-poll channel message could inject a client poll | Forwards copy source poll fields only when the source is a poll, otherwise clear `poll` |
+| **P35-35** | Med | Channel reaction INSERT/DELETE ignored the history window | Reaction writes require `READ_MESSAGE_HISTORY` or the 1-minute window |
 
 ## Pass 34
 
