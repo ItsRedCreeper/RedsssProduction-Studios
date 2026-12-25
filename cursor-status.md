@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 realtime recover, search, and inbound block rescans)
+**Last updated:** 2026-12-25 (Pass 34 call hide lists, Speak lock, and camera quality)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -49,6 +49,13 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-34** | Med | Catalog last-message reload could restore a deleted channel’s last timestamp | Catalog writes honor `lastMessageSeqRef` |
 | **P34-35** | Med | Local reaction and vote toggles did not stamp the mutation maps snapshot merges use | Toggle paths stamp mutate/delete maps before the write |
 | **P34-36** | Low | Thread, server, and presence channels had no `CHANNEL_ERROR` remount | Those subscriptions remount through the shared reconnect path |
+| **P34-37** | High | Group call audio and video still played for inbound blockers and ignorers until a scan finished | Calls wait for inbound hide lists, fail-close remote media, and temp-mute new peers until the scan returns |
+| **P34-38** | High | Speak revoke could keep publishing for up to 8s off the seated server | VoiceSessionProvider rechecks Speak on role, channel, focus, and visibility wakes |
+| **P34-39** | Med | Camera start could publish after Speak lock | Camera start is pending during capture, and LiveKit disables the camera if publish is locked after the await |
+| **P34-40** | Med | Speak remint could unlock publish after a concurrent revoke | Remint re-reads Speak and unlocks only when publish is still allowed |
+| **P34-41** | Med | Camera quality restart left the old bitrate and framerate | Quality changes republish with the new preset encoding |
+| **P34-42** | Med | A failed camera quality change could leave ghost `camera_on` | Quality restarts persist `camera_on: false` when the camera ends off |
+| **P34-43** | Med | Mic permission loss left the user shown as unmuted | Local mic loss mutes the seat, sets a mic error, and keeps unmute blocked until a live track returns |
 
 ## Pass 33
 

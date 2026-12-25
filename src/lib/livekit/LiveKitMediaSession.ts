@@ -41,6 +41,7 @@ export type LiveKitMediaSessionOptions = {
     screen: MediaStream | null;
   }) => void;
   onMicLevel?: (level: number) => void;
+  onLocalMicLost?: () => void;
   onAudioPlaybackBlocked?: (blocked: boolean) => void;
   onError?: (message: string) => void;
   onConnected?: () => void;
@@ -643,7 +644,7 @@ export class LiveKitMediaSession {
             }
           : undefined,
       );
-      if (this.closed || this.room !== room) {
+      if (this.closed || this.room !== room || (enabled && this.publishLocked)) {
         if (enabled) {
           try {
             await room.localParticipant.setCameraEnabled(false);
@@ -694,22 +695,10 @@ export class LiveKitMediaSession {
       if (room.options.publishDefaults) {
         room.options.publishDefaults.videoEncoding = preset.encoding;
       }
-      const track = pub.track as LocalTrack & {
-        restartTrack?: (opts?: { resolution?: typeof preset.resolution }) => Promise<void>;
-      };
-      if (typeof track.restartTrack === "function") {
-        await track.restartTrack({ resolution: preset.resolution });
-      } else {
-        await this.setCameraEnabled(false);
-        if (this.publishLocked) return null;
-        return this.setCameraEnabled(true, { quality });
-      }
-      if (this.publishLocked) {
-        await this.setCameraEnabled(false);
-        return null;
-      }
-      this.emitLocalStreams();
-      return this.localStreamForSource("camera");
+      // restartTrack only replaces capture. Republish so bitrate/framerate match.
+      await this.setCameraEnabled(false);
+      if (this.publishLocked) return null;
+      return this.setCameraEnabled(true, { quality });
     } catch (error) {
       console.warn("[livekit] camera quality change failed", error);
       // Fall back to stop/start.
@@ -1089,13 +1078,20 @@ export class LiveKitMediaSession {
         this.handleTrackUnsubscribed(track, publication, participant);
       },
     );
-    room.on(lk.RoomEvent.TrackMuted, (_publication, participant) => {
+    room.on(lk.RoomEvent.TrackMuted, (publication, participant) => {
       if (this.isRemote(participant)) {
         this.publishPeerMedia(participant.identity);
         return;
       }
       this.emitLocalStreams();
       this.ensureLocalMicProbe();
+      if (
+        !this.muted &&
+        this.TrackSource &&
+        publication.source === this.TrackSource.Microphone
+      ) {
+        this.opts.onLocalMicLost?.();
+      }
     });
     room.on(lk.RoomEvent.TrackUnmuted, (_publication, participant) => {
       if (this.isRemote(participant)) {

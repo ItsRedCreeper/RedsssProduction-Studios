@@ -128,6 +128,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const cameraOnRef = useRef(false);
   const screenSharingRef = useRef(false);
   const cameraQualityPendingRef = useRef(false);
+  const cameraStartPendingRef = useRef(false);
   const screenQualityPendingRef = useRef(false);
   const broadcastRef = useRef<ReturnType<ReturnType<typeof createClient>["channel"]> | null>(
     null,
@@ -416,6 +417,15 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             return;
           }
           setMicLevel(level);
+        },
+        onLocalMicLost: () => {
+          if (gen !== sessionGenRef.current) return;
+          if (mutedRef.current) return;
+          mutedRef.current = true;
+          setMuted(true);
+          session.setMuted(true);
+          setMicError("Microphone disconnected. Check permissions and try again.");
+          void persistFlags(true, deafenedRef.current);
         },
         onAudioPlaybackBlocked: (blocked) => {
           if (gen !== sessionGenRef.current) return;
@@ -1095,16 +1105,21 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       setMicError("You don't have permission to turn on your camera.");
       return;
     }
-    const stream = await session.setCameraEnabled(true, {
-      quality: mediaQualityRef.current.cameraQuality,
-    });
-    if (!stream) {
-      setMicError("Camera failed to start.");
-      return;
-    }
-    if (speakLockedRef.current || !connectionRef.current) {
-      await session.setCameraEnabled(false);
-      return;
+    cameraStartPendingRef.current = true;
+    try {
+      const stream = await session.setCameraEnabled(true, {
+        quality: mediaQualityRef.current.cameraQuality,
+      });
+      if (!stream) {
+        setMicError("Camera failed to start.");
+        return;
+      }
+      if (speakLockedRef.current || !connectionRef.current) {
+        await session.setCameraEnabled(false);
+        return;
+      }
+    } finally {
+      cameraStartPendingRef.current = false;
     }
     setMicError(null);
     await persistMediaFlags(true, screenSharingRef.current);
@@ -1165,6 +1180,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         if (!stream) setMicError("Couldn't apply camera quality.");
       } finally {
         cameraQualityPendingRef.current = false;
+        if (!cameraOnRef.current) {
+          void persistMediaFlags(false, screenSharingRef.current);
+        }
       }
     },
     [mediaQuality, persistMediaFlags],
@@ -1183,7 +1201,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     const session = sessionRef.current;
     if (!session || !connectionRef.current) return;
     const hadCamera =
-      cameraOnRef.current || cameraQualityPendingRef.current;
+      cameraOnRef.current ||
+      cameraQualityPendingRef.current ||
+      cameraStartPendingRef.current;
     const hadScreen =
       screenSharingRef.current ||
       screenSharePendingRef.current ||
@@ -1747,6 +1767,18 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         } finally {
           speakRemintInflightRef.current = false;
         }
+        const speakAgain = await supabase.rpc("user_has_channel_permission", {
+          p_channel_id: liveChannelId,
+          p_permission: "SPEAK",
+        });
+        if (
+          speakAgain.error ||
+          speakAgain.data !== true ||
+          !session.canPublishNow()
+        ) {
+          void lockSpeakPublish();
+          return;
+        }
         speakLockedRef.current = false;
         setSpeakLocked(false);
         session.setPublishLocked(false);
@@ -1768,12 +1800,53 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     document.addEventListener("visibilitychange", onWake);
     window.addEventListener("online", onWake);
     window.addEventListener("focus", onWake);
+    const serverId = connection.serverId;
+    const permChannel = supabase
+      .channel(`voice-speak:${channelId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "server_member_roles",
+          filter: `server_id=eq.${serverId}`,
+        },
+        () => {
+          void enforcePermissions();
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "roles",
+          filter: `server_id=eq.${serverId}`,
+        },
+        () => {
+          void enforcePermissions();
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "channels",
+          filter: `id=eq.${channelId}`,
+        },
+        () => {
+          void enforcePermissions();
+        },
+      )
+      .subscribe();
     return () => {
       window.clearInterval(timer);
       window.clearInterval(permTimer);
       document.removeEventListener("visibilitychange", onWake);
       window.removeEventListener("online", onWake);
       window.removeEventListener("focus", onWake);
+      void supabase.removeChannel(permChannel);
     };
   }, [connection, user, leaveVoice, persistFlags, persistMediaFlags, lockSpeakPublish]);
 

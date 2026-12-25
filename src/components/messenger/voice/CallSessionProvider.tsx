@@ -18,6 +18,8 @@ import { useOptionalVoiceSession } from "@/components/messenger/voice/voiceSessi
 import { useOptionalMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
 import { useBlockedUsers } from "@/hooks/useBlockedUsers";
 import { useIgnoredUsers } from "@/hooks/useIgnoredUsers";
+import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
+import { useInboundIgnoredUsers } from "@/hooks/useInboundIgnoredUsers";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
 import { loadIsBlockedBy } from "@/lib/blocking";
 import { registerLeaveDmCall } from "@/lib/dm-call-leave";
@@ -217,7 +219,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const mini = useOptionalMiniMessenger();
   const { isBlocked, blockedIds, loading: blockedLoading } = useBlockedUsers();
   const { isIgnored, ignoredIds, loading: ignoredLoading } = useIgnoredUsers();
-  const listsReady = !blockedLoading && !ignoredLoading;
+  const { inboundBlockedIds: inboundBlockedFromStore, inboundReady } =
+    useInboundBlockedUsers();
+  const { inboundIgnoredIds, inboundIgnoreReady } = useInboundIgnoredUsers();
+  const listsReady =
+    !blockedLoading && !ignoredLoading && inboundReady && inboundIgnoreReady;
   const listsReadyRef = useRef(listsReady);
   listsReadyRef.current = listsReady;
   const waitForCallLists = useCallback(async () => {
@@ -330,17 +336,33 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const applyEffectiveCallMutes = useCallback(() => {
+    sessionRef.current?.setFailClosedRemoteMute(!listsReadyRef.current);
     sessionRef.current?.setBlockedPeerIds([
       ...new Set([
         ...blockedIdsRef.current,
         ...ignoredIdsRef.current,
         ...inboundBlockedRef.current,
+        ...inboundBlockedFromStore,
+        ...inboundIgnoredIds,
         ...tempMutedPeerIdsRef.current,
       ]),
     ]);
-  }, []);
+  }, [inboundBlockedFromStore, inboundIgnoredIds]);
 
   connectionRef.current = connection;
+  useEffect(() => {
+    applyEffectiveCallMutes();
+  }, [
+    applyEffectiveCallMutes,
+    blockedIds,
+    ignoredIds,
+    inboundBlockedFromStore,
+    inboundIgnoredIds,
+    inboundReady,
+    inboundIgnoreReady,
+    blockedLoading,
+    ignoredLoading,
+  ]);
   useEffect(() => {
     const uid = user?.id;
     if (!uid) return;
@@ -754,6 +776,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             setOutgoing(null);
           }
           if (!peerId || peerId === userIdRef.current) return;
+          tempMutedPeerIdsRef.current.add(peerId);
+          applyEffectiveCallMutes();
           callJoinedPeersRef.current.add(peerId);
           setConnection((prev) => {
             if (!prev || prev.peerUserIds.includes(peerId)) {
@@ -835,6 +859,14 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         onMicLevel: (level) => {
           if (gen !== sessionGenRef.current || sessionRef.current !== session) return;
           setMicLevel(level);
+        },
+        onLocalMicLost: () => {
+          if (gen !== sessionGenRef.current || sessionRef.current !== session) return;
+          if (mutedRef.current) return;
+          mutedRef.current = true;
+          setMuted(true);
+          session.setMuted(true);
+          setMicError("Microphone disconnected. Check permissions and try again.");
         },
         onAudioPlaybackBlocked: (blocked) => {
           if (gen !== sessionGenRef.current || sessionRef.current !== session) return;
@@ -1779,6 +1811,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         if (!stream) setMicError("Couldn't apply camera quality.");
       } finally {
         cameraQualityPendingRef.current = false;
+        if (!cameraOnRef.current) {
+          void persistMediaFlagsRef.current?.(false, screenSharingRef.current);
+        }
       }
     },
     [mediaQuality],
@@ -2647,6 +2682,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           filter: `blocked_id=eq.${user.id}`,
         },
         () => {
+          const peers = connectionRef.current?.peerUserIds ?? [];
+          for (const peerId of peers) {
+            if (!peerId || peerId === userIdRef.current) continue;
+            tempMutedPeerIdsRef.current.add(peerId);
+          }
+          applyEffectiveCallMutes();
           void rescan();
         },
       )
