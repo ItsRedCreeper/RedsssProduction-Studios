@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { readJsonObject } from "@/lib/read-json-object";
 import { createClient } from "@/lib/supabase/server";
 
 async function requireUser() {
@@ -141,13 +142,11 @@ export async function POST(request: Request) {
   if (!(await requireUser())) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  let body: { q?: unknown; limit?: unknown; offset?: unknown } = {};
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    body = {};
+  const parsed = await readJsonObject(request);
+  if (!parsed) {
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
-  const { q, limit, offset } = parsePaging(body);
+  const { q, limit, offset } = parsePaging(parsed);
   return searchGifs(q, limit, offset);
 }
 

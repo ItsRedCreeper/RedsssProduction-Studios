@@ -90,6 +90,7 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-75** | High | Spoilered markdown links still unfurled and leaked the destination | Bare URLs already seen are marked spoilered when they belong to a spoilered masked link, and reveal restores the preview |
 | **P35-76** | Med | Multiline spoiler and fence joining ignored code and ran before block markdown | Delimiter counts skip code, and joined spoiler lines still parse as headers, quotes, and lists |
 | **P35-77** | Low | Notification previews rewrote spoiler markers inside code | Previews hold fenced and inline code before spoiler replacement |
+| **P35-78** | Low | JSON POST bodies of `null` crashed password reset, LiveKit, media search, and funding routes | Those routes reject non-object bodies with 400 before reading fields |
 
 ## Pass 34
 

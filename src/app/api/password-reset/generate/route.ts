@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { readJsonObject } from "@/lib/read-json-object";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { generateTemporaryPassword } from "@/lib/password-reset";
@@ -38,10 +39,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Not allowed." }, { status: 403 });
   }
 
-  let body: Body;
-  try {
-    body = (await request.json()) as Body;
-  } catch {
+  const body = (await readJsonObject(request)) as Body | null;
+  if (!body) {
     return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   }
 

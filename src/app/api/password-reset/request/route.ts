@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { readJsonObject } from "@/lib/read-json-object";
 import { createClient } from "@/lib/supabase/server";
 
 type Body = {
@@ -10,10 +11,8 @@ type Body = {
  * Does not send email — the site owner handles it in Account Settings.
  */
 export async function POST(request: Request) {
-  let body: Body;
-  try {
-    body = (await request.json()) as Body;
-  } catch {
+  const body = (await readJsonObject(request)) as Body | null;
+  if (!body) {
     return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   }
 

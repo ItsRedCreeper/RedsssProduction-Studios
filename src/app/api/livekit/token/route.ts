@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { readJsonObject } from "@/lib/read-json-object";
 import { createClient } from "@/lib/supabase/server";
 import { mintLiveKitToken } from "@/lib/livekit/mintToken";
 import { dropLiveKitParticipant } from "@/lib/livekit/roomService";
@@ -42,14 +43,13 @@ export async function POST(request: Request) {
     );
   }
 
-  let body: Body;
-  try {
-    body = (await request.json()) as Body;
-  } catch {
+  const body = (await readJsonObject(request)) as Body | null;
+  if (!body) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  const roomName = body.roomName?.trim();
+  const roomName =
+    typeof body.roomName === "string" ? body.roomName.trim() : "";
   if (!roomName) {
     return NextResponse.json({ error: "roomName required" }, { status: 400 });
   }

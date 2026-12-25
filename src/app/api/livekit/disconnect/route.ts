@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { readJsonObject } from "@/lib/read-json-object";
 import { createClient } from "@/lib/supabase/server";
 import { dropLiveKitParticipant } from "@/lib/livekit/roomService";
 import { canonicalRoomName, parseRoomName } from "@/lib/livekit/rooms";
@@ -22,14 +23,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  let body: { roomName?: string };
-  try {
-    body = (await request.json()) as { roomName?: string };
-  } catch {
+  const body = (await readJsonObject(request)) as { roomName?: unknown } | null;
+  if (!body) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  const roomName = body.roomName?.trim();
+  const roomName =
+    typeof body.roomName === "string" ? body.roomName.trim() : "";
   const canonical = roomName ? canonicalRoomName(roomName) : null;
   if (!roomName || !parseRoomName(roomName) || !canonical) {
     return NextResponse.json({ error: "Invalid roomName" }, { status: 400 });
