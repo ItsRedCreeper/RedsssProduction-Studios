@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 session expiry seat key, boot guard, and reset next)
+**Last updated:** 2026-12-25 (Pass 34 keep-placed permissions, Settings category maps, and create catalog)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -111,6 +111,9 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-97** | High | Session expiry cleared the browser seat key after release could no longer run, locking the same browser out for up to 90 seconds | The seat key is cleared only after `release_account_session` succeeds, so the next login can reclaim the still-fresh seat |
 | **P34-98** | High | Session expiry during app or messenger boot never returned to login | `AccountSessionGuard` mounts for the whole AppShell lifetime, and a missing session redirects to login with the current path |
 | **P34-99** | Low | `/auth/reset-password` dropped `next` | The retired reset route keeps a safe `next` and still opens forgot-password mode |
+| **P34-100** | High | Create or move could unsync a private inherited map without Manage Permissions | `keep_placed` now runs before manage-scope, requires Manage Permissions to write VIEW, and fully manageable categories must also be viewable from the category map |
+| **P34-101** | High | Server Settings could unsync a synced channel from a stale category map | Permission save and Match category re-read the live channel and category, abort on effective-map drift, and refresh both catalogs |
+| **P34-102** | Med | Successful channel create replaced the shell category catalog with the picker subset | Create Channel returns only the new channel, and the shell keeps the full category catalog |
 
 ## Pass 33
 

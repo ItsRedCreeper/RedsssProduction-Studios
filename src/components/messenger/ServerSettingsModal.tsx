@@ -1546,15 +1546,51 @@ export function ServerSettingsModal({
       setError("You don't have permission to manage this channel.");
       return;
     }
-    const category = categories.find((item) => item.id === channel.category_id);
-    if (!category) return;
     setSaving(true);
     setError(null);
     const supabase = createClient();
+    const [{ data: liveChannel, error: liveChannelError }, { data: liveCategory, error: liveCategoryError }] =
+      await Promise.all([
+        supabase.from("channels").select("*").eq("id", channel.id).maybeSingle(),
+        supabase
+          .from("channel_categories")
+          .select("*")
+          .eq("id", channel.category_id)
+          .maybeSingle(),
+      ]);
+    if (liveChannelError || !liveChannel || liveCategoryError || !liveCategory) {
+      setSaving(false);
+      setError(
+        liveChannelError?.message ??
+          liveCategoryError?.message ??
+          "Couldn’t update this channel’s access settings. Try again.",
+      );
+      return;
+    }
+    if (
+      JSON.stringify(liveChannel.permission_overrides ?? {}) !==
+        JSON.stringify(channel.permission_overrides ?? {}) ||
+      Boolean(liveChannel.permissions_synced) !== Boolean(channel.permissions_synced) ||
+      liveChannel.category_id !== channel.category_id
+    ) {
+      onChannelsChanged(
+        (prev) =>
+          prev.map((item) =>
+            item.id === liveChannel.id ? (liveChannel as Channel) : item,
+          ),
+        (prev) =>
+          prev.map((item) =>
+            item.id === liveCategory.id ? (liveCategory as Category) : item,
+          ),
+      );
+      setSaving(false);
+      setError("This channel's permissions changed. Review them and save again.");
+      return;
+    }
     const { data, error: updateError } = await supabase
       .from("channels")
       .update({
-        permission_overrides: category.permission_overrides ?? {},
+        permission_overrides: liveCategory.permission_overrides ?? {},
         permissions_synced: true,
       })
       .eq("id", channel.id)
@@ -1955,17 +1991,44 @@ export function ServerSettingsModal({
       setError(liveError?.message ?? "Could not update channel permissions.");
       return;
     }
+    let liveCategories = categories;
+    let liveCategory: Category | null = null;
+    if (liveChannel.category_id) {
+      const { data: categoryRow } = await supabase
+        .from("channel_categories")
+        .select("*")
+        .eq("id", liveChannel.category_id)
+        .maybeSingle();
+      if (categoryRow) {
+        liveCategory = categoryRow as Category;
+        liveCategories = categories.map((item) =>
+          item.id === categoryRow.id ? (categoryRow as Category) : item,
+        );
+      }
+    }
+    const started = asChannelOverrides(
+      effectiveChannelOverrides(channel, categories),
+    );
+    const current = asChannelOverrides(
+      effectiveChannelOverrides(liveChannel as Channel, liveCategories),
+    );
     if (
       JSON.stringify(liveChannel.permission_overrides ?? {}) !==
         JSON.stringify(channel.permission_overrides ?? {}) ||
-      Boolean(liveChannel.permissions_synced) !== Boolean(channel.permissions_synced)
+      Boolean(liveChannel.permissions_synced) !== Boolean(channel.permissions_synced) ||
+      JSON.stringify(current) !== JSON.stringify(started)
     ) {
       onChannelsChanged(
         (prev) =>
           prev.map((item) =>
             item.id === liveChannel.id ? (liveChannel as Channel) : item,
           ),
-        (prev) => prev,
+        (prev) =>
+          liveCategory
+            ? prev.map((item) =>
+                item.id === liveCategory.id ? liveCategory : item,
+              )
+            : prev,
       );
       setSaving(false);
       setError("This channel's permissions changed. Review them and save again.");

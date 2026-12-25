@@ -13989,8 +13989,7 @@ export function MessengerShell({
           initialType={createChannelType}
           initialCategoryId={createChannelCategoryId}
           onClose={() => setCreateChannelOpen(false)}
-          onCreated={(channel, nextCategories) => {
-            setCategories(nextCategories);
+          onCreated={(channel) => {
             setChannels((prev) => {
               if (prev.some((item) => item.id === channel.id)) return prev;
               return [...prev, channel];

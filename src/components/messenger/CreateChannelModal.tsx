@@ -35,7 +35,7 @@ type CreateChannelModalProps = {
   /** `null` means Uncategorized. `undefined` picks a default category. */
   initialCategoryId?: string | null;
   onClose: () => void;
-  onCreated: (channel: Channel, categories: Category[]) => void;
+  onCreated: (channel: Channel) => void;
 };
 
 export function CreateChannelModal({
@@ -113,11 +113,10 @@ export function CreateChannelModal({
     setError(null);
     const supabase = createClient();
 
-    const nextCategories = categories;
     const nextCategoryId = categoryId || null;
 
     const categoryForChannel = nextCategoryId
-      ? nextCategories.find((item) => item.id === nextCategoryId) ?? null
+      ? categories.find((item) => item.id === nextCategoryId) ?? null
       : null;
     let categoryOverrides = categoryForChannel?.permission_overrides ?? {};
     if (nextCategoryId) {
@@ -175,7 +174,7 @@ export function CreateChannelModal({
       );
       return;
     }
-    onCreated(data, nextCategories);
+    onCreated(data);
     onClose();
   }
 
