@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 call hide lists, Speak lock, and camera quality)
+**Last updated:** 2026-12-25 (Pass 34 composer send locks and pending GIF picks)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -56,6 +56,12 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-41** | Med | Camera quality restart left the old bitrate and framerate | Quality changes republish with the new preset encoding |
 | **P34-42** | Med | A failed camera quality change could leave ghost `camera_on` | Quality restarts persist `camera_on: false` when the camera ends off |
 | **P34-43** | Med | Mic permission loss left the user shown as unmuted | Local mic loss mutes the seat, sets a mic error, and keeps unmute blocked until a live track returns |
+| **P34-44** | High | Channel send left the draft when it contained custom emoji chips | Channel send clears the composer snapshot, not the expanded outbound body |
+| **P34-45** | High | GIF and sticker picks vanished if send started during download | Send still waits for the in-flight pick, and that pick can attach while send is locked |
+| **P34-46** | High | Group DM sends were not locked until after the awaits | Group DMs take the same early send lock as 1:1s |
+| **P34-47** | High | Switching chats during a channel send could unlock the next chat | Channel send takes a generation lock immediately, and early unlocks are generation-checked |
+| **P34-48** | Med | Overlapping GIF and sticker picks were not serialized | Picks chain on `pendingPickRef` the same way file work already does |
+| **P34-49** | Med | A channel send that resumed before the scope effect could paint into the newly opened chat | The optimistic channel row is appended only while the send channel and scope are still current |
 
 ## Pass 33
 

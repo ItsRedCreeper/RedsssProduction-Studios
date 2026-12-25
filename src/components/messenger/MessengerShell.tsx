@@ -9780,10 +9780,13 @@ export function MessengerShell({
       setError("Checking conversation…");
       return;
     }
+    const composerSnapshot = draft;
     const draftSnapshot = contentOverride ?? draft;
+    const lockId = ++sendLock.current;
     sendingRef.current = true;
     setSending(true);
     const releaseChannelSendLock = () => {
+      if (sendLock.current !== lockId) return;
       sendingRef.current = false;
       setSending(false);
     };
@@ -9884,13 +9887,7 @@ export function MessengerShell({
       return;
     }
     // Lock send + start slowmode clock before any await (prevents double Enter).
-    const lockId = ++sendLock.current;
-    sendingRef.current = true;
-    const releaseSendLock = () => {
-      if (sendLock.current !== lockId) return;
-      sendingRef.current = false;
-      setSending(false);
-    };
+    const releaseSendLock = releaseChannelSendLock;
     if (slowmode > 0 && !canBypassSlowmode) {
       lastChannelSendAt.current[channelId] = Date.now();
     }
@@ -9954,8 +9951,8 @@ export function MessengerShell({
     };
 
     setDraft((cur) =>
-      cur === draftSnapshot || cur.startsWith(draftSnapshot)
-        ? cur.slice(draftSnapshot.length)
+      cur === composerSnapshot || cur.startsWith(composerSnapshot)
+        ? cur.slice(composerSnapshot.length)
         : cur,
     );
     setReplyTo(null);
@@ -9964,7 +9961,12 @@ export function MessengerShell({
     setError(null);
     publishTypingStop();
     setSending(true);
-    setMessages((prev) => [...prev, optimistic]);
+    if (
+      activeChannelRef.current === channelId &&
+      scopeRef.current === sendScope
+    ) {
+      setMessages((prev) => [...prev, optimistic]);
+    }
     const thisSend = ++sendRequest.current;
     const sendStillCurrent = () =>
       thisSend === sendRequest.current && scopeRef.current === sendScope;
@@ -10235,16 +10237,15 @@ export function MessengerShell({
       setError("Unignore them to message them.");
       return;
     }
-    let lockId = 0;
+    let lockId = ++sendLock.current;
+    sendingRef.current = true;
+    setSending(true);
     const releaseSendLock = () => {
       if (!lockId || sendLock.current !== lockId) return;
       sendingRef.current = false;
       setSending(false);
     };
     if (otherId) {
-      lockId = ++sendLock.current;
-      sendingRef.current = true;
-      setSending(true);
       const { blockedByThem } = await loadIsBlockedBy(otherId);
       if (
         conversationRef.current !== conversationId ||
@@ -10337,9 +10338,6 @@ export function MessengerShell({
       releaseSendLock();
       setError(MESSAGE_MAX_REACHED);
       return;
-    }
-    if (!lockId) {
-      lockId = ++sendLock.current;
     }
     sendingRef.current = true;
     const tempId = `temp-${crypto.randomUUID()}`;
@@ -11891,9 +11889,19 @@ export function MessengerShell({
     }
   }, [activeServerId, settingsOpen, settingsServerId]);
 
-  async function chooseFiles(files: File[], scope = scopeRef.current) {
+  async function chooseFiles(
+    files: File[],
+    scope = scopeRef.current,
+    opts?: { fromPendingPick?: boolean },
+  ) {
     if (files.length === 0) return;
-    if (sendingRef.current && scope === scopeRef.current) return;
+    if (
+      !opts?.fromPendingPick &&
+      sendingRef.current &&
+      scope === scopeRef.current
+    ) {
+      return;
+    }
     const run = chooseFilesChainRef.current.then(() =>
       chooseFilesNow(files, scope),
     );
@@ -12011,12 +12019,15 @@ export function MessengerShell({
         const file = new File([blob], `${safeTitle || "gif"}.${ext}`, {
           type: mime,
         });
-        await chooseFiles([file], startScope);
+        await chooseFiles([file], startScope, { fromPendingPick: true });
       } catch {
         if (scopeRef.current === startScope) setError("Could not add that GIF.");
       }
     })();
-    pendingPickRef.current = run.then(
+    pendingPickRef.current = pendingPickRef.current.then(
+      () => run,
+      () => run,
+    ).then(
       () => undefined,
       () => undefined,
     );
@@ -12045,14 +12056,17 @@ export function MessengerShell({
         const file = new File([blob], `${sticker.name || "sticker"}.${ext}`, {
           type: mime,
         });
-        await chooseFiles([file], startScope);
+        await chooseFiles([file], startScope, { fromPendingPick: true });
       } catch {
         if (scopeRef.current === startScope) {
           setError("Could not add that sticker.");
         }
       }
     })();
-    pendingPickRef.current = run.then(
+    pendingPickRef.current = pendingPickRef.current.then(
+      () => run,
+      () => run,
+    ).then(
       () => undefined,
       () => undefined,
     );
