@@ -295,12 +295,13 @@ export function validateCategoryDetails(
 async function loadAuthorsByIds(ids: string[]) {
   const unique = [...new Set(ids.filter(Boolean))];
   const map = new Map<string, ReportAuthor>();
-  if (unique.length === 0) return map;
+  if (unique.length === 0) return { authors: map, error: null as string | null };
   const supabase = createClient();
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("profiles")
     .select("id, username, avatar_url")
     .in("id", unique);
+  if (error) return { authors: map, error: error.message };
   for (const row of data ?? []) {
     map.set(row.id, {
       id: row.id,
@@ -308,7 +309,7 @@ async function loadAuthorsByIds(ids: string[]) {
       avatar_url: row.avatar_url,
     });
   }
-  return map;
+  return { authors: map, error: null as string | null };
 }
 
 type VoteRow = { report_id: string; direction: number };
@@ -380,7 +381,10 @@ export async function loadReports(opts: {
   const ids = rows.map((row) => row.id);
   if (ids.length === 0) return { reports: [], error: null };
 
-  const authors = await loadAuthorsByIds(rows.map((row) => row.user_id));
+  const { authors, error: authorsError } = await loadAuthorsByIds(
+    rows.map((row) => row.user_id),
+  );
+  if (authorsError) return { reports: [], error: authorsError };
 
   const [
     { data: votes, error: votesError },
@@ -565,10 +569,18 @@ export async function loadReportDetail(
   }
 
   const commentAuthorIds = (commentRows ?? []).map((row) => row.user_id);
-  const allAuthors = await loadAuthorsByIds([
+  const { authors: allAuthors, error: authorsError } = await loadAuthorsByIds([
     data.user_id,
     ...commentAuthorIds,
   ]);
+  if (authorsError) {
+    return {
+      report: null,
+      comments: [],
+      attachments: [],
+      error: authorsError,
+    };
+  }
 
   let upvote_count = 0;
   let downvote_count = 0;
@@ -714,11 +726,14 @@ export async function updateReportStatus(
   status: ReportStatus,
 ): Promise<{ error: string | null }> {
   const supabase = createClient();
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("reports")
     .update({ status })
-    .eq("id", reportId);
-  return { error: error?.message ?? null };
+    .eq("id", reportId)
+    .select("id");
+  if (error) return { error: error.message };
+  if (!data?.length) return { error: "Could not update that report." };
+  return { error: null };
 }
 
 export async function updateReportContent(
@@ -744,7 +759,7 @@ export async function updateReportContent(
   if (detailsError) return { error: detailsError };
 
   const supabase = createClient();
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("reports")
     .update({
       title,
@@ -753,8 +768,11 @@ export async function updateReportContent(
       category: input.category,
       extra: serializeReportDetails(input.category, input.details),
     })
-    .eq("id", reportId);
-  return { error: error?.message ?? null };
+    .eq("id", reportId)
+    .select("id");
+  if (error) return { error: error.message };
+  if (!data?.length) return { error: "Could not update that report." };
+  return { error: null };
 }
 
 export async function deleteReport(
@@ -793,29 +811,40 @@ export async function setReportVote(
 
   // Clicking the same vote again clears it.
   if (current === direction) {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("report_votes")
       .delete()
       .eq("report_id", reportId)
-      .eq("user_id", user.id);
-    return { error: error?.message ?? null };
+      .eq("user_id", user.id)
+      .select("report_id");
+    if (error) return { error: error.message };
+    if (!data?.length) return { error: "Could not update that vote." };
+    return { error: null };
   }
 
   if (current == null) {
-    const { error } = await supabase.from("report_votes").insert({
-      report_id: reportId,
-      user_id: user.id,
-      direction,
-    });
-    return { error: error?.message ?? null };
+    const { data, error } = await supabase
+      .from("report_votes")
+      .insert({
+        report_id: reportId,
+        user_id: user.id,
+        direction,
+      })
+      .select("report_id");
+    if (error) return { error: error.message };
+    if (!data?.length) return { error: "Could not update that vote." };
+    return { error: null };
   }
 
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("report_votes")
     .update({ direction })
     .eq("report_id", reportId)
-    .eq("user_id", user.id);
-  return { error: error?.message ?? null };
+    .eq("user_id", user.id)
+    .select("report_id");
+  if (error) return { error: error.message };
+  if (!data?.length) return { error: "Could not update that vote." };
+  return { error: null };
 }
 
 export async function addReportComment(
@@ -875,10 +904,11 @@ export async function uploadReportCommentAttachments(
   if (!user) return "You must be signed in.";
 
   const supabase = createClient();
-  const { count } = await supabase
+  const { count, error: countError } = await supabase
     .from("report_attachments")
     .select("*", { count: "exact", head: true })
     .eq("comment_id", commentId);
+  if (countError) return "Could not check attachment count.";
 
   const existing = count ?? 0;
   if (existing + files.length > REPORT_COMMENT_ATTACHMENT_MAX_COUNT) {
@@ -955,11 +985,12 @@ export async function uploadReportAttachments(
   if (!user) return "You must be signed in.";
 
   const supabase = createClient();
-  const { count } = await supabase
+  const { count, error: countError } = await supabase
     .from("report_attachments")
     .select("*", { count: "exact", head: true })
     .eq("report_id", reportId)
     .is("comment_id", null);
+  if (countError) return "Could not check attachment count.";
 
   const existing = count ?? 0;
   if (existing + files.length > REPORT_ATTACHMENT_MAX_COUNT) {

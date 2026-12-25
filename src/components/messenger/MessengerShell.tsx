@@ -8750,7 +8750,8 @@ export function MessengerShell({
         .filter((message) => message.message_kind === "poll")
         .map((message) => message.id);
       if (pollIds.length > 0) {
-        const votes = await loadPublicPollVotes(pollIds);
+        let votes = await loadPublicPollVotes(pollIds);
+        if (!votes) votes = await loadPublicPollVotes(pollIds);
         if (stillHere() && votes) {
           setPollVotesByMessage((prev) =>
             mergePollVoteSnapshot(
@@ -8852,10 +8853,8 @@ export function MessengerShell({
         .filter((row) => row.message_kind === "poll")
         .map((row) => row.id);
       if (pollIds.length > 0) {
-        const { data: votes } = await supabase
-          .from("poll_votes")
-          .select("message_id, user_id, option_index")
-          .in("message_id", pollIds);
+        let votes = await loadPollVotesByMessageIds(pollIds);
+        if (!votes) votes = await loadPollVotesByMessageIds(pollIds);
         if (!stillHere()) {
           setLoadingOlderMessages(false);
           return;
@@ -8935,11 +8934,8 @@ export function MessengerShell({
       .filter((message) => message.message_kind === "poll")
       .map((message) => message.id);
     if (pollIds.length > 0) {
-      const supabase = createClient();
-      const { data: votes } = await supabase
-        .from("poll_votes")
-        .select("message_id, user_id, option_index")
-        .in("message_id", pollIds);
+      let votes = await loadPollVotesByMessageIds(pollIds);
+      if (!votes) votes = await loadPollVotesByMessageIds(pollIds);
       if (stillHere() && votes) {
         setPollVotesByMessage((prev) =>
           mergePollVoteSnapshot(
@@ -9165,11 +9161,8 @@ export function MessengerShell({
         ]),
       ];
       if (pollIds.length > 0) {
-        const supabase = createClient();
-        const { data: votes } = await supabase
-          .from("poll_votes")
-          .select("message_id, user_id, option_index")
-          .in("message_id", pollIds);
+        let votes = await loadPollVotesByMessageIds(pollIds);
+        if (!votes) votes = await loadPollVotesByMessageIds(pollIds);
         if (stillThread() && votes) {
           setPollVotesByMessage((prev) =>
             mergePollVoteSnapshot(
@@ -9211,10 +9204,10 @@ export function MessengerShell({
           );
         }
         if (starter.message_kind === "poll") {
-          const { data: starterVotes } = await supabase
-            .from("poll_votes")
-            .select("message_id, user_id, option_index")
-            .eq("message_id", starter.id);
+          let starterVotes = await loadPollVotesByMessageIds([starter.id]);
+          if (!starterVotes) {
+            starterVotes = await loadPollVotesByMessageIds([starter.id]);
+          }
           if (stillThread() && starterVotes) {
             setPollVotesByMessage((prev) =>
               mergePollVoteSnapshot(
@@ -9903,17 +9896,16 @@ export function MessengerShell({
       const [{ data: extraReactions }, extraVotes] = await Promise.all([
         supabase.from("message_reactions").select("*").in("message_id", extraIds),
         pollIds.length > 0
-          ? supabase
-              .from("poll_votes")
-              .select("message_id, user_id, option_index")
-              .in("message_id", pollIds)
-          : Promise.resolve({
-              data: [] as {
+          ? loadPollVotesByMessageIds(pollIds).then(async (votes) =>
+              votes ?? (await loadPollVotesByMessageIds(pollIds)),
+            )
+          : Promise.resolve(
+              [] as {
                 message_id: string;
                 user_id: string;
                 option_index: number;
               }[],
-            }),
+            ),
       ]);
       if (cancelled) return;
       if (extraReactions) {
@@ -9928,12 +9920,12 @@ export function MessengerShell({
           ),
         );
       }
-      if (extraVotes.data) {
+      if (extraVotes) {
         setPollVotesByMessage((prev) =>
           mergePollVoteSnapshot(
             prev,
             pollIds,
-            extraVotes.data ?? [],
+            extraVotes,
             fetchStartedAt,
             voteMutatedAtRef.current,
           ),

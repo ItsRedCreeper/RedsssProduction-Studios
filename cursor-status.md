@@ -119,6 +119,12 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-104** | High | Voice heartbeat could republish `camera_on` after Speak revoke during a quality restart | Heartbeat camera flags stay off while Speak is locked, and Speak lock clears the quality-pending flag |
 | **P35-105** | Med | Camera or screen quality changes during start were ignored | A successful camera or share start reapplies the latest selected quality |
 | **P35-106** | Med | Undeafen could unmute after mic loss | Linked undeafen stays muted until a live local mic track is present |
+| **P35-107** | High | AutoMod did not expand mention labels in poll options | AutoMod expands mentions on the assembled poll question and options |
+| **P35-108** | Med | Report and poll vote `created_at` stayed client-writable | Vote inserts stamp `created_at`, and clients can no longer write that column |
+| **P35-109** | Med | Older-page, thread, search, and preview poll-vote failures still painted empty tallies | Those vote reads retry and keep the previous snapshot on failure |
+| **P35-110** | Med | Report attachment counts were enforced only in the client | A DB trigger enforces the 8 report / 4 comment caps, and a failed count query fails the upload |
+| **P35-111** | Med | Report status, content, and vote writes treated a 0-row update as success | Those writes require the changed row to come back |
+| **P35-112** | Low | Reports list and detail ignored author profile query failures | A failed profiles read fails the list or detail load |
 
 ## Pass 34
 
