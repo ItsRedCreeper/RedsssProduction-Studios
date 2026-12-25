@@ -2585,9 +2585,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!connection || !user) return;
     let cancelled = false;
+    let scanGen = 0;
 
     const supabase = createClient();
     async function rescan() {
+      const gen = ++scanGen;
       const active = connectionRef.current;
       if (!active) return;
       const muteIds = [
@@ -2600,7 +2602,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           continue;
         }
         const { blockedByThem, error } = await loadIsBlockedBy(peerId);
-        if (cancelled) return;
+        if (cancelled || gen !== scanGen) return;
         if (error) {
           tempMutedPeerIdsRef.current.add(peerId);
           if (inboundBlockedRef.current.includes(peerId)) inbound.push(peerId);
@@ -2612,11 +2614,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           "are_users_ignored",
           { a: uid, b: peerId },
         );
-        if (cancelled) return;
+        if (cancelled || gen !== scanGen) return;
         tempMutedPeerIdsRef.current.delete(peerId);
         if (blockedByThem || ignoreError || ignoredEither) inbound.push(peerId);
       }
-      if (cancelled) return;
+      if (cancelled || gen !== scanGen) return;
       inboundBlockedRef.current = inbound;
       applyEffectiveCallMutes();
       if (!active.isGroup) {

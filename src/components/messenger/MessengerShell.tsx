@@ -280,9 +280,18 @@ function mergeLiveTimelineRows(
   latest: ChatMessage[],
   fetchStartedAt: number,
   keepThreadReplies: boolean,
+  deletedAt?: Map<string, number>,
 ) {
-  const map = new Map(stubbed.map((row) => [row.id, row]));
+  const tombstoned = (id: string) =>
+    (deletedAt?.get(id) ?? 0) >= fetchStartedAt;
+  const map = new Map(
+    stubbed.filter((row) => !tombstoned(row.id)).map((row) => [row.id, row]),
+  );
   for (const row of latest) {
+    if (tombstoned(row.id)) {
+      map.delete(row.id);
+      continue;
+    }
     const isTemp = row.id.startsWith("temp-");
     const isThreadReply = keepThreadReplies && Boolean(row.thread_id);
     const rowTs = Date.parse(row.created_at);
@@ -301,10 +310,12 @@ function mergePinnedReload(
   prev: ChatMessage[],
   fetchStartedAt: number,
   mutatedAt: Map<string, number>,
+  deletedAt?: Map<string, number>,
 ) {
   const liveById = new Map(prev.map((message) => [message.id, message]));
   const map = new Map<string, ChatMessage>();
   for (const message of fetched) {
+    if ((deletedAt?.get(message.id) ?? 0) >= fetchStartedAt) continue;
     const mutated = (mutatedAt.get(message.id) ?? 0) >= fetchStartedAt;
     const live = liveById.get(message.id);
     if (mutated && (!live || !live.pinned)) continue;
@@ -855,6 +866,9 @@ export function MessengerShell({
   const voteMutatedAtRef = useRef(new Map<string, number>());
   const reactionMutatedAtRef = useRef(new Map<string, number>());
   const reactionDeletedAtRef = useRef(new Map<string, number>());
+  const threadReloadSeqRef = useRef(0);
+  const olderChannelSeqRef = useRef(0);
+  const olderDmSeqRef = useRef(0);
   const rolesReloadRequest = useRef(0);
   const channelApplySeqRef = useRef(0);
   const catalogApplySeqRef = useRef(0);
@@ -1321,6 +1335,7 @@ export function MessengerShell({
     if (reconnectTick === 0) return;
     let cancelled = false;
     async function recover() {
+      const threadSeqAtRecover = threadReloadSeqRef.current;
       if (activeChannelId && !previewMode && canViewActiveChannelRef.current) {
         const channelId = activeChannelId;
         const fetchStartedAt = Date.now();
@@ -1371,6 +1386,9 @@ export function MessengerShell({
             map.set(row.id, row);
           }
           for (const row of result.messages) {
+            if ((messageDeletedAtRef.current.get(row.id) ?? 0) >= fetchStartedAt) {
+              continue;
+            }
             map.set(row.id, keepNewerEdit(map.get(row.id), row));
           }
           if (!("reactionsLoaded" in result) || result.reactionsLoaded !== false) {
@@ -1391,14 +1409,28 @@ export function MessengerShell({
         ) {
           return;
         }
-        setMessages(
-          mergeLiveTimelineRows(
+        setMessages((prev) => {
+          const recovered = mergeLiveTimelineRows(
             stubbed,
             messagesRef.current,
             fetchStartedAt,
             true,
-          ),
-        );
+            messageDeletedAtRef.current,
+          );
+          if (
+            activeThreadIdRef.current &&
+            threadReloadSeqRef.current !== threadSeqAtRecover
+          ) {
+            const threadRows = prev.filter((row) => row.thread_id);
+            return [
+              ...recovered.filter((row) => !row.thread_id),
+              ...threadRows,
+            ].sort(
+              (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+            );
+          }
+          return recovered;
+        });
         if (!("reactionsLoaded" in result) || result.reactionsLoaded !== false) {
           setReactions((prev) =>
             mergeReactionSnapshot(
@@ -1452,7 +1484,12 @@ export function MessengerShell({
         const hydrated = await hydrateDmMessageRows(data);
         if (cancelled) return;
         // Conversation may have changed while profiles/messages were loading.
-        if (conversationRef.current !== conversationId) return;
+        if (
+          conversationRef.current !== conversationId ||
+          dmConversationUnavailableRef.current
+        ) {
+          return;
+        }
         const fetchedDmIds = new Set(hydrated.map((row) => row.id));
         const coversAllDm = data.length < CHANNEL_MESSAGE_PAGE_SIZE;
         const oldestDmTs = hydrated.reduce(
@@ -1473,6 +1510,11 @@ export function MessengerShell({
             map.set(row.id, row);
           }
           for (const row of hydrated) {
+            if (
+              (messageDeletedAtRef.current.get(row.id) ?? 0) >= dmFetchStartedAt
+            ) {
+              continue;
+            }
             map.set(row.id, keepNewerEdit(map.get(row.id), row));
           }
           return [...map.values()].sort(
@@ -1480,13 +1522,18 @@ export function MessengerShell({
           );
         })();
         const stubbedDm = await stubGoneReplyParents(mergedDm, "dm_messages");
-        if (!cancelled && conversationRef.current === conversationId) {
+        if (
+          !cancelled &&
+          conversationRef.current === conversationId &&
+          !dmConversationUnavailableRef.current
+        ) {
           setDmMessages(
             mergeLiveTimelineRows(
               stubbedDm,
               dmMessagesRef.current,
               dmFetchStartedAt,
               false,
+              messageDeletedAtRef.current,
             ),
           );
         }
@@ -3462,11 +3509,15 @@ export function MessengerShell({
           );
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          bumpReconnect({ resubscribe: true });
+        }
+      });
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [user?.id]);
+  }, [user?.id, realtimeEpoch]);
 
   const bareServerRedirectRef = useRef<string | null>(null);
 
@@ -3498,6 +3549,12 @@ export function MessengerShell({
         ...inboundBlockedIdsRef.current,
         ...(userIdRef.current ? [userIdRef.current] : []),
       ];
+      const seqByChannel = new Map<string, number>();
+      for (const id of textIds) {
+        const seq = (lastMessageSeqRef.current.get(id) ?? 0) + 1;
+        lastMessageSeqRef.current.set(id, seq);
+        seqByChannel.set(id, seq);
+      }
       const { map: lastMap, failedIds } = await fetchLastMessageMap(
         textIds,
         excludeIds,
@@ -3507,6 +3564,9 @@ export function MessengerShell({
           const next = { ...prev };
           for (const id of textIds) {
             if (failedIds.has(id)) continue;
+            if (lastMessageSeqRef.current.get(id) !== seqByChannel.get(id)) {
+              continue;
+            }
             const fetched = lastMap[id];
             const local = prev[id];
             const localDuringFetch =
@@ -3950,11 +4010,15 @@ export function MessengerShell({
           );
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          bumpReconnect({ resubscribe: true });
+        }
+      });
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [user]);
+  }, [user, realtimeEpoch]);
 
   // Live role / member_role updates for member list colors + grouping.
   useEffect(() => {
@@ -4264,7 +4328,11 @@ export function MessengerShell({
           reloadThreads();
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          bumpReconnect({ resubscribe: true });
+        }
+      });
     return () => {
       cancelled = true;
       void supabase.removeChannel(channel);
@@ -4603,7 +4671,15 @@ export function MessengerShell({
         ? await stubGoneReplyParents(merged, "messages")
         : merged;
       if (!stillCurrent()) return;
-      setMessages(stubbed);
+      setMessages(
+        mergeLiveTimelineRows(
+          stubbed,
+          messagesRef.current,
+          fetchStartedAt,
+          true,
+          messageDeletedAtRef.current,
+        ),
+      );
       setReactions((prev) =>
         mergeReactionSnapshot(
           prev,
@@ -4843,6 +4919,7 @@ export function MessengerShell({
           const full = await loadSingleMessage(row.id);
           if (!stillCurrent() || !full) return;
           if (full.channel_id && full.channel_id !== channelId) return;
+          if (messageDeletedAtRef.current.has(full.id)) return;
           const nextMessage = full;
           setMessages((prev) => mergeIncoming(prev, nextMessage));
           const liveNeedle = searchQueryRef.current.trim().toLowerCase();
@@ -5067,6 +5144,7 @@ export function MessengerShell({
           const row = payload.old as { id?: string };
           if (!row.id) return;
           messageDeletedAtRef.current.set(row.id, Date.now());
+          pinMutatedAtRef.current.set(row.id, Date.now());
           setReplyTo((prev) => (prev?.id === row.id ? null : prev));
           setPinnedExtra((prev) =>
             prev.some((m) => m.id === row.id)
@@ -5421,7 +5499,15 @@ export function MessengerShell({
       })();
       const stubbedDm = await stubGoneReplyParents(mergedDm, "dm_messages");
       if (!stillCurrent()) return;
-      setDmMessages(stubbedDm);
+      setDmMessages(
+        mergeLiveTimelineRows(
+          stubbedDm,
+          dmMessagesRef.current,
+          fetchStartedAt,
+          false,
+          messageDeletedAtRef.current,
+        ),
+      );
       setReactions((prev) =>
         mergeReactionSnapshot(
           prev,
@@ -5478,6 +5564,7 @@ export function MessengerShell({
           if (!stillCurrent() || !data) return;
           const [hydrated] = await hydrateDmMessageRows([data]);
           if (!hydrated || !stillCurrent()) return;
+          if (messageDeletedAtRef.current.has(hydrated.id)) return;
           setDmMessages((prev) => mergeIncoming(prev, hydrated));
           void (async () => {
             const { data: reactionRows } = await supabase
@@ -5619,6 +5706,7 @@ export function MessengerShell({
           const row = payload.old as { id?: string };
           if (!row.id) return;
           messageDeletedAtRef.current.set(row.id, Date.now());
+          pinMutatedAtRef.current.set(row.id, Date.now());
           setReplyTo((prev) => (prev?.id === row.id ? null : prev));
           setPinnedExtra((prev) =>
             prev.some((message) => message.id === row.id)
@@ -6403,6 +6491,7 @@ export function MessengerShell({
           prev,
           fetchStartedAt,
           pinMutatedAtRef.current,
+          messageDeletedAtRef.current,
         ),
       );
     })();
@@ -6434,6 +6523,7 @@ export function MessengerShell({
           prev,
           fetchStartedAt,
           pinMutatedAtRef.current,
+          messageDeletedAtRef.current,
         ),
       );
     })();
@@ -7740,6 +7830,7 @@ export function MessengerShell({
     const channelId = activeChannelId;
     const threadId = activeThreadId;
     const fetchStartedAt = Date.now();
+    const olderSeq = ++olderChannelSeqRef.current;
     const oldestInView = threadId
       ? messages
           .filter((message) => message.thread_id === threadId)
@@ -7759,6 +7850,7 @@ export function MessengerShell({
     if (!oldest) return;
     setLoadingOlderMessages(true);
     const stillHere = () =>
+      olderChannelSeqRef.current === olderSeq &&
       activeChannelRef.current === channelId &&
       activeThreadIdRef.current === threadId;
     if (previewMode) {
@@ -7788,11 +7880,16 @@ export function MessengerShell({
       if (olderIds.length > 0) {
         const reactionRows = await loadPublicMessageReactions(olderIds);
         if (stillHere() && reactionRows.length > 0) {
-          setReactions((prev) => {
-            let next = prev;
-            for (const row of reactionRows) next = upsertReaction(next, row);
-            return next;
-          });
+          setReactions((prev) =>
+            mergeReactionSnapshot(
+              prev,
+              new Set(olderIds),
+              reactionRows,
+              fetchStartedAt,
+              reactionMutatedAtRef.current,
+              reactionDeletedAtRef.current,
+            ),
+          );
         }
       }
       const pollIds = result.messages
@@ -7880,11 +7977,16 @@ export function MessengerShell({
           return;
         }
         if (reactionRows) {
-          setReactions((prev) => {
-            let next = prev;
-            for (const row of reactionRows) next = upsertReaction(next, row);
-            return next;
-          });
+          setReactions((prev) =>
+            mergeReactionSnapshot(
+              prev,
+              new Set(reactionIds),
+              reactionRows,
+              fetchStartedAt,
+              reactionMutatedAtRef.current,
+              reactionDeletedAtRef.current,
+            ),
+          );
         }
       }
       if (!stillHere()) {
@@ -7905,29 +8007,15 @@ export function MessengerShell({
           return;
         }
         if (votes) {
-          setPollVotesByMessage((prev) => {
-            const next = { ...prev };
-            for (const vote of votes) {
-              const list = next[vote.message_id] ?? [];
-              if (
-                list.some(
-                  (row) =>
-                    row.user_id === vote.user_id &&
-                    row.option_index === vote.option_index,
-                )
-              ) {
-                continue;
-              }
-              next[vote.message_id] = [
-                ...list,
-                {
-                  user_id: vote.user_id,
-                  option_index: vote.option_index,
-                },
-              ];
-            }
-            return next;
-          });
+          setPollVotesByMessage((prev) =>
+            mergePollVoteSnapshot(
+              prev,
+              pollIds,
+              votes,
+              fetchStartedAt,
+              voteMutatedAtRef.current,
+            ),
+          );
         }
       }
       if (!stillHere()) {
@@ -7973,13 +8061,16 @@ export function MessengerShell({
       }
     }
     if (olderReactions.length) {
-      setReactions((prev) => {
-        let next = prev;
-        for (const row of olderReactions) {
-          next = upsertReaction(next, row);
-        }
-        return next;
-      });
+      setReactions((prev) =>
+        mergeReactionSnapshot(
+          prev,
+          new Set(result.messages.map((message) => message.id)),
+          olderReactions,
+          fetchStartedAt,
+          reactionMutatedAtRef.current,
+          reactionDeletedAtRef.current,
+        ),
+      );
     }
     setChannelHasMore(result.hasMore);
     const pollIds = result.messages
@@ -7992,29 +8083,15 @@ export function MessengerShell({
         .select("message_id, user_id, option_index")
         .in("message_id", pollIds);
       if (stillHere() && votes) {
-        setPollVotesByMessage((prev) => {
-          const next = { ...prev };
-          for (const vote of votes) {
-            const list = next[vote.message_id] ?? [];
-            if (
-              list.some(
-                (row) =>
-                  row.user_id === vote.user_id &&
-                  row.option_index === vote.option_index,
-              )
-            ) {
-              continue;
-            }
-            next[vote.message_id] = [
-              ...list,
-              {
-                user_id: vote.user_id,
-                option_index: vote.option_index,
-              },
-            ];
-          }
-          return next;
-        });
+        setPollVotesByMessage((prev) =>
+          mergePollVoteSnapshot(
+            prev,
+            pollIds,
+            votes,
+            fetchStartedAt,
+            voteMutatedAtRef.current,
+          ),
+        );
       }
     }
     setLoadingOlderMessages(false);
@@ -8036,6 +8113,8 @@ export function MessengerShell({
   }, [activeThreadId]);
 
   useEffect(() => {
+    olderChannelSeqRef.current += 1;
+    olderDmSeqRef.current += 1;
     setLoadingOlderMessages(false);
   }, [activeThreadId, activeChannelId, activeConversationId]);
 
@@ -8051,8 +8130,10 @@ export function MessengerShell({
     const channelId = activeChannelId;
     const threadId = activeThreadId;
     let cancelled = false;
+    const threadSeq = ++threadReloadSeqRef.current;
     const stillThread = () =>
       !cancelled &&
+      threadReloadSeqRef.current === threadSeq &&
       activeChannelRef.current === channelId &&
       activeThreadIdRef.current === threadId;
     setOpenThreadStarter(null);
@@ -8135,12 +8216,16 @@ export function MessengerShell({
           .select("*")
           .in("message_id", reactionIds);
         if (stillThread() && reactionRows) {
-          const idSet = new Set(reactionIds);
-          setReactions((prev) => {
-            let next = prev.filter((row) => !idSet.has(row.message_id));
-            for (const row of reactionRows) next = upsertReaction(next, row);
-            return next;
-          });
+          setReactions((prev) =>
+            mergeReactionSnapshot(
+              prev,
+              new Set(reactionIds),
+              reactionRows,
+              fetchStartedAt,
+              reactionMutatedAtRef.current,
+              reactionDeletedAtRef.current,
+            ),
+          );
         }
       }
       const pollIds = [
@@ -8193,11 +8278,16 @@ export function MessengerShell({
           .select("*")
           .eq("message_id", starter.id);
         if (stillThread() && starterReactions) {
-          setReactions((prev) => {
-            let next = prev.filter((row) => row.message_id !== starter.id);
-            for (const row of starterReactions) next = upsertReaction(next, row);
-            return next;
-          });
+          setReactions((prev) =>
+            mergeReactionSnapshot(
+              prev,
+              new Set([starter.id]),
+              starterReactions,
+              fetchStartedAt,
+              reactionMutatedAtRef.current,
+              reactionDeletedAtRef.current,
+            ),
+          );
         }
         if (starter.message_kind === "poll") {
           const { data: starterVotes } = await supabase
@@ -8205,13 +8295,15 @@ export function MessengerShell({
             .select("message_id, user_id, option_index")
             .eq("message_id", starter.id);
           if (stillThread() && starterVotes) {
-            setPollVotesByMessage((prev) => ({
-              ...prev,
-              [starter.id]: starterVotes.map((vote) => ({
-                user_id: vote.user_id,
-                option_index: vote.option_index,
-              })),
-            }));
+            setPollVotesByMessage((prev) =>
+              mergePollVoteSnapshot(
+                prev,
+                [starter.id],
+                starterVotes,
+                fetchStartedAt,
+                voteMutatedAtRef.current,
+              ),
+            );
           }
         }
       }
@@ -8234,8 +8326,11 @@ export function MessengerShell({
     const oldest = dmMessages[0]?.created_at;
     if (!oldest) return;
     const fetchStartedAt = Date.now();
+    const olderSeq = ++olderDmSeqRef.current;
     setLoadingOlderMessages(true);
-    const stillHere = () => conversationRef.current === conversationId;
+    const stillHere = () =>
+      olderDmSeqRef.current === olderSeq &&
+      conversationRef.current === conversationId;
     const result = await loadOlderDmMessages(conversationId, oldest);
     if (!stillHere()) {
       setLoadingOlderMessages(false);
@@ -8271,13 +8366,16 @@ export function MessengerShell({
       return [...older, ...prev];
     });
     if (reactionRows?.length) {
-      setReactions((prev) => {
-        let next = prev;
-        for (const row of reactionRows) {
-          next = upsertReaction(next, row as Reaction);
-        }
-        return next;
-      });
+      setReactions((prev) =>
+        mergeReactionSnapshot(
+          prev,
+          new Set(ids),
+          reactionRows as Reaction[],
+          fetchStartedAt,
+          reactionMutatedAtRef.current,
+          reactionDeletedAtRef.current,
+        ),
+      );
     }
     setDmHasMore(result.hasMore);
     setLoadingOlderMessages(false);
@@ -8791,7 +8889,18 @@ export function MessengerShell({
         (message) =>
           (messageDeletedAtRef.current.get(message.id) ?? 0) < fetchStartedAt,
       );
-      setSearchExtraHits(extras);
+      setSearchExtraHits((prev) => {
+        const extraIds = new Set(extras.map((row) => row.id));
+        const live = prev.filter((row) => {
+          if (extraIds.has(row.id)) return false;
+          if ((messageDeletedAtRef.current.get(row.id) ?? 0) >= fetchStartedAt) {
+            return false;
+          }
+          const rowTs = Date.parse(row.created_at);
+          return !Number.isNaN(rowTs) && rowTs >= fetchStartedAt - 1000;
+        });
+        return [...live, ...extras];
+      });
       const extraIds = extras.map((row) => row.id);
       if (extraIds.length === 0) return;
       const pollIds = extras
@@ -8840,7 +8949,7 @@ export function MessengerShell({
     return () => {
       cancelled = true;
     };
-  }, [searchNeedle, dmMode, activeThreadId, activeChannelId, previewMode, enforceLiveHistoryWindow]);
+  }, [searchNeedle, dmMode, activeThreadId, activeChannelId, previewMode, enforceLiveHistoryWindow, reconnectTick]);
   const activeThreadMeta = activeThreadId
     ? channelThreads.find((thread) => thread.id === activeThreadId) ?? null
     : null;
@@ -10805,6 +10914,8 @@ export function MessengerShell({
     const childQuotes = messages
       .filter((message) => message.reply_to_id === messageId)
       .map((message) => ({ id: message.id, reply_to: message.reply_to }));
+    messageDeletedAtRef.current.set(messageId, Date.now());
+    pinMutatedAtRef.current.set(messageId, Date.now());
     setReplyTo((prev) => (prev?.id === messageId ? null : prev));
     setOpenThreadStarter((prev) => (prev?.id === messageId ? null : prev));
     setSearchExtraHits((prev) =>
@@ -10839,6 +10950,8 @@ export function MessengerShell({
       .eq("id", messageId)
       .select("id");
     if (deleteError || !deletedRows?.length) {
+      messageDeletedAtRef.current.delete(messageId);
+      pinMutatedAtRef.current.delete(messageId);
       setError(deleteError?.message ?? "Could not delete that message.");
       // Restore only if the row is still missing (avoid resurrecting after realtime DELETE).
       if (snapshotRow && messagesChannelRef.current === snapshotRow.channel_id) {
@@ -10893,6 +11006,8 @@ export function MessengerShell({
     const childQuotes = dmMessages
       .filter((message) => message.reply_to_id === messageId)
       .map((message) => ({ id: message.id, reply_to: message.reply_to }));
+    messageDeletedAtRef.current.set(messageId, Date.now());
+    pinMutatedAtRef.current.set(messageId, Date.now());
     setReplyTo((prev) => (prev?.id === messageId ? null : prev));
     setPinnedExtra((prev) =>
       prev.some((message) => message.id === messageId)
@@ -10923,6 +11038,8 @@ export function MessengerShell({
       .eq("id", messageId)
       .select("id");
     if (deleteError || !deletedRows?.length) {
+      messageDeletedAtRef.current.delete(messageId);
+      pinMutatedAtRef.current.delete(messageId);
       setError(deleteError?.message ?? "Could not delete that message.");
       if (
         snapshotRow &&
@@ -11013,6 +11130,8 @@ export function MessengerShell({
 
     const supabase = createClient();
     if (existing) {
+      reactionDeletedAtRef.current.set(existing.id, Date.now());
+      reactionMutatedAtRef.current.delete(existing.id);
       setReactions((prev) => prev.filter((reaction) => reaction.id !== existing.id));
       const { data: deletedRows, error: deleteError } = dmMode
         ? await supabase
@@ -11026,6 +11145,7 @@ export function MessengerShell({
             .eq("id", existing.id)
             .select("id");
       if (deleteError || !deletedRows?.length) {
+        reactionDeletedAtRef.current.delete(existing.id);
         setReactions((prev) => upsertReaction(prev, existing));
         setError(deleteError?.message ?? "Could not remove that reaction.");
       }
@@ -11038,6 +11158,7 @@ export function MessengerShell({
       emoji,
       created_at: new Date().toISOString(),
     };
+    reactionMutatedAtRef.current.set(temp.id, Date.now());
     setReactions((prev) => {
       if (
         prev.some(
@@ -11064,10 +11185,13 @@ export function MessengerShell({
           .single();
     const { data, error: insertError } = insertResult;
     if (insertError || !data) {
+      reactionMutatedAtRef.current.delete(temp.id);
       setReactions((prev) => prev.filter((reaction) => reaction.id !== temp.id));
       setError(insertError?.message ?? "Could not add reaction");
       return;
     }
+    reactionMutatedAtRef.current.delete(temp.id);
+    reactionMutatedAtRef.current.set((data as Reaction).id, Date.now());
     setReactions((prev) =>
       upsertReaction(
         prev.filter((reaction) => reaction.id !== temp.id),
@@ -11557,6 +11681,9 @@ export function MessengerShell({
   }
 
   async function votePoll(messageId: string, optionIndex: number) {
+    if (user) {
+      voteMutatedAtRef.current.set(`${messageId}:${user.id}`, Date.now());
+    }
     if (viewAsRoleId || previewMode) return;
     if (
       !dmMode &&

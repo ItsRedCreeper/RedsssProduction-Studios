@@ -1797,15 +1797,17 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!connection || !user) return;
     let cancelled = false;
+    let scanGen = 0;
 
     async function rescanPeers() {
+      const gen = ++scanGen;
       const peers = sessionRef.current?.peerIds() ?? [];
       const nextInbound: string[] = [];
       for (const peerId of peers) {
         if (!peerId || peerId === userIdRef.current) continue;
         if (blockedIdsRef.current.includes(peerId)) continue;
         const { blocked, error } = await loadAreUsersBlocked(peerId);
-        if (cancelled) return;
+        if (cancelled || gen !== scanGen) return;
         if (error) {
           // Transient error: fail closed on audio without kicking on a blip.
           tempMutedPeerIdsRef.current.add(peerId);
@@ -1817,7 +1819,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         tempMutedPeerIdsRef.current.delete(peerId);
         if (blocked) nextInbound.push(peerId);
       }
-      if (cancelled) return;
+      if (cancelled || gen !== scanGen) return;
       applyEffectiveVoiceMutes();
       setInboundBlockedIds((prev) => {
         const same =

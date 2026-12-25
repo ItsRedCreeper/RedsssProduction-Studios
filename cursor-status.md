@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 inbound-ignore DM reads and profile tag insert lock)
+**Last updated:** 2026-12-25 (Pass 34 realtime recover, search, and inbound block rescans)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -37,6 +37,18 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-22** | High | 1:1 DM attachment signing still used block-only checks | Scoped, legacy, and forwarded DM attachment reads use the same either-side ignore helper |
 | **P34-23** | Med | A client could unhide a 1:1 after inbound ignore | Participant updates reject `hidden = false` when the 1:1 peer is blocked or ignored either way |
 | **P34-24** | Med | A missing profile INSERT could forge Pioneer or Funder tags | BEFORE INSERT forces `profile_tags` to `{}` unless the tag-grant bypass is set |
+| **P34-25** | High | Reconnect recover could resurrect deleted channel and DM messages | Recover skips tombstoned rows and rechecks DM availability after hydrate |
+| **P34-26** | High | History loads could drop live inserts after reply-parent hydration | Channel and DM loads re-merge live rows after `stubGoneReplyParents` |
+| **P34-27** | High | INSERT hydrate could restore a message deleted during the fetch | Channel and DM INSERT ignore ids already stamped deleted |
+| **P34-28** | High | Recover could undo a thread reload and revive deleted replies | Recover keeps the live thread rows when a newer thread reload already applied |
+| **P34-29** | High | Overlapping inbound-block rescans could unmute a blocked voice or call peer | Each rescan uses a generation and ignores stale results |
+| **P34-30** | Med | Thread, starter, and older-page reaction/vote snapshots could clobber live updates | Those paths use the same snapshot merge helpers as history and recover |
+| **P34-31** | Med | Pin reload could restore a pin whose message was deleted during the fetch | Deletes stamp pin mutations, and pin reload skips tombstoned ids |
+| **P34-32** | Med | Older paging had no visit generation, so A→B→A could apply a stale page | Older channel and DM pages ignore results after the chat is left and reopened |
+| **P34-33** | Med | Search extras were replaced wholesale and were not refilled on reconnect | Search merges live extras, drops tombstones, and reruns on reconnect |
+| **P34-34** | Med | Catalog last-message reload could restore a deleted channel’s last timestamp | Catalog writes honor `lastMessageSeqRef` |
+| **P34-35** | Med | Local reaction and vote toggles did not stamp the mutation maps snapshot merges use | Toggle paths stamp mutate/delete maps before the write |
+| **P34-36** | Low | Thread, server, and presence channels had no `CHANNEL_ERROR` remount | Those subscriptions remount through the shared reconnect path |
 
 ## Pass 33
 
