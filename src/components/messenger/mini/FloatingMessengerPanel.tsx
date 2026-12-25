@@ -228,6 +228,7 @@ export function FloatingMessengerPanel({
       ) : null}
 
       <div
+        data-mini-messenger-header=""
         className={`flex shrink-0 items-center gap-2 border-b border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-2.5 py-2 ${
           isMobile ? "" : "cursor-grab active:cursor-grabbing"
         }`}

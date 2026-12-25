@@ -38,6 +38,9 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-23** | High | Profile GIF blocking still trusted name and MIME instead of file bytes | Profile uploads sniff magic bytes, the bucket is private, and reads go through a GIF-rejecting proxy |
 | **P35-24** | Med | Friends list could paint raw Invisible/online presence from profile realtime | Friends presence now comes from the redacted presence feed |
 | **P35-25** | Med | Reserved names still allowed homoglyphs and internal spacing | Reserved matching uses a confusable skeleton and collapsed whitespace, and tabs/newlines are rejected |
+| **P35-26** | Med | Member and voice-chat sheets inerted the still-visible site navbar | Focus traps skip the site header so hamburger, notifications, friends, and settings stay tappable |
+| **P35-27** | Med | Mini voice chat inerted the panel Close and Minimize buttons | Mini traps stop at the mini root and skip the mini header |
+| **P35-28** | Med | Close DM stayed hover-only on touch | Close DM stays visible and tappable on coarse pointers |
 
 ## Pass 34
 

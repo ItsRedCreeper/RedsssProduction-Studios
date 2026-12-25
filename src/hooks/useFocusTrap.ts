@@ -23,10 +23,21 @@ function isDismissBackdrop(el: HTMLElement) {
   return /\binset-0\b/.test(cls);
 }
 
+function isSiteHeader(el: HTMLElement) {
+  return el.tagName === "HEADER";
+}
+
+function isMiniHeader(el: HTMLElement) {
+  return el.hasAttribute("data-mini-messenger-header");
+}
+
 function setBackgroundInert(dialog: HTMLElement) {
   const restored: Array<{ el: HTMLElement; inert: boolean }> = [];
+  const miniRoot = dialog.closest("[data-mini-messenger-root]");
+  const stopAt =
+    miniRoot instanceof HTMLElement ? miniRoot : document.body;
   let node: HTMLElement | null = dialog;
-  while (node && node !== document.body) {
+  while (node && node !== stopAt) {
     const parent: HTMLElement | null = node.parentElement;
     if (!parent) break;
     for (const child of parent.children) {
@@ -34,6 +45,10 @@ function setBackgroundInert(dialog: HTMLElement) {
       // Click-outside dismiss sits beside the trapped panel. Inerting it
       // swallows the tap, which traps phone sheets that have no Close button.
       if (isDismissBackdrop(child)) continue;
+      // Phone member/voice sheets sit under the still-visible site header.
+      if (isSiteHeader(child)) continue;
+      // Mini voice chat must leave Close / Minimize tappable.
+      if (isMiniHeader(child)) continue;
       restored.push({ el: child, inert: child.inert });
       child.inert = true;
     }
