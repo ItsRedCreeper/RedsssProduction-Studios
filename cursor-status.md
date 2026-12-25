@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 call hangup, join lock, live seats, and ignore rescan)
+**Last updated:** 2026-12-25 (Pass 34 server-switch chrome and pending menu gates)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -128,6 +128,7 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-115** | Med | Live Join and open-call banners still used the 50s seat window | Live join and banners use the 90s answered-call window; ring, recover, and Accept keep 50s |
 | **P34-116** | Med | Open-call realtime had no `CHANNEL_ERROR` recovery | `dm-call-open` remounts after channel errors with a 5s debounce, and inbox/ctrl remounts use the same backoff |
 | **P34-117** | Med | A transient ignore RPC error hung up live 1:1 calls | Ignore RPC errors temp-mute and keep the call; hangup only happens when the check succeeds and returns ignored |
+| **P34-118** | High | Switching servers or going Home kept the previous server’s roles, members, and view-as state | Chrome clears immediately on server change or Home, and Settings, Invite, Create, and the phone server menu stay gated while the new server is pending |
 
 ## Pass 33
 

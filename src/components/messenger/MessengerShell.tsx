@@ -3134,6 +3134,9 @@ export function MessengerShell({
       setChannels([]);
       setCategories([]);
       setMembers([]);
+      setServerRoles([]);
+      setViewAsRoleId(null);
+      setManageableCategoryIds(new Set());
       setPreviewServer(null);
       setPreviewUnavailable(false);
       setLoadedServerId(null);
@@ -3163,14 +3166,19 @@ export function MessengerShell({
     const serverId = activeServerId;
     const supabase = createClient();
     let cancelled = false;
-    // Keep previous server chrome visible until the new one is fully ready,
-    // then swap channels + members + roles in one paint.
     // Soft-refresh of the same server must not blank the chat to "Loading…".
     if (loadedServerId !== serverId) {
       setLoadingChannels(true);
       setTimeoutsReadyFor(null);
       setMembersHydratedFor(null);
-      // Drop prior server's thread index immediately so affordances don't leak.
+      // Drop prior server chrome immediately so phone/mini menus cannot use
+      // the old permission map against the new server.
+      setChannels([]);
+      setCategories([]);
+      setMembers([]);
+      setServerRoles([]);
+      setViewAsRoleId(null);
+      setManageableCategoryIds(new Set());
       setChannelThreads([]);
       setThreadsReadyFor(null);
       setActiveThreadId(null);
@@ -9571,6 +9579,7 @@ export function MessengerShell({
     type?: "text" | "voice";
     categoryId?: string | null;
   }) {
+    if (channelPending) return;
     if (viewAsRoleId || previewMode) {
       setError("Channel management is off while previewing as a role.");
       return;
@@ -9587,6 +9596,7 @@ export function MessengerShell({
   }
 
   function openCreateCategory() {
+    if (channelPending) return;
     if (viewAsRoleId || previewMode) {
       setError("Channel management is off while previewing as a role.");
       return;
@@ -12151,6 +12161,7 @@ export function MessengerShell({
   }
 
   function openInvite() {
+    if (channelPending) return;
     if (isTimedOut) {
       setError("You are timed out.");
       return;
@@ -12163,6 +12174,7 @@ export function MessengerShell({
   }
 
   function openSettings(tab: SettingsTab = "overview") {
+    if (channelPending) return;
     if (!canOpenServerSettings) {
       setError("You don't have permission to open server settings.");
       return;
@@ -12827,7 +12839,7 @@ export function MessengerShell({
             <div className="sm:hidden">
               <ServerHeaderMenu
                 serverName={activeServer.name}
-                interactive={!previewMode}
+                interactive={!previewMode && !channelPending}
                 roles={
                   !previewMode &&
                   (isServerOwner || canManageRoles || !!myPerms.ADMINISTRATOR)
@@ -12839,33 +12851,45 @@ export function MessengerShell({
                     : []
                 }
                 onInvite={
-                  manageUiAllowed && canCreateInvites && !isTimedOut
+                  !channelPending &&
+                  manageUiAllowed &&
+                  canCreateInvites &&
+                  !isTimedOut
                     ? openInvite
                     : undefined
                 }
                 onSettings={
-                  manageUiAllowed && canOpenServerSettings
+                  !channelPending && manageUiAllowed && canOpenServerSettings
                     ? () => openSettings()
                     : undefined
                 }
                 onCreateChannel={
-                  manageUiAllowed && canManageChannels && !isTimedOut
+                  !channelPending &&
+                  manageUiAllowed &&
+                  canManageChannels &&
+                  !isTimedOut
                     ? () => openCreateChannel()
                     : undefined
                 }
                 onCreateCategory={
-                  manageUiAllowed && canManageChannels && !isTimedOut
+                  !channelPending &&
+                  manageUiAllowed &&
+                  canManageChannels &&
+                  !isTimedOut
                     ? openCreateCategory
                     : undefined
                 }
                 onViewAsRole={
+                  !channelPending &&
                   !previewMode &&
                   (isServerOwner || canManageRoles || !!myPerms.ADMINISTRATOR)
                     ? (roleId) => setViewAsRoleId(roleId)
                     : undefined
                 }
                 onLeave={
-                  manageUiAllowed && activeServer.owner_id !== user?.id
+                  !channelPending &&
+                  manageUiAllowed &&
+                  activeServer.owner_id !== user?.id
                     ? () => setLeaveOpen(true)
                     : undefined
                 }
@@ -12873,7 +12897,7 @@ export function MessengerShell({
             </div>
           )}
 
-          {viewAsRoleId && activeServer && !previewMode && (
+          {viewAsRoleId && activeServer && !previewMode && !channelPending && (
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2">
               <p className="text-xs font-medium text-amber-100 sm:text-sm">
                 Previewing as{" "}
