@@ -270,6 +270,8 @@ export function ServerSettingsModal({
       created_at: string;
       username?: string;
       banned_by?: string | null;
+      banned_by_position?: number | null;
+      banned_by_is_owner?: boolean | null;
     }[]
   >([]);
   const [manageableCategoryIds, setManageableCategoryIds] = useState<Set<string>>(
@@ -439,7 +441,9 @@ export function ServerSettingsModal({
             .order("name", { ascending: true }),
           supabase
             .from("server_bans")
-            .select("user_id, reason, expires_at, created_at, banned_by")
+            .select(
+              "user_id, reason, expires_at, created_at, banned_by, banned_by_position, banned_by_is_owner",
+            )
             .eq("server_id", server.id)
             .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
             .order("created_at", { ascending: false }),
@@ -1355,15 +1359,39 @@ export function ServerSettingsModal({
     return canModerateMember(roles, actorRoleIds, member.roleIds, { isOwner });
   }
 
-  function canUnbanRow(ban: { banned_by?: string | null }) {
+  function actorTopRolePosition() {
+    const defaultId = roles.find((role) => role.is_default)?.id;
+    const ids = new Set(actorRoleIds);
+    if (defaultId) ids.add(defaultId);
+    return roles.reduce(
+      (max, role) => (ids.has(role.id) ? Math.max(max, role.position) : max),
+      -1,
+    );
+  }
+
+  function canUnbanRow(ban: {
+    banned_by?: string | null;
+    banned_by_position?: number | null;
+    banned_by_is_owner?: boolean | null;
+  }) {
     if (writesLocked) return false;
     if (!(canBanMembers || isOwner)) return false;
     if (isOwner || actorPerms.ADMINISTRATOR) return true;
-    if (!ban.banned_by || ban.banned_by === userId) return true;
-    if (ban.banned_by === server.owner_id) return false;
-    const banner = members.find((member) => member.user_id === ban.banned_by);
-    if (!banner) return true;
-    return canModerateMember(roles, actorRoleIds, banner.roleIds, { isOwner });
+    if (ban.banned_by === userId) return true;
+    if (
+      ban.banned_by_is_owner ||
+      (ban.banned_by && ban.banned_by === server.owner_id)
+    ) {
+      return false;
+    }
+    const banner = ban.banned_by
+      ? members.find((member) => member.user_id === ban.banned_by)
+      : undefined;
+    if (banner) {
+      return canModerateMember(roles, actorRoleIds, banner.roleIds, { isOwner });
+    }
+    if (ban.banned_by_position == null) return false;
+    return actorTopRolePosition() > ban.banned_by_position;
   }
 
   function canDeleteInviteRow(invite: Invite) {
@@ -1797,6 +1825,7 @@ export function ServerSettingsModal({
   }
 
   async function copyInvite(code: string) {
+    if (rejectIfWritesLocked()) return;
     try {
       await navigator.clipboard.writeText(inviteUrl(code));
       setCopiedCode(code);
@@ -3753,12 +3782,15 @@ export function ServerSettingsModal({
                     >
                       <div className="flex flex-wrap items-center gap-2">
                         <code className="min-w-0 flex-1 truncate text-sm text-[var(--ms-text)]">
-                          {inviteUrl(invite.code)}
+                          {writesLocked
+                            ? "Invite links are hidden while you are timed out."
+                            : inviteUrl(invite.code)}
                         </code>
                         <button
                           type="button"
+                          disabled={writesLocked}
                           onClick={() => void copyInvite(invite.code)}
-                          className="inline-flex items-center gap-1 rounded-md bg-[#3f4147] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#4e5058]"
+                          className="inline-flex items-center gap-1 rounded-md bg-[#3f4147] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#4e5058] disabled:opacity-50"
                         >
                           {copiedCode === invite.code ? (
                             <Check className="h-3.5 w-3.5" strokeWidth={2} />

@@ -63,6 +63,8 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-48** | High | Invite People could copy another server’s invite link | Opening or switching servers clears the previous invite code and friends list |
 | **P35-49** | Med | Minimized mini burned `?msg=` while hidden, `?thread=` did not open voice chat, and failed thread loads stalled jumps | Highlight requires a visible node, `?thread=` opens voice chat, and thread load errors stop paging |
 | **P35-50** | Med | Failed presence polls left watched users Online, and stale fully-manageable category ids could linger | Poll errors fail closed to Offline, and manageable-category loads ignore stale results |
+| **P35-51** | Med | Timed-out members could still copy invite links from Server Settings | Invite reads, URLs, and Copy stay closed while timed out |
+| **P35-52** | Med | Lower mods could unban after the original banner left | Bans store the banner rank, and unban still requires outranking that stored banner |
 
 ## Pass 34
 

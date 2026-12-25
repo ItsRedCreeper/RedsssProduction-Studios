@@ -66,6 +66,8 @@ export type Database = {
           server_id: string
           user_id: string
           banned_by: string | null
+          banned_by_position: number | null
+          banned_by_is_owner: boolean
           reason: string | null
           delete_message_seconds: number
           expires_at: string | null
@@ -75,6 +77,8 @@ export type Database = {
           server_id: string
           user_id: string
           banned_by?: string | null
+          banned_by_position?: number | null
+          banned_by_is_owner?: boolean
           reason?: string | null
           delete_message_seconds?: number
           expires_at?: string | null
