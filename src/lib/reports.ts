@@ -257,6 +257,18 @@ export function validateCategoryDetails(
     if (!d.expected.trim()) return "Expected behavior is required.";
     if (!d.actual.trim()) return "Actual behavior is required.";
     if (!d.location.trim()) return "Location is required.";
+    if (d.steps.trim().length > 4000) {
+      return "Steps must be 4000 characters or fewer.";
+    }
+    if (d.expected.trim().length > 2000) {
+      return "Expected behavior must be 2000 characters or fewer.";
+    }
+    if (d.actual.trim().length > 2000) {
+      return "Actual behavior must be 2000 characters or fewer.";
+    }
+    if (d.location.trim().length > 200) {
+      return "Location must be 200 characters or fewer.";
+    }
     return null;
   }
   if (category === "player") {
@@ -266,6 +278,15 @@ export function validateCategoryDetails(
     }
     if (!d.what_happened.trim()) return "What happened is required.";
     if (!d.context.trim()) return "Where / context is required.";
+    if (d.reported_username.trim().length > 64) {
+      return "Username must be 64 characters or fewer.";
+    }
+    if (d.what_happened.trim().length > 4000) {
+      return "What happened must be 4000 characters or fewer.";
+    }
+    if (d.context.trim().length > 200) {
+      return "Where / context must be 200 characters or fewer.";
+    }
     return null;
   }
   return null;
@@ -361,24 +382,35 @@ export async function loadReports(opts: {
 
   const authors = await loadAuthorsByIds(rows.map((row) => row.user_id));
 
-  const [{ data: votes }, { data: comments }, { data: myVotes }, { data: atts }] =
-    await Promise.all([
-      supabase
-        .from("report_votes")
-        .select("report_id, direction")
-        .in("report_id", ids),
-      supabase.from("report_comments").select("report_id").in("report_id", ids),
-      supabase
-        .from("report_votes")
-        .select("report_id, direction")
-        .eq("user_id", opts.viewerId)
-        .in("report_id", ids),
-      supabase
-        .from("report_attachments")
-        .select("report_id, comment_id")
-        .in("report_id", ids)
-        .is("comment_id", null),
-    ]);
+  const [
+    { data: votes, error: votesError },
+    { data: comments, error: commentsError },
+    { data: myVotes, error: myVotesError },
+    { data: atts, error: attsError },
+  ] = await Promise.all([
+    supabase
+      .from("report_votes")
+      .select("report_id, direction")
+      .in("report_id", ids),
+    supabase.from("report_comments").select("report_id").in("report_id", ids),
+    supabase
+      .from("report_votes")
+      .select("report_id, direction")
+      .eq("user_id", opts.viewerId)
+      .in("report_id", ids),
+    supabase
+      .from("report_attachments")
+      .select("report_id, comment_id")
+      .in("report_id", ids)
+      .is("comment_id", null),
+  ]);
+  const listError =
+    votesError?.message ||
+    commentsError?.message ||
+    myVotesError?.message ||
+    attsError?.message ||
+    null;
+  if (listError) return { reports: [], error: listError };
 
   const { up: upvoteCounts, down: downvoteCounts } = tallyVotes(
     (votes ?? []) as VoteRow[],

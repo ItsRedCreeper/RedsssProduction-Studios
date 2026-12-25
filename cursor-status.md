@@ -72,6 +72,9 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-57** | High | DM `@` mentions were dropped if send finished after a chat switch | The abort-after-insert path now calls `notify_dm_mentions` with the saved message |
 | **P35-58** | High | Inbound ignore hid channel and group-DM mention/reply pings while those messages stayed visible | Channel and group pings hide only outbound ignore and either-side block; 1:1 still uses either-side ignore |
 | **P35-59** | High | An open thread cleared mention/reply inbox rows while the tab was unfocused | Thread mark-read waits for a visible focused tab and retries on the attention wake |
+| **P35-60** | Med | Max-length report extras could exceed the 12000-byte cap | Extra fields keep the form character caps, and the byte cap covers worst-case UTF-8 |
+| **P35-61** | Med | Report comment `created_at` was client-writable | Insert stamps `created_at`, and clients can insert only report, user, and body |
+| **P35-62** | Low | Reports list treated vote, comment, and attachment query failures as empty | The list load fails when any of those count queries error |
 
 ## Pass 34
 
