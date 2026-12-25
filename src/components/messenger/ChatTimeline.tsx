@@ -595,11 +595,15 @@ export function ChatTimeline({
                         : () => onMarkUnread(message)
                     }
                     onCreateThread={
-                      readOnly ||
-                      lockedMessageIds?.has(message.id) ||
                       !onCreateThread
                         ? undefined
-                        : () => onCreateThread(message)
+                        : lockedMessageIds?.has(message.id)
+                          ? threadIdByStarterMessageId?.[message.id]
+                            ? () => onCreateThread(message)
+                            : undefined
+                          : readOnly
+                            ? undefined
+                            : () => onCreateThread(message)
                     }
                     existingThreadId={
                       threadIdByStarterMessageId?.[message.id] ?? null

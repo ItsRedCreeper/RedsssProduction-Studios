@@ -888,6 +888,7 @@ export function MessengerShell({
   const reactionMutatedAtRef = useRef(new Map<string, number>());
   const reactionDeletedAtRef = useRef(new Map<string, number>());
   const threadReloadSeqRef = useRef(0);
+  const threadOpenKeyRef = useRef<string | null>(null);
   const olderChannelSeqRef = useRef(0);
   const olderDmSeqRef = useRef(0);
   const rolesReloadRequest = useRef(0);
@@ -8247,7 +8248,10 @@ export function MessengerShell({
 
   // Channel pages omit thread replies, so load the open thread on its own.
   useEffect(() => {
-    if (!activeThreadId || !activeChannelId || previewMode) return;
+    if (!activeThreadId || !activeChannelId || previewMode) {
+      threadOpenKeyRef.current = null;
+      return;
+    }
     const channelId = activeChannelId;
     const threadId = activeThreadId;
     let cancelled = false;
@@ -8257,8 +8261,12 @@ export function MessengerShell({
       threadReloadSeqRef.current === threadSeq &&
       activeChannelRef.current === channelId &&
       activeThreadIdRef.current === threadId;
-    setOpenThreadStarter(null);
-    setThreadMessagesLoadedFor(null);
+    const threadKey = `${channelId}:${threadId}`;
+    if (threadOpenKeyRef.current !== threadKey) {
+      threadOpenKeyRef.current = threadKey;
+      setOpenThreadStarter(null);
+      setThreadMessagesLoadedFor(null);
+    }
     void (async () => {
       const fetchStartedAt = Date.now();
       const result = await loadThreadMessages(channelId, threadId);
@@ -8432,7 +8440,15 @@ export function MessengerShell({
     return () => {
       cancelled = true;
     };
-  }, [activeThreadId, activeChannelId, previewMode, channelThreads, reconnectTick]);
+  }, [
+    activeThreadId,
+    activeChannelId,
+    previewMode,
+    reconnectTick,
+    channelThreads.find((thread) => thread.id === activeThreadId)
+      ?.starter_message_id,
+    channelThreads.find((thread) => thread.id === activeThreadId)?.archived,
+  ]);
 
   const loadOlderDm = useCallback(async () => {
     if (
@@ -11579,14 +11595,6 @@ export function MessengerShell({
 
   async function createThreadFromMessage(message: ChatMessage) {
     if (viewAsRoleId || previewMode) return;
-    if (isTimedOut) {
-      setError("You are timed out in this server.");
-      return;
-    }
-    if (!canSendMessages) {
-      setError("You don't have permission to send messages.");
-      return;
-    }
     if (!user || !activeServer || !activeChannelId) return;
     if (creatingThreadRef.current) return;
     const existing = channelThreads.find(
@@ -11594,6 +11602,14 @@ export function MessengerShell({
     );
     if (existing) {
       setActiveThreadId(existing.id);
+      return;
+    }
+    if (isTimedOut) {
+      setError("You are timed out in this server.");
+      return;
+    }
+    if (!canSendMessages) {
+      setError("You don't have permission to send messages.");
       return;
     }
     creatingThreadRef.current = true;
@@ -13258,11 +13274,7 @@ export function MessengerShell({
                     : (message) => void markMessageUnread(message)
                 }
                 onCreateThread={
-                  previewMode ||
-                  viewAsRoleId ||
-                  activeThreadId ||
-                  isTimedOut ||
-                  !canSendMessages
+                  previewMode || viewAsRoleId || activeThreadId
                     ? undefined
                     : (message) => void createThreadFromMessage(message)
                 }

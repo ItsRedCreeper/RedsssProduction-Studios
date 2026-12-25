@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 DM pins and read-only message actions)
+**Last updated:** 2026-12-25 (Pass 34 archived Open Thread and starter reloads)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -89,6 +89,8 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-74** | High | Ignored or unavailable 1:1s still loaded pins and could show a pin count | Pins hide, the panel closes, and the DM pin fetch skips while the 1:1 is unavailable or still checking |
 | **P34-75** | Med | Blocked 1:1 action menus still offered write actions | The DM timeline is read-only while a 1:1 is blocked, ignored, or still checking; Copy Text stays available |
 | **P34-76** | Low | View-only channels still showed Reply, Edit, and Create Thread | Those actions hide without Send Messages; Copy, Forward, and Pin keep their own permission gates |
+| **P34-77** | High | Archived starters could not be opened from the message menu | Locked archived starters keep Open Thread while write actions stay locked |
+| **P34-78** | Med | Thread-list reloads dropped an off-page starter | The thread loader keys on the open thread and keeps the current starter until the replacement load finishes |
 
 ## Pass 33
 

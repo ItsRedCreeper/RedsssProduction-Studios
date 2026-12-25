@@ -990,7 +990,10 @@ export function MessageItem({
                   Forward
                 </button>
               )}
-              {canWrite && onCreateThread && !message.is_system && !message.thread_id && (
+              {onCreateThread &&
+              !message.is_system &&
+              !message.thread_id &&
+              (existingThreadId || canWrite) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1078,6 +1081,18 @@ export function MessageItem({
               )}
             </button>
           </HoverTip>
+          {onCreateThread && existingThreadId ? (
+            <HoverTip label="Open Thread" delayMs={40}>
+              <button
+                type="button"
+                onClick={() => onCreateThread(message)}
+                className="p-1.5 text-[#b5bac1] transition-colors hover:bg-[var(--ms-sidebar)] hover:text-foreground"
+                aria-label="Open Thread"
+              >
+                <MessagesSquare className="h-4 w-4" strokeWidth={1.75} />
+              </button>
+            </HoverTip>
+          ) : null}
         </div>
       ) : null}
     </article>
