@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { isSiteOwnerUserId } from "@/lib/site-owner";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -410,7 +411,9 @@ export function ReportsPage() {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const lightboxRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(!!lightboxUrl, () => setLightboxUrl(null));
+  useFocusTrap(!!lightboxUrl, lightboxRef);
   const detailIdRef = useRef<string | null>(null);
   const editingRef = useRef(false);
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1721,6 +1724,7 @@ export function ReportsPage() {
 
       {lightboxUrl ? (
         <div
+          ref={lightboxRef}
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4"
           role="dialog"
           aria-modal="true"

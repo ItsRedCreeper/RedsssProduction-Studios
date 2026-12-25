@@ -12,6 +12,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import { HoverTip } from "@/components/ui/HoverTip";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 
 type ServerHeaderMenuProps = {
   serverName: string;
@@ -47,6 +48,11 @@ export function ServerHeaderMenu({
     setViewAsOpen(false);
   }, [serverName, pathname]);
 
+  useEscapeToClose(open, () => {
+    setOpen(false);
+    setViewAsOpen(false);
+  });
+
   useEffect(() => {
     if (!open) return;
     function onPointerDown(event: MouseEvent) {
@@ -55,17 +61,9 @@ export function ServerHeaderMenu({
         setViewAsOpen(false);
       }
     }
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setOpen(false);
-        setViewAsOpen(false);
-      }
-    }
     window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
     };
   }, [open]);
 

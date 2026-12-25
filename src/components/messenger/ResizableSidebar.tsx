@@ -3,6 +3,7 @@
 import {
   useEffect,
   useRef,
+  useState,
   type PointerEvent,
   type ReactNode,
 } from "react";
@@ -43,9 +44,21 @@ export function ResizableSidebar({
   const previouslyFocused = useRef<HTMLElement | null>(null);
   const onMobileCloseRef = useRef(onMobileClose);
   onMobileCloseRef.current = onMobileClose;
+  const [phoneSheet, setPhoneSheet] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      window.matchMedia("(max-width: 639px)").matches,
+  );
 
   useEffect(() => {
-    if (!mobileOpen || !onMobileCloseRef.current) return;
+    const mq = window.matchMedia("(max-width: 639px)");
+    const sync = () => setPhoneSheet(mq.matches);
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  useEffect(() => {
+    if (!mobileOpen || !phoneSheet || !onMobileCloseRef.current) return;
     previouslyFocused.current =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -89,7 +102,7 @@ export function ResizableSidebar({
       window.removeEventListener("keydown", onKey);
       previouslyFocused.current?.focus();
     };
-  }, [mobileOpen]);
+  }, [mobileOpen, phoneSheet]);
 
   return (
     <>

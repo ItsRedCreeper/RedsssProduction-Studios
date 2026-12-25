@@ -11,6 +11,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { useAudioDevices } from "@/hooks/useAudioDevices";
 import { useVoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
 import { useMediaQualityPrefs } from "@/hooks/useMediaQualityPrefs";
@@ -2423,7 +2424,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     };
   }, [incoming, connection, startIncomingAlerts, stopIncomingAlerts]);
 
+  const incomingDialogRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(!!incoming && !connection, declineCall);
+  useFocusTrap(!!incoming && !connection, incomingDialogRef);
 
   // Mute blocked/ignored peers in group calls; hang up 1:1 when either side blocks/ignores.
   useEffect(() => {
@@ -3253,8 +3256,16 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     <CallSessionContext.Provider value={value}>
       {children}
       {incoming && !connection ? (
-        <div className="fixed inset-0 z-[140] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-sm rounded-lg border border-[var(--ms-border)] bg-[var(--ms-chat)] p-6 shadow-2xl">
+        <div
+          className="fixed inset-0 z-[140] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="incoming-call-title"
+        >
+          <div
+            ref={incomingDialogRef}
+            className="w-full max-w-sm rounded-lg border border-[var(--ms-border)] bg-[var(--ms-chat)] p-6 shadow-2xl"
+          >
             <div className="flex flex-col items-center text-center">
               <div className="relative mb-4 flex h-16 w-16 items-center justify-center">
                 <span className="absolute inset-0 animate-ping rounded-full bg-[var(--ms-connected)]/30" />
@@ -3270,7 +3281,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
                   )}
                 </span>
               </div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-[var(--ms-text-muted)]">
+              <p
+                id="incoming-call-title"
+                className="text-xs font-semibold uppercase tracking-wide text-[var(--ms-text-muted)]"
+              >
                 Incoming call
               </p>
               <p className="mt-2 text-xl font-semibold text-white">

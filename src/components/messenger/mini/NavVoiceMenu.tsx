@@ -42,14 +42,9 @@ export function NavVoiceMenu({
       if (anchorRef.current?.contains(target)) return;
       onClose();
     }
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
     window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKey);
     };
   }, [open, onClose, anchorRef]);
 

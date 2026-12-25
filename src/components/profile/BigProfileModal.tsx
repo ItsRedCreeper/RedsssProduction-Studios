@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { loadFriendNote, saveFriendNote } from "@/lib/friendNotes";
 import {
   loadFavoriteFriendIds,
@@ -121,7 +122,9 @@ export function BigProfileModal({
 }: BigProfileModalProps) {
   const router = useRouter();
   const mini = useOptionalMiniMessenger();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(true, onClose);
+  useFocusTrap(true, dialogRef);
   const restricted = ready.restricted;
   const shownName = displayName || profile.username;
   const feedPresence = useUserPresence(profile.id);
@@ -425,6 +428,7 @@ export function BigProfileModal({
 
   return (
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-[100] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"

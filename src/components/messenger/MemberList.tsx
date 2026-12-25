@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { forwardRef, useEffect, useMemo, useState } from "react";
 import { Crown } from "lucide-react";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { isPresenceOnline } from "@/components/messenger/data";
@@ -33,7 +33,11 @@ type MemberListProps = {
   /** True while block/ignore lists are still loading. */
   loading?: boolean;
   className?: string;
+  /** Phone/tablet overlay sheet. */
+  sheet?: boolean;
 };
+
+
 
 type MemberGroup = {
   key: string;
@@ -118,7 +122,7 @@ function MemberButton({
   );
 }
 
-export function MemberList({
+export const MemberList = forwardRef<HTMLElement, MemberListProps>(function MemberList({
   members,
   roles,
   ownerId,
@@ -129,7 +133,8 @@ export function MemberList({
   hideLivePresence = false,
   loading = false,
   className = "",
-}: MemberListProps) {
+  sheet = false,
+}, ref) {
   void typingUserIdsKey;
   const profileUi = useOptionalProfileUi();
   const feed = useOptionalPresenceFeed();
@@ -272,7 +277,13 @@ export function MemberList({
   }
 
   return (
-    <aside className={`flex w-60 shrink-0 flex-col bg-[var(--ms-sidebar)] ${className}`}>
+    <aside
+      ref={ref}
+      role={sheet ? "dialog" : undefined}
+      aria-modal={sheet ? true : undefined}
+      aria-label={sheet ? "Members" : undefined}
+      className={`flex w-60 shrink-0 flex-col bg-[var(--ms-sidebar)] ${className}`}
+    >
       <div className="messenger-header flex h-11 shrink-0 items-center bg-[var(--ms-sidebar)] px-3 text-sm font-semibold text-white">
         Members
       </div>
@@ -287,4 +298,4 @@ export function MemberList({
       </div>
     </aside>
   );
-}
+});

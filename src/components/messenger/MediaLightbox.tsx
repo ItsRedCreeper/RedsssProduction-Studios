@@ -19,6 +19,7 @@ import {
 import type { MessageAttachment } from "@/lib/message-media";
 import { isImageMime, isVideoMime } from "@/lib/message-media";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 
 type MediaLightboxProps = {
   items: MessageAttachment[];
@@ -55,7 +56,9 @@ export function MediaLightbox({
     setOffset({ x: 0, y: 0 });
   }, [index, current?.url]);
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(true, onClose);
+  useFocusTrap(true, dialogRef);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -182,7 +185,13 @@ export function MediaLightbox({
   }
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center">
+    <div
+      ref={dialogRef}
+      className="fixed inset-0 z-[100] flex items-center justify-center"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Media viewer"
+    >
       <button
         type="button"
         className="absolute inset-0 bg-black/90"

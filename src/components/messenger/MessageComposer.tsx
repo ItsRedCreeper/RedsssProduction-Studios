@@ -451,13 +451,14 @@ export function MessageComposer({
 
   // Escape while emoji/gif/sticker search is focused (outside the textarea).
   useEffect(() => {
-    if (!emojiOpen && !gifOpen && !stickerOpen) return;
+    if (!emojiOpen && !gifOpen && !stickerOpen && !attachMenuOpen) return;
     return pushOverlayEscape(() => {
       setEmojiOpen(false);
       setGifOpen(false);
       setStickerOpen(false);
+      setAttachMenuOpen(false);
     });
-  }, [emojiOpen, gifOpen, stickerOpen]);
+  }, [emojiOpen, gifOpen, stickerOpen, attachMenuOpen]);
 
   useLayoutEffect(() => {
     if (!emojiOpen && !gifOpen && !stickerOpen) {
@@ -1171,12 +1172,16 @@ export function MessageComposer({
                     return;
                   }
                 }
-                if (event.key === "Escape" && (emojiOpen || gifOpen || stickerOpen)) {
+                if (
+                  event.key === "Escape" &&
+                  (emojiOpen || gifOpen || stickerOpen || attachMenuOpen)
+                ) {
                   event.preventDefault();
                   event.stopPropagation();
                   setEmojiOpen(false);
                   setGifOpen(false);
                   setStickerOpen(false);
+                  setAttachMenuOpen(false);
                   return;
                 }
                 if (

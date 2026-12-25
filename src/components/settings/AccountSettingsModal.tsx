@@ -6,6 +6,7 @@ import { X } from "lucide-react";
 import { PasswordInput } from "@/components/ui/PasswordInput";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { PASSWORD_MAX, PASSWORD_MIN } from "@/lib/field-limits";
 import { createClient } from "@/lib/supabase/client";
 import { PasswordResetOwnerPanel } from "@/components/settings/PasswordResetOwnerPanel";
@@ -232,12 +233,14 @@ export function AccountSettingsModal({
     onClose();
   }
 
+  const settingsDialogRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(
     open && !disconnectConfirmOpen && !googleBusy,
     () => {
       void handleClose();
     },
   );
+  useFocusTrap(open && !disconnectConfirmOpen, settingsDialogRef);
 
   if (!open) return null;
 
@@ -499,6 +502,7 @@ export function AccountSettingsModal({
         }}
       />
       <div
+        ref={settingsDialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="account-settings-title"

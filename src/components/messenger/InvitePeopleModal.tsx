@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, Copy, Link2, UserPlus, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import {
@@ -13,6 +13,7 @@ import { LiveStatusDot } from "@/components/presence/LiveStatusDot";
 import { loadBlockedIds } from "@/lib/blocking";
 import { loadIgnoredIds } from "@/lib/ignoring";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import type { Server } from "@/components/messenger/types";
 
 type FriendRow = {
@@ -131,7 +132,9 @@ export function InvitePeopleModal({
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(open, onClose);
+  useFocusTrap(open, dialogRef);
 
   useEffect(() => {
     if (!open) return;
@@ -381,6 +384,7 @@ export function InvitePeopleModal({
         onClick={onClose}
       />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="invite-people-title"

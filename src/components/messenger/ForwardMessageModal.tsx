@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import type { Channel, DmThread, Server } from "@/components/messenger/types";
 
 type ForwardMessageModalProps = {
@@ -34,7 +35,9 @@ export function ForwardMessageModal({
   }, [open]);
   const q = query.trim().toLowerCase();
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(open, onClose);
+  useFocusTrap(open, dialogRef);
 
   const channelOptions = useMemo(() => {
     const out: { id: string; label: string; serverId: string }[] = [];
@@ -66,9 +69,15 @@ export function ForwardMessageModal({
         aria-label="Close"
         onClick={onClose}
       />
-      <div className="relative z-10 w-full max-w-md overflow-hidden rounded-2xl border border-white/[0.08] bg-[var(--ms-chat)] shadow-2xl ring-1 ring-accent/15">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="forward-message-title"
+        className="relative z-10 w-full max-w-md overflow-hidden rounded-2xl border border-white/[0.08] bg-[var(--ms-chat)] shadow-2xl ring-1 ring-accent/15"
+      >
         <div className="flex items-center justify-between border-b border-black/30 px-4 py-3">
-          <h2 className="text-base font-semibold text-white">Forward Message</h2>
+          <h2 id="forward-message-title" className="text-base font-semibold text-white">Forward Message</h2>
           <button
             type="button"
             onClick={onClose}

@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import {
   Check,
   ChevronDown,
@@ -590,7 +591,9 @@ export function ServerSettingsModal({
     onClose();
   }
 
-  useEscapeToClose(open, requestClose);
+  const settingsDialogRef = useRef<HTMLDivElement | null>(null);
+  useEscapeToClose(open && !iconCropFile, requestClose);
+  useFocusTrap(open && !iconCropFile, settingsDialogRef);
 
   const channelCategoryPicked = useRef(false);
   useEffect(() => {
@@ -2406,6 +2409,7 @@ export function ServerSettingsModal({
         }}
       />
       <div
+        ref={settingsDialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="server-settings-title"

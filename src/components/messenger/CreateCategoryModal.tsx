@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { FolderPlus, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -8,6 +8,7 @@ import {
   CATEGORY_NAME_MIN,
 } from "@/lib/field-limits";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import type { Category } from "@/components/messenger/types";
 
 type CreateCategoryModalProps = {
@@ -35,7 +36,9 @@ export function CreateCategoryModal({
     setError(null);
   }, [open]);
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(open, onClose);
+  useFocusTrap(open, dialogRef);
 
   if (!open) return null;
 
@@ -80,6 +83,7 @@ export function CreateCategoryModal({
         onClick={onClose}
       />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="create-category-title"

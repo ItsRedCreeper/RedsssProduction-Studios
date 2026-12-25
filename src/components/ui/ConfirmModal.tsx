@@ -1,7 +1,8 @@
 "use client";
 
-import { type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 
 type ConfirmModalProps = {
   open: boolean;
@@ -26,9 +27,11 @@ export function ConfirmModal({
   onConfirm,
   onCancel,
 }: ConfirmModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(open, () => {
     if (!busy) onCancel();
   });
+  useFocusTrap(open, dialogRef);
 
   if (!open) return null;
 
@@ -41,7 +44,10 @@ export function ConfirmModal({
         onClick={onCancel}
         disabled={busy}
       />
-      <div className="relative w-full max-w-md rounded-lg border border-border bg-[#111214] p-5 shadow-2xl shadow-black/50">
+      <div
+        ref={dialogRef}
+        className="relative w-full max-w-md rounded-lg border border-border bg-[#111214] p-5 shadow-2xl shadow-black/50"
+      >
         <h2 className="text-base font-semibold text-white">{title}</h2>
         {description && (
           <div className="mt-2 text-sm text-[#b5bac1]">{description}</div>

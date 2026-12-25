@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useOptionalMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import {
   Bell,
   Check,
@@ -197,7 +198,9 @@ export function NotificationsPanel({
     onUnreadChange?.(bellCount);
   }, [bellCount, onUnreadChange]);
 
+  const panelRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(open, onClose);
+  useFocusTrap(open, panelRef);
 
   if (!open) return null;
 
@@ -489,7 +492,10 @@ export function NotificationsPanel({
         aria-label="Close notifications"
         onClick={onClose}
       />
-      <div className="absolute right-3 top-14 flex max-h-[min(80vh,32rem)] w-[min(100vw-1.5rem,24rem)] flex-col overflow-hidden rounded-lg border border-[var(--ms-border)] bg-[#111214] shadow-2xl shadow-black/50 sm:right-5">
+      <div
+        ref={panelRef}
+        className="absolute right-3 top-14 flex max-h-[min(80vh,32rem)] w-[min(100vw-1.5rem,24rem)] flex-col overflow-hidden rounded-lg border border-[var(--ms-border)] bg-[#111214] shadow-2xl shadow-black/50 sm:right-5"
+      >
         <div className="flex shrink-0 items-center gap-2 border-b border-[var(--ms-border)] px-3 py-2.5">
           <Bell className="h-4 w-4 text-accent" strokeWidth={1.75} />
           <h2 className="flex-1 text-sm font-semibold text-foreground">

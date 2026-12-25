@@ -24,6 +24,7 @@ import {
   type Permission,
 } from "@/lib/permissions";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import type { Category, Channel, Role } from "@/components/messenger/types";
 
 const SLOWMODE_OPTIONS = [
@@ -198,7 +199,9 @@ export function EditChannelModal({
     onClose();
   }
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(open, requestClose);
+  useFocusTrap(open && !!channel, dialogRef);
 
   if (!open || !channel) return null;
 
@@ -461,6 +464,7 @@ export function EditChannelModal({
         onClick={requestClose}
       />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="edit-channel-title"

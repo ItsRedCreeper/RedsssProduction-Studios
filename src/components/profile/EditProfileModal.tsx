@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ImagePlus, Trash2, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { uploadProfileAsset, type FriendProfile } from "@/lib/friends";
 import {
   BIO_MAX,
@@ -98,7 +99,9 @@ export function EditProfileModal({
   }
 
   // Stacked Escape — crop modal (z higher) registers later when open.
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(open && !crop, requestClose);
+  useFocusTrap(open && !crop, dialogRef);
 
   if (!open) return null;
 
@@ -204,7 +207,12 @@ export function EditProfileModal({
   }
 
   return (
-    <div className="fixed inset-0 z-[105] flex items-center justify-center p-4" role="dialog" aria-modal="true">
+    <div
+      ref={dialogRef}
+      className="fixed inset-0 z-[105] flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+    >
       <button
         type="button"
         className="absolute inset-0 bg-black/75"

@@ -251,6 +251,8 @@ export function CallOverlay({
   threadOpen = false,
   extraBanner = false,
   discover = false,
+  rightInsetPx = 0,
+  rightColumnOverlay = false,
 }: {
   /** Keep the stage inside mini messenger instead of covering the page. */
   contained?: boolean;
@@ -261,9 +263,25 @@ export function CallOverlay({
   extraBanner?: boolean;
   /** Discover hero search and phone category chips sit under the default bar. */
   discover?: boolean;
+  /** Desktop member-list or voice-chat width so the minimized bar stays in the chat column. */
+  rightInsetPx?: number;
+  /** Phone/tablet member or voice-chat sheets are covering chat. */
+  rightColumnOverlay?: boolean;
 }) {
   const call = useCallSession();
+  const [desktopLists, setDesktopLists] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      window.matchMedia("(min-width: 1024px)").matches,
+  );
   const [peerNames, setPeerNames] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const sync = () => setDesktopLists(mq.matches);
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [pageShareKey, setPageShareKey] = useState<string | null>(null);
   const focusedHadMediaRef = useRef(false);
@@ -459,13 +477,16 @@ export function CallOverlay({
     });
     return (
       <div
-        className={`absolute z-40 w-auto max-w-[18rem] overflow-hidden rounded-2xl border border-white/[0.08] bg-[var(--ms-rail)]/95 shadow-xl shadow-black/50 ring-1 ring-accent/15 backdrop-blur-sm top-[var(--call-bar-top)] sm:left-auto sm:right-3 sm:top-[var(--call-bar-top-sm)] sm:w-[min(100%-1.5rem,18rem)] sm:max-w-none ${
-          contained ? "left-2 right-2" : "left-14 right-2"
-        }`}
+        className={`absolute w-auto max-w-[18rem] overflow-hidden rounded-2xl border border-white/[0.08] bg-[var(--ms-rail)]/95 shadow-xl shadow-black/50 ring-1 ring-accent/15 backdrop-blur-sm top-[var(--call-bar-top)] sm:left-auto sm:right-3 sm:top-[var(--call-bar-top-sm)] sm:w-[min(100%-1.5rem,18rem)] sm:max-w-none ${
+          rightColumnOverlay ? "z-10" : "z-40"
+        } ${contained ? "left-2 right-2" : "left-14 right-2"}`}
         style={
           {
             "--call-bar-top": `${barTop.mobile}rem`,
             "--call-bar-top-sm": `${barTop.desktop}rem`,
+            ...(desktopLists && !contained && rightInsetPx > 0
+              ? { right: `calc(0.75rem + ${rightInsetPx}px)` }
+              : {}),
           } as CSSProperties
         }
       >

@@ -98,6 +98,7 @@ export function Navbar() {
   const navLinks = navLinksForViewer(!!user || profileLoading);
 
   useEscapeToClose(navOpen, () => setNavOpen(false));
+  useEscapeToClose(voiceMenuOpen, () => setVoiceMenuOpen(false));
 
   useEffect(() => {
     setNavOpen(false);
@@ -361,6 +362,7 @@ export function Navbar() {
                     aria-expanded={notificationsOpen}
                     onClick={() => {
                       setNavOpen(false);
+                      setVoiceMenuOpen(false);
                       if (profileUi.friendsOpen) profileUi.closeFriends();
                       if (accountSettingsOpen) setAccountSettingsOpen(false);
                       setNotificationsOpen((open) => !open);
@@ -389,6 +391,7 @@ export function Navbar() {
                     aria-expanded={profileUi.friendsOpen}
                     onClick={() => {
                       setNavOpen(false);
+                      setVoiceMenuOpen(false);
                       setNotificationsOpen(false);
                       if (accountSettingsOpen) setAccountSettingsOpen(false);
                       if (profileUi.friendsOpen) profileUi.closeFriends();
@@ -416,6 +419,7 @@ export function Navbar() {
                       aria-expanded={accountSettingsOpen}
                       onClick={() => {
                         setNavOpen(false);
+                        setVoiceMenuOpen(false);
                         setNotificationsOpen(false);
                         if (profileUi.friendsOpen) profileUi.closeFriends();
                         setAccountSettingsOpen((open) => !open);

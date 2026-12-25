@@ -1,10 +1,11 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { UserIdentity } from "@supabase/supabase-js";
 import { PasswordInput } from "@/components/ui/PasswordInput";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import {
   clearPendingGoogleLinkCookie,
   hasPendingGoogleLinkCookie,
@@ -86,6 +87,8 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
   const [googleLinkPrompt, setGoogleLinkPrompt] = useState(false);
   const [googleLinkUnverified, setGoogleLinkUnverified] = useState(false);
   const [googleLinkBusy, setGoogleLinkBusy] = useState(false);
+  const googleLinkDialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(googleLinkUnverified, googleLinkDialogRef);
 
   useEffect(() => {
     const mapped = messageForAuthError(searchParams.get("error"));
@@ -676,7 +679,10 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
     {googleLinkUnverified ? (
       <div className="fixed inset-0 z-[110] flex items-center justify-center p-4" role="dialog" aria-modal="true">
         <div className="absolute inset-0 bg-black/70" />
-        <div className="relative w-full max-w-md rounded-lg border border-border bg-[#111214] p-5 shadow-2xl shadow-black/50">
+        <div
+          ref={googleLinkDialogRef}
+          className="relative w-full max-w-md rounded-lg border border-border bg-[#111214] p-5 shadow-2xl shadow-black/50"
+        >
           <h2 className="text-base font-semibold text-white">Couldn’t verify Google linking</h2>
           <p className="mt-2 text-sm text-[#b5bac1]">
             The pending-link check failed, so Google will stay connected until that check succeeds.

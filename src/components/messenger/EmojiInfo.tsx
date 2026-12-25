@@ -21,6 +21,7 @@ import {
   type ServerEmoji,
 } from "@/lib/emoji";
 import type { ReactionGroup } from "@/components/messenger/types";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 
 type TipPos = { top: number; left: number };
 
@@ -310,6 +311,8 @@ export function MessageEmoji({
       ? serverNamesById[resolved.server_id]
       : null;
 
+  useEscapeToClose(open, () => setOpen(false));
+
   useEffect(() => {
     if (!open) return;
     function onDoc(event: MouseEvent) {
@@ -319,18 +322,13 @@ export function MessageEmoji({
       }
       setOpen(false);
     }
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
-    }
     function onScroll() {
       setOpen(false);
     }
     window.addEventListener("mousedown", onDoc);
-    window.addEventListener("keydown", onKey);
     window.addEventListener("scroll", onScroll, true);
     return () => {
       window.removeEventListener("mousedown", onDoc);
-      window.removeEventListener("keydown", onKey);
       window.removeEventListener("scroll", onScroll, true);
     };
   }, [open]);

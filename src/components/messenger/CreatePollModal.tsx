@@ -1,8 +1,9 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 
 type CreatePollModalProps = {
   open: boolean;
@@ -35,7 +36,9 @@ export function CreatePollModal({
     setError(null);
   }, [open]);
 
+  const dialogRef = useRef<HTMLFormElement | null>(null);
   useEscapeToClose(open, onClose);
+  useFocusTrap(open, dialogRef);
 
   if (!open) return null;
 
@@ -79,11 +82,15 @@ export function CreatePollModal({
         onClick={onClose}
       />
       <form
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="create-poll-title"
         onSubmit={submit}
         className="relative z-10 w-full max-w-md rounded-2xl border border-white/[0.08] bg-[var(--ms-chat)] shadow-2xl ring-1 ring-accent/15"
       >
         <div className="flex items-center justify-between border-b border-black/30 px-4 py-3">
-          <h2 className="text-base font-semibold text-white">Create Poll</h2>
+          <h2 id="create-poll-title" className="text-base font-semibold text-white">Create Poll</h2>
           <button
             type="button"
             onClick={onClose}

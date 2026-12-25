@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import {
   Ban,
   Check,
@@ -121,6 +122,7 @@ export function FriendsPanel({
     useInboundBlockedUsers();
   const { isFavorite, setFavorite } = useFriendFavorites();
   const { width, beginResize } = useFriendsPanelWidth();
+  const panelRef = useRef<HTMLElement | null>(null);
   useEscapeToClose(open, onClose);
   const [tab, setTab] = useState<FriendsTab>(initialTab);
   const [presenceTick, setPresenceTick] = useState(0);
@@ -149,6 +151,7 @@ export function FriendsPanel({
   const [seenBlockedIds, setSeenBlockedIds] = useState<Set<string>>(() => new Set());
   const [unblockTarget, setUnblockTarget] = useState<BlockedUser | null>(null);
   const [unblocking, setUnblocking] = useState(false);
+  useFocusTrap(open && !removeTarget && !unblockTarget, panelRef);
   const [unignoreBusyId, setUnignoreBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -685,6 +688,7 @@ export function FriendsPanel({
         onClick={onClose}
       />
       <aside
+        ref={panelRef}
         className="messenger-shell fixed right-0 top-0 z-[93] flex h-full max-w-[100vw] flex-col overflow-hidden border-l border-[var(--ms-border)] bg-[var(--ms-sidebar)] shadow-2xl shadow-black/50"
         style={{ width }}
         role="dialog"

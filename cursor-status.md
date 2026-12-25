@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 mini call stage, overlays, and drafts)
+**Last updated:** 2026-12-25 (Pass 34 overlay Escape, sheets, and focus traps)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -68,6 +68,15 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-53** | Med | Minimizing mini unmounted the shell and dropped unsent drafts | Mini drafts and pending files restore after minimize remount |
 | **P34-54** | Med | Minimized mini left stale messenger activity | Minimized mini yields activity back to the host page tracker |
 | **P34-55** | Low | Mini Sign in returned to `/messenger` instead of the host URL | Mini Sign in uses the host page path, matching session expiry |
+| **P34-56** | High | Navbar voice menu ignored the overlay Escape stack and stayed open under Notifications, Friends, and Account settings | Voice menu uses `useEscapeToClose`, and those navbar panels close it |
+| **P34-57** | High | Phone channel sheet kept a hidden focus trap after the viewport grew past `sm` | The sheet closes at 640px, and Escape/Tab trapping runs only on the phone query |
+| **P34-58** | Med | Member and voice-chat sheets did not resync at the 1024px breakpoint | The 1024px query closes covering sheets, restores the desktop member list, and skips sheet Escape on desktop |
+| **P34-59** | Med | Minimized call bar sat on the member list and voice-chat column | Desktop bar insets by the open right column, and overlay sheets sit above the bar |
+| **P34-60** | Med | Composer attach menu ignored Escape | Attach menu joins the picker Escape stack and the textarea Escape path |
+| **P34-61** | Med | Server menu, message menu, and emoji details ignored the overlay stack | Those menus close through `useEscapeToClose` |
+| **P34-62** | Med | Blocking dialogs did not trap focus | Shared focus trap, dialog roles, and background `inert` cover incoming call, Leave, confirms, crop, settings, and overlay sheets |
+| **P34-63** | Low | Server Settings kept Escape active during icon crop | Settings Escape unregisters while the crop dialog is open |
+| **P34-64** | Low | Empty Home told phone users to pick a chat on the left | Phone copy says to choose a chat from the list |
 
 ## Pass 33
 

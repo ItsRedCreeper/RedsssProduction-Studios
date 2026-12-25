@@ -1,10 +1,11 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { makeInviteCode } from "@/components/messenger/data";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import {
   SERVER_DESCRIPTION_MAX,
   SERVER_NAME_MAX,
@@ -35,7 +36,9 @@ export function CreateServerModal({
     setError(null);
   }, [open]);
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(open, onClose);
+  useFocusTrap(open, dialogRef);
 
   if (!open) return null;
 
@@ -173,6 +176,7 @@ export function CreateServerModal({
         onClick={onClose}
       />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="create-server-title"

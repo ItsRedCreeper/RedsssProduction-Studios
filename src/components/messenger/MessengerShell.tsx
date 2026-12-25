@@ -203,6 +203,7 @@ import {
 } from "@/lib/emoji-resolve";
 import { pushOverlayEscape } from "@/lib/overlay-escape";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import {
   CATEGORY_NAME_MAX,
   CATEGORY_NAME_MIN,
@@ -785,6 +786,19 @@ export function MessengerShell({
       ? window.matchMedia("(min-width: 1024px)").matches
       : true,
   );
+  const [desktopLists, setDesktopLists] = useState(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia("(min-width: 1024px)").matches
+      : true,
+  );
+  const desktopMembersPrefRef = useRef(
+    typeof window !== "undefined"
+      ? window.matchMedia("(min-width: 1024px)").matches
+      : true,
+  );
+  const membersSheetRef = useRef<HTMLElement | null>(null);
+  const voiceChatSheetRef = useRef<HTMLElement | null>(null);
+  const leaveDialogRef = useRef<HTMLDivElement | null>(null);
   /** Discord-style voice channel chat; closed by default. */
   const [voiceChatOpen, setVoiceChatOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -1727,6 +1741,31 @@ export function MessengerShell({
   useEffect(() => {
     setMobileListOpen(false);
   }, [pathname, searchParams, activeChannelId, activeConversationId]);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 640px)");
+    const onChange = () => {
+      if (mq.matches) setMobileListOpen(false);
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const sync = () => {
+      const desktop = mq.matches;
+      setDesktopLists(desktop);
+      if (desktop) {
+        setMembersOpen(desktopMembersPrefRef.current);
+      } else {
+        setMembersOpen(false);
+        setVoiceChatOpen(false);
+      }
+    };
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
 
   // History navigation keeps this shell mounted. Close sheets and modals that
   // would otherwise cover the next channel or submit against the new target.
@@ -6599,12 +6638,12 @@ export function MessengerShell({
   useEffect(() => {
     if (!membersOpen && !voiceChatOpen) return;
     // Only intercept Escape on the mobile sheets (desktop lists are persistent).
-    if (window.matchMedia("(min-width: 1024px)").matches) return;
+    if (desktopLists) return;
     return pushOverlayEscape(() => {
       if (membersOpen) setMembersOpen(false);
       if (voiceChatOpen) setVoiceChatOpen(false);
     });
-  }, [membersOpen, voiceChatOpen]);
+  }, [membersOpen, voiceChatOpen, desktopLists]);
 
   useEffect(() => {
     if (!pinsOpen) return;
@@ -7170,6 +7209,20 @@ export function MessengerShell({
     routeServerId,
     visibleChannels,
   ]);
+
+  useFocusTrap(leaveOpen && !!activeServer, leaveDialogRef);
+  useFocusTrap(
+    !desktopLists && textMode && membersOpen && !isMini,
+    membersSheetRef,
+  );
+  useFocusTrap(
+    (isMini || !desktopLists) &&
+      voiceMode &&
+      !channelPending &&
+      voiceChatOpen &&
+      canViewActiveChannel,
+    voiceChatSheetRef,
+  );
 
   canViewActiveChannelRef.current = canViewActiveChannel;
   pinsOpenRef.current = pinsOpen;
@@ -12278,6 +12331,19 @@ export function MessengerShell({
   ) : null;
 
   const sidebarFooter = voiceFooter;
+  const membersColumnOpen = textMode && membersOpen && !isMini;
+  const voiceColumnOpen =
+    voiceMode && !channelPending && voiceChatOpen && canViewActiveChannel;
+  const rightColumnOverlay =
+    (membersColumnOpen || voiceColumnOpen) && (isMini || !desktopLists);
+  const rightInsetPx =
+    desktopLists && !isMini
+      ? membersColumnOpen
+        ? 240
+        : voiceColumnOpen
+          ? Math.max(VOICE_CHAT_MIN, Math.min(VOICE_CHAT_MAX, voiceChatWidth))
+          : 0
+      : 0;
 
   return (
     <div
@@ -12296,6 +12362,8 @@ export function MessengerShell({
             (!!viewAsRoleId && !previewMode) || (previewMode && !!activeServer)
           }
           discover={discoverMode}
+          rightInsetPx={rightInsetPx}
+          rightColumnOverlay={rightColumnOverlay}
         />
       ) : null}
       <ServerRail
@@ -12717,7 +12785,13 @@ export function MessengerShell({
               })
             }
             onTogglePins={() => setPinsOpen((open) => !open)}
-            onToggleMembers={() => setMembersOpen((open) => !open)}
+            onToggleMembers={() =>
+              setMembersOpen((open) => {
+                const next = !open;
+                if (desktopLists) desktopMembersPrefRef.current = next;
+                return next;
+              })
+            }
             onToggleChat={() => setVoiceChatOpen((open) => !open)}
             onOpenList={() => setMobileListOpen(true)}
             onJoinCall={
@@ -12933,7 +13007,10 @@ export function MessengerShell({
             <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
               <MessagesSquare className="mb-3 h-12 w-12 text-[#4e5058]" strokeWidth={1.5} />
               <h2 className="text-xl font-semibold text-white">Your DMs</h2>
-              <p className="mt-2 max-w-sm text-sm text-[var(--ms-text-muted)]">
+              <p className="mt-2 max-w-sm text-sm text-[var(--ms-text-muted)] sm:hidden">
+                Choose a chat from the list, or message someone from a server.
+              </p>
+              <p className="mt-2 hidden max-w-sm text-sm text-[var(--ms-text-muted)] sm:block">
                 Choose a chat on the left, or message someone from a server.
               </p>
             </div>
@@ -13444,6 +13521,7 @@ export function MessengerShell({
         )}
         {textMode && membersOpen && !isMini ? (
           <MemberList
+            ref={membersSheetRef}
             members={visibleMembers}
             roles={serverRoles}
             ownerId={activeServer?.owner_id ?? null}
@@ -13453,11 +13531,16 @@ export function MessengerShell({
             onMessage={startDm}
             hideLivePresence={previewMode}
             loading={!relationListsReady}
+            sheet={!desktopLists}
             className="absolute inset-y-0 right-0 z-20 flex shadow-2xl shadow-black/40 lg:static lg:shadow-none"
           />
         ) : null}
         {voiceMode && !channelPending && voiceChatOpen && canViewActiveChannel && (
           <aside
+            ref={voiceChatSheetRef}
+            role={isMini || !desktopLists ? "dialog" : undefined}
+            aria-modal={isMini || !desktopLists ? true : undefined}
+            aria-label={isMini || !desktopLists ? "Voice chat" : undefined}
             className={
               isMini
                 ? "absolute inset-y-0 right-0 z-20 flex w-full max-w-full flex-col overflow-hidden border-l border-black/30 bg-[var(--ms-sidebar)] shadow-2xl shadow-black/40"
@@ -13966,8 +14049,14 @@ export function MessengerShell({
             aria-label="Cancel leave"
             onClick={() => setLeaveOpen(false)}
           />
-          <div className="relative z-10 w-full max-w-sm rounded-md border border-[var(--ms-border)] bg-[var(--ms-chat)] p-5 shadow-2xl">
-            <h2 className="text-lg font-semibold text-white">Leave {activeServer.name}?</h2>
+          <div
+            ref={leaveDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="leave-server-title"
+            className="relative z-10 w-full max-w-sm rounded-md border border-[var(--ms-border)] bg-[var(--ms-chat)] p-5 shadow-2xl"
+          >
+            <h2 id="leave-server-title" className="text-lg font-semibold text-white">Leave {activeServer.name}?</h2>
             <p className="mt-2 text-sm text-[#b5bac1]">
               You can rejoin later with an invite link.
             </p>

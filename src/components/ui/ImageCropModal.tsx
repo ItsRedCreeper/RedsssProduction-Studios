@@ -10,6 +10,7 @@ import {
 } from "react";
 import { X, ZoomIn, ZoomOut } from "lucide-react";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 
 export type ImageCropKind = "avatar" | "banner" | "icon";
 
@@ -59,6 +60,7 @@ export function ImageCropModal({
   onCropped,
 }: ImageCropModalProps) {
   const frameRef = useRef<HTMLDivElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(
     null,
   );
@@ -224,6 +226,7 @@ export function ImageCropModal({
   }
 
   useEscapeToClose(open && !!file && !busy, onCancel);
+  useFocusTrap(open && !!file, dialogRef);
 
   if (!open || !file) return null;
 
@@ -241,7 +244,10 @@ export function ImageCropModal({
         onClick={onCancel}
         disabled={busy}
       />
-      <div className="relative z-10 w-full max-w-lg overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111214] shadow-2xl shadow-black/60">
+      <div
+        ref={dialogRef}
+        className="relative z-10 w-full max-w-lg overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111214] shadow-2xl shadow-black/60"
+      >
         <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
           <div>
             <h2 className="text-sm font-semibold text-white">

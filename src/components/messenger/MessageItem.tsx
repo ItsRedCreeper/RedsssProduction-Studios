@@ -56,6 +56,7 @@ const EmojiPicker = dynamic(
 import { ReactionInfoTip } from "@/components/messenger/EmojiInfo";
 import { useOptionalProfileUi } from "@/components/profile/ProfileProvider";
 import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import {
   displayUserFacingText,
   redactSpoilers,
@@ -308,6 +309,9 @@ export function MessageItem({
     onRequestEditConsumed,
   ]);
 
+  useEscapeToClose(fullPickerOpen, () => setFullPickerOpen(false));
+  useEscapeToClose(menuOpen && !fullPickerOpen, () => setMenuOpen(false));
+
   useEffect(() => {
     if (!menuOpen && !fullPickerOpen) return;
     function onPointerDown(event: MouseEvent) {
@@ -322,23 +326,9 @@ export function MessageItem({
       setMenuOpen(false);
       setFullPickerOpen(false);
     }
-    function onKey(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      if (fullPickerOpen) {
-        event.preventDefault();
-        setFullPickerOpen(false);
-        return;
-      }
-      if (menuOpen) {
-        event.preventDefault();
-        setMenuOpen(false);
-      }
-    }
     window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKey);
     };
   }, [menuOpen, fullPickerOpen]);
 
