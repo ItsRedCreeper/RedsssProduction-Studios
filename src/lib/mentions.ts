@@ -294,12 +294,12 @@ function withProtectedCode(
 export function redactSpoilers(content: string): string {
   return withProtectedCode(content, (masked) => {
     const withHiddenLabels = masked.replace(
-      /\[([^\]]*\|\|[^\]]*)\]\((https?:\/\/[^\s)]+)\)/gi,
+      /\[([^\]]*\|\|[^\]]*)\]\((https?:\/\/(?:[^\s()]|\([^()\s]*\))+)\)/gi,
       "[$1](Spoiler)",
     );
     const redacted = withHiddenLabels.replace(/\|\|[\s\S]*?\|\|/g, "Spoiler");
     return redacted.replace(
-      /\[([^\]]*Spoiler[^\]]*)\]\((https?:\/\/[^\s)]+)\)/gi,
+      /\[([^\]]*Spoiler[^\]]*)\]\((https?:\/\/(?:[^\s()]|\([^()\s]*\))+)\)/gi,
       "[$1](Spoiler)",
     );
   });

@@ -175,6 +175,10 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-160** | High | Closing mini while send waited on a GIF or sticker could omit that file | Unmounted sends snapshot files from the mini cache, and success keeps a late pick that missed the snapshot |
 | **P35-161** | High | Switching chats after insert started left mini stuck on Sending | Abort-after-success clears the mini in-flight send and writes the cache like a normal success |
 | **P35-162** | High | History merge could drop a new optimistic send that matched an earlier message | Temp replacement requires attachment identity, an unused closest saved row, and ignores saved rows already on the timeline before the temp |
+| **P35-163** | High | Spoiler parsing closed on `||` inside code | Spoiler closers skip fenced and inline code, matching line joining and redaction |
+| **P35-164** | Med | URL parsing truncated balanced `)` and masked Wikipedia links | Trailing `)` stays when it closes a `(` in the URL, and masked destinations allow balanced parentheses |
+| **P35-165** | Med | A URL inside a markdown label unfurled a glued destination | Bare URL matches stop at `]`, and masked-link labels do not wrap another anchor |
+| **P35-166** | Med | One spoilered copy of a URL hid the preview for a visible copy | A URL stays spoilered only when every occurrence is spoilered |
 
 ## Pass 34
 

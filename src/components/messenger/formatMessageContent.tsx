@@ -9,7 +9,10 @@ import {
   MESSAGE_EMOJI_JUMBO_PX,
   type ServerEmoji,
 } from "@/lib/emoji";
-import { extractEmbeddableUrlInfos } from "@/lib/message-media";
+import {
+  cleanMatchedUrl,
+  extractEmbeddableUrlInfos,
+} from "@/lib/message-media";
 import {
   isMentionWordChar,
   mentionChipLookbehind,
@@ -302,6 +305,7 @@ function parseInline(
   namedPatterns: NamedPattern[],
   emojiSize: number,
   nextKey: () => number,
+  noAutolink = false,
 ): ReactNode[] {
   const parts: ReactNode[] = [];
   const maps = opts.mentionMaps;
@@ -401,27 +405,31 @@ function parseInline(
     // <https://...> — link without triggering embed preference in Discord.
     const bracketUrl = slice.match(/^<(https?:\/\/[^>\s]+)>/i);
     if (bracketUrl) {
-      parts.push(linkNode(nextKey(), bracketUrl[1], bracketUrl[1]));
+      parts.push(
+        noAutolink
+          ? bracketUrl[1]
+          : linkNode(nextKey(), bracketUrl[1], bracketUrl[1]),
+      );
       i += bracketUrl[0].length;
       continue;
     }
 
     // Masked link [label](url)
-    const masked = slice.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/i);
+    const masked = noAutolink ? null : readMaskedLink(slice);
     if (masked) {
       const link = linkNode(
         nextKey(),
-        parseInline(masked[1], opts, namedPatterns, emojiSize, nextKey),
-        masked[2],
+        parseInline(masked.label, opts, namedPatterns, emojiSize, nextKey, true),
+        masked.url,
       );
       parts.push(
-        masked[1].includes("||") ? (
+        masked.label.includes("||") ? (
           <SpoilerText
-            key={`${nextKey()}:${masked[0]}`}
+            key={`${nextKey()}:${masked.raw}`}
             embedUrls={
               opts.showLinkEmbeds === false
                 ? []
-                : extractEmbeddableUrlInfos(masked[2]).map((item) => item.url)
+                : extractEmbeddableUrlInfos(masked.url).map((item) => item.url)
             }
           >
             {link}
@@ -430,7 +438,7 @@ function parseInline(
           link
         ),
       );
-      i += masked[0].length;
+      i += masked.raw.length;
       continue;
     }
 
@@ -483,7 +491,7 @@ function parseInline(
 
     // Spoilers ||text|| — URLs inside share one reveal with their preview card.
     if (slice.startsWith("||")) {
-      const end = slice.indexOf("||", 2);
+      const end = findSpoilerClose(slice);
       if (end > 2) {
         const inner = slice.slice(2, end);
         const urlsInBlock =
@@ -492,7 +500,7 @@ function parseInline(
             : extractEmbeddableUrlInfos(inner).map((item) => item.url);
         parts.push(
           <SpoilerText key={`${nextKey()}:${inner}`} embedUrls={urlsInBlock}>
-            {parseInline(inner, opts, namedPatterns, emojiSize, nextKey)}
+            {parseInline(inner, opts, namedPatterns, emojiSize, nextKey, noAutolink)}
           </SpoilerText>,
         );
         i += end + 2;
@@ -511,6 +519,7 @@ function parseInline(
             namedPatterns,
             emojiSize,
             nextKey,
+            noAutolink,
           )}
         </span>,
       );
@@ -523,7 +532,14 @@ function parseInline(
     if (strike) {
       parts.push(
         <span key={nextKey()} className="line-through text-[var(--ms-text-muted)]">
-          {parseInline(strike.inner, opts, namedPatterns, emojiSize, nextKey)}
+          {parseInline(
+            strike.inner,
+            opts,
+            namedPatterns,
+            emojiSize,
+            nextKey,
+            noAutolink,
+          )}
         </span>,
       );
       i += strike.total;
@@ -542,6 +558,7 @@ function parseInline(
               namedPatterns,
               emojiSize,
               nextKey,
+              noAutolink,
             )}
           </strong>,
         );
@@ -562,6 +579,7 @@ function parseInline(
               namedPatterns,
               emojiSize,
               nextKey,
+              noAutolink,
             )}
           </strong>,
         );
@@ -582,6 +600,7 @@ function parseInline(
               namedPatterns,
               emojiSize,
               nextKey,
+              noAutolink,
             )}
           </em>,
         );
@@ -602,6 +621,7 @@ function parseInline(
               namedPatterns,
               emojiSize,
               nextKey,
+              noAutolink,
             )}
           </em>,
         );
@@ -627,10 +647,10 @@ function parseInline(
       }
     }
 
-    // Stop at | so spoilers like ||https://…|| don't glue bars into the href.
-    const url = slice.match(/^https?:\/\/[^\s<|]+/i);
+    // Stop at | and ] so spoilers and markdown labels don't glue into the href.
+    const url = noAutolink ? null : slice.match(/^https?:\/\/[^\s<|\]]+/i);
     if (url) {
-      const cleaned = url[0].replace(/[).,!?;:|]+$/g, "");
+      const cleaned = cleanMatchedUrl(url[0]);
       parts.push(linkNode(nextKey(), cleaned, cleaned));
       i += cleaned.length;
       continue;
@@ -738,6 +758,57 @@ function withoutCodeForMarkers(value: string) {
 
 function countMarkersOutsideCode(value: string, marker: string) {
   return countMarkers(withoutCodeForMarkers(value), marker);
+}
+
+function findSpoilerClose(slice: string) {
+  let index = 2;
+  while (index < slice.length) {
+    if (slice.startsWith("```", index)) {
+      const close = slice.indexOf("```", index + 3);
+      if (close < 0) return -1;
+      index = close + 3;
+      continue;
+    }
+    if (slice[index] === "`") {
+      const close = slice.indexOf("`", index + 1);
+      if (close < 0) {
+        index += 1;
+        continue;
+      }
+      index = close + 1;
+      continue;
+    }
+    if (slice.startsWith("||", index)) return index;
+    index += 1;
+  }
+  return -1;
+}
+
+function readMaskedLink(slice: string) {
+  if (!slice.startsWith("[")) return null;
+  const mid = slice.indexOf("](");
+  if (mid < 1) return null;
+  const label = slice.slice(1, mid);
+  const dest = slice.slice(mid + 2);
+  if (!/^https?:\/\//i.test(dest)) return null;
+  let index = 0;
+  let depth = 0;
+  while (index < dest.length) {
+    const ch = dest[index]!;
+    if (/\s/.test(ch)) return null;
+    if (ch === "(") depth += 1;
+    else if (ch === ")") {
+      if (depth === 0) break;
+      depth -= 1;
+    }
+    index += 1;
+  }
+  if (dest[index] !== ")" || index === 0) return null;
+  return {
+    label,
+    url: dest.slice(0, index),
+    raw: slice.slice(0, mid + 2 + index + 1),
+  };
 }
 
 function escapeRegExp(value: string) {

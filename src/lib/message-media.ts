@@ -149,12 +149,19 @@ export function extractYoutubeId(text: string): string | null {
 
 /** Strip trailing punctuation / spoiler bars from a matched URL. */
 export function cleanMatchedUrl(url: string): string {
-  return url.replace(/[).,!?;:|]+$/g, "");
+  let cleaned = url.replace(/[.,!?;:|]+$/g, "");
+  while (cleaned.endsWith(")")) {
+    const opens = (cleaned.match(/\(/g) ?? []).length;
+    const closes = (cleaned.match(/\)/g) ?? []).length;
+    if (closes <= opens) break;
+    cleaned = cleaned.slice(0, -1).replace(/[.,!?;:|]+$/g, "");
+  }
+  return cleaned;
 }
 
 export function extractUrls(text: string): string[] {
-  // Exclude | so ||https://…|| spoilers don't glue bars onto the URL.
-  const matches = text.match(/https?:\/\/[^\s<>"'|]+/gi) ?? [];
+  // Exclude | and ] so spoilers and markdown labels don't glue onto the URL.
+  const matches = text.match(/https?:\/\/[^\s<>"'|\]]+/gi) ?? [];
   return [...new Set(matches.map(cleanMatchedUrl))];
 }
 
@@ -198,9 +205,9 @@ export function extractEmbeddableUrlInfos(text: string): EmbeddableUrl[] {
   const found: EmbeddableUrl[] = [];
   const seen = new Set<string>();
 
-  function push(url: string, index: number) {
+  function push(url: string, index: number, spoilered = inSpoiler(index)) {
     const cleaned = cleanMatchedUrl(url);
-    if (!cleaned || suppressed.has(cleaned) || seen.has(cleaned)) return;
+    if (!cleaned || suppressed.has(cleaned)) return;
     // Require a plausible absolute URL so broken spoiler matches don't unfurl.
     try {
       // eslint-disable-next-line no-new
@@ -208,18 +215,24 @@ export function extractEmbeddableUrlInfos(text: string): EmbeddableUrl[] {
     } catch {
       return;
     }
+    const existing = found.find((item) => item.url === cleaned);
+    if (existing) {
+      // Unfurl when any occurrence is outside spoilers.
+      if (!spoilered) existing.spoiler = false;
+      return;
+    }
     seen.add(cleaned);
-    found.push({ url: cleaned, spoiler: inSpoiler(index) });
+    found.push({ url: cleaned, spoiler: spoilered });
   }
 
-  // Bare URLs — stop at | so trailing || spoilers stay off the href.
-  for (const match of withoutCode.matchAll(/https?:\/\/[^\s<>"'|]+/gi)) {
+  // Bare URLs — stop at | and ] so spoilers and markdown labels stay off the href.
+  for (const match of withoutCode.matchAll(/https?:\/\/[^\s<>"'|\]]+/gi)) {
     push(match[0], match.index ?? 0);
   }
 
   // Masked links [label](url) — Discord still unfurls these.
   for (const match of withoutCode.matchAll(
-    /\[([^\]]+)\]\((https?:\/\/[^\s)|]+)\)/gi,
+    /\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^()\s]*\))+)\)/gi,
   )) {
     const label = match[1] ?? "";
     const start = match.index ?? 0;
@@ -228,22 +241,7 @@ export function extractEmbeddableUrlInfos(text: string): EmbeddableUrl[] {
       inSpoiler(start) ||
       label.includes("||") ||
       spoilerRanges.some((range) => start < range.end && end > range.start);
-    const cleaned = cleanMatchedUrl(match[2]);
-    if (!cleaned || suppressed.has(cleaned)) continue;
-    if (seen.has(cleaned)) {
-      if (spoilered) {
-        const existing = found.find((item) => item.url === cleaned);
-        if (existing) existing.spoiler = true;
-      }
-      continue;
-    }
-    try {
-      new URL(cleaned);
-    } catch {
-      continue;
-    }
-    seen.add(cleaned);
-    found.push({ url: cleaned, spoiler: spoilered });
+    push(match[2], start, spoilered);
   }
 
   return found;
