@@ -24,7 +24,9 @@ export function defaultMiniBounds(
   viewportH = typeof window !== "undefined" ? window.innerHeight : 800,
 ): MiniMessengerBounds {
   const w = Math.min(MINI_DEFAULT_SIZE.w, Math.max(MINI_MIN_SIZE.w, viewportW - 24));
-  const h = Math.min(MINI_DEFAULT_SIZE.h, Math.max(MINI_MIN_SIZE.h, viewportH - 80));
+  const maxH = Math.max(160, viewportH - 80);
+  const minH = Math.min(MINI_MIN_SIZE.h, maxH);
+  const h = Math.min(MINI_DEFAULT_SIZE.h, Math.max(minH, viewportH - 80));
   return {
     w,
     h,
@@ -40,8 +42,9 @@ export function clampMiniBounds(
 ): MiniMessengerBounds {
   const w = Math.min(Math.max(bounds.w, MINI_MIN_SIZE.w), Math.max(MINI_MIN_SIZE.w, viewportW - 16));
   // Keep the panel under the 56px navbar and above the bottom edge.
-  const maxH = Math.max(MINI_MIN_SIZE.h, viewportH - 56 - 8);
-  const h = Math.min(Math.max(bounds.h, MINI_MIN_SIZE.h), maxH);
+  const maxH = Math.max(160, viewportH - 56 - 8);
+  const minH = Math.min(MINI_MIN_SIZE.h, maxH);
+  const h = Math.min(Math.max(bounds.h, minH), maxH);
   const x = Math.min(Math.max(bounds.x, 0), Math.max(0, viewportW - w));
   const y = Math.min(Math.max(bounds.y, 56), Math.max(56, viewportH - h - 8));
   return { x, y, w, h };

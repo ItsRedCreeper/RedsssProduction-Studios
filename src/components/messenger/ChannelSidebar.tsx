@@ -508,7 +508,7 @@ export function ChannelSidebar({
                           setEditingCategoryId(section.id);
                           setEditName(section.name);
                         }}
-                        className="rounded-md p-1 text-[var(--ms-text-muted)] opacity-0 transition-opacity hover:bg-white/10 hover:text-white group-hover/category:opacity-100 focus:opacity-100"
+                        className="rounded-md p-1 text-[var(--ms-text-muted)] opacity-0 transition-opacity hover:bg-white/10 hover:text-white group-hover/category:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100"
                         aria-label={`Rename ${section.name}`}
                       >
                         <Pencil className="h-3.5 w-3.5" strokeWidth={2} />
@@ -526,7 +526,7 @@ export function ChannelSidebar({
                               section.id === "uncategorized" ? null : section.id,
                           })
                         }
-                        className="rounded-md p-1 text-[var(--ms-text-muted)] opacity-0 transition-opacity hover:bg-white/10 hover:text-white group-hover/category:opacity-100 focus:opacity-100"
+                        className="rounded-md p-1 text-[var(--ms-text-muted)] opacity-0 transition-opacity hover:bg-white/10 hover:text-white group-hover/category:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100"
                         aria-label={`Create channel in ${section.name}`}
                       >
                         <Plus className="h-3.5 w-3.5" strokeWidth={2.25} />

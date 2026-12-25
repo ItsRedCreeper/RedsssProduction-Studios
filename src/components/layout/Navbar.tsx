@@ -109,6 +109,15 @@ export function Navbar() {
   }, [pathname]);
 
   useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const onChange = () => {
+      if (mq.matches) setNavOpen(false);
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
     if (!voiceConnected) setVoiceMenuOpen(false);
   }, [voiceConnected]);
 

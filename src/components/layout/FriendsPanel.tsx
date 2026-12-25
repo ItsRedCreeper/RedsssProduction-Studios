@@ -883,7 +883,7 @@ export function FriendsPanel({
                         />
                       </span>
                     </button>
-                    <div className="hidden shrink-0 items-center group-hover:flex group-focus-within:flex">
+                    <div className="hidden shrink-0 items-center group-hover:flex group-focus-within:flex [@media(hover:none)]:flex">
                     <HoverTip
                       label={favorited ? "Unfavorite" : "Favorite"}
                       delayMs={40}

@@ -14447,7 +14447,7 @@ export function MessengerShell({
       )}
     </div>
     {sidebarFooter ? (
-      <div className="shrink-0 border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] sm:hidden">
+      <div className="shrink-0 border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:hidden">
         {sidebarFooter}
       </div>
     ) : null}
