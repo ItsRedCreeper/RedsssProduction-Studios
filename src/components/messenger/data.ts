@@ -700,41 +700,53 @@ export async function loadPublicChannelMessages(
   };
 }
 
+const PUBLIC_PREVIEW_RPC_ID_LIMIT = 100;
+
+function chunkIds(ids: string[], size = PUBLIC_PREVIEW_RPC_ID_LIMIT) {
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += size) {
+    chunks.push(ids.slice(i, i + size));
+  }
+  return chunks;
+}
+
 /** Preview guests cannot read poll_votes. Tallies omit voter ids. */
 export async function loadPublicPollVotes(messageIds: string[]) {
   const empty: Record<string, { user_id: string; option_index: number }[]> = {};
   if (messageIds.length === 0) return empty;
   const supabase = createClient();
-  const { data, error } = await supabase.rpc("get_public_poll_tallies", {
-    p_message_ids: messageIds,
-  });
-  if (error) return empty;
-  const parsed = parseRpcJson(data);
-  const rows = Array.isArray(parsed) ? parsed : [];
   const votes: Record<string, { user_id: string; option_index: number }[]> = {};
   for (const id of messageIds) votes[id] = [];
-  for (const row of rows) {
-    if (!row || typeof row !== "object") continue;
-    const item = row as {
-      message_id?: unknown;
-      option_index?: unknown;
-      votes?: unknown;
-    };
-    if (
-      typeof item.message_id !== "string" ||
-      typeof item.option_index !== "number" ||
-      typeof item.votes !== "number"
-    ) {
-      continue;
+  for (const batch of chunkIds(messageIds)) {
+    const { data, error } = await supabase.rpc("get_public_poll_tallies", {
+      p_message_ids: batch,
+    });
+    if (error) return null;
+    const parsed = parseRpcJson(data);
+    const rows = Array.isArray(parsed) ? parsed : [];
+    for (const row of rows) {
+      if (!row || typeof row !== "object") continue;
+      const item = row as {
+        message_id?: unknown;
+        option_index?: unknown;
+        votes?: unknown;
+      };
+      if (
+        typeof item.message_id !== "string" ||
+        typeof item.option_index !== "number" ||
+        typeof item.votes !== "number"
+      ) {
+        continue;
+      }
+      const list = votes[item.message_id] ?? [];
+      for (let i = 0; i < item.votes; i += 1) {
+        list.push({
+          user_id: `preview-tally-${i}`,
+          option_index: item.option_index,
+        });
+      }
+      votes[item.message_id] = list;
     }
-    const list = votes[item.message_id] ?? [];
-    for (let i = 0; i < item.votes; i += 1) {
-      list.push({
-        user_id: `preview-tally-${i}`,
-        option_index: item.option_index,
-      });
-    }
-    votes[item.message_id] = list;
   }
   return votes;
 }
@@ -743,22 +755,28 @@ export async function loadPublicPollVotes(messageIds: string[]) {
 export async function loadPublicMessageReactions(messageIds: string[]) {
   if (messageIds.length === 0) return [] as Tables<"message_reactions">[];
   const supabase = createClient();
-  const { data, error } = await supabase.rpc("get_public_message_reactions", {
-    p_message_ids: messageIds,
-  });
-  if (error) return [];
-  const parsed = parseRpcJson(data);
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter((row): row is Tables<"message_reactions"> => {
-    if (!row || typeof row !== "object") return false;
-    const item = row as Partial<Tables<"message_reactions">>;
-    return (
-      typeof item.id === "string" &&
-      typeof item.message_id === "string" &&
-      typeof item.user_id === "string" &&
-      typeof item.emoji === "string"
+  const rows: Tables<"message_reactions">[] = [];
+  for (const batch of chunkIds(messageIds)) {
+    const { data, error } = await supabase.rpc("get_public_message_reactions", {
+      p_message_ids: batch,
+    });
+    if (error) return null;
+    const parsed = parseRpcJson(data);
+    if (!Array.isArray(parsed)) return null;
+    rows.push(
+      ...parsed.filter((row): row is Tables<"message_reactions"> => {
+        if (!row || typeof row !== "object") return false;
+        const item = row as Partial<Tables<"message_reactions">>;
+        return (
+          typeof item.id === "string" &&
+          typeof item.message_id === "string" &&
+          typeof item.user_id === "string" &&
+          typeof item.emoji === "string"
+        );
+      }),
     );
-  });
+  }
+  return rows;
 }
 
 export async function loadThreadMessages(channelId: string, threadId: string) {

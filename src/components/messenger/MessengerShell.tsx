@@ -5083,7 +5083,7 @@ export function MessengerShell({
         .map((message) => message.id);
       if (pollIds.length > 0) {
         const votes = await loadPublicPollVotes(pollIds);
-        if (!stillCurrent()) return;
+        if (!stillCurrent() || !votes) return;
         setPollVotesByMessage((prev) =>
           mergePollVoteSnapshot(
             prev,
@@ -6138,19 +6138,34 @@ export function MessengerShell({
     const serverId = activeServerId;
     let cancelled = false;
     void (async () => {
-      const { preview, error: previewError } =
+      let { preview, error: previewError } =
         await loadPublicServerPreview(serverId);
       if (cancelled || routeServerRef.current !== serverId) return;
       if (previewError || !preview) {
-        setPreviewServer(null);
-        setPreviewUnavailable(true);
-        setChannels([]);
-        setCategories([]);
-        setMembers([]);
-        setMessages([]);
-        setReactions([]);
-        return;
+        const retry = await loadPublicServerPreview(serverId);
+        if (cancelled || routeServerRef.current !== serverId) return;
+        if (retry.preview) {
+          preview = retry.preview;
+          previewError = null;
+        } else {
+          const definitive =
+            retry.error === "This server is not available for preview." ||
+            (!retry.error && !retry.preview);
+          if (!definitive) {
+            // Keep the last good chrome on a transient poll miss.
+            return;
+          }
+          setPreviewServer(null);
+          setPreviewUnavailable(true);
+          setChannels([]);
+          setCategories([]);
+          setMembers([]);
+          setMessages([]);
+          setReactions([]);
+          return;
+        }
       }
+      if (!preview) return;
       setPreviewUnavailable(false);
       setError(null);
       setPreviewServer(preview.server);
@@ -6246,7 +6261,7 @@ export function MessengerShell({
         (min, row) => Math.min(min, Date.parse(row.created_at)),
         Infinity,
       );
-      const pageSize = 100;
+      const pageSize = CHANNEL_MESSAGE_PAGE_SIZE;
       const fetched: ChatMessage[] = [];
       let before: string | null = null;
       let hasMore = false;
@@ -6277,6 +6292,7 @@ export function MessengerShell({
         fetched.map((message) => message.id),
       );
       if (cancelled || activeChannelRef.current !== channelId) return;
+      if (!reactionRows) return;
       const fetchedIds = new Set(fetched.map((row) => row.id));
       const coversAll = !hasMore;
       const oldestFetchedTs = fetched.reduce(
@@ -6333,6 +6349,7 @@ export function MessengerShell({
         .map((message) => message.id);
       if (pollIds.length > 0) {
         const votes = await loadPublicPollVotes(pollIds);
+        if (!votes) return;
         if (!cancelled && activeChannelRef.current === channelId) {
           setPollVotesByMessage((prev) =>
             mergePollVoteSnapshot(
@@ -8274,7 +8291,7 @@ export function MessengerShell({
       const olderIds = result.messages.map((message) => message.id);
       if (olderIds.length > 0) {
         const reactionRows = await loadPublicMessageReactions(olderIds);
-        if (stillHere() && reactionRows.length > 0) {
+        if (stillHere() && reactionRows && reactionRows.length > 0) {
           setReactions((prev) =>
             mergeReactionSnapshot(
               prev,
@@ -8292,7 +8309,7 @@ export function MessengerShell({
         .map((message) => message.id);
       if (pollIds.length > 0) {
         const votes = await loadPublicPollVotes(pollIds);
-        if (stillHere()) {
+        if (stillHere() && votes) {
           setPollVotesByMessage((prev) =>
             mergePollVoteSnapshot(
               prev,

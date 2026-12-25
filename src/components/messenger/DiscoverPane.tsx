@@ -65,6 +65,10 @@ export function DiscoverPane({
     async function refreshStats() {
       const statsRes = await supabase.rpc("discover_server_stats");
       if (cancelled) return;
+      if (statsRes.error) {
+        setError(statsRes.error.message);
+        return;
+      }
       const nextStats: Record<string, ServerStats> = {};
       for (const row of statsRes.data ?? []) {
         nextStats[row.server_id] = {
@@ -73,7 +77,6 @@ export function DiscoverPane({
         };
       }
       setStatsById(nextStats);
-      if (statsRes.error) setError(statsRes.error.message);
     }
 
     async function load() {

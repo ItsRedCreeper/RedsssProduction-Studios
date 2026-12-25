@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 jump history gaps and search order)
+**Last updated:** 2026-12-25 (Pass 34 preview poll reactions and Discover stats)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -210,6 +210,11 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-197** | Med | Open profile cards did not refresh inbound ignore | Open cards hide Message, Friend, and Favorite when the live inbound-ignore list changes |
 | **P34-198** | High | Jumping to an unloaded message injected a lone row and left a history gap | Jumps fetch only to learn the target, then page a contiguous window instead of splicing one row |
 | **P34-199** | Low | Main-channel search dumped thread hits out of time order | Search extras are sorted and merged with main-channel hits chronologically |
+| **P34-200** | High | Preview poll dropped reactions and tallies after 100 messages | Public reaction and tally RPCs are chunked in batches of 100 and merged only after every batch succeeds |
+| **P34-201** | Med | Preview poll silently loaded an extra history page | The poll uses the same 50-message page size as first load and older pages |
+| **P34-202** | Med | Preview reaction and tally RPC errors were treated as empty snapshots | Failed public reaction and tally loads keep the previous snapshot |
+| **P34-203** | Med | A transient preview poll error kicked the guest out | Transient chrome misses keep the last good preview; only a confirmed unavailable server tears it down |
+| **P34-204** | Low | Discover stats failure zeroed every card | A failed stats refresh leaves the last good member and online counts |
 
 ## Pass 33
 
