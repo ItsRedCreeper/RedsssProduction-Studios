@@ -1454,16 +1454,15 @@ export function ServerSettingsModal({
     // Discord: @everyone / default Member is additive forever — assigning Admin
     // must never replace it. Re-attach if a stale client somehow dropped it.
     const defaultRole = roles.find((role) => role.is_default);
-    const nextRoleIds = new Set([...(member?.roleIds ?? []), roleId]);
-    if (defaultRole && !nextRoleIds.has(defaultRole.id)) {
+    let reattachedDefault = false;
+    if (defaultRole && !(member?.roleIds.includes(defaultRole.id) ?? false)) {
       const { error: defaultError } = await supabase.from("member_roles").insert({
         server_id: server.id,
         user_id: memberId,
         role_id: defaultRole.id,
       });
-      if (!defaultError || /duplicate|unique/i.test(defaultError.message)) {
-        nextRoleIds.add(defaultRole.id);
-      }
+      reattachedDefault =
+        !defaultError || /duplicate|unique/i.test(defaultError.message);
     }
 
     // Legacy single-column hint only — real roles live in member_roles.
@@ -1474,11 +1473,12 @@ export function ServerSettingsModal({
       .eq("user_id", memberId);
 
     onMembersChanged((prev) =>
-      prev.map((item) =>
-        item.user_id === memberId
-          ? { ...item, roleIds: [...nextRoleIds] }
-          : item,
-      ),
+      prev.map((item) => {
+        if (item.user_id !== memberId) return item;
+        const nextRoleIds = new Set([...item.roleIds, roleId]);
+        if (defaultRole && reattachedDefault) nextRoleIds.add(defaultRole.id);
+        return { ...item, roleIds: [...nextRoleIds] };
+      }),
     );
   }
 
@@ -1517,21 +1517,25 @@ export function ServerSettingsModal({
       setError(deleteError?.message ?? "Could not remove that role.");
       return;
     }
+    onMembersChanged((prev) =>
+      prev.map((item) =>
+        item.user_id === memberId
+          ? {
+              ...item,
+              roleIds: item.roleIds.filter((id) => id !== roleId),
+            }
+          : item,
+      ),
+    );
     const nextRoleIds =
-      members.find((item) => item.user_id === memberId)?.roleIds.filter(
-        (id) => id !== roleId,
-      ) ?? [];
+      members
+        .find((item) => item.user_id === memberId)
+        ?.roleIds.filter((id) => id !== roleId) ?? [];
     await supabase
       .from("server_members")
       .update({ role_id: nextRoleIds[0] ?? null })
       .eq("server_id", server.id)
       .eq("user_id", memberId);
-
-    onMembersChanged((prev) =>
-      prev.map((item) =>
-        item.user_id === memberId ? { ...item, roleIds: nextRoleIds } : item,
-      ),
-    );
   }
 
   async function kickMember(memberId: string) {

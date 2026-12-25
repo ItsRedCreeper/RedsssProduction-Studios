@@ -198,6 +198,7 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-183** | Med | Switching between a channel and its thread dropped the reply target | Reply targets are saved and restored per composer scope with the draft |
 | **P35-184** | High | Recover could leave the timeline loading after a late abort | Channel and DM recover clear loading on every same-chat exit, including after parent hydration |
 | **P35-185** | Med | Granting `READ_MESSAGE_HISTORY` reloaded the channel but not the open thread or pins | Thread and pin loads rerun when history access is granted |
+| **P35-186** | High | Role assign/remove could write a stale `roleIds` list back after reload | Assign and remove rebuild `roleIds` from the live member list |
 
 ## Pass 34
 
