@@ -218,6 +218,10 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     useInboundBlockedUsers();
   const { inboundIgnoredIds, inboundIgnoreReady } = useInboundIgnoredUsers();
   const [friendsOpen, setFriendsOpen] = useState(false);
+  const [profileFriendsEpoch, setProfileFriendsEpoch] = useState(0);
+  const [profileCardsEpoch, setProfileCardsEpoch] = useState(0);
+  const lastProfileFriendsResubAtRef = useRef(0);
+  const lastProfileCardsResubAtRef = useRef(0);
   const [friendsTab, setFriendsTab] = useState<FriendsTab>("friends");
   const [small, setSmall] = useState<{
     profile: FriendProfile;
@@ -353,13 +357,33 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           void refreshOpenFriendships();
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          void refreshOpenFriendships();
+          const now = Date.now();
+          if (now - lastProfileFriendsResubAtRef.current < 5_000) return;
+          lastProfileFriendsResubAtRef.current = now;
+          setProfileFriendsEpoch((n) => n + 1);
+        }
+      });
+    function onWake() {
+      if (document.visibilityState === "hidden" || !navigator.onLine) return;
+      void refreshOpenFriendships();
+      const now = Date.now();
+      if (now - lastProfileFriendsResubAtRef.current < 5_000) return;
+      lastProfileFriendsResubAtRef.current = now;
+      setProfileFriendsEpoch((n) => n + 1);
+    }
+    window.addEventListener("online", onWake);
+    document.addEventListener("visibilitychange", onWake);
 
     return () => {
       cancelled = true;
+      window.removeEventListener("online", onWake);
+      document.removeEventListener("visibilitychange", onWake);
       void supabase.removeChannel(channel);
     };
-  }, [user, openSmallFriendId, openBigFriendId]);
+  }, [user, openSmallFriendId, openBigFriendId, profileFriendsEpoch]);
 
   // Close an open card only when a block is applied while that card is already up.
   // Opening an already-blocked profile must keep the blocked-card UI visible.
@@ -573,6 +597,22 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
 
     let cancelled = false;
     const supabase = createClient();
+    async function refreshOpenProfiles() {
+      for (const id of openIds) {
+        const next = await fetchProfile(id);
+        if (cancelled || !next) continue;
+        setSmall((prev) =>
+          prev && prev.profile.id === id
+            ? { ...prev, profile: { ...prev.profile, ...next } }
+            : prev,
+        );
+        setBig((prev) =>
+          prev && prev.profile.id === id
+            ? { ...prev, profile: { ...prev.profile, ...next } }
+            : prev,
+        );
+      }
+    }
     const channel = supabase
       .channel(`profile-open-profiles:${openIds.join(":")}`)
       .on(
@@ -616,13 +656,33 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           });
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          void refreshOpenProfiles();
+          const now = Date.now();
+          if (now - lastProfileCardsResubAtRef.current < 5_000) return;
+          lastProfileCardsResubAtRef.current = now;
+          setProfileCardsEpoch((n) => n + 1);
+        }
+      });
+    function onWake() {
+      if (document.visibilityState === "hidden" || !navigator.onLine) return;
+      void refreshOpenProfiles();
+      const now = Date.now();
+      if (now - lastProfileCardsResubAtRef.current < 5_000) return;
+      lastProfileCardsResubAtRef.current = now;
+      setProfileCardsEpoch((n) => n + 1);
+    }
+    window.addEventListener("online", onWake);
+    document.addEventListener("visibilitychange", onWake);
 
     return () => {
       cancelled = true;
+      window.removeEventListener("online", onWake);
+      document.removeEventListener("visibilitychange", onWake);
       void supabase.removeChannel(channel);
     };
-  }, [small?.profile.id, big?.profile.id]);
+  }, [small?.profile.id, big?.profile.id, profileCardsEpoch]);
 
   // Keep own big/small profile status + expiry labels in sync after StatusPicker /
   // heartbeat / timed revert (clear_expired_status_text).

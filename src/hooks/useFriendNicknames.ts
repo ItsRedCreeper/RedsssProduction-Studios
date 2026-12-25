@@ -24,6 +24,8 @@ export function useFriendNicknames() {
   const reqRef = useRef(0);
   const viewerRef = useRef<string | null>(viewerId);
   viewerRef.current = viewerId;
+  const lastNicknameResubAtRef = useRef(0);
+  const [nicknameEpoch, setNicknameEpoch] = useState(0);
 
   const refresh = useCallback(async () => {
     const uid = viewerRef.current;
@@ -70,14 +72,34 @@ export function useFriendNicknames() {
           void refresh();
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          void refresh();
+          const now = Date.now();
+          if (now - lastNicknameResubAtRef.current < 5_000) return;
+          lastNicknameResubAtRef.current = now;
+          setNicknameEpoch((n) => n + 1);
+        }
+      });
+    function onWake() {
+      if (document.visibilityState === "hidden" || !navigator.onLine) return;
+      void refresh();
+      const now = Date.now();
+      if (now - lastNicknameResubAtRef.current < 5_000) return;
+      lastNicknameResubAtRef.current = now;
+      setNicknameEpoch((n) => n + 1);
+    }
+    window.addEventListener("online", onWake);
+    document.addEventListener("visibilitychange", onWake);
     return () => {
       reqRef.current += 1;
       window.clearTimeout(boot);
       window.removeEventListener(NICKNAMES_CHANGED_EVENT, onChanged);
+      window.removeEventListener("online", onWake);
+      document.removeEventListener("visibilitychange", onWake);
       void supabase.removeChannel(channel);
     };
-  }, [viewerId, refresh]);
+  }, [viewerId, refresh, nicknameEpoch]);
 
   const nicknameFor = useCallback(
     (userId: string | null | undefined) =>

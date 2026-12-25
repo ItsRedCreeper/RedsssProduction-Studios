@@ -3,6 +3,7 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type PointerEvent,
   type ReactNode,
@@ -54,6 +55,8 @@ export function DiscoverPane({
   const [loading, setLoading] = useState(true);
   const [joiningId, setJoiningId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [discoverLiveEpoch, setDiscoverLiveEpoch] = useState(0);
+  const lastDiscoverResubAtRef = useRef(0);
 
   useEffect(() => {
     if (!user) return;
@@ -79,11 +82,13 @@ export function DiscoverPane({
       setStatsById(nextStats);
     }
 
-    async function load() {
+    async function load(opts?: { silent?: boolean }) {
       if (!user) return;
       const requestId = ++loadRequest;
-      setLoading(true);
-      setError(null);
+      if (!opts?.silent) {
+        setLoading(true);
+        setError(null);
+      }
 
       const [publicRes, membershipRes] = await Promise.all([
         supabase
@@ -162,22 +167,43 @@ export function DiscoverPane({
         "postgres_changes",
         { event: "*", schema: "public", table: "servers" },
         () => {
-          void load();
+          void load({ silent: true });
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          void load({ silent: true });
+          const now = Date.now();
+          if (now - lastDiscoverResubAtRef.current < 5_000) return;
+          lastDiscoverResubAtRef.current = now;
+          setDiscoverLiveEpoch((n) => n + 1);
+        }
+      });
 
     statsTimer = window.setInterval(() => {
       void refreshStats();
     }, 10_000);
 
+    function onWake() {
+      if (document.visibilityState === "hidden" || !navigator.onLine) return;
+      void load({ silent: true });
+      const now = Date.now();
+      if (now - lastDiscoverResubAtRef.current < 5_000) return;
+      lastDiscoverResubAtRef.current = now;
+      setDiscoverLiveEpoch((n) => n + 1);
+    }
+    window.addEventListener("online", onWake);
+    document.addEventListener("visibilitychange", onWake);
+
     return () => {
       cancelled = true;
       if (statsDebounce) window.clearTimeout(statsDebounce);
       if (statsTimer) window.clearInterval(statsTimer);
+      window.removeEventListener("online", onWake);
+      document.removeEventListener("visibilitychange", onWake);
       void supabase.removeChannel(channel);
     };
-  }, [user]);
+  }, [user, discoverLiveEpoch]);
 
   async function joinServer(serverId: string) {
     if (!user) return;

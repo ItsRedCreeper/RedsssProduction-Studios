@@ -417,6 +417,8 @@ export function ReportsPage() {
   const detailIdRef = useRef<string | null>(null);
   const editingRef = useRef(false);
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastReportsResubAtRef = useRef(0);
+  const [reportsLiveEpoch, setReportsLiveEpoch] = useState(0);
 
   const [newTitle, setNewTitle] = useState("");
   const [newDescription, setNewDescription] = useState("");
@@ -661,13 +663,34 @@ export function ReportsPage() {
           scheduleLiveRefresh(row?.report_id ?? null);
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          scheduleLiveRefresh(detailIdRef.current);
+          const now = Date.now();
+          if (now - lastReportsResubAtRef.current < 5_000) return;
+          lastReportsResubAtRef.current = now;
+          setReportsLiveEpoch((n) => n + 1);
+        }
+      });
+
+    function onWake() {
+      if (document.visibilityState === "hidden" || !navigator.onLine) return;
+      scheduleLiveRefresh(detailIdRef.current);
+      const now = Date.now();
+      if (now - lastReportsResubAtRef.current < 5_000) return;
+      lastReportsResubAtRef.current = now;
+      setReportsLiveEpoch((n) => n + 1);
+    }
+    window.addEventListener("online", onWake);
+    document.addEventListener("visibilitychange", onWake);
 
     return () => {
       if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      window.removeEventListener("online", onWake);
+      document.removeEventListener("visibilitychange", onWake);
       void supabase.removeChannel(channel);
     };
-  }, [user, refreshList, syncDetail]);
+  }, [user, refreshList, syncDetail, reportsLiveEpoch]);
 
   function canManageReport(report: ReportListItem) {
     return report.user_id === user?.id || isOwner;

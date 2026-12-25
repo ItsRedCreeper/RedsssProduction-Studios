@@ -18,6 +18,9 @@ let loadGeneration = 0;
 let realtimeChannel: ReturnType<ReturnType<typeof createClient>["channel"]> | null =
   null;
 let bootTimer: number | null = null;
+let lastResubscribeAt = 0;
+let remountTimer: number | null = null;
+let wakeBound = false;
 
 function emit() {
   for (const listener of listeners) listener();
@@ -51,11 +54,73 @@ async function refreshInbound(userId: string) {
   });
 }
 
+function subscribeInboundChannel(userId: string) {
+  if (realtimeChannel) {
+    const supabase = createClient();
+    void supabase.removeChannel(realtimeChannel);
+    realtimeChannel = null;
+  }
+  const supabase = createClient();
+  realtimeChannel = supabase
+    .channel(`blocked-users:inbound:${userId}`)
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "blocked_users",
+        filter: `blocked_id=eq.${userId}`,
+      },
+      () => {
+        void refreshInbound(userId);
+      },
+    )
+    .subscribe((status) => {
+      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        remountInboundChannel(userId);
+      }
+    });
+}
+
+function remountInboundChannel(userId: string) {
+  if (snapshot.userId !== userId) return;
+  void refreshInbound(userId);
+  const now = Date.now();
+  if (now - lastResubscribeAt < 5_000) {
+    if (remountTimer == null) {
+      remountTimer = window.setTimeout(() => {
+        remountTimer = null;
+        if (snapshot.userId === userId) remountInboundChannel(userId);
+      }, 5_000 - (now - lastResubscribeAt));
+    }
+    return;
+  }
+  lastResubscribeAt = now;
+  subscribeInboundChannel(userId);
+}
+
+function bindInboundWake() {
+  if (wakeBound || typeof window === "undefined") return;
+  wakeBound = true;
+  function onWake() {
+    const id = snapshot.userId;
+    if (!id) return;
+    if (document.visibilityState === "hidden" || !navigator.onLine) return;
+    remountInboundChannel(id);
+  }
+  window.addEventListener("online", onWake);
+  document.addEventListener("visibilitychange", onWake);
+}
+
 function ensureInboundStore(userId: string | null) {
   if (typeof window === "undefined") return;
   if (bootTimer) {
     window.clearTimeout(bootTimer);
     bootTimer = null;
+  }
+  if (remountTimer) {
+    window.clearTimeout(remountTimer);
+    remountTimer = null;
   }
   if (!userId) {
     startedForUser = null;
@@ -75,31 +140,12 @@ function ensureInboundStore(userId: string | null) {
     userId,
     ready: snapshot.userId === userId ? snapshot.ready : false,
   });
+  bindInboundWake();
 
   bootTimer = window.setTimeout(() => {
     bootTimer = null;
     void refreshInbound(userId);
-    if (realtimeChannel) {
-      const supabase = createClient();
-      void supabase.removeChannel(realtimeChannel);
-      realtimeChannel = null;
-    }
-    const supabase = createClient();
-    realtimeChannel = supabase
-      .channel(`blocked-users:inbound:${userId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "blocked_users",
-          filter: `blocked_id=eq.${userId}`,
-        },
-        () => {
-          void refreshInbound(userId);
-        },
-      )
-      .subscribe();
+    subscribeInboundChannel(userId);
   }, 400);
 }
 

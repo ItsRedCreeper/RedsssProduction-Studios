@@ -137,6 +137,8 @@ export function FriendsPanel({
   void presenceTick;
   void presenceFeed?.version;
   const [favoriteBusyId, setFavoriteBusyId] = useState<string | null>(null);
+  const [friendsLiveEpoch, setFriendsLiveEpoch] = useState(0);
+  const lastFriendsResubAtRef = useRef(0);
   const [edges, setEdges] = useState<FriendEdge[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -329,11 +331,33 @@ export function FriendsPanel({
           });
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          void refresh({ silent: true });
+          const now = Date.now();
+          if (now - lastFriendsResubAtRef.current < 5_000) return;
+          lastFriendsResubAtRef.current = now;
+          setFriendsLiveEpoch((n) => n + 1);
+        }
+      });
+    function onWake() {
+      if (!open || document.visibilityState === "hidden" || !navigator.onLine) {
+        return;
+      }
+      void refresh({ silent: true });
+      const now = Date.now();
+      if (now - lastFriendsResubAtRef.current < 5_000) return;
+      lastFriendsResubAtRef.current = now;
+      setFriendsLiveEpoch((n) => n + 1);
+    }
+    window.addEventListener("online", onWake);
+    document.addEventListener("visibilitychange", onWake);
     return () => {
+      window.removeEventListener("online", onWake);
+      document.removeEventListener("visibilitychange", onWake);
       void supabase.removeChannel(channel);
     };
-  }, [open, userId, refresh]);
+  }, [open, userId, refresh, friendsLiveEpoch]);
 
   useEffect(() => {
     if (!open || tab !== "add" || !userId) {

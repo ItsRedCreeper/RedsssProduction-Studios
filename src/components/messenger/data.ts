@@ -445,14 +445,17 @@ const messageLoadInflight = new Map<
 
 export async function loadChannelMessages(
   channelId: string,
-  opts?: { limit?: number; before?: string | null },
+  opts?: { limit?: number; before?: string | null; fresh?: boolean },
 ) {
   const limit = opts?.limit ?? CHANNEL_MESSAGE_PAGE_SIZE;
   const before = opts?.before ?? null;
   // Coalesce StrictMode / remount double-fetches for the same page.
+  // Recover and gap-fill must not reuse an older in-flight snapshot.
   const key = `${channelId}:${limit}:${before ?? ""}`;
-  const existing = messageLoadInflight.get(key);
-  if (existing) return existing;
+  if (!opts?.fresh) {
+    const existing = messageLoadInflight.get(key);
+    if (existing) return existing;
+  }
 
   const supabase = createClient();
 
@@ -521,10 +524,10 @@ export async function loadChannelMessages(
       error: null as string | null,
     };
   })().finally(() => {
-    messageLoadInflight.delete(key);
+    if (!opts?.fresh) messageLoadInflight.delete(key);
   });
 
-  messageLoadInflight.set(key, run);
+  if (!opts?.fresh) messageLoadInflight.set(key, run);
   return run;
 }
 
@@ -792,15 +795,21 @@ export async function loadPublicMessageReactions(messageIds: string[]) {
   return rows;
 }
 
-export async function loadThreadMessages(channelId: string, threadId: string) {
+export async function loadThreadMessages(
+  channelId: string,
+  threadId: string,
+  opts?: { before?: string | null },
+) {
   const supabase = createClient();
-  const { data, error } = await supabase
+  let query = supabase
     .from("messages")
     .select("*")
     .eq("channel_id", channelId)
     .eq("thread_id", threadId)
     .order("created_at", { ascending: false })
     .limit(CHANNEL_MESSAGE_PAGE_SIZE);
+  if (opts?.before) query = query.lt("created_at", opts.before);
+  const { data, error } = await query;
   if (error || !data) {
     return {
       messages: [] as ChatMessage[],
@@ -814,6 +823,46 @@ export async function loadThreadMessages(channelId: string, threadId: string) {
     hasMore: data.length >= CHANNEL_MESSAGE_PAGE_SIZE,
     error: null as string | null,
   };
+}
+
+const MESSAGE_ID_CHUNK = 100;
+
+export async function loadReactionsByMessageIds(
+  table: "message_reactions" | "dm_message_reactions",
+  ids: string[],
+) {
+  if (ids.length === 0) return [] as Tables<"message_reactions">[];
+  const supabase = createClient();
+  const rows: Tables<"message_reactions">[] = [];
+  for (let i = 0; i < ids.length; i += MESSAGE_ID_CHUNK) {
+    const batch = ids.slice(i, i + MESSAGE_ID_CHUNK);
+    const { data, error } = await supabase
+      .from(table)
+      .select("*")
+      .in("message_id", batch);
+    if (error) return null;
+    rows.push(...((data ?? []) as Tables<"message_reactions">[]));
+  }
+  return rows;
+}
+
+export async function loadPollVotesByMessageIds(ids: string[]) {
+  if (ids.length === 0) {
+    return [] as { message_id: string; user_id: string; option_index: number }[];
+  }
+  const supabase = createClient();
+  const rows: { message_id: string; user_id: string; option_index: number }[] =
+    [];
+  for (let i = 0; i < ids.length; i += MESSAGE_ID_CHUNK) {
+    const batch = ids.slice(i, i + MESSAGE_ID_CHUNK);
+    const { data, error } = await supabase
+      .from("poll_votes")
+      .select("message_id, user_id, option_index")
+      .in("message_id", batch);
+    if (error) return null;
+    rows.push(...(data ?? []));
+  }
+  return rows;
 }
 
 /** Older page: messages strictly before `beforeCreatedAt` (oldest currently loaded). */

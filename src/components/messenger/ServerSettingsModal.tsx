@@ -194,6 +194,8 @@ export function ServerSettingsModal({
 }: ServerSettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [presenceTick, setPresenceTick] = useState(0);
+  const [rolesLiveEpoch, setRolesLiveEpoch] = useState(0);
+  const lastRolesResubAtRef = useRef(0);
   const presenceFeed = useOptionalPresenceFeed();
   const { isBlocked } = useBlockedUsers();
   const { hidesPresence } = useInboundBlockedUsers();
@@ -605,6 +607,22 @@ export function ServerSettingsModal({
     const serverId = server.id;
     let cancelled = false;
     let requestId = 0;
+    function reloadRoles() {
+      const currentRequest = ++requestId;
+      void supabase
+        .from("roles")
+        .select("*")
+        .eq("server_id", serverId)
+        .order("position", { ascending: true })
+        .then(({ data, error: rolesError }) => {
+          if (cancelled || currentRequest !== requestId) return;
+          if (rolesError || !data) return;
+          const next = [...data].sort(compareRolePositionDesc);
+          bumpCatalog("roles");
+          setRoles(next);
+          onRolesChanged?.(next);
+        });
+    }
     const channel = supabase
       .channel(`settings-roles:${serverId}`)
       .on(
@@ -616,28 +634,35 @@ export function ServerSettingsModal({
           filter: `server_id=eq.${serverId}`,
         },
         () => {
-          const currentRequest = ++requestId;
-          void supabase
-            .from("roles")
-            .select("*")
-            .eq("server_id", serverId)
-            .order("position", { ascending: true })
-            .then(({ data, error: rolesError }) => {
-              if (cancelled || currentRequest !== requestId) return;
-              if (rolesError || !data) return;
-              const next = [...data].sort(compareRolePositionDesc);
-              bumpCatalog("roles");
-              setRoles(next);
-              onRolesChanged?.(next);
-            });
+          reloadRoles();
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          reloadRoles();
+          const now = Date.now();
+          if (now - lastRolesResubAtRef.current < 5_000) return;
+          lastRolesResubAtRef.current = now;
+          setRolesLiveEpoch((n) => n + 1);
+        }
+      });
+    function onWake() {
+      if (document.visibilityState === "hidden" || !navigator.onLine) return;
+      reloadRoles();
+      const now = Date.now();
+      if (now - lastRolesResubAtRef.current < 5_000) return;
+      lastRolesResubAtRef.current = now;
+      setRolesLiveEpoch((n) => n + 1);
+    }
+    window.addEventListener("online", onWake);
+    document.addEventListener("visibilitychange", onWake);
     return () => {
       cancelled = true;
+      window.removeEventListener("online", onWake);
+      document.removeEventListener("visibilitychange", onWake);
       void supabase.removeChannel(channel);
     };
-  }, [open, server.id, onRolesChanged]);
+  }, [open, server.id, onRolesChanged, rolesLiveEpoch]);
 
   const overviewDirty =
     name.trim() !== server.name ||

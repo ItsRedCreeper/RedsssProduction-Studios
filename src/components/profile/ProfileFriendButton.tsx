@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Ban, Check, UserPlus } from "lucide-react";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { useOptionalProfileUi } from "@/components/profile/ProfileProvider";
@@ -48,6 +48,8 @@ export function ProfileFriendButton({
   const [relationReady, setRelationReady] = useState(
     initialBlockedByThem !== undefined && !!initialStatus,
   );
+  const [friendLiveEpoch, setFriendLiveEpoch] = useState(0);
+  const lastFriendResubAtRef = useRef(0);
   const blocked = profileUi?.isBlocked(otherUserId) ?? false;
   const ignored = profileUi?.isIgnored(otherUserId) ?? false;
 
@@ -125,10 +127,30 @@ export function ProfileFriendButton({
           void refreshRelation({ silent: true });
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          void refreshRelation({ silent: true });
+          const now = Date.now();
+          if (now - lastFriendResubAtRef.current < 5_000) return;
+          lastFriendResubAtRef.current = now;
+          setFriendLiveEpoch((n) => n + 1);
+        }
+      });
+    function onWake() {
+      if (document.visibilityState === "hidden" || !navigator.onLine) return;
+      void refreshRelation({ silent: true });
+      const now = Date.now();
+      if (now - lastFriendResubAtRef.current < 5_000) return;
+      lastFriendResubAtRef.current = now;
+      setFriendLiveEpoch((n) => n + 1);
+    }
+    window.addEventListener("online", onWake);
+    document.addEventListener("visibilitychange", onWake);
 
     return () => {
       cancelled = true;
+      window.removeEventListener("online", onWake);
+      document.removeEventListener("visibilitychange", onWake);
       void supabase.removeChannel(channel);
     };
   }, [
@@ -139,6 +161,7 @@ export function ProfileFriendButton({
     initialEdgeId,
     initialBlockedByThem,
     ignored,
+    friendLiveEpoch,
   ]);
 
   if (!user || user.id === otherUserId || blocked) return null;

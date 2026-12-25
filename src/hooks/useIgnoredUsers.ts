@@ -30,6 +30,9 @@ let dirtyWhileLoading = false;
 let startedForUser: string | null = null;
 let realtimeChannel: ReturnType<ReturnType<typeof createClient>["channel"]> | null =
   null;
+let lastResubscribeAt = 0;
+let remountTimer: number | null = null;
+let wakeBound = false;
 
 function emit() {
   for (const listener of listeners) listener();
@@ -84,11 +87,73 @@ async function refreshIgnored(userId: string) {
 
 let bootTimer: number | null = null;
 
+function subscribeIgnoredChannel(userId: string) {
+  if (realtimeChannel) {
+    const supabase = createClient();
+    void supabase.removeChannel(realtimeChannel);
+    realtimeChannel = null;
+  }
+  const supabase = createClient();
+  realtimeChannel = supabase
+    .channel(`ignored-users:shared:${userId}`)
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "ignored_users",
+        filter: `ignorer_id=eq.${userId}`,
+      },
+      () => {
+        void refreshIgnored(userId);
+      },
+    )
+    .subscribe((status) => {
+      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        remountIgnoredChannel(userId);
+      }
+    });
+}
+
+function remountIgnoredChannel(userId: string) {
+  if (snapshot.userId !== userId) return;
+  void refreshIgnored(userId);
+  const now = Date.now();
+  if (now - lastResubscribeAt < 5_000) {
+    if (remountTimer == null) {
+      remountTimer = window.setTimeout(() => {
+        remountTimer = null;
+        if (snapshot.userId === userId) remountIgnoredChannel(userId);
+      }, 5_000 - (now - lastResubscribeAt));
+    }
+    return;
+  }
+  lastResubscribeAt = now;
+  subscribeIgnoredChannel(userId);
+}
+
+function bindIgnoredWake() {
+  if (wakeBound || typeof window === "undefined") return;
+  wakeBound = true;
+  function onWake() {
+    const id = snapshot.userId;
+    if (!id) return;
+    if (document.visibilityState === "hidden" || !navigator.onLine) return;
+    remountIgnoredChannel(id);
+  }
+  window.addEventListener("online", onWake);
+  document.addEventListener("visibilitychange", onWake);
+}
+
 function ensureIgnoredStore(userId: string | null) {
   if (typeof window === "undefined") return;
   if (bootTimer) {
     window.clearTimeout(bootTimer);
     bootTimer = null;
+  }
+  if (remountTimer) {
+    window.clearTimeout(remountTimer);
+    remountTimer = null;
   }
   if (!userId) {
     startedForUser = null;
@@ -118,32 +183,12 @@ function ensureIgnoredStore(userId: string | null) {
     loading: true,
     userId,
   });
+  bindIgnoredWake();
 
   bootTimer = window.setTimeout(() => {
     bootTimer = null;
     void refreshIgnored(userId);
-
-    if (realtimeChannel) {
-      const supabase = createClient();
-      void supabase.removeChannel(realtimeChannel);
-      realtimeChannel = null;
-    }
-    const supabase = createClient();
-    realtimeChannel = supabase
-      .channel(`ignored-users:shared:${userId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "ignored_users",
-          filter: `ignorer_id=eq.${userId}`,
-        },
-        () => {
-          void refreshIgnored(userId);
-        },
-      )
-      .subscribe();
+    subscribeIgnoredChannel(userId);
   }, 400);
 }
 

@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 35 started)
+**Last updated:** 2026-12-25 (Pass 35 in progress)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -13,6 +13,14 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 
 | ID | Severity | Issue | Fix |
 |---|---|---|---|
+| **P35-1** | High | Reconnect recover could apply a stale coalesced history page | Recover history loads skip in-flight coalesce and fetch a fresh page |
+| **P35-2** | High | Live channel, DM, and thread recover only reloaded the latest 50 rows | Recover pages until it overlaps loaded history and refreshes `hasMore`, reactions, and poll votes |
+| **P35-3** | High | Block, ignore, and inbound-block stores never remounted or gap-filled after a channel error | Those stores remount on `CHANNEL_ERROR` / `TIMED_OUT` and refetch on online / visible |
+| **P35-4** | Med | Channel and DM INSERT reaction hydrates could revive a deleted reaction | INSERT hydrates stamp fetch start and merge with `mergeReactionSnapshot` |
+| **P35-5** | Med | Recover could finish before remounted channels were `SUBSCRIBED` | Remounted channels run recover again on `SUBSCRIBED` |
+| **P35-6** | Med | Recover skipped reactions and deleted-parent stubs on the table fallback path | Recover always stubs deleted parents and reloads reactions for recovered and still-loaded ids |
+| **P35-7** | Med | Reports live channel never remounted or gap-filled | Reports remount on channel error and refetch the list and open detail on error, online, and visible |
+| **P35-8** | Low | Friends, settings roles, Discover, profile cards, nicknames, and Home online never remounted or gap-filled | Those subscriptions remount on channel error and refetch on error, online, and visible |
 
 ## Pass 34
 

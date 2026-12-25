@@ -167,6 +167,8 @@ import {
   loadThreadMessages,
   loadOlderChannelMessages,
   loadOlderDmMessages,
+  loadReactionsByMessageIds,
+  loadPollVotesByMessageIds,
   loadProfiles,
   loadPublicChannelMessages,
   loadPublicMessageReactions,
@@ -523,6 +525,31 @@ function dropDeletedReplyParents(
       },
     });
   }
+}
+
+const RECOVER_PAGE_CAP = 40;
+
+function oldestLoadedTimestamp(
+  rows: ChatMessage[],
+  keep: (row: ChatMessage) => boolean,
+) {
+  return rows.reduce((min, row) => {
+    if (!keep(row) || row.id.startsWith("temp-")) return min;
+    return Math.min(min, Date.parse(row.created_at));
+  }, Infinity);
+}
+
+function shouldStopRecoverPaging(
+  oldestLoadedTs: number,
+  page: ChatMessage[],
+  hasMore: boolean,
+) {
+  if (!hasMore || page.length === 0) return true;
+  const oldestPage = page[0];
+  return (
+    !Number.isFinite(oldestLoadedTs) ||
+    (!!oldestPage && Date.parse(oldestPage.created_at) <= oldestLoadedTs)
+  );
 }
 
 function mergeIncoming(prev: ChatMessage[], incoming: ChatMessage): ChatMessage[] {
@@ -1208,6 +1235,7 @@ export function MessengerShell({
             setCallOpenEpoch((n) => n + 1);
           }
         }
+        handleRealtimeStatus(status);
       });
 
     function onVisible() {
@@ -1403,6 +1431,8 @@ export function MessengerShell({
   });
   /** Prevent CHANNEL_ERROR storms from remounting realtime every few hundred ms. */
   const lastResubscribeAtRef = useRef(0);
+  const awaitSubscribeRecoverRef = useRef(false);
+  const subscribeRecoverTimerRef = useRef<number | null>(null);
   bumpReconnectRef.current = (opts?: { resubscribe?: boolean }) => {
     setReconnectTick((n) => n + 1);
     if (opts?.resubscribe) {
@@ -1411,11 +1441,34 @@ export function MessengerShell({
         lastResubscribeAtRef.current = now;
         setRealtimeEpoch((n) => n + 1);
       }
+      awaitSubscribeRecoverRef.current = true;
+      if (subscribeRecoverTimerRef.current != null) {
+        window.clearTimeout(subscribeRecoverTimerRef.current);
+      }
+      subscribeRecoverTimerRef.current = window.setTimeout(() => {
+        subscribeRecoverTimerRef.current = null;
+        awaitSubscribeRecoverRef.current = false;
+      }, 8_000);
     }
     void unreadFeedRef.current?.refresh();
   };
   function bumpReconnect(opts?: { resubscribe?: boolean }) {
     bumpReconnectRef.current(opts);
+  }
+  const handleRealtimeStatusRef = useRef((status: string) => {
+    void status;
+  });
+  handleRealtimeStatusRef.current = (status: string) => {
+    if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+      bumpReconnectRef.current({ resubscribe: true });
+      return;
+    }
+    if (status === "SUBSCRIBED" && awaitSubscribeRecoverRef.current) {
+      bumpReconnectRef.current();
+    }
+  };
+  function handleRealtimeStatus(status: string) {
+    handleRealtimeStatusRef.current(status);
   }
 
   useEffect(() => {
@@ -1471,7 +1524,7 @@ export function MessengerShell({
     };
   }, [voice, call, router, isMini]);
 
-  // After offline gaps, merge the latest page instead of wiping paged history.
+  // After offline gaps, page until recover overlaps loaded history.
   useEffect(() => {
     if (reconnectTick === 0) return;
     let cancelled = false;
@@ -1480,15 +1533,54 @@ export function MessengerShell({
       if (activeChannelId && !previewMode && canViewActiveChannelRef.current) {
         const channelId = activeChannelId;
         const fetchStartedAt = Date.now();
-        const result = await loadChannelMessages(channelId);
-        if (cancelled) return;
-        if (result.error) {
+        const oldestLoadedTs = oldestLoadedTimestamp(
+          messagesRef.current,
+          (row) =>
+            !row.thread_id &&
+            (!row.channel_id || row.channel_id === channelId),
+        );
+        const fetched: ChatMessage[] = [];
+        let before: string | null = null;
+        let hasMore = false;
+        let recoverError: string | null = null;
+        for (let page = 0; page < RECOVER_PAGE_CAP; page += 1) {
+          const result = await loadChannelMessages(channelId, {
+            before,
+            fresh: true,
+          });
+          if (cancelled) return;
+          if (result.error) {
+            recoverError = result.error;
+            break;
+          }
+          if (activeChannelRef.current !== channelId) {
+            recoverError = "channel changed";
+            break;
+          }
+          const seen = new Set(fetched.map((row) => row.id));
+          fetched.unshift(
+            ...result.messages.filter((row) => !seen.has(row.id)),
+          );
+          hasMore = result.hasMore;
+          if (
+            shouldStopRecoverPaging(
+              oldestLoadedTs,
+              result.messages,
+              result.hasMore,
+            )
+          ) {
+            break;
+          }
+          before = result.messages[0]?.created_at ?? null;
+          if (!before) break;
+        }
+        if (recoverError) {
           // Permission loss must drop the cached timeline, even if chrome is
           // still stale from a backgrounded tab.
           if (
             messagesChannelRef.current === channelId &&
             /view channel|not a server member|not authenticated/i.test(
-              result.error,
+              recoverError,
             )
           ) {
             setMessages([]);
@@ -1498,116 +1590,136 @@ export function MessengerShell({
             setForwardMessage(null);
             catalogReloadRef.current?.();
           }
-          return;
-        }
-        // Channel may have changed while the fetch was in flight.
-        if (activeChannelRef.current !== channelId) return;
-        if (!canViewActiveChannelRef.current) return;
-        const fetchedIds = new Set(result.messages.map((row) => row.id));
-        const coversAll = !result.hasMore;
-        const oldestFetchedTs = result.messages.reduce(
-          (min, row) => Math.min(min, Date.parse(row.created_at)),
-          Infinity,
-        );
-        const merged = (() => {
-          const map = new Map<string, ChatMessage>();
-          for (const row of messagesRef.current) {
-            // Keep optimistic sends, thread replies, rows that arrived after the RPC started,
-            // and older paged history. Prune deleted main-channel rows inside the fetched window.
-            const isTemp = row.id.startsWith("temp-");
-            const isThreadReply = Boolean(row.thread_id);
-            const rowTs = Date.parse(row.created_at);
-            const arrivedDuringFetch = !Number.isNaN(rowTs) && rowTs >= fetchStartedAt - 1000;
-            const inWindow =
-              coversAll ||
-              (result.messages.length > 0 && rowTs >= oldestFetchedTs);
-            if (!isTemp && !isThreadReply && !arrivedDuringFetch && inWindow && !fetchedIds.has(row.id)) {
-              continue;
-            }
-            map.set(row.id, row);
-          }
-          for (const row of result.messages) {
-            if ((messageDeletedAtRef.current.get(row.id) ?? 0) >= fetchStartedAt) {
-              continue;
-            }
-            map.set(row.id, keepNewerEdit(map.get(row.id), row));
-          }
-          if (!("reactionsLoaded" in result) || result.reactionsLoaded !== false) {
-            dropDeletedReplyParents(map, result.messages);
-          }
-          return [...map.values()].sort(
-            (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
-          );
-        })();
-        const stubbed =
-          !("reactionsLoaded" in result) || result.reactionsLoaded !== false
-            ? await stubGoneReplyParents(merged, "messages")
-            : merged;
-        if (
-          cancelled ||
-          activeChannelRef.current !== channelId ||
-          !canViewActiveChannelRef.current
+        } else if (
+          activeChannelRef.current === channelId &&
+          canViewActiveChannelRef.current
         ) {
-          return;
-        }
-        setMessages((prev) => {
-          const recovered = mergeLiveTimelineRows(
-            stubbed,
-            messagesRef.current,
-            fetchStartedAt,
-            true,
-            messageDeletedAtRef.current,
+          const fetchedIds = new Set(fetched.map((row) => row.id));
+          const coversAll = !hasMore;
+          const oldestFetchedTs = fetched.reduce(
+            (min, row) => Math.min(min, Date.parse(row.created_at)),
+            Infinity,
           );
-          if (
-            activeThreadIdRef.current &&
-            threadReloadSeqRef.current !== threadSeqAtRecover
-          ) {
-            const threadRows = prev.filter((row) => row.thread_id);
-            return [
-              ...recovered.filter((row) => !row.thread_id),
-              ...threadRows,
-            ].sort(
+          const merged = (() => {
+            const map = new Map<string, ChatMessage>();
+            for (const row of messagesRef.current) {
+              // Keep optimistic sends, thread replies, rows that arrived after the RPC started,
+              // and older paged history. Prune deleted main-channel rows inside the fetched window.
+              const isTemp = row.id.startsWith("temp-");
+              const isThreadReply = Boolean(row.thread_id);
+              const rowTs = Date.parse(row.created_at);
+              const arrivedDuringFetch = !Number.isNaN(rowTs) && rowTs >= fetchStartedAt - 1000;
+              const inWindow =
+                coversAll ||
+                (fetched.length > 0 && rowTs >= oldestFetchedTs);
+              if (!isTemp && !isThreadReply && !arrivedDuringFetch && inWindow && !fetchedIds.has(row.id)) {
+                continue;
+              }
+              map.set(row.id, row);
+            }
+            for (const row of fetched) {
+              if ((messageDeletedAtRef.current.get(row.id) ?? 0) >= fetchStartedAt) {
+                continue;
+              }
+              map.set(row.id, keepNewerEdit(map.get(row.id), row));
+            }
+            dropDeletedReplyParents(map, fetched);
+            return [...map.values()].sort(
               (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
             );
-          }
-          return recovered;
-        });
-        if (!("reactionsLoaded" in result) || result.reactionsLoaded !== false) {
-          setReactions((prev) =>
-            mergeReactionSnapshot(
-              prev,
-              fetchedIds,
-              result.reactions ?? [],
-              fetchStartedAt,
-              reactionMutatedAtRef.current,
-              reactionDeletedAtRef.current,
-            ),
-          );
-        }
-        const pollIds = result.messages
-          .filter((message) => message.message_kind === "poll")
-          .map((message) => message.id);
-        if (pollIds.length > 0) {
-          const supabase = createClient();
-          const { data: votes } = await supabase
-            .from("poll_votes")
-            .select("message_id, user_id, option_index")
-            .in("message_id", pollIds);
+          })();
+          const stubbed = await stubGoneReplyParents(merged, "messages");
           if (
-            !cancelled &&
-            votes &&
-            activeChannelRef.current === channelId &&
-            canViewActiveChannelRef.current
+            cancelled ||
+            activeChannelRef.current !== channelId ||
+            !canViewActiveChannelRef.current
           ) {
-            setPollVotesByMessage((prev) =>
-              mergePollVoteSnapshot(
-                prev,
-                pollIds,
-                votes,
-                fetchStartedAt,
-                voteMutatedAtRef.current,
-              ),
+            recoverError = "channel changed";
+          } else {
+            setMessages((prev) => {
+            const recovered = mergeLiveTimelineRows(
+              stubbed,
+              messagesRef.current,
+              fetchStartedAt,
+              true,
+              messageDeletedAtRef.current,
             );
+            if (
+              activeThreadIdRef.current &&
+              threadReloadSeqRef.current !== threadSeqAtRecover
+            ) {
+              const threadRows = prev.filter((row) => row.thread_id);
+              return [
+                ...recovered.filter((row) => !row.thread_id),
+                ...threadRows,
+              ].sort(
+                (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+              );
+            }
+            return recovered;
+          });
+          setChannelHasMore(hasMore);
+          const reactionIds = [
+            ...new Set([
+              ...fetched.map((row) => row.id),
+              ...messagesRef.current
+                .filter((row) => !row.id.startsWith("temp-"))
+                .map((row) => row.id),
+            ]),
+          ];
+          if (reactionIds.length > 0) {
+            const reactionRows = await loadReactionsByMessageIds(
+              "message_reactions",
+              reactionIds,
+            );
+            if (
+              !cancelled &&
+              reactionRows &&
+              activeChannelRef.current === channelId &&
+              canViewActiveChannelRef.current
+            ) {
+              setReactions((prev) =>
+                mergeReactionSnapshot(
+                  prev,
+                  new Set(reactionIds),
+                  reactionRows,
+                  fetchStartedAt,
+                  reactionMutatedAtRef.current,
+                  reactionDeletedAtRef.current,
+                ),
+              );
+            }
+          }
+          const pollIds = [
+            ...new Set(
+              [...fetched, ...messagesRef.current]
+                .filter(
+                  (message) =>
+                    message.message_kind === "poll" &&
+                    !message.id.startsWith("temp-"),
+                )
+                .map((message) => message.id),
+            ),
+          ];
+          if (pollIds.length > 0) {
+            const votes = await loadPollVotesByMessageIds(pollIds);
+            if (
+              !cancelled &&
+              votes &&
+              activeChannelRef.current === channelId &&
+              canViewActiveChannelRef.current
+            ) {
+              setPollVotesByMessage((prev) =>
+                mergePollVoteSnapshot(
+                  prev,
+                  pollIds,
+                  votes,
+                  fetchStartedAt,
+                  voteMutatedAtRef.current,
+                ),
+              );
+            }
+          }
           }
         }
       }
@@ -1615,15 +1727,42 @@ export function MessengerShell({
         const conversationId = activeConversationId;
         const dmFetchStartedAt = Date.now();
         const supabase = createClient();
-        const { data } = await supabase
-          .from("dm_messages")
-          .select("*")
-          .eq("conversation_id", conversationId)
-          .order("created_at", { ascending: false })
-          .limit(CHANNEL_MESSAGE_PAGE_SIZE);
-        if (cancelled || !data) return;
-        const hydrated = await hydrateDmMessageRows(data);
-        if (cancelled) return;
+        const oldestLoadedTs = oldestLoadedTimestamp(
+          dmMessagesRef.current,
+          () => true,
+        );
+        const hydrated: ChatMessage[] = [];
+        let before: string | null = null;
+        let hasMore = false;
+        let dmFailed = false;
+        for (let page = 0; page < RECOVER_PAGE_CAP; page += 1) {
+          let query = supabase
+            .from("dm_messages")
+            .select("*")
+            .eq("conversation_id", conversationId)
+            .order("created_at", { ascending: false })
+            .limit(CHANNEL_MESSAGE_PAGE_SIZE);
+          if (before) query = query.lt("created_at", before);
+          const { data, error: dmError } = await query;
+          if (cancelled) return;
+          if (dmError || !data) {
+            dmFailed = true;
+            break;
+          }
+          const pageRows = await hydrateDmMessageRows(data);
+          if (cancelled) return;
+          const seen = new Set(hydrated.map((row) => row.id));
+          hydrated.unshift(
+            ...pageRows.filter((row) => !seen.has(row.id)),
+          );
+          hasMore = data.length >= CHANNEL_MESSAGE_PAGE_SIZE;
+          if (shouldStopRecoverPaging(oldestLoadedTs, pageRows, hasMore)) {
+            break;
+          }
+          before = pageRows[0]?.created_at ?? null;
+          if (!before) break;
+        }
+        if (dmFailed) return;
         // Conversation may have changed while profiles/messages were loading.
         if (
           conversationRef.current !== conversationId ||
@@ -1632,7 +1771,7 @@ export function MessengerShell({
           return;
         }
         const fetchedDmIds = new Set(hydrated.map((row) => row.id));
-        const coversAllDm = data.length < CHANNEL_MESSAGE_PAGE_SIZE;
+        const coversAllDm = !hasMore;
         const oldestDmTs = hydrated.reduce(
           (min, row) => Math.min(min, Date.parse(row.created_at)),
           Infinity,
@@ -1677,25 +1816,30 @@ export function MessengerShell({
               messageDeletedAtRef.current,
             ),
           );
+          setDmHasMore(hasMore);
         }
-        const ids = hydrated
-          .map((row) => row.id)
-          .filter((id) => !id.startsWith("temp-"));
+        const ids = [
+          ...new Set([
+            ...hydrated.map((row) => row.id),
+            ...dmMessagesRef.current
+              .map((row) => row.id)
+              .filter((id) => !id.startsWith("temp-")),
+          ]),
+        ];
         if (ids.length > 0) {
-          const { data: reactionRows } = await supabase
-            .from("dm_message_reactions")
-            .select("*")
-            .in("message_id", ids);
+          const reactionRows = await loadReactionsByMessageIds(
+            "dm_message_reactions",
+            ids,
+          );
           if (
             !cancelled &&
             reactionRows &&
             conversationRef.current === conversationId
           ) {
-            const idSet = new Set(ids);
             setReactions((prev) =>
               mergeReactionSnapshot(
                 prev,
-                idSet,
+                new Set(ids),
                 reactionRows as Reaction[],
                 dmFetchStartedAt,
                 reactionMutatedAtRef.current,
@@ -2541,9 +2685,7 @@ export function MessengerShell({
         },
       )
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          bumpReconnect({ resubscribe: true });
-        }
+        handleRealtimeStatus(status);
       });
     const unsubLocal = subscribeDmInboxChanged(() => {
       void refreshThreads({ silent: true });
@@ -3172,9 +3314,7 @@ export function MessengerShell({
         },
       )
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          bumpReconnect({ resubscribe: true });
-        }
+        handleRealtimeStatus(status);
       });
 
     return () => {
@@ -3779,9 +3919,7 @@ export function MessengerShell({
         },
       )
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          bumpReconnect({ resubscribe: true });
-        }
+        handleRealtimeStatus(status);
       });
     return () => {
       void supabase.removeChannel(channel);
@@ -3875,9 +4013,7 @@ export function MessengerShell({
         },
       )
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          bumpReconnect({ resubscribe: true });
-        }
+        handleRealtimeStatus(status);
       });
     return () => {
       void supabase.removeChannel(channel);
@@ -4030,9 +4166,7 @@ export function MessengerShell({
         },
       )
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          bumpReconnect({ resubscribe: true });
-        }
+        handleRealtimeStatus(status);
       });
     return () => {
       void supabase.removeChannel(channel);
@@ -4254,9 +4388,7 @@ export function MessengerShell({
         );
     }
     channel.subscribe((status) => {
-      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-        bumpReconnect({ resubscribe: true });
-      }
+      handleRealtimeStatus(status);
     });
     return () => {
       void supabase.removeChannel(channel);
@@ -4287,9 +4419,7 @@ export function MessengerShell({
         },
       )
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          bumpReconnect({ resubscribe: true });
-        }
+        handleRealtimeStatus(status);
       });
     return () => {
       void supabase.removeChannel(channel);
@@ -4442,9 +4572,7 @@ export function MessengerShell({
         },
       )
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          bumpReconnect({ resubscribe: true });
-        }
+        handleRealtimeStatus(status);
       });
     return () => {
       cancelled = true;
@@ -4555,9 +4683,7 @@ export function MessengerShell({
         },
       )
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          bumpReconnect({ resubscribe: true });
-        }
+        handleRealtimeStatus(status);
       });
     return () => {
       cancelled = true;
@@ -4637,9 +4763,7 @@ export function MessengerShell({
         },
       )
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          bumpReconnect({ resubscribe: true });
-        }
+        handleRealtimeStatus(status);
       });
     return () => {
       cancelled = true;
@@ -4856,8 +4980,8 @@ export function MessengerShell({
       .subscribe((status) => {
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
           scheduleReconcile(0);
-          bumpReconnect({ resubscribe: true });
         }
+        handleRealtimeStatus(status);
       });
 
     function onVisibleOrOnline() {
@@ -5280,11 +5404,16 @@ export function MessengerShell({
             ]);
             if (!stillCurrent()) return;
             if (reactionRows) {
-              setReactions((prev) => {
-                let next = prev;
-                for (const row of reactionRows) next = upsertReaction(next, row);
-                return next;
-              });
+              setReactions((prev) =>
+                mergeReactionSnapshot(
+                  prev,
+                  new Set([nextMessage.id]),
+                  reactionRows as Reaction[],
+                  voteFetchStartedAt,
+                  reactionMutatedAtRef.current,
+                  reactionDeletedAtRef.current,
+                ),
+              );
             }
             if (nextMessage.message_kind === "poll" && voteResult.data) {
               setPollVotesByMessage((prev) =>
@@ -5525,9 +5654,7 @@ export function MessengerShell({
         },
       )
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          bumpReconnect({ resubscribe: true });
-        }
+        handleRealtimeStatus(status);
       });
 
     const pollChannel = supabase
@@ -5630,9 +5757,7 @@ export function MessengerShell({
         },
       )
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          bumpReconnect({ resubscribe: true });
-        }
+        handleRealtimeStatus(status);
       });
 
     return () => {
@@ -5691,9 +5816,7 @@ export function MessengerShell({
         },
       )
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          bumpReconnect({ resubscribe: true });
-        }
+        handleRealtimeStatus(status);
       });
     return () => {
       void supabase.removeChannel(channel);
@@ -5887,18 +6010,22 @@ export function MessengerShell({
           if (messageDeletedAtRef.current.has(hydrated.id)) return;
           setDmMessages((prev) => mergeIncoming(prev, hydrated));
           void (async () => {
+            const hydrateStartedAt = Date.now();
             const { data: reactionRows } = await supabase
               .from("dm_message_reactions")
               .select("*")
               .eq("message_id", hydrated.id);
             if (!stillCurrent() || !reactionRows) return;
-            setReactions((prev) => {
-              let next = prev;
-              for (const row of reactionRows as Reaction[]) {
-                next = upsertReaction(next, row);
-              }
-              return next;
-            });
+            setReactions((prev) =>
+              mergeReactionSnapshot(
+                prev,
+                new Set([hydrated.id]),
+                reactionRows as Reaction[],
+                hydrateStartedAt,
+                reactionMutatedAtRef.current,
+                reactionDeletedAtRef.current,
+              ),
+            );
           })();
           // Message sent → drop that user's typing indicator immediately.
           if (hydrated.user_id && hydrated.user_id !== userIdRef.current) {
@@ -6053,9 +6180,7 @@ export function MessengerShell({
         },
       )
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          bumpReconnect({ resubscribe: true });
-        }
+        handleRealtimeStatus(status);
       });
 
     return () => {
@@ -6592,9 +6717,7 @@ export function MessengerShell({
         },
       )
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          bumpReconnect({ resubscribe: true });
-        }
+        handleRealtimeStatus(status);
       });
     typingChannelRef.current = channel;
     void (async () => {
@@ -6749,9 +6872,7 @@ export function MessengerShell({
         },
       )
       .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          bumpReconnect({ resubscribe: true });
-        }
+        handleRealtimeStatus(status);
       });
     void (async () => {
       if (watchIds.length === 0) return;
@@ -8596,12 +8717,36 @@ export function MessengerShell({
     }
     void (async () => {
       const fetchStartedAt = Date.now();
-      const result = await loadThreadMessages(channelId, threadId);
-      if (!stillThread()) return;
-      if (result.error) {
-        setThreadMessagesLoadedFor(threadId);
-        return;
+      const oldestLoadedTs = oldestLoadedTimestamp(
+        messagesRef.current,
+        (row) => row.thread_id === threadId,
+      );
+      const fetched: ChatMessage[] = [];
+      let before: string | null = null;
+      let hasMore = false;
+      const pageCap = reconnectTick > 0 ? RECOVER_PAGE_CAP : 1;
+      for (let page = 0; page < pageCap; page += 1) {
+        const result = await loadThreadMessages(channelId, threadId, { before });
+        if (!stillThread()) return;
+        if (result.error) {
+          setThreadMessagesLoadedFor(threadId);
+          return;
+        }
+        const seen = new Set(fetched.map((row) => row.id));
+        fetched.unshift(
+          ...result.messages.filter((row) => !seen.has(row.id)),
+        );
+        hasMore = result.hasMore;
+        if (
+          reconnectTick === 0 ||
+          shouldStopRecoverPaging(oldestLoadedTs, result.messages, result.hasMore)
+        ) {
+          break;
+        }
+        before = result.messages[0]?.created_at ?? null;
+        if (!before) break;
       }
+      const result = { messages: fetched, hasMore, error: null as string | null };
       const fetchedIds = new Set(result.messages.map((row) => row.id));
       const coversAll = !result.hasMore;
       const oldestFetchedTs = result.messages.reduce(

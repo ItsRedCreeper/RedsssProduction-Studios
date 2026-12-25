@@ -36,6 +36,8 @@ export function HomeOnlineStatus() {
   const [friends, setFriends] = useState<FriendEdge[] | null>(null);
   const [failed, setFailed] = useState(false);
   const refreshGen = useRef(0);
+  const lastHomeOnlineResubAtRef = useRef(0);
+  const [homeOnlineEpoch, setHomeOnlineEpoch] = useState(0);
   const blockedSetRef = useRef(blockedSet);
   const ignoredSetRef = useRef(ignoredSet);
   blockedSetRef.current = blockedSet;
@@ -94,11 +96,31 @@ export function HomeOnlineStatus() {
           void refresh();
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          void refresh();
+          const now = Date.now();
+          if (now - lastHomeOnlineResubAtRef.current < 5_000) return;
+          lastHomeOnlineResubAtRef.current = now;
+          setHomeOnlineEpoch((n) => n + 1);
+        }
+      });
+    function onWake() {
+      if (document.visibilityState === "hidden" || !navigator.onLine) return;
+      void refresh();
+      const now = Date.now();
+      if (now - lastHomeOnlineResubAtRef.current < 5_000) return;
+      lastHomeOnlineResubAtRef.current = now;
+      setHomeOnlineEpoch((n) => n + 1);
+    }
+    window.addEventListener("online", onWake);
+    document.addEventListener("visibilitychange", onWake);
     return () => {
+      window.removeEventListener("online", onWake);
+      document.removeEventListener("visibilitychange", onWake);
       void supabase.removeChannel(channel);
     };
-  }, [user, refresh]);
+  }, [user, refresh, homeOnlineEpoch]);
 
   useEffect(() => {
     if (!friends?.length) return;
