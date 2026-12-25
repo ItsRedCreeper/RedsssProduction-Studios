@@ -711,6 +711,9 @@ export function MessengerShell({
   const dmMessagesRef = useRef(dmMessages);
   const [reactions, setReactions] = useState<Reaction[]>([]);
   const [threads, setThreads] = useState<DmThread[]>([]);
+  const [dmUsernamesById, setDmUsernamesById] = useState<Record<string, string>>(
+    {},
+  );
   const [voiceStates, setVoiceStates] = useState<VoiceState[]>([]);
   const [readAt, setReadAt] = useState<Record<string, string>>({});
   const readAtRef = useRef<Record<string, string>>(readAt);
@@ -2088,6 +2091,13 @@ export function MessengerShell({
       const others = parts.filter((row) => row.user_id !== user.id);
       const profiles = await loadProfiles(others.map((row) => row.user_id));
       const profileMap = new Map(profiles.map((item) => [item.id, item]));
+      setDmUsernamesById((prev) => {
+        const next = { ...prev };
+        for (const item of profiles) {
+          if (item.username) next[item.id] = item.username;
+        }
+        return next;
+      });
       const byConvo = new Map<string, typeof others>();
       for (const part of others) {
         const list = byConvo.get(part.conversation_id) ?? [];
@@ -7730,7 +7740,10 @@ export function MessengerShell({
       if (thread.isGroup) {
         for (const id of thread.participantIds ?? []) {
           if (map[id]) continue;
-          map[id] = profileUi?.nicknameFor(id)?.trim() || "User";
+          map[id] =
+            profileUi?.nicknameFor(id)?.trim() ||
+            dmUsernamesById[id] ||
+            "User";
         }
         continue;
       }
@@ -7743,7 +7756,7 @@ export function MessengerShell({
       map[user.id] = profile.username;
     }
     return map;
-  }, [members, threads, user?.id, profile?.username, profileUi]);
+  }, [members, threads, user?.id, profile?.username, profileUi, dmUsernamesById]);
 
   const visibleMembers = useMemo(() => {
     if (!relationListsReady) return [];
@@ -7794,31 +7807,30 @@ export function MessengerShell({
         : activeThread.otherUserId && !isMessageHidden(activeThread.otherUserId)
           ? [activeThread.otherUserId]
           : [];
-      const dmMembers = peerIds.map((id) => {
+      const uniquenessIds = user?.id ? [...peerIds, user.id] : peerIds;
+      const dmMembers = uniquenessIds.map((id) => {
         const fromThread =
           !activeThread.isGroup && id === activeThread.otherUserId
             ? activeThread.username
             : null;
-        const fromMap = reactorNamesById[id];
-        let username = fromThread || fromMap || "User";
-        if (activeThread.isGroup && !fromThread) {
-          const hit = threads.find(
-            (thread) =>
-              !thread.isGroup && thread.otherUserId === id,
-          );
-          if (hit) username = hit.username;
-        }
+        const username =
+          (id === user?.id ? profile?.username : null) ||
+          dmUsernamesById[id] ||
+          fromThread ||
+          "User";
         return {
           id,
           username,
           nickname: profileUi?.nicknameFor(id) ?? null,
         };
       });
-      return dmMembers.map((member) => ({
-        id: member.id,
-        label: uniqueMentionPickerLabel(member, dmMembers),
-        kind: "user" as const,
-      }));
+      return dmMembers
+        .filter((member) => member.id !== user?.id)
+        .map((member) => ({
+          id: member.id,
+          label: uniqueMentionPickerLabel(member, dmMembers),
+          kind: "user" as const,
+        }));
     }
     const broadcasts = canMentionEveryone
       ? [
@@ -7871,10 +7883,12 @@ export function MessengerShell({
     isMessageHidden,
     threads,
     reactorNamesById,
+    dmUsernamesById,
     visibleMembers,
     mentionableRoles,
     visibleChannels,
     canMentionEveryone,
+    profile?.username,
   ]);
 
   const mentionMaps = useMemo<MentionMaps>(() => {
@@ -7905,6 +7919,7 @@ export function MessengerShell({
             id,
             username:
               profileUi?.nicknameFor(id)?.trim() ||
+              dmUsernamesById[id] ||
               (!thread.isGroup && id === thread.otherUserId
                 ? thread.username
                 : "User"),
@@ -7934,6 +7949,7 @@ export function MessengerShell({
     isMessageHidden,
     user?.id,
     profile?.username,
+    dmUsernamesById,
   ]);
 
   const roleNames = useMemo(
@@ -10160,7 +10176,7 @@ export function MessengerShell({
     }
     await pendingPickRef.current;
     await chooseFilesChainRef.current;
-    if (scopeRef.current !== scope) {
+    if (sendLock.current !== lockId || scopeRef.current !== scope) {
       releaseChannelSendLock();
       return;
     }
@@ -10332,7 +10348,9 @@ export function MessengerShell({
     }
     const thisSend = ++sendRequest.current;
     const sendStillCurrent = () =>
-      thisSend === sendRequest.current && scopeRef.current === sendScope;
+      thisSend === sendRequest.current &&
+      sendLock.current === lockId &&
+      scopeRef.current === sendScope;
 
     const uploadedAttachments: MessageAttachment[] = [];
     uploadAbortRef.current?.abort();
@@ -10611,6 +10629,7 @@ export function MessengerShell({
     if (otherId) {
       const { blockedByThem } = await loadIsBlockedBy(otherId);
       if (
+        sendLock.current !== lockId ||
         conversationRef.current !== conversationId ||
         scopeRef.current !== sendScope
       ) {
@@ -10629,6 +10648,7 @@ export function MessengerShell({
         { a: user.id, b: otherId },
       );
       if (
+        sendLock.current !== lockId ||
         conversationRef.current !== conversationId ||
         scopeRef.current !== sendScope
       ) {
@@ -10645,6 +10665,7 @@ export function MessengerShell({
     await pendingPickRef.current;
     await chooseFilesChainRef.current;
     if (
+      sendLock.current !== lockId ||
       conversationRef.current !== conversationId ||
       scopeRef.current !== sendScope ||
       (sendingRef.current && !lockId)
@@ -10685,7 +10706,7 @@ export function MessengerShell({
         username:
           id === user.id
             ? (profile?.username ?? "You")
-            : reactorNamesById[id] ||
+            : dmUsernamesById[id] ||
               (id === thread?.otherUserId ? thread.username : "User"),
         nickname: profileUi?.nicknameFor(id) ?? null,
       })),
@@ -10776,6 +10797,7 @@ export function MessengerShell({
     const thisSend = ++sendRequest.current;
     const sendStillCurrent = () =>
       thisSend === sendRequest.current &&
+      sendLock.current === lockId &&
       scopeRef.current === sendScope &&
       conversationRef.current === conversationId;
 
@@ -11186,7 +11208,7 @@ export function MessengerShell({
               username:
                 id === user?.id
                   ? (profile?.username ?? "You")
-                  : reactorNamesById[id] ||
+                  : dmUsernamesById[id] ||
                     (id === activeThread?.otherUserId
                       ? activeThread.username
                       : "User"),

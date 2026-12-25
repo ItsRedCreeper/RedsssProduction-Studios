@@ -191,6 +191,7 @@ export function MessageComposer({
   const [slotWidthPx, setSlotWidthPx] = useState<number | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [emojiSuggestIndex, setEmojiSuggestIndex] = useState(0);
+  const [caret, setCaret] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
@@ -593,7 +594,7 @@ export function MessageComposer({
   }
 
   const mentionQuery = useMemo(() => {
-    const cursor = inputRef.current?.selectionStart ?? draft.length;
+    const cursor = Math.min(caret, draft.length);
     const before = draft.slice(0, cursor);
     const match = before.match(/(^|[\s])([@#])([^\n@#]*)$/);
     if (!match) return null;
@@ -604,12 +605,12 @@ export function MessageComposer({
       query: match[3].toLowerCase(),
       start: before.length - match[2].length - match[3].length,
     };
-  }, [draft]);
+  }, [draft, caret]);
 
   const emojiQuery = useMemo(() => {
     // Popup and Enter/Tab handlers already gate on filteredMentions.length === 0,
     // so an unmatched `@` earlier on the line won't disable `:emoji:` autocomplete.
-    const cursor = inputRef.current?.selectionStart ?? draft.length;
+    const cursor = Math.min(caret, draft.length);
     const before = draft.slice(0, cursor);
     // Don't treat <:name… as a typed shortcode query.
     if (/<[a]?$/.test(before) || /<[a]?:[a-zA-Z0-9_]*$/.test(before)) {
@@ -622,7 +623,7 @@ export function MessageComposer({
       query: match[1].toLowerCase(),
       start: before.length - match[1].length - 1,
     };
-  }, [draft, mentionQuery]);
+  }, [draft, caret, mentionQuery]);
 
   const filteredMentions = useMemo(() => {
     if (!mentionQuery) return [];
@@ -667,7 +668,7 @@ export function MessageComposer({
     const token = item.label.startsWith("<@") || item.label.startsWith("<#");
     const prefix = token ? "" : item.kind === "channel" ? "#" : "@";
     const before = draft.slice(0, mentionQuery.start);
-    const after = draft.slice(inputRef.current?.selectionStart ?? draft.length);
+    const after = draft.slice(Math.min(caret, draft.length));
     const next = `${before}${prefix}${item.label} ${after}`;
     const { cursor } = setDraftValue(
       next,
@@ -683,7 +684,7 @@ export function MessageComposer({
   function applyEmojiSuggestion(emoji: ServerEmoji) {
     if (!emojiQuery) return;
     const before = draft.slice(0, emojiQuery.start);
-    const after = draft.slice(inputRef.current?.selectionStart ?? draft.length);
+    const after = draft.slice(Math.min(caret, draft.length));
     const base = `${before}${after}`;
     reconcileSlots(draft, base);
     const slot = insertEmojiSlot(emoji, base, before.length);
@@ -1093,6 +1094,7 @@ export function MessageComposer({
                 const el = event.currentTarget;
                 const raw = event.target.value;
                 const sel = el.selectionStart;
+                setCaret(sel);
                 const { cursor, changed } = setDraftValue(raw, sel);
                 if (composerDraftHasContent(raw)) bumpTyping();
                 else clearTypingSoon();
@@ -1105,6 +1107,9 @@ export function MessageComposer({
                 }
               }}
               onPaste={handlePaste}
+              onClick={(event) => setCaret(event.currentTarget.selectionStart)}
+              onKeyUp={(event) => setCaret(event.currentTarget.selectionStart)}
+              onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
               onScroll={(event) => {
                 if (mirrorRef.current) {
                   mirrorRef.current.scrollTop = event.currentTarget.scrollTop;

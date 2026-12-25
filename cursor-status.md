@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 category replica identity, thread deletes, and catalog snapshots)
+**Last updated:** 2026-12-25 (Pass 34 send locks, DM mentions, edit tokens, and everyone boundaries)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -165,6 +165,11 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-152** | High | Category rename, permission save, delete, and server delete failed after overwrite maps left realtime | `channel_categories` replica identity is `(id, server_id)`, and `permission_overrides` stays unpublished |
 | **P34-153** | High | An open thread reload could restore a reply deleted during parent hydration | Thread reloads pass the delete tombstone map into the live merge |
 | **P34-154** | Med | A catalog reload error restored the original chrome snapshot and dropped later channel or category edits | Successful catalog applies and settings catalog writes refresh the chrome snapshot |
+| **P34-155** | High | Leaving and reopening a chat could resume an in-flight send and double-post | Channel and DM sends abort unless the original send lock is still current |
+| **P34-156** | High | DM and group mention encode often used nicknames or `User` instead of real usernames | Thread profile loads keep a username map, encode uses username plus nickname, and decode never falls back to `User` when the username is known |
+| **P34-157** | High | Editing a message could drop or rebind mentions after display names collided | Edit drafts keep raw tokens unless the label is unique and encode can bind it again |
+| **P34-158** | Med | `@everyone` and `@here` still needed a leading space to notify or strip | Notify, server strip, and client strip use the same start or non-word boundary as the chips |
+| **P34-159** | Med | The mention picker ignored caret moves and could splice at a stale `@` | Mention and emoji queries follow the live caret |
 
 ## Pass 33
 

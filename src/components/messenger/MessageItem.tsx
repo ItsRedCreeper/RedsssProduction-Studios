@@ -59,6 +59,7 @@ import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import {
   displayUserFacingText,
+  editUserFacingText,
   redactSpoilers,
   type MentionMaps,
 } from "@/lib/mentions";
@@ -245,9 +246,9 @@ export function MessageItem({
   const [fullPickerOpen, setFullPickerOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const editFacingText = () =>
-    displayUserFacingText(message.content, mentionMaps);
+    editUserFacingText(message.content, mentionMaps);
   const [editDraft, setEditDraft] = useState(() =>
-    displayUserFacingText(message.content, mentionMaps),
+    editUserFacingText(message.content, mentionMaps),
   );
   const [editError, setEditError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -299,7 +300,7 @@ export function MessageItem({
   useEffect(() => {
     if (readOnly || !canSend || !isOwn || message.is_system) return;
     if (requestEditMessageId !== message.id) return;
-    setEditDraft(displayUserFacingText(message.content, mentionMaps));
+    setEditDraft(editUserFacingText(message.content, mentionMaps));
     setEditError(null);
     setEditing(true);
     onRequestEditConsumed?.();

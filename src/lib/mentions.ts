@@ -213,7 +213,7 @@ export function stripUnauthorizedEveryoneMentions(content: string): string {
   return withProtectedMarkup(content, (masked) =>
     masked
       .replace(/<@&[0-9a-f-]{36}>/gi, "")
-      .replace(/(^|[\s])@(everyone|here)\b/gi, "$1"),
+      .replace(/(^|[^A-Za-z0-9_])@(everyone|here)(?=$|[^A-Za-z0-9_])/gi, "$1"),
   );
 }
 
@@ -221,7 +221,7 @@ export function contentHasMentionSignal(content: string): boolean {
   return (
     /<@[0-9a-f-]{36}>/i.test(content) ||
     /<@&[0-9a-f-]{36}>/i.test(content) ||
-    /(^|[\s])@(everyone|here)\b/i.test(content) ||
+    /(^|[^A-Za-z0-9_])@(everyone|here)(?=$|[^A-Za-z0-9_])/i.test(content) ||
     content.includes("@")
   );
 }
@@ -252,6 +252,59 @@ export function displayUserFacingText(
   if (!content) return content;
   // Inline colon conversion (same as toColonEmojiText) to avoid import cycles.
   return displayMentionText(content, maps).replace(
+    /<(a?):([a-zA-Z0-9_]{2,32}):[0-9a-f-]{36}>/gi,
+    ":$2:",
+  );
+}
+
+function mentionLabelCounts(maps?: MentionMaps | null) {
+  const counts = new Map<string, number>();
+  const bump = (value: string | undefined) => {
+    const key = value?.trim().toLowerCase() ?? "";
+    if (!key) return;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  };
+  for (const user of Object.values(maps?.usersById ?? {})) bump(user.username);
+  for (const role of Object.values(maps?.rolesById ?? {})) bump(role.name);
+  for (const channel of Object.values(maps?.channelsById ?? {})) bump(channel.name);
+  return counts;
+}
+
+/** Edit drafts keep tokens encode cannot uniquely rebind. */
+export function editUserFacingText(
+  content: string,
+  maps?: MentionMaps | null,
+): string {
+  if (!content) return content;
+  const counts = mentionLabelCounts(maps);
+  const decoded = content.replace(
+    TOKEN_RE,
+    (match, roleId: string, userId: string, channelId: string) => {
+      if (roleId) {
+        const name = maps?.rolesById[roleId]?.name;
+        if (!name || (counts.get(name.trim().toLowerCase()) ?? 0) !== 1) {
+          return match;
+        }
+        return `@${name}`;
+      }
+      if (userId) {
+        const name = maps?.usersById[userId]?.username;
+        if (!name || (counts.get(name.trim().toLowerCase()) ?? 0) !== 1) {
+          return match;
+        }
+        return `@${name}`;
+      }
+      if (channelId) {
+        const name = maps?.channelsById[channelId]?.name;
+        if (!name || (counts.get(name.trim().toLowerCase()) ?? 0) !== 1) {
+          return match;
+        }
+        return `#${name}`;
+      }
+      return match;
+    },
+  );
+  return decoded.replace(
     /<(a?):([a-zA-Z0-9_]{2,32}):[0-9a-f-]{36}>/gi,
     ":$2:",
   );
