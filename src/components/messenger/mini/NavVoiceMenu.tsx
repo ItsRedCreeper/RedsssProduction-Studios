@@ -66,11 +66,13 @@ export function NavVoiceMenu({
         ? "Group call"
         : "Direct Call"
     : voice?.connection
-      ? `${voice.connection.channelName}${
-          voice.connection.serverName
-            ? ` · ${voice.connection.serverName}`
-            : ""
-        }`
+      ? voice.hideVoiceChannelChrome
+        ? "Voice connected"
+        : `${voice.connection.channelName}${
+            voice.connection.serverName
+              ? ` · ${voice.connection.serverName}`
+              : ""
+          }`
       : "Voice";
 
   function run(action: () => void) {

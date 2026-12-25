@@ -29,9 +29,13 @@ import { CustomEmoji } from "@/components/messenger/CustomEmoji";
 import { serverAssetSrc } from "@/lib/server-asset";
 import {
   byPosition,
+  CHANNEL_CATEGORY_PUBLIC_SELECT,
+  fetchCategoryWithOverrides,
+  fetchServerCategoriesWithOverrides,
   inviteUrl,
   makeInviteCode,
   statusLabel,
+  withCategoryOverrides,
 } from "@/components/messenger/data";
 import { resolveDisplayStatus } from "@/lib/presence";
 import { useOptionalPresenceFeed } from "@/components/presence/PresenceFeed";
@@ -1703,22 +1707,23 @@ export function ServerSettingsModal({
       return;
     }
     if (!channel.category_id) return;
-    if (!canManageChannelPerm(channel, PERMISSIONS.MANAGE_CHANNELS)) {
-      setError("You don't have permission to manage this channel.");
+    if (
+      !canManageChannelPerm(channel, PERMISSIONS.MANAGE_CHANNELS) ||
+      !canManageChannelPerm(channel, PERMISSIONS.MANAGE_ROLES)
+    ) {
+      setError("You don't have permission to manage this channel's access.");
       return;
     }
     setSaving(true);
     setError(null);
     const supabase = createClient();
-    const [{ data: liveChannel, error: liveChannelError }, { data: liveCategory, error: liveCategoryError }] =
+    const [{ data: liveChannel, error: liveChannelError }, liveCategoryResult] =
       await Promise.all([
         supabase.from("channels").select("*").eq("id", channel.id).maybeSingle(),
-        supabase
-          .from("channel_categories")
-          .select("*")
-          .eq("id", channel.category_id)
-          .maybeSingle(),
+        fetchCategoryWithOverrides(channel.category_id, server.id),
       ]);
+    const liveCategory = liveCategoryResult.data;
+    const liveCategoryError = liveCategoryResult.error;
     if (liveChannelError || !liveChannel || liveCategoryError || !liveCategory) {
       setSaving(false);
       setError(
@@ -1806,7 +1811,7 @@ export function ServerSettingsModal({
         name: trimmed,
         position: categories.length,
       })
-      .select("*")
+      .select(CHANNEL_CATEGORY_PUBLIC_SELECT)
       .single();
     setSaving(false);
     if (insertError || !data) {
@@ -1815,7 +1820,7 @@ export function ServerSettingsModal({
     }
     onChannelsChanged(
       (prev) => prev,
-      (prev) => [...prev, data].sort(byPosition),
+      (prev) => [...prev, withCategoryOverrides([data])[0]!].sort(byPosition),
     );
     setCategoryName("");
   }
@@ -1841,7 +1846,7 @@ export function ServerSettingsModal({
       .from("channel_categories")
       .update({ name: trimmed })
       .eq("id", category.id)
-      .select("*")
+      .select(CHANNEL_CATEGORY_PUBLIC_SELECT)
       .single();
     if (updateError || !data) {
       setError(
@@ -1854,7 +1859,17 @@ export function ServerSettingsModal({
     onChannelsChanged(
       (prev) => prev,
       (prev) =>
-        prev.map((item) => (item.id === category.id ? data : item)).sort(byPosition),
+        prev
+          .map((item) =>
+            item.id === category.id
+              ? {
+                  ...item,
+                  ...data,
+                  permission_overrides: item.permission_overrides,
+                }
+              : item,
+          )
+          .sort(byPosition),
     );
   }
 
@@ -1883,7 +1898,7 @@ export function ServerSettingsModal({
     const [{ data: refreshedChannels }, { data: refreshedCategories }] =
       await Promise.all([
         supabase.from("channels").select("*").eq("server_id", server.id),
-        supabase.from("channel_categories").select("*").eq("server_id", server.id),
+        fetchServerCategoriesWithOverrides(server.id),
       ]);
     if (refreshedChannels && refreshedCategories) {
       onChannelsChanged(
@@ -1946,13 +1961,12 @@ export function ServerSettingsModal({
       : null;
     let categoryOverrides = categoryForChannel?.permission_overrides ?? {};
     if (channelCategoryId) {
-      const { data: liveCategory } = await supabase
-        .from("channel_categories")
-        .select("permission_overrides")
-        .eq("id", channelCategoryId)
-        .maybeSingle();
-      if (liveCategory) {
-        categoryOverrides = liveCategory.permission_overrides ?? {};
+      const liveCategory = await fetchCategoryWithOverrides(
+        channelCategoryId,
+        server.id,
+      );
+      if (liveCategory.data) {
+        categoryOverrides = liveCategory.data.permission_overrides ?? {};
       }
     }
     if (newChannelPrivate && !canManageRoles && !isOwner) {
@@ -2033,11 +2047,8 @@ export function ServerSettingsModal({
     setSaving(true);
     setError(null);
     const supabase = createClient();
-    const { data: liveCategory, error: liveError } = await supabase
-      .from("channel_categories")
-      .select("*")
-      .eq("id", category.id)
-      .maybeSingle();
+    const { data: liveCategory, error: liveError } =
+      await fetchCategoryWithOverrides(category.id, server.id);
     if (liveError || !liveCategory) {
       setSaving(false);
       setError(liveError?.message ?? "Could not update category permissions.");
@@ -2064,7 +2075,7 @@ export function ServerSettingsModal({
       .from("channel_categories")
       .update({ permission_overrides: nextOverrides })
       .eq("id", category.id)
-      .select("*")
+      .select(CHANNEL_CATEGORY_PUBLIC_SELECT)
       .single();
     if (updateError || !data) {
       setSaving(false);
@@ -2080,7 +2091,7 @@ export function ServerSettingsModal({
       const { data: syncedRows, error: syncError } = await supabase
         .from("channels")
         .update({
-          permission_overrides: data.permission_overrides ?? nextOverrides,
+          permission_overrides: nextOverrides,
           permissions_synced: true,
         })
         .in(
@@ -2091,10 +2102,7 @@ export function ServerSettingsModal({
       if (syncError || (syncedRows?.length ?? 0) !== synced.length) {
         const [channelResult, categoryResult] = await Promise.all([
           supabase.from("channels").select("*").eq("server_id", server.id),
-          supabase
-            .from("channel_categories")
-            .select("*")
-            .eq("server_id", server.id),
+          fetchServerCategoriesWithOverrides(server.id),
         ]);
         if (channelResult.data && categoryResult.data) {
           onChannelsChanged(
@@ -2116,13 +2124,23 @@ export function ServerSettingsModal({
           channel.category_id === category.id && channel.permissions_synced
             ? {
                 ...channel,
-                permission_overrides: data.permission_overrides ?? nextOverrides,
+                permission_overrides: nextOverrides,
                 permissions_synced: true,
               }
             : channel,
         ),
       (prev) =>
-        prev.map((item) => (item.id === category.id ? data : item)).sort(byPosition),
+        prev
+          .map((item) =>
+            item.id === category.id
+              ? {
+                  ...item,
+                  ...data,
+                  permission_overrides: nextOverrides,
+                }
+              : item,
+          )
+          .sort(byPosition),
     );
     setSaving(false);
   }
@@ -2155,15 +2173,14 @@ export function ServerSettingsModal({
     let liveCategories = categories;
     let liveCategory: Category | null = null;
     if (liveChannel.category_id) {
-      const { data: categoryRow } = await supabase
-        .from("channel_categories")
-        .select("*")
-        .eq("id", liveChannel.category_id)
-        .maybeSingle();
+      const { data: categoryRow } = await fetchCategoryWithOverrides(
+        liveChannel.category_id,
+        server.id,
+      );
       if (categoryRow) {
-        liveCategory = categoryRow as Category;
+        liveCategory = categoryRow;
         liveCategories = categories.map((item) =>
-          item.id === categoryRow.id ? (categoryRow as Category) : item,
+          item.id === categoryRow.id ? categoryRow : item,
         );
       }
     }
@@ -4126,7 +4143,9 @@ export function ServerSettingsModal({
                                 Permissions
                               </button>
                               )}
-                              {channel.category_id && canEditChannelSettings ? (
+                              {channel.category_id &&
+                              canEditChannelSettings &&
+                              canEditChannelPerms ? (
                                 <button
                                   type="button"
                                   disabled={saving || writesLocked}

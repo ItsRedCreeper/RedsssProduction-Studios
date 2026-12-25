@@ -25,6 +25,7 @@ import {
 } from "@/lib/permissions";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { fetchCategoryWithOverrides } from "@/components/messenger/data";
 import type { Category, Channel, Role } from "@/components/messenger/types";
 
 const SLOWMODE_OPTIONS = [
@@ -289,14 +290,13 @@ export function EditChannelModal({
     }
     let liveCategoryOverrides = categories;
     if (liveChannel.category_id) {
-      const { data: liveCategory } = await supabase
-        .from("channel_categories")
-        .select("*")
-        .eq("id", liveChannel.category_id)
-        .maybeSingle();
+      const { data: liveCategory } = await fetchCategoryWithOverrides(
+        liveChannel.category_id,
+        channel.server_id,
+      );
       if (liveCategory) {
         liveCategoryOverrides = categories.map((item) =>
-          item.id === liveCategory.id ? (liveCategory as Category) : item,
+          item.id === liveCategory.id ? liveCategory : item,
         );
       }
     }
@@ -403,11 +403,10 @@ export function EditChannelModal({
         )
       : {};
     if ((keepSynced || !canEditPermissions) && categoryFilter) {
-      const { data: liveCategory } = await supabase
-        .from("channel_categories")
-        .select("permission_overrides")
-        .eq("id", categoryFilter)
-        .maybeSingle();
+      const { data: liveCategory } = await fetchCategoryWithOverrides(
+        categoryFilter,
+        channel.server_id,
+      );
       if (liveCategory) {
         inheritedOverrides = asChannelOverrides(
           liveCategory.permission_overrides,

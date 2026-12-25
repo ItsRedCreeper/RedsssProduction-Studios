@@ -14,6 +14,7 @@ import {
 } from "@/lib/permissions";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { fetchCategoryWithOverrides } from "@/components/messenger/data";
 import type { Category, Channel } from "@/components/messenger/types";
 
 type CreateChannelModalProps = {
@@ -120,13 +121,12 @@ export function CreateChannelModal({
       : null;
     let categoryOverrides = categoryForChannel?.permission_overrides ?? {};
     if (nextCategoryId) {
-      const { data: liveCategory } = await supabase
-        .from("channel_categories")
-        .select("permission_overrides")
-        .eq("id", nextCategoryId)
-        .maybeSingle();
-      if (liveCategory) {
-        categoryOverrides = liveCategory.permission_overrides ?? {};
+      const liveCategory = await fetchCategoryWithOverrides(
+        nextCategoryId,
+        serverId,
+      );
+      if (liveCategory.data) {
+        categoryOverrides = liveCategory.data.permission_overrides ?? {};
       }
     }
     if (isPrivate && !canManagePermissions && !creatorIsAdmin) {

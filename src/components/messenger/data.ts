@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/client";
-import type { Tables } from "@/lib/supabase/database.types";
+import type { Json, Tables } from "@/lib/supabase/database.types";
 import type {
   ChatMessage,
   MiniProfile,
@@ -1284,6 +1284,96 @@ export async function saveVoiceState(row: Tables<"voice_states">) {
 
   const inserted = await supabase.from("voice_states").insert(row);
   return inserted.error?.message ?? upserted.error.message;
+}
+
+export const CHANNEL_CATEGORY_PUBLIC_SELECT =
+  "id, server_id, name, position, created_at";
+
+type CategoryPublicRow = Pick<
+  Tables<"channel_categories">,
+  "id" | "server_id" | "name" | "position" | "created_at"
+> & {
+  permission_overrides?: Json;
+};
+
+export function withCategoryOverrides(
+  rows: CategoryPublicRow[] | null | undefined,
+  overridesById?: Map<string, Json>,
+): Tables<"channel_categories">[] {
+  return (rows ?? []).map((row) => ({
+    id: row.id,
+    server_id: row.server_id,
+    name: row.name,
+    position: row.position,
+    created_at: row.created_at,
+    permission_overrides:
+      overridesById?.get(row.id) ?? row.permission_overrides ?? {},
+  }));
+}
+
+export async function loadReadableCategoryOverrideMap(serverId: string) {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc(
+    "list_readable_category_overrides",
+    { p_server_id: serverId },
+  );
+  const map = new Map<string, Json>();
+  if (error) return { map, error: error.message };
+  for (const row of data ?? []) {
+    if (row?.id) map.set(row.id, row.permission_overrides ?? {});
+  }
+  return { map, error: null as string | null };
+}
+
+export async function fetchServerCategoriesWithOverrides(serverId: string) {
+  const supabase = createClient();
+  const [{ data, error }, overrides] = await Promise.all([
+    supabase
+      .from("channel_categories")
+      .select(CHANNEL_CATEGORY_PUBLIC_SELECT)
+      .eq("server_id", serverId),
+    loadReadableCategoryOverrideMap(serverId),
+  ]);
+  if (error) {
+    return { data: null, error };
+  }
+  return {
+    data: withCategoryOverrides(data, overrides.map),
+    error: overrides.error
+      ? { message: overrides.error }
+      : null,
+  };
+}
+
+export async function fetchCategoryWithOverrides(
+  categoryId: string,
+  serverId: string,
+) {
+  const supabase = createClient();
+  const [{ data, error }, overrides] = await Promise.all([
+    supabase
+      .from("channel_categories")
+      .select(CHANNEL_CATEGORY_PUBLIC_SELECT)
+      .eq("id", categoryId)
+      .maybeSingle(),
+    loadReadableCategoryOverrideMap(serverId),
+  ]);
+  if (error || !data) {
+    return { data: null, error };
+  }
+  if (overrides.error || !overrides.map.has(categoryId)) {
+    return {
+      data: null,
+      error: {
+        message:
+          overrides.error ?? "Could not read this category’s access settings.",
+      },
+    };
+  }
+  return {
+    data: withCategoryOverrides([data], overrides.map)[0] ?? null,
+    error: null,
+  };
 }
 
 export async function fetchLastMessageMap(

@@ -1025,6 +1025,13 @@ export type Database = {
         Args: { p_server_id: string }
         Returns: string[]
       }
+      list_readable_category_overrides: {
+        Args: { p_server_id: string }
+        Returns: {
+          id: string
+          permission_overrides: Json
+        }[]
+      }
       list_inbound_ignorers: {
         Args: Record<string, never>
         Returns: string[]

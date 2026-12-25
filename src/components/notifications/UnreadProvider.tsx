@@ -35,6 +35,7 @@ import {
 } from "@/lib/read-sync";
 import { loadBlockedIds } from "@/lib/blocking";
 import { loadIgnoredIds } from "@/lib/ignoring";
+import { useInboundIgnoredUsers } from "@/hooks/useInboundIgnoredUsers";
 import { playSound } from "@/lib/ui-sounds";
 
 type UnreadContextValue = {
@@ -183,6 +184,8 @@ async function recheckMentionVisibility(
 
 export function UnreadProvider({ children }: { children: ReactNode }) {
   const { user } = useCurrentProfile();
+  const { inboundIgnoredIds, inboundIgnoreReady } = useInboundIgnoredUsers();
+  const inboundIgnoredKey = inboundIgnoredIds.join(",");
   const [loading, setLoading] = useState(true);
   const [feedEpoch, setFeedEpoch] = useState(0);
   const lastFeedResubscribeAt = useRef(0);
@@ -365,6 +368,11 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    if (!user || !inboundIgnoreReady) return;
+    void refresh();
+  }, [user, inboundIgnoreReady, inboundIgnoredKey, refresh]);
 
   useEffect(() => {
     function onOnline() {

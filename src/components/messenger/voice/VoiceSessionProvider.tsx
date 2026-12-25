@@ -94,6 +94,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   mediaQualityRef.current = mediaQuality.prefs;
 
   const [connection, setConnection] = useState<VoiceConnection | null>(null);
+  const [hideVoiceChannelChrome, setHideVoiceChannelChrome] = useState(false);
   const [inboundBlockedIds, setInboundBlockedIds] = useState<string[]>([]);
   const [speakLocked, setSpeakLocked] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -2103,6 +2104,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       refreshDevices: () => void devices.refresh(),
       shouldSkipAutoJoin,
       clearSkipAutoJoin,
+      hideVoiceChannelChrome,
+      setHideVoiceChannelChrome,
     }),
     [
       connection,
@@ -2143,6 +2146,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       lockSpeakPublish,
       shouldSkipAutoJoin,
       clearSkipAutoJoin,
+      hideVoiceChannelChrome,
     ],
   );
 

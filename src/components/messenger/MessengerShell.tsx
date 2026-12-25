@@ -172,6 +172,9 @@ import {
   loadPublicMessageReactions,
   loadPublicPollVotes,
   loadPublicServerPreview,
+  CHANNEL_CATEGORY_PUBLIC_SELECT,
+  fetchServerCategoriesWithOverrides,
+  withCategoryOverrides,
   loadSingleMessage,
   loadSingleDmMessage,
   enqueueChannelReadWrite,
@@ -3274,10 +3277,7 @@ export function MessengerShell({
               rolesTable,
             ] = await Promise.all([
               supabase.from("channels").select("*").eq("server_id", serverId),
-              supabase
-                .from("channel_categories")
-                .select("*")
-                .eq("server_id", serverId),
+              fetchServerCategoriesWithOverrides(serverId),
               supabase
                 .from("server_members")
                 .select("user_id, server_id, nickname, joined_at, role_id")
@@ -3326,7 +3326,7 @@ export function MessengerShell({
           channels: nextChannels,
           categories:
             categoryResult.data && !categoryResult.error
-              ? (categoryResult.data as Category[])
+              ? withCategoryOverrides(categoryResult.data)
               : (chromeSnapshotRef.current?.serverId === serverId
                   ? chromeSnapshotRef.current.categories
                   : []),
@@ -3341,11 +3341,11 @@ export function MessengerShell({
       if (categoryResult.error) {
         if (!sameServer) setCategories([]);
       } else if (channelsAreCurrent && categoryResult.data) {
-        setCategories(categoryResult.data);
+        setCategories(withCategoryOverrides(categoryResult.data));
         if (chromeSnapshotRef.current?.serverId === serverId) {
           chromeSnapshotRef.current = {
             ...chromeSnapshotRef.current,
-            categories: categoryResult.data as Category[],
+            categories: withCategoryOverrides(categoryResult.data),
           };
         }
       }
@@ -4207,10 +4207,7 @@ export function MessengerShell({
           supabase.from("roles").select("*").eq("server_id", serverId),
           // Role grants/revokes change which channel rows RLS returns.
           supabase.from("channels").select("*").eq("server_id", serverId),
-          supabase
-            .from("channel_categories")
-            .select("*")
-            .eq("server_id", serverId),
+          fetchServerCategoriesWithOverrides(serverId),
         ]);
       if (cancelled || requestId !== rolesReloadRequest.current) return;
       if (routeServerRef.current !== serverId) return;
@@ -4237,7 +4234,7 @@ export function MessengerShell({
           categoryResult.data &&
           !categoryResult.error
         ) {
-          setCategories(categoryResult.data as Category[]);
+          setCategories(withCategoryOverrides(categoryResult.data));
         }
         return;
       }
@@ -4270,7 +4267,7 @@ export function MessengerShell({
         categoryResult.data &&
         !categoryResult.error
       ) {
-        setCategories(categoryResult.data as Category[]);
+        setCategories(withCategoryOverrides(categoryResult.data));
       }
       const rolesByUser = new Map<string, string[]>();
       for (const row of roleResult.data ?? []) {
@@ -4345,10 +4342,7 @@ export function MessengerShell({
       const channelApplyId = ++channelApplySeqRef.current;
       const [channelResult, categoryResult] = await Promise.all([
         supabase.from("channels").select("*").eq("server_id", serverId),
-        supabase
-          .from("channel_categories")
-          .select("*")
-          .eq("server_id", serverId),
+        fetchServerCategoriesWithOverrides(serverId),
       ]);
       if (
         cancelled ||
@@ -4385,7 +4379,7 @@ export function MessengerShell({
         setChannelCatalogTick((n) => n + 1);
       }
       if (categoryResult.data && !categoryResult.error) {
-        setCategories(categoryResult.data as Category[]);
+        setCategories(withCategoryOverrides(categoryResult.data));
       }
     }
     const reloadCatalog = () => {
@@ -4960,7 +4954,7 @@ export function MessengerShell({
         result.messages,
         reactionRows,
         result.hasMore,
-        true,
+        false,
         fetchStartedAt,
       );
       const pollIds = result.messages
@@ -7310,6 +7304,19 @@ export function MessengerShell({
 
   visibleChannelIdsRef.current = new Set(visibleChannels.map((c) => c.id));
 
+  const hideConnectedVoiceChannel =
+    !!viewAsRoleId &&
+    !!connection &&
+    connection.serverId === activeServerId &&
+    !visibleChannels.some((channel) => channel.id === connection.channelId);
+
+  useEffect(() => {
+    voice.setHideVoiceChannelChrome(hideConnectedVoiceChannel);
+    return () => {
+      voice.setHideVoiceChannelChrome(false);
+    };
+  }, [hideConnectedVoiceChannel, voice.setHideVoiceChannelChrome]);
+
   /** Active channel only if the viewer can see it — never surface hidden names. */
   const visibleActiveChannel = useMemo(
     () =>
@@ -7323,9 +7330,14 @@ export function MessengerShell({
   // Voice seats in channels without View Channel must not appear in the sidebar.
   const visibleVoiceStates = useMemo(() => {
     const allowed = new Set(visibleChannels.map((channel) => channel.id));
-    if (connection?.channelId) allowed.add(connection.channelId);
+    if (
+      connection?.channelId &&
+      (!viewAsRoleId || allowed.has(connection.channelId))
+    ) {
+      allowed.add(connection.channelId);
+    }
     return displayVoiceStates.filter((state) => allowed.has(state.channel_id));
-  }, [displayVoiceStates, visibleChannels, connection?.channelId]);
+  }, [displayVoiceStates, visibleChannels, connection?.channelId, viewAsRoleId]);
 
   const channelsByServerForForward = useMemo(() => {
     const map: Record<string, Channel[]> = {};
@@ -9642,14 +9654,22 @@ export function MessengerShell({
       .from("channel_categories")
       .update({ name: trimmed })
       .eq("id", categoryId)
-      .select("*")
+      .select(CHANNEL_CATEGORY_PUBLIC_SELECT)
       .single();
     if (updateError || !data) {
       setError(updateError?.message ?? "Could not rename category.");
       return false;
     }
     setCategories((prev) =>
-      prev.map((category) => (category.id === categoryId ? data : category)),
+      prev.map((category) =>
+        category.id === categoryId
+          ? {
+              ...category,
+              ...data,
+              permission_overrides: category.permission_overrides,
+            }
+          : category,
+      ),
     );
     return true;
   }
@@ -12518,12 +12538,15 @@ export function MessengerShell({
 
   const voiceFooter = connection ? (
     <VoiceConnectionBar
-      channelName={connection.channelName}
+      channelName={
+        hideConnectedVoiceChannel ? "Voice connected" : connection.channelName
+      }
       serverName={connection.serverName}
       muted={muted}
       deafened={deafened}
       quality={voice.quality}
       onOpenChannel={() => {
+        if (hideConnectedVoiceChannel) return;
         if (
           connection.serverId === activeServerId &&
           connection.channelId === activeChannelId

@@ -555,8 +555,8 @@ export function filterViewableChannels<
 }
 
 /**
- * Channels with `permissions_synced` inherit the parent category's override map.
- * Unsynced channels keep their own map (category deny + channel allow works).
+ * Synced channels store the live category map on the channel row.
+ * Category maps are hidden from members who cannot fully manage the category.
  */
 export function effectiveChannelOverrides(
   channel: {
@@ -566,9 +566,26 @@ export function effectiveChannelOverrides(
   },
   categories: { id: string; permission_overrides?: unknown }[],
 ): unknown {
-  if (channel.permissions_synced && channel.category_id) {
+  if (
+    channel.permissions_synced &&
+    channel.category_id &&
+    (channel.permission_overrides == null ||
+      (typeof channel.permission_overrides === "object" &&
+        !Array.isArray(channel.permission_overrides) &&
+        Object.keys(channel.permission_overrides as object).length === 0))
+  ) {
     const category = categories.find((item) => item.id === channel.category_id);
-    if (category) return category.permission_overrides ?? {};
+    if (
+      category &&
+      category.permission_overrides != null &&
+      !(
+        typeof category.permission_overrides === "object" &&
+        !Array.isArray(category.permission_overrides) &&
+        Object.keys(category.permission_overrides as object).length === 0
+      )
+    ) {
+      return category.permission_overrides;
+    }
   }
   return channel.permission_overrides;
 }

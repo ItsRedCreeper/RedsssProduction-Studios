@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 voice join, restore, and call token)
+**Last updated:** 2026-12-25 (Pass 34 permissions, preview, unread, invites, and category maps)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -156,6 +156,12 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-143** | Med | Voice restore treated a failed seat fetch as “no seat” and stopped | Restore retries a transport error and treats only a successful empty result as no seat |
 | **P34-144** | Med | Group-call token mint could apply 1:1 block/ignore rules after a conversation lookup miss | Lookup errors fail closed with 503, and 1:1 block/ignore checks run only after a successful non-group read |
 | **P34-145** | Low | Speak remint replayed voice-join sounds for people already in the room | Peer join and leave sounds stay muted while a Speak remint reconnect is in flight |
+| **P34-146** | High | Match category could rewrite overwrites with only Manage Channel | Match and Reset require channel-level Manage Permissions, and the manage-scope trigger no longer treats a category copy as Manage Channel only |
+| **P34-147** | Med | View-as still showed a hidden voice channel name and let the bar open it | View-as redacts that channel in the voice bar, mini title, and nav menu, and does not keep its seats in the visible roster |
+| **P34-148** | Med | Category SELECT leaked private overwrite maps through a viewable sibling | Members can no longer SELECT `permission_overrides`; fully manageable categories load maps through `list_readable_category_overrides` |
+| **P34-149** | Med | Discover preview marked off-page reply quotes deleted because guests cannot read `messages` | Preview loads keep the public RPC quote and skip the member parent-existence stub |
+| **P34-150** | High | 1:1 unread stayed on the site-wide bell after the peer ignored you | `UnreadProvider` polls inbound ignorers on every page and refreshes when that set changes |
+| **P34-151** | High | Deleting a channel turned channel invites into server-wide join links | `invites.channel_id` now cascades on channel delete, and the FK column is indexed |
 
 ## Pass 33
 

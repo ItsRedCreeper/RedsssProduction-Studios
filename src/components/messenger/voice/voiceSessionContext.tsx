@@ -66,6 +66,9 @@ export type VoiceSessionContextValue = {
   refreshDevices: () => void;
   shouldSkipAutoJoin: (channelId: string) => boolean;
   clearSkipAutoJoin: (channelId?: string) => void;
+  /** Hide the live voice channel name while view-as cannot see that channel. */
+  hideVoiceChannelChrome: boolean;
+  setHideVoiceChannelChrome: (hidden: boolean) => void;
 };
 
 export const VoiceSessionContext =

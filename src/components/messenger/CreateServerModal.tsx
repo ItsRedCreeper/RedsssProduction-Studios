@@ -3,7 +3,11 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { makeInviteCode } from "@/components/messenger/data";
+import {
+  CHANNEL_CATEGORY_PUBLIC_SELECT,
+  makeInviteCode,
+  withCategoryOverrides,
+} from "@/components/messenger/data";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import {
@@ -98,9 +102,10 @@ export function CreateServerModal({
         { server_id: server.id, name: "Text Channels", position: 0 },
         { server_id: server.id, name: "Voice Channels", position: 1 },
       ])
-      .select("*");
+      .select(CHANNEL_CATEGORY_PUBLIC_SELECT);
 
-    if (categoryError || !categories || categories.length < 2) {
+    const categoryRows = withCategoryOverrides(categories);
+    if (categoryError || categoryRows.length < 2) {
       setLoading(false);
       setError(
         categoryError?.message ??
@@ -112,9 +117,11 @@ export function CreateServerModal({
     }
 
     const textCategory =
-      categories.find((category) => category.name === "Text Channels") ?? categories[0];
+      categoryRows.find((category) => category.name === "Text Channels") ??
+      categoryRows[0];
     const voiceCategory =
-      categories.find((category) => category.name === "Voice Channels") ?? categories[1];
+      categoryRows.find((category) => category.name === "Voice Channels") ??
+      categoryRows[1];
 
     const { error: channelsError } = await supabase.from("channels").insert([
       {

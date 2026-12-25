@@ -4,6 +4,10 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { FolderPlus, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import {
+  CHANNEL_CATEGORY_PUBLIC_SELECT,
+  withCategoryOverrides,
+} from "@/components/messenger/data";
+import {
   CATEGORY_NAME_MAX,
   CATEGORY_NAME_MIN,
 } from "@/lib/field-limits";
@@ -63,14 +67,14 @@ export function CreateCategoryModal({
         name: trimmed,
         position: categoryCount,
       })
-      .select("*")
+      .select(CHANNEL_CATEGORY_PUBLIC_SELECT)
       .single();
     setSaving(false);
     if (insertError || !data) {
       setError(insertError?.message ?? "Could not create category.");
       return;
     }
-    onCreated(data);
+    onCreated(withCategoryOverrides([data])[0]!);
     onClose();
   }
 

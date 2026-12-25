@@ -66,7 +66,9 @@ export function MiniMessengerHost() {
       return call.connection.label || "Call";
     }
     if (voice?.connection) {
-      return `${voice.connection.channelName} · ${voice.connection.serverName}`;
+      return voice.hideVoiceChannelChrome
+        ? "Voice connected"
+        : `${voice.connection.channelName} · ${voice.connection.serverName}`;
     }
     return titleFromPath(mini.path);
   }, [mini.path, voice?.connection, call?.connection]);
