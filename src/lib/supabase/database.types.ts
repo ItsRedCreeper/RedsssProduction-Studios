@@ -1036,6 +1036,10 @@ export type Database = {
           permission_overrides: Json
         }[]
       }
+      sync_channel_to_category: {
+        Args: { p_channel_id: string }
+        Returns: Tables<"channels">
+      }
       list_inbound_ignorers: {
         Args: Record<string, never>
         Returns: string[]

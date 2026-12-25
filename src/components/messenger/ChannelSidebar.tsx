@@ -528,7 +528,11 @@ export function ChannelSidebar({
                       </button>
                     </HoverTip>
                   )}
-                  {!previewMode && onCreateChannel && (
+                  {!previewMode &&
+                    onCreateChannel &&
+                    (section.id === "uncategorized" ||
+                      !manageableCategoryIds ||
+                      manageableCategoryIds.has(section.id)) && (
                     <HoverTip label="Create Channel" delayMs={40}>
                       <button
                         type="button"

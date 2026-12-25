@@ -1717,18 +1717,15 @@ export function ServerSettingsModal({
     setSaving(true);
     setError(null);
     const supabase = createClient();
-    const [{ data: liveChannel, error: liveChannelError }, liveCategoryResult] =
-      await Promise.all([
-        supabase.from("channels").select("*").eq("id", channel.id).maybeSingle(),
-        fetchCategoryWithOverrides(channel.category_id, server.id),
-      ]);
-    const liveCategory = liveCategoryResult.data;
-    const liveCategoryError = liveCategoryResult.error;
-    if (liveChannelError || !liveChannel || liveCategoryError || !liveCategory) {
+    const { data: liveChannel, error: liveChannelError } = await supabase
+      .from("channels")
+      .select("*")
+      .eq("id", channel.id)
+      .maybeSingle();
+    if (liveChannelError || !liveChannel) {
       setSaving(false);
       setError(
         liveChannelError?.message ??
-          liveCategoryError?.message ??
           "Couldn’t update this channel’s access settings. Try again.",
       );
       return;
@@ -1744,24 +1741,16 @@ export function ServerSettingsModal({
           prev.map((item) =>
             item.id === liveChannel.id ? (liveChannel as Channel) : item,
           ),
-        (prev) =>
-          prev.map((item) =>
-            item.id === liveCategory.id ? (liveCategory as Category) : item,
-          ),
+        (prev) => prev,
       );
       setSaving(false);
       setError("This channel's permissions changed. Review them and save again.");
       return;
     }
-    const { data, error: updateError } = await supabase
-      .from("channels")
-      .update({
-        permission_overrides: liveCategory.permission_overrides ?? {},
-        permissions_synced: true,
-      })
-      .eq("id", channel.id)
-      .select("*")
-      .single();
+    const { data, error: updateError } = await supabase.rpc(
+      "sync_channel_to_category",
+      { p_channel_id: channel.id },
+    );
     setSaving(false);
     if (updateError || !data) {
       setError(
@@ -1895,12 +1884,13 @@ export function ServerSettingsModal({
       );
       return;
     }
-    const [{ data: refreshedChannels }, { data: refreshedCategories }] =
+    const [{ data: refreshedChannels }, categoryResult] =
       await Promise.all([
         supabase.from("channels").select("*").eq("server_id", server.id),
         fetchServerCategoriesWithOverrides(server.id),
       ]);
-    if (refreshedChannels && refreshedCategories) {
+    const refreshedCategories = categoryResult.data;
+    if (refreshedChannels && refreshedCategories && !categoryResult.error) {
       onChannelsChanged(
         refreshedChannels as Channel[],
         (refreshedCategories as Category[]).sort(byPosition),
@@ -2088,10 +2078,16 @@ export function ServerSettingsModal({
       supabase.from("channels").select("*").eq("server_id", server.id),
       fetchServerCategoriesWithOverrides(server.id),
     ]);
-    if (channelResult.error || !channelResult.data || !categoryResult.data) {
+    if (
+      channelResult.error ||
+      !channelResult.data ||
+      categoryResult.error ||
+      !categoryResult.data
+    ) {
       setSaving(false);
       setError(
         channelResult.error?.message ??
+          categoryResult.error?.message ??
           "Could not refresh channels after saving category permissions.",
       );
       return;

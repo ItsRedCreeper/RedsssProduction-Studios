@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 spoilers, markdown, and notification previews)
+**Last updated:** 2026-12-25 (Pass 34 category map RLS, sync, and Match)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -226,6 +226,12 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-213** | Low | `>>>` quotes only worked at the start of the whole message | A `>>>` line quotes that remainder and every following line |
 | **P34-214** | Low | Reply quotes used blocked/ignored copy while lists were still loading | Pending lists show a neutral original-message stub |
 | **P34-215** | Low | Mention notification previews dropped `<https://…>` URLs | Previews keep the bare URL before leftover markup is stripped |
+| **P34-216** | High | Category UPDATE/DELETE RLS ignored the category-map view check | Those writes now require the same map-view check as the manageable-id list |
+| **P34-217** | High | Category permission saves could fail when a synced child denied Manage Permissions | The sync trigger materializes child maps without treating that copy as a channel manage write |
+| **P34-218** | Med | Ordinary members could still load fully viewable category maps | Category maps load only for owners, admins, and Manage Channels |
+| **P34-219** | Med | Match/Reset was offered in mixed-visibility categories, then failed | Match/Reset copies the live category map through a permission-checked RPC |
+| **P34-220** | Med | Settings recovery applied empty category maps after a failed override RPC | A failed override read is treated as a failed category fetch |
+| **P34-221** | Low | Sidebar create still targeted mixed-visibility categories | The category create button shows only for fully manageable categories |
 
 ## Pass 33
 
