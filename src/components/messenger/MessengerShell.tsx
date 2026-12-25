@@ -290,6 +290,32 @@ const miniComposerCache = new Map<
   }
 >();
 
+function optimisticAttachmentsFromPending(files: PendingAttachment[]): {
+  attachments: MessageAttachment[];
+  extraUrls: string[];
+} {
+  const extraUrls: string[] = [];
+  const attachments = files.map((item) => {
+    let url = item.previewUrl;
+    if (!url) {
+      url = URL.createObjectURL(item.file);
+      extraUrls.push(url);
+    }
+    return {
+      url,
+      type: item.file.type || "application/octet-stream",
+      name: item.file.name,
+      size: item.file.size,
+      spoiler: Boolean(item.spoiler),
+    };
+  });
+  return { attachments, extraUrls };
+}
+
+function revokeObjectUrls(urls: string[]) {
+  for (const url of urls) URL.revokeObjectURL(url);
+}
+
 function mergeLiveTimelineRows(
   stubbed: ChatMessage[],
   latest: ChatMessage[],
@@ -919,6 +945,15 @@ export function MessengerShell({
   const sendRequest = useRef(0);
   const sendLock = useRef(0);
   const sendingRef = useRef(false);
+  const shellMountedRef = useRef(true);
+  const miniInflightRef = useRef<{
+    scope: string;
+    draft: string;
+    files: PendingAttachment[];
+  } | null>(null);
+  const failedComposerByScopeRef = useRef(
+    new Map<string, { draft: string; files: PendingAttachment[] }>(),
+  );
   const messagesChannelRef = useRef<string | null>(null);
   const typingChannelRef = useRef<ReturnType<
     ReturnType<typeof createClient>["channel"]
@@ -1304,21 +1339,44 @@ export function MessengerShell({
       pendingFilesRef.current = restoredFiles;
       setPendingFiles(restoredFiles);
     }
+    const failed = failedComposerByScopeRef.current.get(scope);
+    if (
+      failed &&
+      !restoredDraft &&
+      restoredFiles.length === 0
+    ) {
+      setDraft(failed.draft);
+      expandedDraftRef.current = failed.draft;
+      pendingFilesRef.current = failed.files;
+      setPendingFiles(failed.files);
+    }
   }, [isMini, user?.id, scope]);
+  useEffect(() => {
+    shellMountedRef.current = true;
+    return () => {
+      shellMountedRef.current = false;
+    };
+  }, []);
   useEffect(() => {
     if (!isMini || !user?.id) return;
     const userId = user.id;
     return () => {
-      draftsByScopeRef.current.set(
-        draftSaveScopeRef.current,
-        draftRef.current
-          ? expandedDraftRef.current || draftRef.current
-          : "",
-      );
-      filesByScopeRef.current.set(
-        draftSaveScopeRef.current,
-        pendingFilesRef.current,
-      );
+      const inflight = miniInflightRef.current;
+      if (inflight) {
+        draftsByScopeRef.current.set(inflight.scope, inflight.draft);
+        filesByScopeRef.current.set(inflight.scope, inflight.files);
+      } else {
+        draftsByScopeRef.current.set(
+          draftSaveScopeRef.current,
+          draftRef.current
+            ? expandedDraftRef.current || draftRef.current
+            : "",
+        );
+        filesByScopeRef.current.set(
+          draftSaveScopeRef.current,
+          pendingFilesRef.current,
+        );
+      }
       miniComposerCache.set(userId, {
         drafts: new Map(draftsByScopeRef.current),
         files: new Map(filesByScopeRef.current),
@@ -1856,6 +1914,17 @@ export function MessengerShell({
     filesByScopeRef.current.delete(scope);
     pendingFilesRef.current = restoredFiles;
     setPendingFiles(restoredFiles);
+    const failed = failedComposerByScopeRef.current.get(scope);
+    if (
+      failed &&
+      !(draftsByScopeRef.current.get(scope) ?? "") &&
+      restoredFiles.length === 0
+    ) {
+      setDraft(failed.draft);
+      expandedDraftRef.current = failed.draft;
+      pendingFilesRef.current = failed.files;
+      setPendingFiles(failed.files);
+    }
     setSearchQuery("");
     setSearchOpen(false);
     setPinsOpen(false);
@@ -10334,11 +10403,18 @@ export function MessengerShell({
     const slashExpanded = content ? expandSlashCommand(content) : null;
     if (slashExpanded !== null) content = slashExpanded;
     const filesSnapshot = pendingFilesRef.current;
+    miniInflightRef.current = {
+      scope: scopeRef.current,
+      draft: content,
+      files: filesSnapshot,
+    };
     if (!content && filesSnapshot.length === 0) {
+      miniInflightRef.current = null;
       releaseChannelSendLock();
       return;
     }
     if (filesSnapshot.length > 0 && !canAttachFiles) {
+      miniInflightRef.current = null;
       releaseChannelSendLock();
       setError("You don't have permission to attach files.");
       return;
@@ -10352,11 +10428,13 @@ export function MessengerShell({
       automodRules,
     );
     if (automodHit && !isServerOwner && !myPerms.ADMINISTRATOR) {
+      miniInflightRef.current = null;
       releaseChannelSendLock();
       setError(`Message blocked by AutoMod (matched “${automodHit}”).`);
       return;
     }
     if (filesSnapshot.some((item) => item.file.size > MAX_ATTACHMENT_BYTES)) {
+      miniInflightRef.current = null;
       releaseChannelSendLock();
       setError("One or more files are too large.");
       return;
@@ -10393,6 +10471,7 @@ export function MessengerShell({
       ? encoded
       : stripUnauthorizedEveryoneMentions(encoded);
     if (text.length > MESSAGE_MAX) {
+      miniInflightRef.current = null;
       releaseChannelSendLock();
       setError(MESSAGE_MAX_REACHED);
       return;
@@ -10409,11 +10488,27 @@ export function MessengerShell({
     const pingReply = replyPing;
     const sendScope = scopeRef.current;
     const restoreComposer = () => {
-      // Don't dump a failed draft into a different channel/DM, or overwrite newly typed text.
-      if (scopeRef.current !== sendScope) {
+      miniInflightRef.current = null;
+      const liveSameScope =
+        shellMountedRef.current && scopeRef.current === sendScope;
+      const liveHasNewText =
+        liveSameScope && composerDraftHasContent(draftRef.current);
+      failedComposerByScopeRef.current.set(sendScope, {
+        draft: content,
+        files: filesSnapshot,
+      });
+      if (!liveHasNewText) {
+        draftsByScopeRef.current.set(sendScope, content);
         filesByScopeRef.current.set(sendScope, filesSnapshot);
-        return;
       }
+      if (isMini && userIdRef.current) {
+        miniComposerCache.set(userIdRef.current, {
+          drafts: new Map(draftsByScopeRef.current),
+          files: new Map(filesByScopeRef.current),
+        });
+      }
+      // Don't dump a failed draft into a different channel/DM, or overwrite newly typed text.
+      if (!liveSameScope) return;
       setDraft((cur) => (composerDraftHasContent(cur) ? cur : content));
       setPendingFiles((cur) => {
         if (cur.length === 0) {
@@ -10428,7 +10523,9 @@ export function MessengerShell({
       });
       if (replySnapshot) setReplyTo(replySnapshot);
       setReplyPing(pingReply);
+      if (!liveHasNewText) failedComposerByScopeRef.current.delete(sendScope);
     };
+    const optimisticMedia = optimisticAttachmentsFromPending(filesSnapshot);
     const optimistic: ChatMessage = {
       id: tempId,
       channel_id: channelId,
@@ -10443,9 +10540,9 @@ export function MessengerShell({
       poll: null,
       forwarded_from: null,
       edited_at: null,
-      attachment_url: null,
+      attachment_url: optimisticMedia.attachments[0]?.url ?? null,
       attachment_type: filesSnapshot[0]?.file.type || null,
-      attachments: [],
+      attachments: optimisticMedia.attachments,
       profiles: {
         username: profile?.username ?? "You",
         avatar_url: profile?.avatar_url ?? null,
@@ -10655,6 +10752,19 @@ export function MessengerShell({
     for (const item of filesSnapshot) {
       if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
     }
+    revokeObjectUrls(optimisticMedia.extraUrls);
+    miniInflightRef.current = null;
+    failedComposerByScopeRef.current.delete(sendScope);
+    if (!shellMountedRef.current) {
+      draftsByScopeRef.current.set(sendScope, "");
+      filesByScopeRef.current.set(sendScope, []);
+      if (isMini && userIdRef.current) {
+        miniComposerCache.set(userIdRef.current, {
+          drafts: new Map(draftsByScopeRef.current),
+          files: new Map(filesByScopeRef.current),
+        });
+      }
+    }
 
     const saved: ChatMessage = {
       ...data,
@@ -10809,11 +10919,18 @@ export function MessengerShell({
     const slashExpanded = content ? expandSlashCommand(content) : null;
     if (slashExpanded !== null) content = slashExpanded;
     const filesSnapshot = pendingFilesRef.current;
+    miniInflightRef.current = {
+      scope: sendScope,
+      draft: content,
+      files: filesSnapshot,
+    };
     if (!content && filesSnapshot.length === 0) {
+      miniInflightRef.current = null;
       releaseSendLock();
       return;
     }
     if (filesSnapshot.some((item) => item.file.size > MAX_ATTACHMENT_BYTES)) {
+      miniInflightRef.current = null;
       releaseSendLock();
       setError("One or more files are too large.");
       return;
@@ -10822,6 +10939,7 @@ export function MessengerShell({
       conversationRef.current !== conversationId ||
       scopeRef.current !== sendScope
     ) {
+      miniInflightRef.current = null;
       releaseSendLock();
       return;
     }
@@ -10851,6 +10969,7 @@ export function MessengerShell({
         })
       : "";
     if (text.length > MESSAGE_MAX) {
+      miniInflightRef.current = null;
       releaseSendLock();
       setError(MESSAGE_MAX_REACHED);
       return;
@@ -10862,10 +10981,26 @@ export function MessengerShell({
     if (replyTo && !replySnapshot) setReplyTo(null);
     const pingReply = replyPing;
     const restoreComposer = () => {
-      if (scopeRef.current !== sendScope) {
+      miniInflightRef.current = null;
+      const liveSameScope =
+        shellMountedRef.current && scopeRef.current === sendScope;
+      const liveHasNewText =
+        liveSameScope && composerDraftHasContent(draftRef.current);
+      failedComposerByScopeRef.current.set(sendScope, {
+        draft: content,
+        files: filesSnapshot,
+      });
+      if (!liveHasNewText) {
+        draftsByScopeRef.current.set(sendScope, content);
         filesByScopeRef.current.set(sendScope, filesSnapshot);
-        return;
       }
+      if (isMini && userIdRef.current) {
+        miniComposerCache.set(userIdRef.current, {
+          drafts: new Map(draftsByScopeRef.current),
+          files: new Map(filesByScopeRef.current),
+        });
+      }
+      if (!liveSameScope) return;
       setDraft((cur) => (composerDraftHasContent(cur) ? cur : content));
       setPendingFiles((cur) => {
         if (cur.length === 0) {
@@ -10880,7 +11015,9 @@ export function MessengerShell({
       });
       if (replySnapshot) setReplyTo(replySnapshot);
       setReplyPing(pingReply);
+      if (!liveHasNewText) failedComposerByScopeRef.current.delete(sendScope);
     };
+    const optimisticMedia = optimisticAttachmentsFromPending(filesSnapshot);
     const optimistic: ChatMessage = {
       id: tempId,
       channel_id: conversationId,
@@ -10895,9 +11032,9 @@ export function MessengerShell({
       poll: null,
       forwarded_from: null,
       edited_at: null,
-      attachment_url: null,
+      attachment_url: optimisticMedia.attachments[0]?.url ?? null,
       attachment_type: filesSnapshot[0]?.file.type || null,
-      attachments: [],
+      attachments: optimisticMedia.attachments,
       profiles: {
         username: profile?.username ?? "You",
         avatar_url: profile?.avatar_url ?? null,
@@ -11094,6 +11231,19 @@ export function MessengerShell({
 
     for (const item of filesSnapshot) {
       if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    }
+    revokeObjectUrls(optimisticMedia.extraUrls);
+    miniInflightRef.current = null;
+    failedComposerByScopeRef.current.delete(sendScope);
+    if (!shellMountedRef.current) {
+      draftsByScopeRef.current.set(sendScope, "");
+      filesByScopeRef.current.set(sendScope, []);
+      if (isMini && userIdRef.current) {
+        miniComposerCache.set(userIdRef.current, {
+          drafts: new Map(draftsByScopeRef.current),
+          files: new Map(filesByScopeRef.current),
+        });
+      }
     }
 
     const [saved] = hydrateMessages(
@@ -12506,7 +12656,7 @@ export function MessengerShell({
       });
     }
     if (next.length === 0) return;
-    if (scopeRef.current !== startScope) {
+    if (scopeRef.current !== startScope || !shellMountedRef.current) {
       const stored = filesByScopeRef.current.get(startScope) ?? [];
       const room = MAX_ATTACHMENTS_PER_MESSAGE - stored.length;
       const keep = next.slice(0, Math.max(0, room));
@@ -12515,6 +12665,12 @@ export function MessengerShell({
       }
       if (keep.length > 0) {
         filesByScopeRef.current.set(startScope, [...stored, ...keep]);
+      }
+      if (isMini && userIdRef.current) {
+        miniComposerCache.set(userIdRef.current, {
+          drafts: new Map(draftsByScopeRef.current),
+          files: new Map(filesByScopeRef.current),
+        });
       }
       return;
     }

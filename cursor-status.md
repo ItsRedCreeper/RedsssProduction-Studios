@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 deep-link jumps and mini thread restore)
+**Last updated:** 2026-12-25 (Pass 34 composer drafts, optimistic media, and caption edits)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -198,6 +198,10 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-185** | Med | Deep-link paging counted each history page twice and stopped around 10 pages | Paging waits for the in-flight page to finish and counts each page once |
 | **P34-186** | Med | Bare server `?msg=` links jumped before the channel redirect and burned the handler | Those links wait for a channel, then open the message’s visible channel |
 | **P34-187** | Med | Minimizing mini messenger unmounted the shell and dropped the open thread | Minimize hides the panel and keeps the shell mounted so the thread stays open |
+| **P34-188** | High | Closing mini messenger could drop or duplicate an in-flight send or GIF/sticker pick | Mini caches the in-flight composer snapshot, restores it after a failed send, and keeps late picks |
+| **P34-189** | Med | An aborted upload could lose the draft after switching back to the original chat | Failed drafts and files are always stashed on the send scope and restored when that composer is empty |
+| **P34-190** | Med | Optimistic attachment sends rendered a blank bubble | Temp rows use local preview URLs until the signed attachments replace them |
+| **P34-191** | Low | An empty edit was treated as cancel, so an attachment caption could not be cleared | Attachment messages can save an empty caption |
 
 ## Pass 33
 

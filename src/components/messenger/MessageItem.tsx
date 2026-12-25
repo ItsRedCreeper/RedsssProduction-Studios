@@ -340,7 +340,8 @@ export function MessageItem({
 
   async function saveEdit() {
     const next = editDraft.trim();
-    if (!next || next === editFacingText()) {
+    const hasAttachments = attachmentsFromMessage(message).length > 0;
+    if ((!next && !hasAttachments) || next === editFacingText()) {
       setEditing(false);
       setEditDraft(editFacingText());
       setEditError(null);
