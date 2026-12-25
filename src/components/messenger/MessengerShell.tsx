@@ -7348,13 +7348,14 @@ export function MessengerShell({
 
   useEffect(() => {
     if (!membersOpen && !voiceChatOpen) return;
+    if (miniMinimized) return;
     // Desktop lists stay persistent. Mini voice chat is still an overlay.
     if (desktopLists && !isMini) return;
     return pushOverlayEscape(() => {
       if (membersOpen) setMembersOpen(false);
       if (voiceChatOpen) setVoiceChatOpen(false);
     });
-  }, [membersOpen, voiceChatOpen, desktopLists, isMini]);
+  }, [membersOpen, voiceChatOpen, desktopLists, isMini, miniMinimized]);
 
   useEffect(() => {
     if (!pinsOpen) return;
@@ -7967,7 +7968,8 @@ export function MessengerShell({
       voiceMode &&
       !channelPending &&
       voiceChatOpen &&
-      canViewActiveChannel,
+      canViewActiveChannel &&
+      !miniMinimized,
     voiceChatSheetRef,
   );
 

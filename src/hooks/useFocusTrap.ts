@@ -33,11 +33,25 @@ function isDismissBackdrop(el: HTMLElement) {
 }
 
 function isSiteHeader(el: HTMLElement) {
-  return el.tagName === "HEADER";
+  return el.hasAttribute("data-site-header");
 }
 
 function isMiniHeader(el: HTMLElement) {
   return el.hasAttribute("data-mini-messenger-header");
+}
+
+function isMiniControls(el: HTMLElement) {
+  return el.hasAttribute("data-mini-messenger-controls");
+}
+
+function overlaySitsBelowHeader(dialog: HTMLElement, header: HTMLElement) {
+  const headerBox = header.getBoundingClientRect();
+  const dialogBox = dialog.getBoundingClientRect();
+  return dialogBox.top >= headerBox.bottom - 1;
+}
+
+function isHiddenTree(el: HTMLElement) {
+  return !!el.closest("[hidden], [aria-hidden='true']");
 }
 
 function setBackgroundInert(dialog: HTMLElement) {
@@ -55,9 +69,11 @@ function setBackgroundInert(dialog: HTMLElement) {
       // swallows the tap, which traps phone sheets that have no Close button.
       if (isDismissBackdrop(child)) continue;
       // Phone member/voice sheets sit under the still-visible site header.
-      if (isSiteHeader(child)) continue;
+      if (isSiteHeader(child) && overlaySitsBelowHeader(dialog, child)) continue;
       // Mini voice chat must leave Close / Minimize tappable.
       if (isMiniHeader(child)) continue;
+      // Mini voice/call controls stay tappable while a mini overlay is open.
+      if (isMiniControls(child)) continue;
       restored.push({ el: child, inert: child.inert });
       child.inert = true;
     }
@@ -79,6 +95,7 @@ export function useFocusTrap(
 ) {
   useEffect(() => {
     if (!active) return;
+    if (containerRef.current && isHiddenTree(containerRef.current)) return;
     let cancelled = false;
     let restoreInert: (() => void) | undefined;
     let tries = 0;
@@ -101,6 +118,7 @@ export function useFocusTrap(
         if (tries++ < 8) requestAnimationFrame(attach);
         return;
       }
+      if (isHiddenTree(container)) return;
       if (!container.hasAttribute("tabindex")) container.tabIndex = -1;
       restoreInert = setBackgroundInert(container);
       if (!attached) {

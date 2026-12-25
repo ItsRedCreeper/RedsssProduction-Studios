@@ -9,6 +9,7 @@ import {
 } from "react";
 import { pushOverlayEscape } from "@/lib/overlay-escape";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { useOptionalMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
 
 type ResizableSidebarProps = {
   width: number;
@@ -57,7 +58,9 @@ export function ResizableSidebar({
     return () => mq.removeEventListener("change", sync);
   }, []);
 
-  const trapPhoneSheet = mobileOpen && phoneSheet && !!onMobileClose;
+  const mini = useOptionalMiniMessenger();
+  const trapPhoneSheet =
+    mobileOpen && phoneSheet && !!onMobileClose && !mini?.minimized;
   useFocusTrap(trapPhoneSheet, sheetRef);
 
   useEffect(() => {

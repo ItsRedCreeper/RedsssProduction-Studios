@@ -257,7 +257,10 @@ export function Navbar() {
 
   return (
     <>
-      <header className={`relative shrink-0 overflow-visible border-b border-[var(--ms-border,#1e1f22)] bg-[var(--ms-rail,#1a1b1e)]/95 backdrop-blur-md ${navOpen || voiceMenuOpen ? "z-[96]" : "z-30"}`}>
+      <header
+        data-site-header=""
+        className={`relative shrink-0 overflow-visible border-b border-[var(--ms-border,#1e1f22)] bg-[var(--ms-rail,#1a1b1e)]/95 backdrop-blur-md ${navOpen || voiceMenuOpen ? "z-[96]" : "z-30"}`}
+      >
         <div className="mx-auto flex h-14 w-full min-w-0 max-w-[1600px] items-center gap-2 px-2 sm:gap-3 sm:px-5">
           {navLinks.length > 0 ? (
             <button

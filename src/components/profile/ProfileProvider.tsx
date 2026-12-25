@@ -1159,7 +1159,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       : null;
 
   useEffect(() => {
-    if (mini?.open) return;
+    if (mini?.open && !mini.minimized) return;
     overlayMiniRootRef.current = null;
     if (small?.miniRoot || big?.miniRoot) {
       openReqRef.current += 1;
@@ -1170,7 +1170,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       setIgnoreTarget(null);
       setMessageNotice(null);
     }
-  }, [mini?.open, small?.miniRoot, big?.miniRoot]);
+  }, [mini?.open, mini?.minimized, small?.miniRoot, big?.miniRoot]);
 
   // Small card Escape — skip when big profile is on top (it registers its own).
   useEscapeToClose(!!small && !big && !editOpen, () => {

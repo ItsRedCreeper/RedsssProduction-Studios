@@ -269,6 +269,7 @@ export function FloatingMessengerPanel({
 
       {connected ? (
         <div
+          data-mini-messenger-controls=""
           className="flex shrink-0 items-center gap-1 border-b border-[var(--ms-border)] bg-[var(--ms-elevated,#2b2d31)] px-2 py-1.5"
           onPointerDown={(event) => event.stopPropagation()}
         >

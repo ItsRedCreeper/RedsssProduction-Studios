@@ -15,6 +15,7 @@ import { UserAvatar } from "@/components/ui/UserAvatar";
 import { HoverTip } from "@/components/ui/HoverTip";
 import { VoiceChannelControls } from "@/components/messenger/VoiceChannelControls";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { avatarAccentColor } from "@/lib/avatar";
 import { profileAssetSrc } from "@/lib/profile-asset";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
@@ -446,6 +447,7 @@ export function VoicePane({
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   /** Local layout: fill the messenger page area with one screen share. */
   const [pageShareKey, setPageShareKey] = useState<string | null>(null);
+  const pageShareRef = useRef<HTMLDivElement | null>(null);
   /** True once the focused tile had live camera/screen during this focus session. */
   const focusedHadMediaRef = useRef(false);
 
@@ -533,6 +535,7 @@ export function VoicePane({
     }
   }, [focusedKey, pageShareKey, joined, stageItems]);
 
+  useFocusTrap(!!pageShareKey, pageShareRef);
   useEscapeToClose(!!pageShareKey || !!focusedKey, () => {
     if (pageShareKey) {
       setPageShareKey(null);
@@ -755,6 +758,10 @@ export function VoicePane({
 
   const pageShareStage = pageShareItem ? (
           <div
+            ref={pageShareRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Whole page screen share"
             className={`${contained ? "absolute" : "fixed"} inset-0 z-[95] flex flex-col bg-black`}
           >
             <div className="relative min-h-0 flex-1 overflow-hidden">

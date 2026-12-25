@@ -125,6 +125,11 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-110** | Med | Report attachment counts were enforced only in the client | A DB trigger enforces the 8 report / 4 comment caps, and a failed count query fails the upload |
 | **P35-111** | Med | Report status, content, and vote writes treated a 0-row update as success | Those writes require the changed row to come back |
 | **P35-112** | Low | Reports list and detail ignored author profile query failures | A failed profiles read fails the list or detail load |
+| **P35-113** | High | Minimized mini kept overlay traps and Escape handlers alive | Minimized mini pauses those traps and Escape handlers, and closes mini profile overlays |
+| **P35-114** | Med | Mini traps inerted the visible voice and call control bar | Mini traps skip the voice/call control bar the same way they skip the mini header |
+| **P35-115** | Med | Header skipping left covering dialogs with an interactive navbar | Only the site navbar is skipped, and only when the overlay sits below it |
+| **P35-116** | Med | Voice and call page-share overlays had Escape but no focus trap | Whole-page share is a modal dialog with the shared focus trap |
+| **P35-117** | Med | Expanded call stage did not trap focus or inert the covered messenger | The expanded call stage traps focus and inerts the covered messenger |
 
 ## Pass 34
 

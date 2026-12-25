@@ -15,6 +15,7 @@ import { VoiceChannelControls } from "@/components/messenger/VoiceChannelControl
 import { useCallSession } from "@/components/messenger/voice/callSessionContext";
 import { HoverTip } from "@/components/ui/HoverTip";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { createClient } from "@/lib/supabase/client";
 
 type StageItem =
@@ -284,6 +285,8 @@ export function CallOverlay({
   }, []);
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [pageShareKey, setPageShareKey] = useState<string | null>(null);
+  const pageShareRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const focusedHadMediaRef = useRef(false);
 
   const peers = useMemo(() => {
@@ -421,6 +424,8 @@ export function CallOverlay({
     }
   }, [focusedKey, pageShareKey, stageItems]);
 
+  useFocusTrap(call.stageExpanded && !pageShareKey, stageRef);
+  useFocusTrap(!!pageShareKey, pageShareRef);
   useEscapeToClose(
     call.stageExpanded && (!!pageShareKey || !!focusedKey),
     () => {
@@ -694,6 +699,10 @@ export function CallOverlay({
 
   const pageOverlay = pageShareItem ? (
     <div
+      ref={pageShareRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Whole page screen share"
       className={`${contained ? "absolute" : "fixed"} inset-0 z-[95] flex flex-col bg-black`}
     >
       <div className="relative min-h-0 flex-1 overflow-hidden">
@@ -719,6 +728,10 @@ export function CallOverlay({
 
   const stage = (
     <div
+      ref={stageRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Call"
       className={`${
         contained
           ? "absolute inset-0 z-40"
