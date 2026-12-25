@@ -420,10 +420,14 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           if (connectionRef.current?.channelId !== channelId) return;
           // Browser stop / dead camera bypasses our toggle — persist flags off.
           if (
-            (wasScreen && !screen) ||
+            (wasScreen && !screen && !screenQualityPendingRef.current) ||
             (wasCamera && !camera && !cameraQualityPendingRef.current)
           ) {
             void persistMediaFlagsRef.current?.(!!camera, !!screen);
+          }
+          if (!screen && screenQualityPendingRef.current) {
+            screenSharingRef.current = true;
+            setScreenSharing(true);
           }
         },
         onMicLevel: (level) => {
@@ -760,8 +764,27 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (error) return;
       if (
         op !== voiceOpRef.current ||
+        startedGen !== sessionGenRef.current ||
         connectionRef.current?.channelId !== channelId
       ) {
+        const live = connectionRef.current;
+        if (live && live.channelId === channelId && userId) {
+          const liveCamera =
+            !speakLockedRef.current &&
+            (cameraOnRef.current || cameraQualityPendingRef.current);
+          const liveScreen =
+            !speakLockedRef.current &&
+            (screenSharingRef.current || screenQualityPendingRef.current);
+          await supabase
+            .from("voice_states")
+            .update({
+              camera_on: liveCamera,
+              screen_on: liveScreen,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("user_id", userId)
+            .eq("channel_id", channelId);
+        }
         return;
       }
       void publishVoiceRoster(serverId, {
@@ -1704,6 +1727,13 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (connectionRef.current.channelId !== channelId) return;
       // Do not leave before the seat row exists (join races startSession).
       if (!seatReadyRef.current) return;
+      const startedOp = voiceOpRef.current;
+      const startedGen = sessionGenRef.current;
+      const stillLive = () =>
+        !!connectionRef.current &&
+        connectionRef.current.channelId === channelId &&
+        voiceOpRef.current === startedOp &&
+        sessionGenRef.current === startedGen;
       const updatedAt = new Date().toISOString();
       const { data: updatedRows, error } = await supabase
         .from("voice_states")
@@ -1712,15 +1742,13 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           camera_on:
             !speakLockedRef.current &&
             (cameraOnRef.current || cameraQualityPendingRef.current),
-          screen_on: screenSharingRef.current,
+          screen_on:
+            screenSharingRef.current || screenQualityPendingRef.current,
         })
         .eq("user_id", userId)
         .eq("channel_id", channelId)
         .select("user_id");
-      if (
-        !connectionRef.current ||
-        connectionRef.current.channelId !== channelId
-      ) {
+      if (!stillLive()) {
         return;
       }
       // Seat deleted by timeout/block — leave LiveKit immediately.
@@ -1734,10 +1762,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         .eq("user_id", userId)
         .eq("channel_id", channelId)
         .maybeSingle();
-      if (
-        !connectionRef.current ||
-        connectionRef.current.channelId !== channelId
-      ) {
+      if (!stillLive()) {
         return;
       }
       if (seatError) return;
@@ -1790,6 +1815,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           void leaveVoice();
           return;
         }
+        if (!stillLive() || !connectionRef.current) return;
         const saveError = await saveVoiceState({
           user_id: userId,
           channel_id: channelId,
@@ -1797,10 +1823,21 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           muted: mutedRef.current,
           deafened: deafenedRef.current,
           camera_on: cameraOnRef.current,
-          screen_on: screenSharingRef.current,
+          screen_on:
+            screenSharingRef.current || screenQualityPendingRef.current,
           speaking: speakingLocalRef.current,
           updated_at: new Date().toISOString(),
         });
+        if (!stillLive()) {
+          if (connectionRef.current?.channelId !== channelId) {
+            await supabase
+              .from("voice_states")
+              .delete()
+              .eq("user_id", userId)
+              .eq("channel_id", channelId);
+          }
+          return;
+        }
         if (saveError) {
           void leaveVoice();
           return;
@@ -1811,6 +1848,16 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           .eq("user_id", userId)
           .eq("channel_id", channelId)
           .maybeSingle();
+        if (!stillLive()) {
+          if (connectionRef.current?.channelId !== channelId) {
+            await supabase
+              .from("voice_states")
+              .delete()
+              .eq("user_id", userId)
+              .eq("channel_id", channelId);
+          }
+          return;
+        }
         if (rewriteError || !rewritten) {
           void leaveVoice();
         }
@@ -2014,6 +2061,18 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           schema: "public",
           table: "channels",
           filter: `id=eq.${channelId}`,
+        },
+        () => {
+          void enforcePermissions();
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "channel_categories",
+          filter: `server_id=eq.${serverId}`,
         },
         () => {
           void enforcePermissions();

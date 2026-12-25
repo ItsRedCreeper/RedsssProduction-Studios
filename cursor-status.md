@@ -181,6 +181,11 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-166** | Med | One spoilered copy of a URL hid the preview for a visible copy | A URL stays spoilered only when every occurrence is spoilered |
 | **P35-167** | Med | Voice chat resize handle showed while the pane was still a full-width overlay | The handle appears only on desktop columns, and stays hidden in mini |
 | **P35-168** | Med | Voice connection controls clipped in the default and mini sidebars | The voice control row wraps so Disconnect and share stay reachable |
+| **P35-169** | High | Missing-seat heartbeat rewrite could resurrect or move a seat after leave or switch | Heartbeat rewrite stays bound to the live join generation and deletes a stale rewrite only when that channel is no longer seated |
+| **P35-170** | High | Media-flag writes could land on a newer session | A stale camera/screen write rewrites flags from the live session instead of leaving the new seat wrong |
+| **P35-171** | Med | Screen-quality restart cleared `screen_on` | Screen-off is ignored while a quality restart is pending, and heartbeat keeps `screen_on` during that restart |
+| **P35-172** | Med | Off-server Speak/CONNECT/VIEW wakes missed category overrides | Voice permission wakes also listen to `channel_categories` for the seated server |
+| **P35-173** | Med | Roster broadcast remove could be undone by an in-flight snapshot | A remove refetch that finds no seat stamps a leave tombstone before dropping the local row |
 
 ## Pass 34
 

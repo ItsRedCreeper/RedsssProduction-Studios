@@ -8222,6 +8222,7 @@ export function MessengerShell({
                 if (cancelled || routeServerRef.current !== serverId) return;
                 if (error) return;
                 if (data && data.server_id === serverId) return;
+                voiceLeftTombstonesRef.current.set(msg.user_id, Date.now());
                 setVoiceStates((prev) =>
                   prev.filter((row) => row.user_id !== msg.user_id),
                 );
