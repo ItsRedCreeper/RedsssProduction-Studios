@@ -204,7 +204,11 @@ import {
   resolveServerEmojisByIds,
   seedEmojiCache,
 } from "@/lib/emoji-resolve";
-import { pushOverlayEscape } from "@/lib/overlay-escape";
+import {
+  CLOSE_PHONE_SHEET_EVENT,
+  CLOSE_SITE_NAV_EVENT,
+  pushOverlayEscape,
+} from "@/lib/overlay-escape";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import {
@@ -1760,6 +1764,18 @@ export function MessengerShell({
   useEffect(() => {
     setMobileListOpen(false);
   }, [pathname, searchParams, activeChannelId, activeConversationId]);
+
+  useEffect(() => {
+    const closeSheets = () => {
+      setMobileListOpen(false);
+      if (!desktopLists) {
+        setMembersOpen(false);
+        setVoiceChatOpen(false);
+      }
+    };
+    window.addEventListener(CLOSE_PHONE_SHEET_EVENT, closeSheets);
+    return () => window.removeEventListener(CLOSE_PHONE_SHEET_EVENT, closeSheets);
+  }, [desktopLists]);
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 640px)");
@@ -13130,11 +13146,25 @@ export function MessengerShell({
               setMembersOpen((open) => {
                 const next = !open;
                 if (desktopLists) desktopMembersPrefRef.current = next;
+                if (next && !desktopLists) {
+                  window.dispatchEvent(new Event(CLOSE_SITE_NAV_EVENT));
+                }
                 return next;
               })
             }
-            onToggleChat={() => setVoiceChatOpen((open) => !open)}
-            onOpenList={() => setMobileListOpen(true)}
+            onToggleChat={() =>
+              setVoiceChatOpen((open) => {
+                const next = !open;
+                if (next && (isMini || !desktopLists)) {
+                  window.dispatchEvent(new Event(CLOSE_SITE_NAV_EVENT));
+                }
+                return next;
+              })
+            }
+            onOpenList={() => {
+              window.dispatchEvent(new Event(CLOSE_SITE_NAV_EVENT));
+              setMobileListOpen(true);
+            }}
             onJoinCall={
               dmMode &&
               activeThread &&

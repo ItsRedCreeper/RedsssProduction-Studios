@@ -12,6 +12,17 @@ function listFocusable(root: HTMLElement) {
   );
 }
 
+function isDismissBackdrop(el: HTMLElement) {
+  if (el.tagName !== "BUTTON" && el.getAttribute("role") !== "button") {
+    return false;
+  }
+  const cls =
+    typeof el.className === "string"
+      ? el.className
+      : (el.getAttribute("class") ?? "");
+  return /\binset-0\b/.test(cls);
+}
+
 function setBackgroundInert(dialog: HTMLElement) {
   const restored: Array<{ el: HTMLElement; inert: boolean }> = [];
   let node: HTMLElement | null = dialog;
@@ -20,6 +31,9 @@ function setBackgroundInert(dialog: HTMLElement) {
     if (!parent) break;
     for (const child of parent.children) {
       if (child === node || !(child instanceof HTMLElement)) continue;
+      // Click-outside dismiss sits beside the trapped panel. Inerting it
+      // swallows the tap, which traps phone sheets that have no Close button.
+      if (isDismissBackdrop(child)) continue;
       restored.push({ el: child, inert: child.inert });
       child.inert = true;
     }

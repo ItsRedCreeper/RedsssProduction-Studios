@@ -23,6 +23,10 @@ function ensureListener() {
   window.addEventListener("keydown", onKeyDown, true);
 }
 
+/** Phone channel/member sheets and the site menu must not stack. */
+export const CLOSE_SITE_NAV_EVENT = "redsss-close-site-nav";
+export const CLOSE_PHONE_SHEET_EVENT = "redsss-close-phone-sheet";
+
 /** Register a close handler while an overlay is open. Returns unregister. */
 export function pushOverlayEscape(handler: EscapeHandler) {
   ensureListener();

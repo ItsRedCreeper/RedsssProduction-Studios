@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ChevronDown,
   Hash,
@@ -24,6 +24,7 @@ import type {
 import { useOptionalProfileUi } from "@/components/profile/ProfileProvider";
 import { HoverTip } from "@/components/ui/HoverTip";
 import { UnreadBadge } from "@/components/ui/UnreadBadge";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import {
   effectiveChannelOverrides,
   isPrivateChannel,
@@ -189,6 +190,11 @@ export function ChannelSidebar({
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [savingRename, setSavingRename] = useState(false);
+  const skipRenameBlurRef = useRef(false);
+  useEscapeToClose(!!editingCategoryId, () => {
+    skipRenameBlurRef.current = true;
+    setEditingCategoryId(null);
+  });
 
   useEffect(() => {
     try {
@@ -448,9 +454,16 @@ export function ChannelSidebar({
                         value={editName}
                         disabled={savingRename}
                         onChange={(event) => setEditName(event.target.value)}
-                        onBlur={() => void commitRename(section.id)}
+                        onBlur={() => {
+                          if (skipRenameBlurRef.current) {
+                            skipRenameBlurRef.current = false;
+                            return;
+                          }
+                          void commitRename(section.id);
+                        }}
                         onKeyDown={(event) => {
                           if (event.key === "Escape") {
+                            skipRenameBlurRef.current = true;
                             setEditingCategoryId(null);
                           }
                         }}

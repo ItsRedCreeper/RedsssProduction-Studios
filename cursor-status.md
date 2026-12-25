@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 decline, ghost seats, and 1:1 hangup)
+**Last updated:** 2026-12-25 (Pass 34 overlay backdrops, rename Escape, and phone sheets)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -187,6 +187,10 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-174** | High | Decline did not stop Join or Start from answering the same 1:1 ring | Join, Start, and open-call banners honor a declined ring until that session ends |
 | **P34-175** | High | A 50–90s ghost 1:1 seat blocked re-ring and starter reclaim | A join that never sees the peer in LiveKit is marked ghost, so the next Start rings and can reclaim |
 | **P34-176** | Med | A leftover group-join flag could make a 1:1 hangup send `left` and skip the callee inbox | Hangup uses the active 1:1 ring or join target, resets the group flag, and inbox-notifies the peer |
+| **P34-177** | High | Focus traps marked click-outside backdrops inert, so phone member sheets could not be dismissed | Dismiss backdrops stay interactive while the rest of the page is inert |
+| **P34-178** | Med | Escape on phone category rename closed the sheet and could save the rename | Rename sits on the overlay Escape stack, cancels without committing, and ignores the following blur |
+| **P34-179** | Med | The phone channel sheet and site menu could stay open together, so Escape closed the hidden layer | Opening either layer closes the other, including member and voice-chat sheets |
+| **P34-180** | Low | Escape during a busy crop closed the big profile and tore down edit | Crop stays on the Escape stack while exporting and ignores cancel until it finishes |
 
 ## Pass 33
 

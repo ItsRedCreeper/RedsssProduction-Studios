@@ -225,7 +225,9 @@ export function ImageCropModal({
     }
   }
 
-  useEscapeToClose(open && !!file && !busy, onCancel);
+  useEscapeToClose(open && !!file, () => {
+    if (!busy) onCancel();
+  });
   useFocusTrap(open && !!file, dialogRef);
 
   if (!open || !file) return null;

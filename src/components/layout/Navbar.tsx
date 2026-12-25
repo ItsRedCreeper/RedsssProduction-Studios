@@ -17,6 +17,10 @@ import { SiteLogo } from "@/components/layout/SiteLogo";
 import type { FriendListItem } from "@/components/layout/FriendsPanel";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import {
+  CLOSE_PHONE_SHEET_EVENT,
+  CLOSE_SITE_NAV_EVENT,
+} from "@/lib/overlay-escape";
 import { createClient } from "@/lib/supabase/client";
 import { useOptionalVoiceSession } from "@/components/messenger/voice/voiceSessionContext";
 import { useOptionalCallSession } from "@/components/messenger/voice/callSessionContext";
@@ -100,6 +104,15 @@ export function Navbar() {
 
   useEscapeToClose(navOpen, () => setNavOpen(false));
   useEscapeToClose(voiceMenuOpen, () => setVoiceMenuOpen(false));
+
+  useEffect(() => {
+    const closeNav = () => {
+      setNavOpen(false);
+      setVoiceMenuOpen(false);
+    };
+    window.addEventListener(CLOSE_SITE_NAV_EVENT, closeNav);
+    return () => window.removeEventListener(CLOSE_SITE_NAV_EVENT, closeNav);
+  }, []);
 
   useEffect(() => {
     setNavOpen(false);
@@ -255,7 +268,13 @@ export function Navbar() {
               aria-expanded={navOpen}
               onClick={() => {
                 setVoiceMenuOpen(false);
-                setNavOpen((open) => !open);
+                setNavOpen((open) => {
+                  const next = !open;
+                  if (next) {
+                    window.dispatchEvent(new Event(CLOSE_PHONE_SHEET_EVENT));
+                  }
+                  return next;
+                });
               }}
             >
               {navOpen ? (
@@ -334,7 +353,15 @@ export function Navbar() {
                     onClick={() => {
                       setNavOpen(false);
                       if (voiceConnected) {
-                        setVoiceMenuOpen((open) => !open);
+                        setVoiceMenuOpen((open) => {
+                          const next = !open;
+                          if (next) {
+                            window.dispatchEvent(
+                              new Event(CLOSE_PHONE_SHEET_EVENT),
+                            );
+                          }
+                          return next;
+                        });
                         return;
                       }
                       mini.togglePanel();
