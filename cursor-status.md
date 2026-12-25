@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 source-timeout forwards, friend invites, and admin voice)
+**Last updated:** 2026-12-25 (Pass 34 profile GIF, username, presence, and notes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -138,6 +138,12 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-125** | Med | Timed-out inviters could still mark friend invites delivered or delete them | Friend-invite UPDATE and DELETE require `NOT member_is_timed_out` |
 | **P34-126** | Med | A leftover timeout still blocked Administrators from voice join, restore, heartbeat, and LiveKit tokens | Voice and token checks use `current_user_is_timed_out`, and granting ADMINISTRATOR clears the leftover timeout |
 | **P34-127** | Med | Invite People could stay open after a timeout started | Timeout closes Invite People and keeps the modal from rendering while timed out |
+| **P34-128** | High | Profile GIF checks missed encoded dots, Google `.gif` URLs, and `.gif.png` names | URL allow decodes dots and rejects `.gif`, uploads require png/jpeg/webp names and MIME, and profile uploads sniff GIF magic bytes |
+| **P34-129** | High | NBSP lookalikes bypassed the reserved owner username | Usernames Unicode-trim, reject hidden spacing, and reserve `red creeper` after that normalization |
+| **P34-130** | Med | Blocked-you profile dots could still paint live presence from a stale feed row | Restricted profile cards force the status dot Offline |
+| **P34-131** | Med | A failed friend-note load looked like an empty note and could delete the real row | Failed note loads keep the last known note, show the error, and disable save until a successful reload |
+| **P34-132** | Med | `everyone` and `here` were allowed usernames | Signup, Edit Profile, and profile writes reject those broadcast names after Unicode trim |
+| **P34-133** | Low | Friend notes had no database length cap | Notes are capped at 500 characters in the upsert path and with a table CHECK |
 
 ## Pass 33
 

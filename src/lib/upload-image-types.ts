@@ -36,6 +36,19 @@ export function isGifUpload(file: File) {
   return file.type === "image/gif" || /\.gif$/i.test(file.name);
 }
 
+export async function fileHasGifMagic(file: File) {
+  const bytes = new Uint8Array(await file.slice(0, 6).arrayBuffer());
+  return (
+    bytes.length >= 6 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  );
+}
+
 export function isAllowedStaticImage(file: File) {
   if (isGifUpload(file)) return false;
   if (file.type && STATIC_TYPES.has(file.type)) return true;

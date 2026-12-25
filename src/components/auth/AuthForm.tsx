@@ -27,6 +27,7 @@ import {
   USERNAME_MAX,
   USERNAME_MIN,
 } from "@/lib/field-limits";
+import { usernameValidationError } from "@/lib/usernames";
 import { createClient } from "@/lib/supabase/client";
 import { loginPath } from "@/lib/login-url";
 
@@ -386,12 +387,9 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
 
       if (mode === "signup") {
         const trimmedUsername = username.trim();
-        if (trimmedUsername.length < USERNAME_MIN) {
-          setError(`Username must be at least ${USERNAME_MIN} characters.`);
-          return;
-        }
-        if (trimmedUsername.length > USERNAME_MAX) {
-          setError(`Username must be ${USERNAME_MAX} characters or fewer.`);
+        const usernameError = usernameValidationError(trimmedUsername);
+        if (usernameError) {
+          setError(usernameError);
           return;
         }
         if (password.length < PASSWORD_MIN) {

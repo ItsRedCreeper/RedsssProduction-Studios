@@ -199,6 +199,7 @@ export function SmallProfileCard({
               size="md"
               ringClassName="ring-2 ring-[#111214]"
               className="!bottom-0.5 !right-0.5"
+              forceOffline={restricted}
             />
           </span>
         </button>

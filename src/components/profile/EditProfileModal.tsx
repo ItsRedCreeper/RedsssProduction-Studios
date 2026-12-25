@@ -11,6 +11,7 @@ import {
   USERNAME_MAX,
   USERNAME_MIN,
 } from "@/lib/field-limits";
+import { usernameValidationError } from "@/lib/usernames";
 import {
   BANNER_COLOR_PRESETS,
   DEFAULT_BANNER_COLOR,
@@ -140,12 +141,11 @@ export function EditProfileModal({
       setError("The site owner username cannot be changed.");
       return;
     }
-    if (trimmed.length < USERNAME_MIN) {
-      setError(`Username must be at least ${USERNAME_MIN} characters.`);
-      return;
-    }
-    if (trimmed.length > USERNAME_MAX) {
-      setError(`Username must be ${USERNAME_MAX} characters or fewer.`);
+    const usernameError = usernameValidationError(trimmed, {
+      allowOwnerName: isSiteOwnerUserId(profile.id),
+    });
+    if (usernameError) {
+      setError(usernameError);
       return;
     }
     const color = normalizeBannerColor(bannerColor) ?? DEFAULT_BANNER_COLOR;

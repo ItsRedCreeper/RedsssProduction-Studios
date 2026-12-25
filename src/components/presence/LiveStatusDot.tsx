@@ -15,6 +15,8 @@ type LiveStatusDotProps = {
   className?: string;
   /** Dot size — big profile uses lg. */
   size?: "sm" | "md" | "lg";
+  /** Restricted cards stay Offline even if a stale feed row is still live. */
+  forceOffline?: boolean;
 };
 
 /**
@@ -29,11 +31,12 @@ export function LiveStatusDot({
   ringClassName,
   className = "",
   size = "sm",
+  forceOffline = false,
 }: LiveStatusDotProps) {
   const live = useUserPresence(userId);
   const { hidesPresence } = useInboundBlockedUsers();
   const { isBlocked } = useBlockedUsers();
-  const hidden = hidesPresence(userId) || isBlocked(userId);
+  const hidden = forceOffline || hidesPresence(userId) || isBlocked(userId);
 
   // A feed snapshot is already redacted. Null last-seen means Offline/Invisible,
   // so hydrate-time Online props must not win.

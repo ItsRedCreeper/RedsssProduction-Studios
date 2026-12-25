@@ -159,6 +159,7 @@ export function BigProfileModal({
   const [editingNote, setEditingNote] = useState(false);
   const [noteDraft, setNoteDraft] = useState("");
   const [noteBusy, setNoteBusy] = useState(false);
+  const [noteLoadFailed, setNoteLoadFailed] = useState(false);
   const [noteError, setNoteError] = useState<string | null>(null);
   const [isFavorite, setIsFavorite] = useState(false);
   const [favoriteBusy, setFavoriteBusy] = useState(false);
@@ -269,6 +270,7 @@ export function BigProfileModal({
     setIsFavorite(false);
     setNoteBusy(false);
     setFavoriteBusy(false);
+    setNoteLoadFailed(false);
   }, [profile.id]);
 
   useEffect(() => {
@@ -280,14 +282,22 @@ export function BigProfileModal({
     }
     let cancelled = false;
     void (async () => {
-      const [{ note: nextNote }, favorites] = await Promise.all([
-        loadFriendNote(profile.id),
-        loadFavoriteFriendIds(),
-      ]);
+      const [{ note: nextNote, error: noteLoadError }, favorites] =
+        await Promise.all([
+          loadFriendNote(profile.id),
+          loadFavoriteFriendIds(),
+        ]);
       if (cancelled) return;
-      const text = nextNote?.trim() ?? "";
-      setNote(text);
-      setNoteDraft(text);
+      if (noteLoadError) {
+        setNoteLoadFailed(true);
+        setNoteError(noteLoadError);
+      } else {
+        const text = nextNote?.trim() ?? "";
+        setNote(text);
+        setNoteDraft(text);
+        setNoteLoadFailed(false);
+        setNoteError(null);
+      }
       if (!favorites.error && favorites.ids) {
         setIsFavorite(favorites.ids.includes(profile.id));
       }
@@ -392,6 +402,10 @@ export function BigProfileModal({
   }
 
   async function persistNote(next: string) {
+    if (noteLoadFailed) {
+      setNoteError("Could not load this note. Try again.");
+      return;
+    }
     const targetId = profile.id;
     setNoteBusy(true);
     setNoteError(null);
@@ -473,6 +487,7 @@ export function BigProfileModal({
                 lastSeenAt={liveLastSeen}
                 size="lg"
                 ringClassName="ring-[3px] ring-[#111214]"
+                forceOffline={restricted}
               />
             </span>
           </div>
@@ -819,12 +834,14 @@ export function BigProfileModal({
                   {!editingNote && (
                     <button
                       type="button"
+                      disabled={noteLoadFailed}
                       onClick={() => {
+                        if (noteLoadFailed) return;
                         setNoteDraft(note);
                         setEditingNote(true);
                         setNoteError(null);
                       }}
-                      className="text-xs font-medium text-[#949ba4] hover:text-white"
+                      className="text-xs font-medium text-[#949ba4] hover:text-white disabled:opacity-50"
                     >
                       {note ? "Edit Note" : "Add Note"}
                     </button>
@@ -889,18 +906,27 @@ export function BigProfileModal({
                     </div>
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNoteDraft(note);
-                      setEditingNote(true);
-                    }}
-                    className="mt-1 block w-full rounded-md px-0 py-1 text-left text-sm text-[#dbdee1] hover:text-white"
-                  >
-                    {note || (
-                      <span className="text-[#6d6f78]">Add a note…</span>
-                    )}
-                  </button>
+                  <>
+                    {noteError && !editingNote ? (
+                      <p className="mt-1 text-xs text-accent">{noteError}</p>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={noteLoadFailed}
+                      onClick={() => {
+                        if (noteLoadFailed) return;
+                        setNoteDraft(note);
+                        setEditingNote(true);
+                      }}
+                      className="mt-1 block w-full rounded-md px-0 py-1 text-left text-sm text-[#dbdee1] hover:text-white disabled:opacity-50"
+                    >
+                      {noteLoadFailed
+                        ? "Could not load this note."
+                        : note || (
+                            <span className="text-[#6d6f78]">Add a note…</span>
+                          )}
+                    </button>
+                  </>
                 )}
               </div>
             )}

@@ -67,6 +67,9 @@ export async function saveFriendNote(friendId: string, note: string) {
   }
 
   const cleaned = note.trim();
+  if (cleaned.length > 500) {
+    return { error: "Notes must be 500 characters or fewer." as string | null };
+  }
   if (!cleaned) {
     const { error } = await supabase
       .from("friend_notes")
@@ -80,7 +83,7 @@ export async function saveFriendNote(friendId: string, note: string) {
     {
       user_id: user.id,
       friend_id: friendId,
-      note: cleaned.slice(0, 500),
+      note: cleaned,
       updated_at: new Date().toISOString(),
     },
     { onConflict: "user_id,friend_id" },
