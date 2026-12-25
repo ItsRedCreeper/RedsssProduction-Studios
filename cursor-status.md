@@ -86,6 +86,10 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-71** | High | Closing mini during the pre-send GIF wait could restore the draft and double-post | Mini registers the in-flight send as soon as the lock is taken and holds Sending until that send settles |
 | **P35-72** | High | History and reconnect merges could keep an optimistic temp beside the saved row | Timeline merges drop a temp once the matching saved message is present |
 | **P35-73** | Med | Reply cancel stayed live during send and the stale reply was still posted | Sends snapshot reply and ping at lock time, reply controls stay disabled while sending, and reply clears only if it still matches that snapshot |
+| **P35-74** | High | Spoiler redaction leaked URLs and could reveal a later spoiler | Copy, search, and quotes redact spoilers before URL handling and hide spoilered markdown-link destinations |
+| **P35-75** | High | Spoilered markdown links still unfurled and leaked the destination | Bare URLs already seen are marked spoilered when they belong to a spoilered masked link, and reveal restores the preview |
+| **P35-76** | Med | Multiline spoiler and fence joining ignored code and ran before block markdown | Delimiter counts skip code, and joined spoiler lines still parse as headers, quotes, and lists |
+| **P35-77** | Low | Notification previews rewrote spoiler markers inside code | Previews hold fenced and inline code before spoiler replacement |
 
 ## Pass 34
 

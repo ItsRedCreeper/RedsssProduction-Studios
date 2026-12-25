@@ -268,14 +268,37 @@ export function displayMentionText(content: string, maps?: MentionMaps | null): 
   });
 }
 
+function withProtectedCode(
+  content: string,
+  transform: (masked: string) => string,
+): string {
+  const held: string[] = [];
+  const hold = (match: string) => {
+    const index = held.length;
+    held.push(match);
+    return `\0HOLD${index}\0`;
+  };
+  const masked = content
+    .replace(/```[\s\S]*?```/g, hold)
+    .replace(/`[^`]+`/g, hold);
+  const transformed = transform(masked);
+  return transformed.replace(/\0HOLD(\d+)\0/g, (_match, index: string) => {
+    return held[Number(index)] ?? "";
+  });
+}
+
 /**
  * User-visible message preview / edit draft text: mentions as @Name and
  * custom emoji as `:name:` (never raw `<:name:uuid>` storage tokens).
  */
 export function redactSpoilers(content: string): string {
-  return withProtectedMarkup(content, (masked) =>
-    masked.replace(/\|\|[\s\S]*?\|\|/g, "Spoiler"),
-  );
+  return withProtectedCode(content, (masked) => {
+    const redacted = masked.replace(/\|\|[\s\S]*?\|\|/g, "Spoiler");
+    return redacted.replace(
+      /\[([^\]]*Spoiler[^\]]*)\]\((https?:\/\/[^\s)]+)\)/gi,
+      "[$1](Spoiler)",
+    );
+  });
 }
 
 export function displayUserFacingText(

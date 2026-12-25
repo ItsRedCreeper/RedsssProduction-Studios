@@ -74,8 +74,11 @@ export function formatMessageContent(
       );
       break;
     }
-    if (countMarkers(line, "||") % 2 === 1) {
-      while (lineIndex + 1 < lines.length && countMarkers(line, "||") % 2 === 1) {
+    if (countMarkersOutsideCode(line, "||") % 2 === 1) {
+      while (
+        lineIndex + 1 < lines.length &&
+        countMarkersOutsideCode(line, "||") % 2 === 1
+      ) {
         lineIndex += 1;
         line += `\n${lines[lineIndex]!}`;
       }
@@ -90,8 +93,10 @@ export function formatMessageContent(
       }
     }
     const isLast = lineIndex === lines.length - 1;
+    const blockLines = line.split("\n");
+    const firstBlockLine = blockLines[0] ?? "";
 
-    const header = line.match(/^(#{1,3}) (.+)$/);
+    const header = firstBlockLine.match(/^(#{1,3}) (.+)$/);
     if (header) {
       const level = header[1].length;
       const className =
@@ -102,39 +107,55 @@ export function formatMessageContent(
             : "text-[1.05rem] font-bold leading-tight text-white";
       parts.push(
         <div key={nextKey()} className={className}>
-          {parseInline(header[2], opts, namedPatterns, emojiSize, nextKey)}
+          {parseInline(
+            [header[2], ...blockLines.slice(1)].join("\n"),
+            opts,
+            namedPatterns,
+            emojiSize,
+            nextKey,
+          )}
         </div>,
       );
       if (!isLast) parts.push("\n");
       continue;
     }
 
-    const subtext = line.match(/^-# (.+)$/);
+    const subtext = firstBlockLine.match(/^-# (.+)$/);
     if (subtext) {
       parts.push(
         <div key={nextKey()} className="text-xs text-[var(--ms-text-muted)]">
-          {parseInline(subtext[1], opts, namedPatterns, emojiSize, nextKey)}
+          {parseInline(
+            [subtext[1], ...blockLines.slice(1)].join("\n"),
+            opts,
+            namedPatterns,
+            emojiSize,
+            nextKey,
+          )}
         </div>,
       );
       if (!isLast) parts.push("\n");
       continue;
     }
 
-    const quote = line.match(/^> (.+)$/);
+    const quote = firstBlockLine.match(/^> (.+)$/);
     if (quote) {
+      const quoted = [
+        quote[1],
+        ...blockLines.slice(1).map((item) => item.replace(/^> ?/, "")),
+      ].join("\n");
       parts.push(
         <blockquote
           key={nextKey()}
           className="my-0.5 border-l-4 border-[#4e5058] pl-3 text-[var(--ms-text)]"
         >
-          {parseInline(quote[1], opts, namedPatterns, emojiSize, nextKey)}
+          {parseInline(quoted, opts, namedPatterns, emojiSize, nextKey)}
         </blockquote>,
       );
       if (!isLast) parts.push("\n");
       continue;
     }
 
-    const list = line.match(/^( {0,2})([*-]|\d+\.) (.+)$/);
+    const list = firstBlockLine.match(/^( {0,2})([*-]|\d+\.) (.+)$/);
     if (list) {
       const indent = list[1].length >= 2;
       parts.push(
@@ -146,7 +167,13 @@ export function formatMessageContent(
             {/^\d/.test(list[2]) ? list[2] : "•"}
           </span>
           <span className="min-w-0">
-            {parseInline(list[3], opts, namedPatterns, emojiSize, nextKey)}
+            {parseInline(
+              [list[3], ...blockLines.slice(1)].join("\n"),
+              opts,
+              namedPatterns,
+              emojiSize,
+              nextKey,
+            )}
           </span>
         </div>,
       );
@@ -389,7 +416,16 @@ function parseInline(
       );
       parts.push(
         masked[1].includes("||") ? (
-          <SpoilerText key={`${nextKey()}:${masked[0]}`}>{link}</SpoilerText>
+          <SpoilerText
+            key={`${nextKey()}:${masked[0]}`}
+            embedUrls={
+              opts.showLinkEmbeds === false
+                ? []
+                : extractEmbeddableUrlInfos(masked[2]).map((item) => item.url)
+            }
+          >
+            {link}
+          </SpoilerText>
         ) : (
           link
         ),
@@ -672,6 +708,36 @@ function countMarkers(value: string, marker: string) {
     index = found + marker.length;
   }
   return count;
+}
+
+function withoutCodeForMarkers(value: string) {
+  let out = "";
+  let index = 0;
+  while (index < value.length) {
+    if (value.startsWith("```", index)) {
+      const close = value.indexOf("```", index + 3);
+      if (close < 0) return out;
+      index = close + 3;
+      continue;
+    }
+    if (value[index] === "`") {
+      const close = value.indexOf("`", index + 1);
+      if (close < 0) {
+        out += value[index];
+        index += 1;
+        continue;
+      }
+      index = close + 1;
+      continue;
+    }
+    out += value[index];
+    index += 1;
+  }
+  return out;
+}
+
+function countMarkersOutsideCode(value: string, marker: string) {
+  return countMarkers(withoutCodeForMarkers(value), marker);
 }
 
 function escapeRegExp(value: string) {

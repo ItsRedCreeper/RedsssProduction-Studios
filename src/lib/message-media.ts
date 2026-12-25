@@ -229,7 +229,14 @@ export function extractEmbeddableUrlInfos(text: string): EmbeddableUrl[] {
       label.includes("||") ||
       spoilerRanges.some((range) => start < range.end && end > range.start);
     const cleaned = cleanMatchedUrl(match[2]);
-    if (!cleaned || suppressed.has(cleaned) || seen.has(cleaned)) continue;
+    if (!cleaned || suppressed.has(cleaned)) continue;
+    if (seen.has(cleaned)) {
+      if (spoilered) {
+        const existing = found.find((item) => item.url === cleaned);
+        if (existing) existing.spoiler = true;
+      }
+      continue;
+    }
     try {
       new URL(cleaned);
     } catch {
