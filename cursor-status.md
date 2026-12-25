@@ -75,6 +75,9 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-60** | Med | Max-length report extras could exceed the 12000-byte cap | Extra fields keep the form character caps, and the byte cap covers worst-case UTF-8 |
 | **P35-61** | Med | Report comment `created_at` was client-writable | Insert stamps `created_at`, and clients can insert only report, user, and body |
 | **P35-62** | Low | Reports list treated vote, comment, and attachment query failures as empty | The list load fails when any of those count queries error |
+| **P35-63** | High | Synced child channels still exposed private category overwrite maps | Channel maps load through a scoped RPC; ordinary viewers get redacted View rules, and SELECT/realtime no longer publish the column |
+| **P35-64** | High | Local channel create, save, and duplicate writes could be clobbered by an in-flight catalog reload | Those writes bump the catalog apply generation before the local catalog update |
+| **P35-65** | Low | Server settings could apply a stale fully-manageable category id set | Settings sequences those loads, clears the old set while a reload is in flight, and ignores stale results |
 
 ## Pass 34
 

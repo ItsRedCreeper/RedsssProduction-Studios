@@ -1369,6 +1369,78 @@ export async function saveVoiceState(row: Tables<"voice_states">) {
 export const CHANNEL_CATEGORY_PUBLIC_SELECT =
   "id, server_id, name, position, created_at";
 
+export const CHANNEL_PUBLIC_SELECT =
+  "id, server_id, name, type, category_id, topic, position, slowmode_seconds, nsfw, permissions_synced, created_at";
+
+type ChannelPublicRow = Omit<Tables<"channels">, "permission_overrides"> & {
+  permission_overrides?: Json;
+};
+
+export function withChannelOverrides(
+  rows: ChannelPublicRow[] | null | undefined,
+  overridesById?: Map<string, Json>,
+): Tables<"channels">[] {
+  return (rows ?? []).map((row) => ({
+    ...row,
+    permission_overrides:
+      overridesById?.get(row.id) ?? row.permission_overrides ?? {},
+  }));
+}
+
+export async function loadReadableChannelOverrideMap(serverId: string) {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc(
+    "list_readable_channel_overrides",
+    { p_server_id: serverId },
+  );
+  const map = new Map<string, Json>();
+  if (error) return { map, error: error.message };
+  for (const row of data ?? []) {
+    if (row?.id) map.set(row.id, row.permission_overrides ?? {});
+  }
+  return { map, error: null as string | null };
+}
+
+export async function fetchServerChannelsWithOverrides(serverId: string) {
+  const supabase = createClient();
+  const [{ data, error }, overrides] = await Promise.all([
+    supabase
+      .from("channels")
+      .select(CHANNEL_PUBLIC_SELECT)
+      .eq("server_id", serverId),
+    loadReadableChannelOverrideMap(serverId),
+  ]);
+  if (error) {
+    return { data: null, error };
+  }
+  return {
+    data: withChannelOverrides(data as ChannelPublicRow[], overrides.map),
+    error: overrides.error ? { message: overrides.error } : null,
+  };
+}
+
+export async function fetchChannelWithOverrides(
+  channelId: string,
+  serverId: string,
+) {
+  const supabase = createClient();
+  const [{ data, error }, overrides] = await Promise.all([
+    supabase
+      .from("channels")
+      .select(CHANNEL_PUBLIC_SELECT)
+      .eq("id", channelId)
+      .maybeSingle(),
+    loadReadableChannelOverrideMap(serverId),
+  ]);
+  if (error || !data) {
+    return { data: null, error };
+  }
+  return {
+    data: withChannelOverrides([data as ChannelPublicRow], overrides.map)[0] ?? null,
+    error: overrides.error ? { message: overrides.error } : null,
+  };
+}
+
 type CategoryPublicRow = Pick<
   Tables<"channel_categories">,
   "id" | "server_id" | "name" | "position" | "created_at"

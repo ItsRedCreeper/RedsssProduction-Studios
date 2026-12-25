@@ -177,6 +177,7 @@ import {
   loadPublicServerPreview,
   CHANNEL_CATEGORY_PUBLIC_SELECT,
   fetchServerCategoriesWithOverrides,
+  fetchServerChannelsWithOverrides,
   withCategoryOverrides,
   loadSingleMessage,
   loadSingleDmMessage,
@@ -3635,7 +3636,7 @@ export function MessengerShell({
               roleResult,
               rolesTable,
             ] = await Promise.all([
-              supabase.from("channels").select("*").eq("server_id", serverId),
+              fetchServerChannelsWithOverrides(serverId),
               fetchServerCategoriesWithOverrides(serverId),
               supabase
                 .from("server_members")
@@ -4567,7 +4568,7 @@ export function MessengerShell({
           supabase.from("member_roles").select("*").eq("server_id", serverId),
           supabase.from("roles").select("*").eq("server_id", serverId),
           // Role grants/revokes change which channel rows RLS returns.
-          supabase.from("channels").select("*").eq("server_id", serverId),
+          fetchServerChannelsWithOverrides(serverId),
           fetchServerCategoriesWithOverrides(serverId),
         ]);
       if (cancelled || requestId !== rolesReloadRequest.current) return;
@@ -4709,7 +4710,7 @@ export function MessengerShell({
       const requestId = ++catalogApplySeqRef.current;
       const channelApplyId = ++channelApplySeqRef.current;
       const [channelResult, categoryResult] = await Promise.all([
-        supabase.from("channels").select("*").eq("server_id", serverId),
+        fetchServerChannelsWithOverrides(serverId),
         fetchServerCategoriesWithOverrides(serverId),
       ]);
       if (
@@ -14975,6 +14976,8 @@ export function MessengerShell({
           initialCategoryId={createChannelCategoryId}
           onClose={() => setCreateChannelOpen(false)}
           onCreated={(channel) => {
+            channelApplySeqRef.current += 1;
+            catalogApplySeqRef.current += 1;
             setChannels((prev) => {
               if (prev.some((item) => item.id === channel.id)) return prev;
               return [...prev, channel];
@@ -15043,11 +15046,15 @@ export function MessengerShell({
             .map((channel) => channel.name)}
           onClose={() => setEditChannelId(null)}
           onSaved={(next) => {
+            channelApplySeqRef.current += 1;
+            catalogApplySeqRef.current += 1;
             setChannels((prev) =>
               prev.map((channel) => (channel.id === next.id ? next : channel)),
             );
           }}
           onDuplicated={(next) => {
+            channelApplySeqRef.current += 1;
+            catalogApplySeqRef.current += 1;
             setChannels((prev) => [...prev, next].sort((a, b) => a.position - b.position));
             setChannelServerMap((prev) => ({
               ...prev,

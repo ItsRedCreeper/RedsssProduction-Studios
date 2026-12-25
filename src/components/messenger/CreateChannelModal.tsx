@@ -14,7 +14,11 @@ import {
 } from "@/lib/permissions";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
-import { fetchCategoryWithOverrides } from "@/components/messenger/data";
+import {
+  CHANNEL_PUBLIC_SELECT,
+  fetchCategoryWithOverrides,
+  fetchChannelWithOverrides,
+} from "@/components/messenger/data";
 import type { Category, Channel } from "@/components/messenger/types";
 
 type CreateChannelModalProps = {
@@ -161,7 +165,7 @@ export function CreateChannelModal({
         ...(overrides ? { permission_overrides: overrides } : {}),
         permissions_synced: Boolean(categoryForChannel && !isPrivate),
       })
-      .select("*")
+      .select(CHANNEL_PUBLIC_SELECT)
       .single();
 
     setSaving(false);
@@ -181,7 +185,8 @@ export function CreateChannelModal({
       );
       return;
     }
-    onCreated(data);
+    const created = await fetchChannelWithOverrides(data.id, serverId);
+    onCreated((created.data ?? { ...data, permission_overrides: {} }) as Channel);
     onClose();
   }
 

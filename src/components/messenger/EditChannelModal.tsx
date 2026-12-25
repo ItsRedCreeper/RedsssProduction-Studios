@@ -25,7 +25,11 @@ import {
 } from "@/lib/permissions";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
-import { fetchCategoryWithOverrides } from "@/components/messenger/data";
+import {
+  CHANNEL_PUBLIC_SELECT,
+  fetchCategoryWithOverrides,
+  fetchChannelWithOverrides,
+} from "@/components/messenger/data";
 import type { Category, Channel, Role } from "@/components/messenger/types";
 
 const SLOWMODE_OPTIONS = [
@@ -267,7 +271,7 @@ export function EditChannelModal({
         category_id: categoryId || null,
       })
       .eq("id", channel.id)
-      .select("*")
+      .select(CHANNEL_PUBLIC_SELECT)
       .single();
     setSaving(false);
     if (updateError || !data) {
@@ -290,8 +294,16 @@ export function EditChannelModal({
     setSlowmode(data.slowmode_seconds ?? 0);
     setNsfw(Boolean(data.nsfw));
     setCategoryId(data.category_id ?? "");
-    setOverrides(asChannelOverrides(data.permission_overrides));
-    onSaved(data);
+    const savedOverview = await fetchChannelWithOverrides(
+      channel.id,
+      channel.server_id,
+    );
+    const nextChannel = (savedOverview.data ?? {
+      ...data,
+      permission_overrides: channel.permission_overrides,
+    }) as Channel;
+    setOverrides(asChannelOverrides(nextChannel.permission_overrides));
+    onSaved(nextChannel);
   }
 
   async function savePermissions() {
@@ -299,11 +311,8 @@ export function EditChannelModal({
     setSaving(true);
     setError(null);
     const supabase = createClient();
-    const { data: liveChannel, error: liveError } = await supabase
-      .from("channels")
-      .select("*")
-      .eq("id", channel.id)
-      .maybeSingle();
+    const { data: liveChannel, error: liveError } =
+      await fetchChannelWithOverrides(channel.id, channel.server_id);
     if (liveError || !liveChannel) {
       setSaving(false);
       setError(liveError?.message ?? "Could not save permissions.");
@@ -352,17 +361,25 @@ export function EditChannelModal({
         permissions_synced: false,
       })
       .eq("id", channel.id)
-      .select("*")
+      .select(CHANNEL_PUBLIC_SELECT)
       .single();
     if (updateError || !data) {
       setSaving(false);
       setError(updateError?.message ?? "Could not save permissions.");
       return;
     }
-    const saved = asChannelOverrides(data.permission_overrides);
+    const savedChannel = await fetchChannelWithOverrides(
+      channel.id,
+      channel.server_id,
+    );
+    const nextChannel = (savedChannel.data ?? {
+      ...data,
+      permission_overrides: overrides,
+    }) as Channel;
+    const saved = asChannelOverrides(nextChannel.permission_overrides);
     setOverrides(saved);
     loadedPermsRef.current = JSON.stringify(saved);
-    onSaved(data);
+    onSaved(nextChannel);
     setSaving(false);
   }
 
@@ -456,7 +473,7 @@ export function EditChannelModal({
         nsfw,
         permissions_synced: keepSynced || (!canEditPermissions && Boolean(categoryFilter)),
       })
-      .select("*")
+      .select(CHANNEL_PUBLIC_SELECT)
       .single();
     setSaving(false);
     if (insertError || !data) {
@@ -471,7 +488,13 @@ export function EditChannelModal({
       );
       return;
     }
-    onDuplicated(data);
+    const duplicated = await fetchChannelWithOverrides(
+      data.id,
+      channel.server_id,
+    );
+    onDuplicated(
+      (duplicated.data ?? { ...data, permission_overrides: {} }) as Channel,
+    );
     onClose();
   }
 

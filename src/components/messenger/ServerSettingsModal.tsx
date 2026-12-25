@@ -30,8 +30,11 @@ import { serverAssetSrc } from "@/lib/server-asset";
 import {
   byPosition,
   CHANNEL_CATEGORY_PUBLIC_SELECT,
+  CHANNEL_PUBLIC_SELECT,
   fetchCategoryWithOverrides,
+  fetchChannelWithOverrides,
   fetchServerCategoriesWithOverrides,
+  fetchServerChannelsWithOverrides,
   inviteUrl,
   makeInviteCode,
   statusLabel,
@@ -274,6 +277,7 @@ export function ServerSettingsModal({
       banned_by_is_owner?: boolean | null;
     }[]
   >([]);
+  const manageableCategorySeqRef = useRef(0);
   const [manageableCategoryIds, setManageableCategoryIds] = useState<Set<string>>(
     new Set(),
   );
@@ -593,9 +597,11 @@ export function ServerSettingsModal({
       return;
     }
     let cancelled = false;
+    const requestId = ++manageableCategorySeqRef.current;
     setManageableCategoriesReady(false);
+    setManageableCategoryIds(new Set());
     void loadFullyManageableCategoryIds(server.id).then((ids) => {
-      if (!cancelled) {
+      if (!cancelled && requestId === manageableCategorySeqRef.current) {
         setManageableCategoryIds(ids);
         setManageableCategoriesReady(true);
       }
@@ -1778,10 +1784,13 @@ export function ServerSettingsModal({
     const supabase = createClient();
     const { data: liveChannel, error: liveChannelError } = await supabase
       .from("channels")
-      .select("*")
+      .select(CHANNEL_PUBLIC_SELECT)
       .eq("id", channel.id)
       .maybeSingle();
-    if (liveChannelError || !liveChannel) {
+    const liveChannelOverrides = liveChannel
+      ? await fetchChannelWithOverrides(channel.id, server.id)
+      : { data: null, error: liveChannelError };
+    if (liveChannelError || !liveChannel || !liveChannelOverrides.data) {
       setSaving(false);
       setError(
         liveChannelError?.message ??
@@ -1790,7 +1799,7 @@ export function ServerSettingsModal({
       return;
     }
     if (
-      JSON.stringify(liveChannel.permission_overrides ?? {}) !==
+      JSON.stringify(liveChannelOverrides.data.permission_overrides ?? {}) !==
         JSON.stringify(channel.permission_overrides ?? {}) ||
       Boolean(liveChannel.permissions_synced) !== Boolean(channel.permissions_synced) ||
       liveChannel.category_id !== channel.category_id
@@ -1798,7 +1807,9 @@ export function ServerSettingsModal({
       onChannelsChanged(
         (prev) =>
           prev.map((item) =>
-            item.id === liveChannel.id ? (liveChannel as Channel) : item,
+            item.id === liveChannel.id
+              ? (liveChannelOverrides.data as Channel)
+              : item,
           ),
         (prev) => prev,
       );
@@ -1946,7 +1957,7 @@ export function ServerSettingsModal({
     }
     const [{ data: refreshedChannels }, categoryResult] =
       await Promise.all([
-        supabase.from("channels").select("*").eq("server_id", server.id),
+        fetchServerChannelsWithOverrides(server.id),
         fetchServerCategoriesWithOverrides(server.id),
       ]);
     const refreshedCategories = categoryResult.data;
@@ -2062,10 +2073,13 @@ export function ServerSettingsModal({
         ...(overrides ? { permission_overrides: overrides } : {}),
         permissions_synced: Boolean(categoryForChannel && !newChannelPrivate),
       })
-      .select("*")
+      .select(CHANNEL_PUBLIC_SELECT)
       .single();
+    const createdChannel = data
+      ? await fetchChannelWithOverrides(data.id, server.id)
+      : { data: null, error: insertError };
     setSaving(false);
-    if (insertError || !data) {
+    if (insertError || !createdChannel.data) {
       setError(
         /already exists|duplicate key|channels_server_type_lower_name_uidx/i.test(
           insertError?.message ?? "",
@@ -2080,7 +2094,7 @@ export function ServerSettingsModal({
       return;
     }
     onChannelsChanged(
-      (prev) => [...prev, data].sort(byPosition),
+      (prev) => [...prev, createdChannel.data as Channel].sort(byPosition),
       (prev) => prev,
     );
     setChannelName("");
@@ -2141,7 +2155,7 @@ export function ServerSettingsModal({
     // The category trigger already copies the map onto live synced channels.
     // Re-read so a stale catalog cannot re-sync a channel another manager unsynced.
     const [channelResult, categoryResult] = await Promise.all([
-      supabase.from("channels").select("*").eq("server_id", server.id),
+      fetchServerChannelsWithOverrides(server.id),
       fetchServerCategoriesWithOverrides(server.id),
     ]);
     if (
@@ -2180,11 +2194,8 @@ export function ServerSettingsModal({
     setSaving(true);
     setError(null);
     const supabase = createClient();
-    const { data: liveChannel, error: liveError } = await supabase
-      .from("channels")
-      .select("*")
-      .eq("id", channel.id)
-      .maybeSingle();
+    const { data: liveChannel, error: liveError } =
+      await fetchChannelWithOverrides(channel.id, server.id);
     if (liveError || !liveChannel) {
       setSaving(false);
       setError(liveError?.message ?? "Could not update channel permissions.");
@@ -2243,15 +2254,21 @@ export function ServerSettingsModal({
         permissions_synced: false,
       })
       .eq("id", channel.id)
-      .select("*")
+      .select(CHANNEL_PUBLIC_SELECT)
       .single();
-    if (updateError || !data) {
+    const savedChannel = data
+      ? await fetchChannelWithOverrides(channel.id, server.id)
+      : { data: null, error: updateError };
+    if (updateError || !savedChannel.data) {
       setSaving(false);
       setError(updateError?.message ?? "Could not update channel permissions.");
       return;
     }
     onChannelsChanged(
-      (prev) => prev.map((item) => (item.id === channel.id ? data : item)),
+      (prev) =>
+        prev.map((item) =>
+          item.id === channel.id ? (savedChannel.data as Channel) : item,
+        ),
       (prev) => prev,
     );
     setSaving(false);
@@ -2282,7 +2299,7 @@ export function ServerSettingsModal({
       .from("channels")
       .update({ name: trimmed })
       .eq("id", channelId)
-      .select("*")
+      .select(CHANNEL_PUBLIC_SELECT)
       .single();
     if (updateError || !data) {
       setError(
@@ -2296,7 +2313,11 @@ export function ServerSettingsModal({
     }
     onChannelsChanged(
       (prev) =>
-        prev.map((channel) => (channel.id === channelId ? data : channel)),
+        prev.map((channel) =>
+          channel.id === channelId
+            ? { ...channel, ...data, permission_overrides: channel.permission_overrides }
+            : channel,
+        ),
       (prev) => prev,
     );
     setEditingChannelId(null);
