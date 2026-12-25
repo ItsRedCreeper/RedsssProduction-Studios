@@ -8,6 +8,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import { X, ZoomIn, ZoomOut } from "lucide-react";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
@@ -20,6 +21,7 @@ type ImageCropModalProps = {
   kind: ImageCropKind;
   onCancel: () => void;
   onCropped: (file: File) => void;
+  portalRoot?: HTMLElement | null;
 };
 
 /** Discord-ish output sizes. */
@@ -58,6 +60,7 @@ export function ImageCropModal({
   kind,
   onCancel,
   onCropped,
+  portalRoot = null,
 }: ImageCropModalProps) {
   const frameRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -232,9 +235,10 @@ export function ImageCropModal({
 
   if (!open || !file) return null;
 
-  return (
+  const contained = !!portalRoot && portalRoot !== document.body;
+  const modal = (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center p-4"
+      className={`${contained ? "absolute" : "fixed"} inset-0 z-[120] flex items-center justify-center p-4`}
       role="dialog"
       aria-modal="true"
       aria-label={`Crop ${meta.label}`}
@@ -352,4 +356,6 @@ export function ImageCropModal({
       </div>
     </div>
   );
+
+  return contained && portalRoot ? createPortal(modal, portalRoot) : modal;
 }

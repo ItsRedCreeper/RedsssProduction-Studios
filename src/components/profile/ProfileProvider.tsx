@@ -235,7 +235,9 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     profile: FriendProfile;
     ready: BigProfileReadyData;
     ignoredByThem?: boolean;
+    miniRoot?: HTMLElement | null;
   } | null>(null);
+  const overlayMiniRootRef = useRef<HTMLElement | null>(null);
   const [bigFocus, setBigFocus] = useState<MutualFocus | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [blockTarget, setBlockTarget] = useState<{
@@ -919,6 +921,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         ignoredByThem: ignoreResult.ignored,
         miniRoot: containedRoot,
       });
+      overlayMiniRootRef.current = containedRoot;
     },
     [user],
   );
@@ -973,6 +976,8 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
 
     if (reqId !== openReqRef.current) return;
     if (friendship.error) return;
+    const miniRoot = small?.miniRoot ?? overlayMiniRootRef.current;
+    overlayMiniRootRef.current = miniRoot;
     setSmall(null);
     setBigFocus(focus);
     setBig({
@@ -986,6 +991,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         restricted,
       },
       ignoredByThem: ignoreResult.ignored,
+      miniRoot,
     });
   }, [user]);
 
@@ -1024,6 +1030,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
               friendEdgeId: null,
               restricted: false,
             },
+            miniRoot: overlayMiniRootRef.current,
           },
     );
     setEditOpen(true);
@@ -1266,6 +1273,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           onIgnore={() => requestIgnore(big.profile.id, big.profile.username)}
           onUnignore={() => void unignoreUserFn(big.profile.id)}
           onSaveNickname={(nickname) => setNickname(big.profile.id, nickname)}
+          portalRoot={big.miniRoot ?? null}
         />
       )}
 
@@ -1286,6 +1294,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
                 : prev,
             );
           }}
+          portalRoot={big.miniRoot ?? null}
         />
       )}
 
@@ -1297,6 +1306,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         cancelLabel="Cancel"
         danger
         busy={blocking}
+        portalRoot={big?.miniRoot ?? small?.miniRoot ?? overlayMiniRootRef.current}
         onCancel={() => {
           if (!blocking) setBlockTarget(null);
         }}
@@ -1312,6 +1322,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         confirmLabel="Ignore"
         cancelLabel="Cancel"
         busy={ignoring}
+        portalRoot={big?.miniRoot ?? small?.miniRoot ?? overlayMiniRootRef.current}
         onCancel={() => {
           if (!ignoring) setIgnoreTarget(null);
         }}
@@ -1324,6 +1335,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         description={messageNotice ?? ""}
         confirmLabel="OK"
         cancelLabel="Close"
+        portalRoot={big?.miniRoot ?? small?.miniRoot ?? overlayMiniRootRef.current}
         onCancel={() => setMessageNotice(null)}
         onConfirm={() => setMessageNotice(null)}
       />

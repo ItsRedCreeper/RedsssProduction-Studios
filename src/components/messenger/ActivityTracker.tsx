@@ -14,6 +14,7 @@ type ActivityTrackerProps = {
   voiceServerName: string | null;
   voiceServerId: string | null;
   voiceServerPublic: boolean;
+  paused?: boolean;
 };
 
 function buildActivity(opts: {
@@ -96,6 +97,7 @@ export function ActivityTracker({
   voiceServerName,
   voiceServerId,
   voiceServerPublic,
+  paused = false,
 }: ActivityTrackerProps) {
   const lastKey = useRef<string>("");
   const inflight = useRef(0);
@@ -109,6 +111,7 @@ export function ActivityTracker({
     voiceServerName,
     voiceServerId,
     voiceServerPublic,
+    paused,
   });
   propsRef.current = {
     pane,
@@ -120,12 +123,14 @@ export function ActivityTracker({
     voiceServerName,
     voiceServerId,
     voiceServerPublic,
+    paused,
   };
 
   useEffect(() => {
     let cancelled = false;
 
     async function publish(force = false) {
+      if (propsRef.current.paused) return;
       const built = buildActivity(propsRef.current);
       const key = [
         built.type,
@@ -148,12 +153,14 @@ export function ActivityTracker({
     }, 800);
 
     function onVisible() {
+      if (propsRef.current.paused) return;
       if (document.visibilityState === "visible") {
         lastKey.current = "";
         void publish(true);
       }
     }
     function onRepublish() {
+      if (propsRef.current.paused) return;
       lastKey.current = "";
       void publish(true);
     }
@@ -178,6 +185,7 @@ export function ActivityTracker({
     voiceServerName,
     voiceServerId,
     voiceServerPublic,
+    paused,
   ]);
 
   return null;

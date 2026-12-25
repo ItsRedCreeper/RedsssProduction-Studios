@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import {
   Ban,
@@ -96,6 +97,7 @@ type BigProfileModalProps = {
   onIgnore?: () => void;
   onUnignore?: () => void;
   onSaveNickname?: (nickname: string) => Promise<{ error: string | null }>;
+  portalRoot?: HTMLElement | null;
 };
 
 export function BigProfileModal({
@@ -121,6 +123,7 @@ export function BigProfileModal({
   onIgnore,
   onUnignore,
   onSaveNickname,
+  portalRoot = null,
 }: BigProfileModalProps) {
   const router = useRouter();
   const mini = useOptionalMiniMessenger();
@@ -442,10 +445,11 @@ export function BigProfileModal({
     notifyFavoritesChanged();
   }
 
-  return (
+  const contained = !!portalRoot && portalRoot !== document.body;
+  const modal = (
     <div
       ref={dialogRef}
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4"
+      className={`${contained ? "absolute" : "fixed"} inset-0 z-[100] flex items-center justify-center p-4`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="big-profile-title"
@@ -1138,4 +1142,6 @@ export function BigProfileModal({
       </div>
     </div>
   );
+
+  return contained && portalRoot ? createPortal(modal, portalRoot) : modal;
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { ImagePlus, Trash2, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
@@ -43,6 +44,7 @@ type EditProfileModalProps = {
   profile: FriendProfile;
   onClose: () => void;
   onSaved: (profile: FriendProfile) => void;
+  portalRoot?: HTMLElement | null;
 };
 
 export function EditProfileModal({
@@ -50,6 +52,7 @@ export function EditProfileModal({
   profile,
   onClose,
   onSaved,
+  portalRoot = null,
 }: EditProfileModalProps) {
   const [username, setUsername] = useState(profile.username);
   const [bio, setBio] = useState(profile.bio ?? "");
@@ -206,10 +209,11 @@ export function EditProfileModal({
     onClose();
   }
 
-  return (
+  const contained = !!portalRoot && portalRoot !== document.body;
+  const modal = (
     <div
       ref={dialogRef}
-      className="fixed inset-0 z-[105] flex items-center justify-center p-4"
+      className={`${contained ? "absolute" : "fixed"} inset-0 z-[105] flex items-center justify-center p-4`}
       role="dialog"
       aria-modal="true"
     >
@@ -224,6 +228,7 @@ export function EditProfileModal({
         open={!!crop}
         file={crop?.file ?? null}
         kind={crop?.kind ?? "avatar"}
+        portalRoot={portalRoot}
         onCancel={() => setCrop(null)}
         onCropped={(cropped) => {
           if (!crop) return;
@@ -422,4 +427,6 @@ export function EditProfileModal({
       </form>
     </div>
   );
+
+  return contained && portalRoot ? createPortal(modal, portalRoot) : modal;
 }

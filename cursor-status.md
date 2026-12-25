@@ -21,6 +21,12 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-6** | Med | Recover skipped reactions and deleted-parent stubs on the table fallback path | Recover always stubs deleted parents and reloads reactions for recovered and still-loaded ids |
 | **P35-7** | Med | Reports live channel never remounted or gap-filled | Reports remount on channel error and refetch the list and open detail on error, online, and visible |
 | **P35-8** | Low | Friends, settings roles, Discover, profile cards, nicknames, and Home online never remounted or gap-filled | Those subscriptions remount on channel error and refetch on error, online, and visible |
+| **P35-9** | High | Closing and reopening mini during send could duplicate the message | Mini keeps a module-level in-flight send and does not restore that snapshot as an unsent draft |
+| **P35-10** | Med | Close/reopen during a GIF or sticker pick could drop the file | Late picks write the live mini cache and the remounted shell reapplies it |
+| **P35-11** | Med | Closing mini dropped the open channel thread | Mini persists `?thread=` and restores the thread pane on reopen |
+| **P35-12** | Med | Closing mini dropped the reply target | Mini caches `replyTo` / `replyPing` with the draft and restores them |
+| **P35-13** | Med | Mini profile overlays still covered the host page | Big profile, edit, crop, Block, and Ignore portal into the mini root |
+| **P35-14** | Med | Minimized mini could keep publishing messenger activity | Messenger activity pauses while mini is minimized |
 
 ## Pass 34
 

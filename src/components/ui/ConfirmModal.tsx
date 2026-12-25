@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 
@@ -14,6 +15,7 @@ type ConfirmModalProps = {
   busy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
+  portalRoot?: HTMLElement | null;
 };
 
 export function ConfirmModal({
@@ -26,6 +28,7 @@ export function ConfirmModal({
   busy = false,
   onConfirm,
   onCancel,
+  portalRoot = null,
 }: ConfirmModalProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(open, () => {
@@ -35,8 +38,9 @@ export function ConfirmModal({
 
   if (!open) return null;
 
-  return (
-    <div className="fixed inset-0 z-[110] flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  const contained = !!portalRoot && portalRoot !== document.body;
+  const modal = (
+    <div className={`${contained ? "absolute" : "fixed"} inset-0 z-[110] flex items-center justify-center p-4`} role="dialog" aria-modal="true">
       <button
         type="button"
         className="absolute inset-0 bg-black/70"
@@ -77,4 +81,6 @@ export function ConfirmModal({
       </div>
     </div>
   );
+
+  return contained && portalRoot ? createPortal(modal, portalRoot) : modal;
 }
