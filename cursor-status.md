@@ -130,6 +130,45 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-115** | Med | Header skipping left covering dialogs with an interactive navbar | Only the site navbar is skipped, and only when the overlay sits below it |
 | **P35-116** | Med | Voice and call page-share overlays had Escape but no focus trap | Whole-page share is a modal dialog with the shared focus trap |
 | **P35-117** | Med | Expanded call stage did not trap focus or inert the covered messenger | The expanded call stage traps focus and inerts the covered messenger |
+| **P35-118** | Med | Mini leftover `?msg=` re-fired after thread open or close | Mini thread URL writes drop leftover `?msg=` unless a deep-link jump still needs it |
+| **P35-119** | Med | Voice `?thread=` links reopened chat after Close | Thread-only voice links mark themselves handled once the pane is selected or the thread is unknown |
+| **P35-120** | Med | A failed thread-list load stalled `?thread=` deep links | Thread list failures stay unreadiness, retry, and only treat a thread as unknown after a successful read |
+| **P35-121** | Med | Profile friend button still fail-opened on ignore-check errors | Ignore-check errors keep Add/Accept hidden and retry instead of painting Add Friend |
+| **P35-122** | Med | Invite People could send the same friend invite twice | Invite sends take a synchronous in-flight lock before insert and DM delivery |
+| **P35-123** | Med | Report uploads accepted AVIF the bucket rejects | Report attachment allowlists match the PNG/JPEG/WebP/GIF bucket |
+| **P35-124** | Med | Chat attachments blanked on every message refresh | Media signing keys on attachment URLs and keeps the current items until replacements resolve |
+| **P35-125** | Med | Markdown labels with `||` still leaked destinations in copy, search, and previews | Redaction hides destinations whenever the original label contains `||` |
+| **P35-126** | Med | Poll search ignored decoded option mentions and emoji | Poll question and options search through the same decoded user-facing text as messages |
+| **P35-127** | Med | Pin reload could drop off-page pins after unrelated updates | Pin mutation stamps only when `pinned` changes, and a missing live extra no longer drops a fetched pin |
+| **P35-128** | Med | Failed bans catalog load looked like an empty ban list | A failed bans read sets the settings load error and keeps the last good list |
+| **P35-129** | Med | A moderator could not unban a ban they just placed | Local ban rows store banner id, rank, and owner flag |
+| **P35-130** | Med | New Role copied `@everyone` permission bits onto the new role | Create Role starts from an empty permission map |
+| **P35-131** | Med | Role save could overwrite a concurrent name, color, or hoist change | Live role re-reads abort on name, color, or hoist drift as well as position and permissions |
+| **P35-132** | Med | Settings roles realtime remounted on every messenger render | The live-roles effect keeps the callback in a ref and reloads on `SUBSCRIBED` |
+| **P35-133** | High | Other tabs skipped the login return after logout | Shared logout still stops heartbeats, and every signed-out tab returns to login |
+| **P35-134** | Med | Inbound-ignore store did not gap-fill on focus or reconnect | Inbound ignore refreshes on online and visible, matching inbound block |
+| **P35-135** | Low | Minimized mini restore button ignored the home-indicator safe area | The restore chip sits above the bottom and right safe-area insets |
+| **P35-136** | Low | Discover could keep a recovered error banner | Successful silent loads and stats refreshes clear the old error |
+| **P35-137** | High | Recover or preview poll could leave the timeline on the loading skeleton | Recover and preview loads clear loading on failure, stale preview returns, and poll apply |
+| **P35-138** | Med | Thread mark-read could leave inbox rows stuck | Thread mark-read deletes loaded ids and clamps the sweep like channel mark-read |
+| **P35-139** | High | Hangup, voice switch, and failed join skipped the LiveKit drop while the seat was still fresh | Those paths delete or move the seat before `/api/livekit/disconnect` |
+| **P35-140** | Med | Open-call refresh wiped Join banners on read failure | A failed session or participant read keeps the previous open-call snapshot |
+| **P35-141** | Med | Presence polls, first self-profile errors, and activity patches could paint Online | Presence fetches are sequenced, first presence errors do not invent Online, and missing snapshots stay Offline |
+| **P35-142** | Med | A failed thread load looked like an empty thread | Thread load errors surface and leave the pane unloaded |
+| **P35-143** | Med | Jumping to an off-page starter closed the open thread | Starter jumps stay in the open thread |
+| **P35-144** | Med | A failed reply-parent fetch marked thread quotes deleted | Parent reads retry, and quotes stub as deleted only after a successful read |
+| **P35-145** | Med | Granting `READ_MESSAGE_HISTORY` did not reload older history | A history grant bumps the view-access generation and reloads the open timeline |
+| **P35-146** | High | Manage Channels could not move or uncategorize synced channels | Inherit copy and materialize rewrites require Manage Channels, not Manage Roles |
+| **P35-147** | High | Match category could be undone when the manager could not view the category map | Match/Reset materialize skips the keep-placed unsync rewrite |
+| **P35-148** | High | Re-banning after expiry dropped stored banner rank once the original banner had left | Reactivation stamps the current banner and that actor's rank |
+| **P35-149** | High | Closed group DMs reopened when a blocked member sent | Group reveal skips recipients who blocked the sender |
+| **P35-150** | High | Unclosed fences skipped spoiler redaction, and HOLD tokens could rewrite preview text | Preview holding keeps only closed fences and uses delimited HOLD tokens |
+| **P35-151** | Med | Poll vote deletes skipped the history window | Vote deletes use the same history predicate as insert and select |
+| **P35-152** | Med | Reaction SELECT hid reactions on messages moderators can still read | Reaction SELECT uses `viewer_can_read_channel_author` |
+| **P35-153** | High | A processing password-reset row no longer blocked a second request | Open and processing rows share one active unique index, and submit refuses a second active request |
+| **P35-154** | High | Mention strip could persist empty poll fields | Poll shape is re-checked after unauthorized mention strip |
+| **P35-155** | High | Unicode mention boundaries, URL `@everyone`, and default-ignorables disagreed between client and SQL | Notify holds URLs, keeps ignorables, and uses the same word-character rule as strip |
+| **P35-156** | Med | Custom status save forced auto-idle users Online | Saving custom text while manual status is Online keeps Idle until the next heartbeat |
 
 ## Pass 34
 

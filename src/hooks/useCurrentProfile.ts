@@ -40,6 +40,7 @@ const listeners = new Set<() => void>();
 let started = false;
 let profileInflight: Promise<void> | null = null;
 let profileUserId: string | null = null;
+let profileFetchGen = 0;
 
 function emit() {
   for (const listener of listeners) listener();
@@ -53,6 +54,7 @@ function setSnapshot(next: Snapshot) {
 async function fetchProfile(userId: string) {
   if (profileInflight && profileUserId === userId) return profileInflight;
   profileUserId = userId;
+  const generation = ++profileFetchGen;
   profileInflight = (async () => {
     const supabase = createClient();
     const { data } = await supabase
@@ -62,34 +64,24 @@ async function fetchProfile(userId: string) {
       )
       .eq("id", userId)
       .maybeSingle();
-    if (snapshot.user?.id !== userId) return;
+    if (snapshot.user?.id !== userId || generation !== profileFetchGen) return;
     if (!data) {
       setSnapshot({ ...snapshot, profile: null, loading: false });
       return;
     }
     const loaded = await loadProfilePresenceResult([userId]);
-    if (snapshot.user?.id !== userId) return;
+    if (snapshot.user?.id !== userId || generation !== profileFetchGen) return;
     if (loaded.error) {
-      // A failed presence read must not rewrite the signed-in user as Offline.
+      // A failed presence read must not invent Online or rewrite Invisible.
       if (snapshot.profile?.id === userId) {
         setSnapshot({ ...snapshot, loading: false });
         return;
       }
-      setSnapshot({
-        ...snapshot,
-        profile: {
-          ...data,
-          status: snapshot.profile?.status ?? "online",
-          status_text: snapshot.profile?.status_text ?? null,
-          last_seen_at: snapshot.profile?.last_seen_at ?? null,
-          manual_status: snapshot.profile?.manual_status ?? "online",
-          manual_status_expires_at:
-            snapshot.profile?.manual_status_expires_at ?? null,
-          status_text_expires_at:
-            snapshot.profile?.status_text_expires_at ?? null,
-        },
-        loading: false,
-      });
+      window.setTimeout(() => {
+        if (snapshot.user?.id === userId && !snapshot.profile) {
+          void fetchProfile(userId);
+        }
+      }, 800);
       return;
     }
     const presence = loaded.map.get(userId);
@@ -97,17 +89,18 @@ async function fetchProfile(userId: string) {
       ...snapshot,
       profile: {
         ...data,
-        status: presence?.status ?? snapshot.profile?.status ?? "online",
+        status: presence?.status ?? snapshot.profile?.status ?? "offline",
         status_text: presence?.status_text ?? null,
         last_seen_at: presence?.last_seen_at ?? null,
-        manual_status: presence?.manual_status ?? "online",
+        manual_status:
+          presence?.manual_status ?? snapshot.profile?.manual_status ?? "offline",
         manual_status_expires_at: presence?.manual_status_expires_at ?? null,
         status_text_expires_at: presence?.status_text_expires_at ?? null,
       },
       loading: false,
     });
   })().finally(() => {
-    profileInflight = null;
+    if (generation === profileFetchGen) profileInflight = null;
   });
   return profileInflight;
 }
@@ -160,6 +153,7 @@ function ensureStarted() {
     if (id) {
       // Force a refresh even if one just finished.
       profileUserId = null;
+      profileFetchGen += 1;
       void fetchProfile(id);
     }
   }

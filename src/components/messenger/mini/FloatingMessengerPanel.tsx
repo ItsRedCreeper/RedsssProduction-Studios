@@ -189,7 +189,11 @@ export function FloatingMessengerPanel({
         <button
           type="button"
           onClick={() => mini.setMinimized(false)}
-          className="fixed bottom-4 right-4 z-[85] flex max-w-[min(90vw,20rem)] items-center gap-2 rounded-full border border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-3 py-2 text-left shadow-2xl shadow-black/50"
+          className="fixed z-[85] flex max-w-[min(90vw,20rem)] items-center gap-2 rounded-full border border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-3 py-2 text-left shadow-2xl shadow-black/50"
+          style={{
+            bottom: "max(1rem, env(safe-area-inset-bottom))",
+            right: "max(1rem, env(safe-area-inset-right))",
+          }}
         >
           <span
             className={`h-2 w-2 shrink-0 rounded-full ${

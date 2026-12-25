@@ -17,6 +17,7 @@ let startedForUser: string | null = null;
 let loadGeneration = 0;
 let bootTimer: number | null = null;
 let pollTimer: number | null = null;
+let wakeBound = false;
 
 function emit() {
   for (const listener of listeners) listener();
@@ -79,6 +80,20 @@ function ensureInboundIgnoreStore(userId: string | null) {
       void refreshInboundIgnores(userId);
     }, 4_000);
   }, 400);
+  bindInboundIgnoreWake();
+}
+
+function bindInboundIgnoreWake() {
+  if (wakeBound || typeof window === "undefined") return;
+  wakeBound = true;
+  function onWake() {
+    const id = snapshot.userId;
+    if (!id) return;
+    if (document.visibilityState === "hidden" || !navigator.onLine) return;
+    void refreshInboundIgnores(id);
+  }
+  window.addEventListener("online", onWake);
+  document.addEventListener("visibilitychange", onWake);
 }
 
 function subscribe(onStoreChange: () => void) {

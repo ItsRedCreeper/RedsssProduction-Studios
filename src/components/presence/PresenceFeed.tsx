@@ -54,16 +54,16 @@ const PresenceFeedContext = createContext<PresenceFeedValue | null>(null);
 const POLL_MS = 8_000;
 
 function emptySnap(userId: string): PresenceSnapshot {
-  // Use online as a neutral placeholder so activity-only patches don't flash Offline.
+  // Stay Offline until get_profile_presence returns so Invisible users do not flash Online.
   return {
     userId,
-    status: "online",
+    status: "offline",
     statusText: null,
-    lastSeenAt: new Date().toISOString(),
+    lastSeenAt: null,
     activity: null,
     activityLabel: null,
-    caption: "Online",
-    displayStatus: "online",
+    caption: "Offline",
+    displayStatus: "offline",
   };
 }
 
@@ -101,6 +101,7 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
   const serverIdsRef = useRef<Set<string>>(new Set());
   const viewerIdRef = useRef<string | null>(user?.id ?? null);
   viewerIdRef.current = user?.id ?? null;
+  const fetchGenByUserRef = useRef(new Map<string, number>());
   const bump = useCallback(() => setVersion((v) => v + 1), []);
 
   const labelFor = useCallback(
@@ -159,6 +160,12 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
       const unique = [...new Set(ids.filter(Boolean))];
       if (unique.length === 0) return;
       const viewerAtStart = viewerIdRef.current;
+      const generations = new Map<string, number>();
+      for (const id of unique) {
+        const next = (fetchGenByUserRef.current.get(id) ?? 0) + 1;
+        fetchGenByUserRef.current.set(id, next);
+        generations.set(id, next);
+      }
       const supabase = createClient();
       const [{ data: profiles, error: profilesError }, presenceLoad, { rows: activities }] =
         await Promise.all([
@@ -167,9 +174,12 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
           loadActivitiesFor(unique),
         ]);
       if (viewerIdRef.current !== viewerAtStart) return;
+      const stillCurrent = (id: string) =>
+        fetchGenByUserRef.current.get(id) === generations.get(id);
       if (presenceLoad.error || profilesError) {
         for (const id of unique) {
           if (id === viewerIdRef.current) continue;
+          if (!stillCurrent(id)) continue;
           upsert(id, {
             status: "offline",
             statusText: null,
@@ -182,6 +192,7 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
       const activityMap = new Map(activities.map((row) => [row.user_id, row]));
       const knownIds = new Set((profiles ?? []).map((profile) => profile.id));
       for (const id of unique) {
+        if (!stillCurrent(id)) continue;
         if (!knownIds.has(id) && id !== viewerIdRef.current) {
           upsert(id, {
             status: "offline",
@@ -435,6 +446,10 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
             watchedRef.current.add(activityUserId);
             // Friend rows are redacted by get_user_activities; never apply raw payloads.
             if (activityUserId !== user.id || !row) {
+              void fetchUsers([activityUserId]);
+              return;
+            }
+            if (!snapsRef.current.has(activityUserId)) {
               void fetchUsers([activityUserId]);
               return;
             }

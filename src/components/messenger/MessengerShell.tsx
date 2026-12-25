@@ -410,7 +410,7 @@ function mergePinnedReload(
     if ((deletedAt?.get(message.id) ?? 0) >= fetchStartedAt) continue;
     const mutated = (mutatedAt.get(message.id) ?? 0) >= fetchStartedAt;
     const live = liveById.get(message.id);
-    if (mutated && (!live || !live.pinned)) continue;
+    if (mutated && live && !live.pinned) continue;
     map.set(message.id, mutated && live ? live : message);
   }
   for (const message of prev) {
@@ -806,12 +806,18 @@ export function MessengerShell({
   const activeConversationId = pane === "home" ? routeChannelId : null;
 
   const persistMiniThreadParam = useCallback(
-    (threadId: string | null) => {
+    (threadId: string | null, options?: { keepMsg?: boolean }) => {
       if (!isMini || pane !== "server") return;
       const params = new URLSearchParams(searchParams.toString());
-      if ((params.get("thread") ?? null) === (threadId ?? null)) return;
+      const nextThread = threadId ?? null;
+      const currentThread = params.get("thread") ?? null;
+      // User-driven thread open/close must drop leftover ?msg= so the href
+      // change does not re-fire a jump the user already finished.
+      const dropMsg = !options?.keepMsg && params.has("msg");
+      if (currentThread === nextThread && !dropMsg) return;
       if (threadId) params.set("thread", threadId);
       else params.delete("thread");
+      if (dropMsg) params.delete("msg");
       const qs = params.toString();
       navigate(qs ? `${pathname}?${qs}` : pathname, "replace");
     },
@@ -1654,14 +1660,8 @@ export function MessengerShell({
       if (event !== "SIGNED_OUT") return;
       void releaseAndClearAccountSession();
       try {
-        if (
-          localStorage.getItem("redsss-signout") ||
-          sessionStorage.getItem("redsss-signout")
-        ) {
-          localStorage.removeItem("redsss-signout");
-          sessionStorage.removeItem("redsss-signout");
-          return;
-        }
+        localStorage.removeItem("redsss-signout");
+        sessionStorage.removeItem("redsss-signout");
       } catch {
         /* ignore */
       }
@@ -1686,9 +1686,10 @@ export function MessengerShell({
     let cancelled = false;
     async function recover() {
       const threadSeqAtRecover = threadReloadSeqRef.current;
-      const channelRequestAtRecover = activeChannelId
-        ? ++messagesRequest.current
-        : messagesRequest.current;
+      const channelRequestAtRecover =
+        activeChannelId && !previewMode
+          ? ++messagesRequest.current
+          : messagesRequest.current;
       const dmRequestAtRecover = activeConversationId
         ? ++dmMessagesRequest.current
         : dmMessagesRequest.current;
@@ -1751,6 +1752,12 @@ export function MessengerShell({
             setPinnedExtra([]);
             setForwardMessage(null);
             catalogReloadRef.current?.();
+          }
+          if (
+            activeChannelRef.current === channelId &&
+            channelRequestAtRecover === messagesRequest.current
+          ) {
+            setLoadingChannelMessages(false);
           }
         } else if (
           activeChannelRef.current === channelId &&
@@ -1926,7 +1933,15 @@ export function MessengerShell({
           before = pageRows[0]?.created_at ?? null;
           if (!before) break;
         }
-        if (dmFailed) return;
+        if (dmFailed) {
+          if (
+            conversationRef.current === conversationId &&
+            dmRequestAtRecover === dmMessagesRequest.current
+          ) {
+            setLoadingDmMessages(false);
+          }
+          return;
+        }
         // Conversation may have changed while profiles/messages were loading.
         if (
           conversationRef.current !== conversationId ||
@@ -3820,19 +3835,27 @@ export function MessengerShell({
           if (cancelled || routeServerRef.current !== serverId) return;
           setAutomodRules((data as AutomodRule[]) ?? []);
         });
-      const threadsRequestId = ++channelThreadsRequest.current;
-      void supabase
-        .rpc("list_channel_threads", { p_server_id: serverId })
-        .then(({ data, error: threadsError }) => {
-          if (cancelled || routeServerRef.current !== serverId) return;
-          if (
-            !threadsError &&
-            threadsRequestId === channelThreadsRequest.current
-          ) {
+      const loadChromeThreads = (attempt: number) => {
+        const threadsRequestId = ++channelThreadsRequest.current;
+        void supabase
+          .rpc("list_channel_threads", { p_server_id: serverId })
+          .then(({ data, error: threadsError }) => {
+            if (cancelled || routeServerRef.current !== serverId) return;
+            if (threadsRequestId !== channelThreadsRequest.current) return;
+            if (threadsError) {
+              if (attempt < 4) {
+                window.setTimeout(
+                  () => loadChromeThreads(attempt + 1),
+                  350 * (attempt + 1),
+                );
+              }
+              return;
+            }
             setChannelThreads(data ?? []);
-          }
-          setThreadsReadyFor(serverId);
-        });
+            setThreadsReadyFor(serverId);
+          });
+      };
+      loadChromeThreads(0);
       void supabase
         .from("server_stickers")
         .select("id, name, url")
@@ -4930,20 +4953,29 @@ export function MessengerShell({
     const serverId = activeServerId;
     const supabase = createClient();
     let cancelled = false;
-    const reloadThreads = () => {
+    const reloadThreads = (attempt = 0) => {
       const requestId = ++channelThreadsRequest.current;
       void supabase
         .rpc("list_channel_threads", { p_server_id: serverId })
         .then(({ data, error: threadsError }) => {
           if (
             cancelled ||
-            threadsError ||
             requestId !== channelThreadsRequest.current ||
             routeServerRef.current !== serverId
           ) {
             return;
           }
+          if (threadsError) {
+            if (attempt < 4) {
+              window.setTimeout(
+                () => reloadThreads(attempt + 1),
+                350 * (attempt + 1),
+              );
+            }
+            return;
+          }
           setChannelThreads(data ?? []);
+          setThreadsReadyFor(serverId);
         });
     };
     reloadThreads();
@@ -5390,7 +5422,10 @@ export function MessengerShell({
     async function loadPreviewMessages() {
       const historySeq = ++previewHistorySeqRef.current;
       const result = await loadPublicChannelMessages(channelId);
-      if (!stillCurrent() || historySeq !== previewHistorySeqRef.current) return;
+      if (!stillCurrent() || historySeq !== previewHistorySeqRef.current) {
+        if (stillCurrent()) setLoadingChannelMessages(false);
+        return;
+      }
       if (result.error) {
         setError(result.error);
         if (
@@ -5414,7 +5449,10 @@ export function MessengerShell({
       const reactionRows = await loadPublicMessageReactions(
         result.messages.map((message) => message.id),
       );
-      if (!stillCurrent() || historySeq !== previewHistorySeqRef.current) return;
+      if (!stillCurrent() || historySeq !== previewHistorySeqRef.current) {
+        if (stillCurrent()) setLoadingChannelMessages(false);
+        return;
+      }
       if (!reactionRows && messagesRef.current.length > 0) {
         // Keep the last good preview history when reactions fail on reload.
         setLoadingChannelMessages(false);
@@ -5766,7 +5804,14 @@ export function MessengerShell({
             }),
           );
           // Keep pinnedExtra in sync with remote unpins/edits.
-          pinMutatedAtRef.current.set(row.id, Date.now());
+          const previousPinned = messagesRef.current.find(
+            (message) => message.id === row.id,
+          )?.pinned;
+          if (previousPinned !== undefined && previousPinned !== row.pinned) {
+            pinMutatedAtRef.current.set(row.id, Date.now());
+          } else if (previousPinned === undefined && !row.pinned) {
+            pinMutatedAtRef.current.set(row.id, Date.now());
+          }
           setPinnedExtra((prev) => {
             if (!row.pinned) {
               return prev.some((m) => m.id === row.id)
@@ -6333,7 +6378,14 @@ export function MessengerShell({
               return message;
             }),
           );
-          pinMutatedAtRef.current.set(row.id, Date.now());
+          const previousPinned = dmMessagesRef.current.find(
+            (message) => message.id === row.id,
+          )?.pinned;
+          if (previousPinned !== undefined && previousPinned !== row.pinned) {
+            pinMutatedAtRef.current.set(row.id, Date.now());
+          } else if (previousPinned === undefined && !row.pinned) {
+            pinMutatedAtRef.current.set(row.id, Date.now());
+          }
           setPinnedExtra((prev) => {
             if (!row.pinned) {
               return prev.filter((item) => item.id !== row.id);
@@ -6762,6 +6814,7 @@ export function MessengerShell({
       })();
       setMessages(merged);
       setChannelHasMore(hasMore);
+      setLoadingChannelMessages(false);
       setReactions((prev) =>
         mergeReactionSnapshot(
           prev,
@@ -7586,6 +7639,13 @@ export function MessengerShell({
     !channelPending &&
     loadedServerId === activeServerId &&
     !canReadMessageHistory;
+  const hadHistoryReadRef = useRef(canReadMessageHistory);
+  useEffect(() => {
+    if (canReadMessageHistory && !hadHistoryReadRef.current) {
+      setViewAccessTick((tick) => tick + 1);
+    }
+    hadHistoryReadRef.current = canReadMessageHistory;
+  }, [canReadMessageHistory]);
   historyLimitedRef.current = enforceLiveHistoryWindow;
 
   const canSpeakInConnectedChannel = useMemo(() => {
@@ -9045,8 +9105,8 @@ export function MessengerShell({
         const result = await loadThreadMessages(channelId, threadId, { before });
         if (!stillThread()) return;
         if (result.error) {
+          setError(result.error);
           setThreadHasMore(false);
-          setThreadMessagesLoadedFor(threadId);
           return;
         }
         const seen = new Set(fetched.map((row) => row.id));
@@ -10048,11 +10108,16 @@ export function MessengerShell({
         : null;
     const pollText = poll
       ? redactSpoilers(
-          `${typeof poll.question === "string" ? poll.question : ""} ${
-            Array.isArray(poll.options)
-              ? poll.options.filter((option) => typeof option === "string").join(" ")
-              : ""
-          }`,
+          displayUserFacingText(
+            `${typeof poll.question === "string" ? poll.question : ""} ${
+              Array.isArray(poll.options)
+                ? poll.options
+                    .filter((option) => typeof option === "string")
+                    .join(" ")
+                : ""
+            }`,
+            mentionMaps,
+          ),
         )
       : "";
     return `${shown} ${name} ${pollText}`.toLowerCase().includes(needle);
@@ -10534,9 +10599,13 @@ export function MessengerShell({
     }
     // Stay in the open thread when the parent reply is not loaded yet.
     if (activeThreadId) {
+      const openStarterId =
+        channelThreads.find((thread) => thread.id === activeThreadId)
+          ?.starter_message_id ?? openThreadStarter?.id;
       const inThread =
         threadScopedMessages.some((message) => message.id === messageId) ||
-        resolved?.thread_id === activeThreadId;
+        resolved?.thread_id === activeThreadId ||
+        messageId === openStarterId;
       if (!inThread && threadId !== activeThreadId) {
         setJumpTarget({ id: messageId, pages: 0 });
         setActiveThreadId(threadId);
@@ -10676,18 +10745,33 @@ export function MessengerShell({
         if (deepLinkThreadHandledRef.current !== threadKey) {
           deepLinkThreadHandledRef.current = threadKey;
           setActiveThreadId(threadId);
-          persistMiniThreadParam(threadId);
+          persistMiniThreadParam(threadId, { keepMsg: true });
           return;
         }
       } else if (threadOk && threadId === activeThreadId) {
         deepLinkThreadHandledRef.current = threadKey;
       }
-      // Thread-only links are done once the pane is selected.
-      if (!msgId) return;
-      // Unknown thread after list load: skip highlight burn (wait or give up quietly).
-      if (!threadOk) return;
-      // ?thread=&msg= waits for that thread's messages before highlighting.
-      if (threadMessagesLoadedFor !== threadId) return;
+      const threadOnlyKey = `${activeChannelId ?? activeConversationId ?? ""}::${threadId}`;
+      // Thread-only links are done once the pane is selected, the user already
+      // closed it, or a successful list read proved the thread is unknown.
+      if (!msgId) {
+        if (
+          !threadOk ||
+          threadId === activeThreadId ||
+          deepLinkThreadHandledRef.current === threadKey
+        ) {
+          deepLinkHandledRef.current = threadOnlyKey;
+        }
+        return;
+      }
+      // Unknown thread after a successful list read: jump the message on the
+      // main timeline instead of stalling with no toast and no retry.
+      if (!threadOk) {
+        // Fall through to main-channel ?msg= handling.
+      } else if (threadMessagesLoadedFor !== threadId) {
+        // ?thread=&msg= waits for that thread's messages before highlighting.
+        return;
+      }
     } else if (msgId && activeThreadId && pane === "server") {
       // Main-channel ?msg= deep link while currently viewing a thread: leave thread once.
       const mainKey = `main:${activeChannelId ?? ""}:${msgId}`;
@@ -10739,7 +10823,7 @@ export function MessengerShell({
           );
         } else {
           setActiveThreadId(loadedRow.thread_id);
-          persistMiniThreadParam(loadedRow.thread_id);
+          persistMiniThreadParam(loadedRow.thread_id, { keepMsg: true });
         }
         return;
       }
@@ -10796,7 +10880,7 @@ export function MessengerShell({
                 );
               } else {
                 setActiveThreadId(fetched.thread_id);
-                persistMiniThreadParam(fetched.thread_id);
+                persistMiniThreadParam(fetched.thread_id, { keepMsg: true });
               }
               return;
             }
@@ -14560,7 +14644,10 @@ export function MessengerShell({
               <ChatTimeline
                 revealHiddenAuthors={moderationReveal}
                 messages={visibleMessages}
-                loading={loadingChannelMessages}
+                loading={
+                  loadingChannelMessages ||
+                  (!!activeThreadId && threadMessagesLoadedFor !== activeThreadId)
+                }
                 emptyIcon="hash"
                 emptyTitle={
                   searchNeedle
@@ -15018,7 +15105,10 @@ export function MessengerShell({
               <ChatTimeline
                 revealHiddenAuthors={moderationReveal}
                 messages={visibleMessages}
-                loading={loadingChannelMessages}
+                loading={
+                  loadingChannelMessages ||
+                  (!!activeThreadId && threadMessagesLoadedFor !== activeThreadId)
+                }
                 emptyIcon="hash"
                 emptyTitle={`Welcome to ${visibleActiveChannel?.name ?? "voice"} chat`}
                 emptyBody="This chat is for people in this voice channel. Messages stay with the channel."

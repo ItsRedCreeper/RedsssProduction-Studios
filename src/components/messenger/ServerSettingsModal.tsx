@@ -74,7 +74,6 @@ import {
 import { fitEmojiImageToMaxBytes } from "@/lib/fit-emoji-image";
 import type { AutomodRule } from "@/lib/automod";
 import {
-  DEFAULT_MEMBER_PERMISSIONS,
   PERMISSIONS,
   ROLE_PERMISSION_OPTIONS,
   asChannelOverrides,
@@ -200,6 +199,8 @@ export function ServerSettingsModal({
   const [presenceTick, setPresenceTick] = useState(0);
   const [rolesLiveEpoch, setRolesLiveEpoch] = useState(0);
   const lastRolesResubAtRef = useRef(0);
+  const onRolesChangedRef = useRef(onRolesChanged);
+  onRolesChangedRef.current = onRolesChanged;
   const presenceFeed = useOptionalPresenceFeed();
   const { isBlocked } = useBlockedUsers();
   const { hidesPresence } = useInboundBlockedUsers();
@@ -468,7 +469,7 @@ export function ServerSettingsModal({
       else if (catalogEpochRef.current.roles === startedEpoch.roles) {
         const next = [...(rolesResult.data ?? [])].sort(compareRolePositionDesc);
         setRoles(next);
-        onRolesChanged?.(next);
+        onRolesChangedRef.current?.(next);
       }
       if (invitesResult.error) setError(invitesResult.error.message);
       if (emojiResult.error) setError(emojiResult.error.message);
@@ -483,6 +484,7 @@ export function ServerSettingsModal({
       else if (catalogEpochRef.current.automod === startedEpoch.automod) {
         setAutomodRules((automodResult.data as AutomodRuleRow[]) ?? []);
       }
+      if (bansResult.error) setError(bansResult.error.message);
       if (!bansResult.error) {
         const rows = bansResult.data ?? [];
         const ids = rows.map((row) => row.user_id);
@@ -633,7 +635,7 @@ export function ServerSettingsModal({
           const next = [...data].sort(compareRolePositionDesc);
           bumpCatalog("roles");
           setRoles(next);
-          onRolesChanged?.(next);
+          onRolesChangedRef.current?.(next);
         });
     }
     const channel = supabase
@@ -651,6 +653,10 @@ export function ServerSettingsModal({
         },
       )
       .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          reloadRoles();
+          return;
+        }
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
           reloadRoles();
           const now = Date.now();
@@ -675,7 +681,7 @@ export function ServerSettingsModal({
       document.removeEventListener("visibilitychange", onWake);
       void supabase.removeChannel(channel);
     };
-  }, [open, server.id, onRolesChanged, rolesLiveEpoch]);
+  }, [open, server.id, rolesLiveEpoch]);
 
   const overviewDirty =
     name.trim() !== server.name ||
@@ -1132,19 +1138,13 @@ export function ServerSettingsModal({
     const supabase = createClient();
     const defaultRole = roles.find((role) => role.is_default);
     const newPosition = (defaultRole?.position ?? -1) + 1;
-    const templatePerms =
-      defaultRole?.permissions &&
-      typeof defaultRole.permissions === "object" &&
-      !Array.isArray(defaultRole.permissions)
-        ? (defaultRole.permissions as PermissionMap)
-        : DEFAULT_MEMBER_PERMISSIONS;
     const { data, error: insertError } = await supabase.rpc(
       "create_server_role" as never,
       {
         p_server_id: server.id,
         p_name: trimmed,
         p_color: roleColor,
-        p_permissions: templatePerms,
+        p_permissions: {},
         p_hoist: false,
       } as never,
     );
@@ -1162,7 +1162,7 @@ export function ServerSettingsModal({
     const next = [...bumped, createdRole].sort(compareRolePositionDesc);
     bumpCatalog("roles");
     setRoles(next);
-    onRolesChanged?.(next);
+          onRolesChangedRef.current?.(next);
     setRoleName("");
     setSelectedRoleId(createdRole.id);
   }
@@ -1241,6 +1241,9 @@ export function ServerSettingsModal({
     }
     if (
       liveRole.position !== role.position ||
+      liveRole.name !== role.name ||
+      liveRole.color !== role.color ||
+      !!liveRole.hoist !== !!role.hoist ||
       JSON.stringify(liveRole.permissions ?? {}) !==
         JSON.stringify(role.permissions ?? {})
     ) {
@@ -1249,7 +1252,7 @@ export function ServerSettingsModal({
         .sort(compareRolePositionDesc);
       bumpCatalog("roles");
       setRoles(next);
-      onRolesChanged?.(next);
+          onRolesChangedRef.current?.(next);
       setError("This role changed. Review it and save again.");
       return;
     }
@@ -1273,7 +1276,7 @@ export function ServerSettingsModal({
       .sort(compareRolePositionDesc);
     bumpCatalog("roles");
     setRoles(next);
-    onRolesChanged?.(next);
+          onRolesChangedRef.current?.(next);
   }
 
   async function moveRole(roleId: string, direction: -1 | 1) {
@@ -1317,7 +1320,7 @@ export function ServerSettingsModal({
     const next = [...byId.values()].sort(compareRolePositionDesc);
     bumpCatalog("roles");
     setRoles(next);
-    onRolesChanged?.(next);
+          onRolesChangedRef.current?.(next);
   }
 
   async function deleteRole(roleId: string) {
@@ -1349,7 +1352,7 @@ export function ServerSettingsModal({
     const next = roles.filter((role) => role.id !== roleId);
     bumpCatalog("roles");
     setRoles(next);
-    onRolesChanged?.(next);
+          onRolesChangedRef.current?.(next);
     onMembersChanged((prev) =>
       prev.map((member) => ({
         ...member,
@@ -1645,6 +1648,9 @@ export function ServerSettingsModal({
         expires_at: expiresAt,
         created_at: new Date().toISOString(),
         username: target?.username,
+        banned_by: userId,
+        banned_by_position: actorTopRolePosition(),
+        banned_by_is_owner: isOwner,
       },
       ...prev.filter((ban) => ban.user_id !== memberId),
     ]);

@@ -44,7 +44,6 @@ export function AccountSessionGuard() {
       } = await supabase.auth.getSession();
       if (cancelled) return;
       if (!session) {
-        if (isAccountSignOutInProgress()) return;
         const next = `${window.location.pathname}${window.location.search}`;
         router.replace(loginPath(next));
         return;
@@ -87,12 +86,7 @@ export function AccountSessionGuard() {
       if (event !== "SIGNED_OUT") return;
       void releaseAndClearAccountSession();
       if (isMessengerShellMounted()) return;
-      if (isAccountSignOutInProgress()) {
-        clearAccountSignOutFlag();
-        return;
-      }
-      // Closed or minimized mini unmounts the messenger shell, so the host
-      // page still needs a login return that keeps the current URL.
+      // Other tabs share the logout flag, but they still need a login return.
       const next = `${window.location.pathname}${window.location.search}`;
       router.replace(loginPath(next));
     });

@@ -939,28 +939,23 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   const markThreadRead = useCallback(
     async (threadId: string) => {
       if (!user || !threadId) return;
-      const cutoff = new Date().toISOString();
+      const nowIso = new Date().toISOString();
+      const matching = notificationsRef.current.filter(
+        (item) => item.meta?.thread_id === threadId,
+      );
+      const latest = matching.reduce(
+        (max, item) => (item.created_at > max ? item.created_at : max),
+        nowIso,
+      );
+      const cutoff = latest > nowIso ? latest : nowIso;
       pendingThreadReadsRef.current.add(threadId);
       pendingThreadNotifCutoffRef.current.set(threadId, cutoff);
-      const ids = notificationsRef.current
-        .filter(
-          (item) =>
-            item.meta?.thread_id === threadId && item.created_at <= cutoff,
-        )
-        .map((item) => item.id);
+      const ids = matching.map((item) => item.id);
       setNotifications((prev) => {
-        if (
-          !prev.some(
-            (item) =>
-              item.meta?.thread_id === threadId && item.created_at <= cutoff,
-          )
-        ) {
+        if (!prev.some((item) => item.meta?.thread_id === threadId)) {
           return prev;
         }
-        return prev.filter(
-          (item) =>
-            item.meta?.thread_id !== threadId || item.created_at > cutoff,
-        );
+        return prev.filter((item) => item.meta?.thread_id !== threadId);
       });
       const supabase = createClient();
       const deletes: PromiseLike<unknown>[] = [

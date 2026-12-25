@@ -924,12 +924,11 @@ export async function uploadReportCommentAttachments(
     "image/jpg",
     "image/webp",
     "image/gif",
-    "image/avif",
   ]);
   for (let i = 0; i < files.length; i += 1) {
     const file = files[i];
     if (!safeRasterTypes.has((file.type || "").toLowerCase())) {
-      errors.push(`${file.name}: raster images only (PNG, JPEG, WebP, GIF, AVIF)`);
+      errors.push(`${file.name}: raster images only (PNG, JPEG, WebP, GIF)`);
       continue;
     }
 
@@ -1006,12 +1005,11 @@ export async function uploadReportAttachments(
     "image/jpg",
     "image/webp",
     "image/gif",
-    "image/avif",
   ]);
   for (let i = 0; i < files.length; i += 1) {
     const file = files[i];
     if (!safeRasterTypes.has((file.type || "").toLowerCase())) {
-      errors.push(`${file.name}: raster images only (PNG, JPEG, WebP, GIF, AVIF)`);
+      errors.push(`${file.name}: raster images only (PNG, JPEG, WebP, GIF)`);
       continue;
     }
 

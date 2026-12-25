@@ -88,12 +88,16 @@ export function ProfileFriendButton({
           b: otherUserId,
         });
       if (cancelled) return;
-      const inboundIgnore = !ignoreError && !!ignoredEither && !ignored;
-      setIgnoredByThem(inboundIgnore);
       if (ignoreError) {
-        setRelationReady(true);
+        // Keep the last known ignore result and leave Add/Accept hidden.
+        if (!silent) setRelationReady(false);
+        window.setTimeout(() => {
+          if (!cancelled) void refreshRelation({ silent: true });
+        }, 800);
         return;
       }
+      const inboundIgnore = !!ignoredEither && !ignored;
+      setIgnoredByThem(inboundIgnore);
       if (inboundIgnore) {
         setStatus("none");
         setEdgeId(null);

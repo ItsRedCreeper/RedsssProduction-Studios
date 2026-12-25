@@ -515,6 +515,14 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             muteLinkedRef.current = false;
             setLocalSpeaking(false);
             setMicLevel(0);
+            if (left && uid && !isDuplicate) {
+              const supabase = createClient();
+              await supabase
+                .from("voice_states")
+                .delete()
+                .eq("user_id", uid)
+                .eq("channel_id", left.channelId);
+            }
             if (left && !isDuplicate) {
               await disconnectLiveKitRoom(voiceRoomName(left.channelId));
             }
@@ -609,6 +617,14 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         ) {
           const left = connectionRef.current;
           const uid = userIdRef.current;
+          if (left && uid) {
+            const supabase = createClient();
+            await supabase
+              .from("voice_states")
+              .delete()
+              .eq("user_id", uid)
+              .eq("channel_id", left.channelId);
+          }
           if (left) await disconnectLiveKitRoom(voiceRoomName(left.channelId));
           setConnection(null);
           connectionRef.current = null;
@@ -621,12 +637,6 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
               server_id: left.serverId,
               channel_id: left.channelId,
             });
-            const supabase = createClient();
-            void supabase
-              .from("voice_states")
-              .delete()
-              .eq("user_id", uid)
-              .eq("channel_id", left.channelId);
           }
         }
         return false;
@@ -909,6 +919,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         (previous.channelId !== args.channelId ||
           previous.serverId !== args.serverId)
       ) {
+        await createClient()
+          .from("voice_states")
+          .delete()
+          .eq("user_id", userId)
+          .eq("channel_id", previous.channelId);
         await disconnectLiveKitRoom(voiceRoomName(previous.channelId));
         await stopSession();
         if (op !== voiceOpRef.current) return;

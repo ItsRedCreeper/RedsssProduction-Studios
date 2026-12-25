@@ -618,12 +618,13 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
     }
     if (conversationId && uid) {
-      if (leaveGen === sessionGenRef.current) {
-        await disconnectLiveKitRoom(callRoomName(conversationId));
-      }
       // Remove seat BEFORE broadcasting so peer verification sees the seat gone.
+      // Disconnect after the seat is gone so the fresh-seat skip cannot keep the token alive.
       if (leaveGen === sessionGenRef.current) {
         await removeSelfPresence(conversationId);
+      }
+      if (leaveGen === sessionGenRef.current) {
+        await disconnectLiveKitRoom(callRoomName(conversationId));
       }
       // Group: announce self-left only. 1:1: cancel while still connecting/ringing,
       // otherwise end tears down the call for both.
@@ -2047,16 +2048,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       return;
     }
     const supabase = createClient();
-    const { data: sessions } = await supabase
+    const { data: sessions, error: sessionsError } = await supabase
       .from("dm_call_sessions")
       .select("conversation_id, with_video, started_by")
       .in("conversation_id", conversationIds);
     if (requestId !== openCallsRequestRef.current) return;
-    const { data: parts } = await supabase
+    const { data: parts, error: partsError } = await supabase
       .from("dm_call_participants")
       .select("conversation_id, updated_at, joined_at")
       .in("conversation_id", conversationIds);
     if (requestId !== openCallsRequestRef.current) return;
+    if (sessionsError || partsError) return;
     const freshAfter = Date.now() - CALL_LIVE_SEAT_FRESH_MS;
     const counts = new Map<string, number>();
     for (const row of parts ?? []) {

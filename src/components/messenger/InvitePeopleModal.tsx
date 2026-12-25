@@ -136,6 +136,7 @@ export function InvitePeopleModal({
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [sendingId, setSendingId] = useState<string | null>(null);
+  const sendingLockRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
@@ -288,6 +289,7 @@ export function InvitePeopleModal({
 
   async function inviteFriend(friend: FriendRow) {
     if (
+      sendingLockRef.current ||
       (friend.alreadyInvited && !memberIds.has(friend.id)) ||
       memberIds.has(friend.id) ||
       memberUserIds.length === 0 ||
@@ -295,10 +297,11 @@ export function InvitePeopleModal({
     ) {
       return;
     }
+    sendingLockRef.current = true;
     setSendingId(friend.id);
     setError(null);
     const supabase = createClient();
-
+    try {
     const { error: insertError } = await supabase.from("server_friend_invites").insert({
       server_id: server.id,
       inviter_id: userId,
@@ -306,7 +309,6 @@ export function InvitePeopleModal({
     });
 
     if (insertError && !/duplicate|unique/i.test(insertError.message)) {
-      setSendingId(null);
       setError(insertError.message);
       return;
     }
@@ -320,7 +322,6 @@ export function InvitePeopleModal({
         .eq("invitee_id", friend.id)
         .maybeSingle();
       if (existingError) {
-        setSendingId(null);
         setError(existingError.message);
         return;
       }
@@ -330,7 +331,6 @@ export function InvitePeopleModal({
             row.id === friend.id ? { ...row, alreadyInvited: true } : row,
           ),
         );
-        setSendingId(null);
         return;
       }
     }
@@ -375,7 +375,6 @@ export function InvitePeopleModal({
         .eq("server_id", server.id)
         .eq("inviter_id", userId)
         .eq("invitee_id", friend.id);
-      setSendingId(null);
       setError(
         deliveryError instanceof Error
           ? deliveryError.message
@@ -387,7 +386,10 @@ export function InvitePeopleModal({
     setFriends((prev) =>
       prev.map((row) => (row.id === friend.id ? { ...row, alreadyInvited: true } : row)),
     );
-    setSendingId(null);
+    } finally {
+      sendingLockRef.current = false;
+      setSendingId(null);
+    }
   }
 
   const link = inviteCode ? inviteUrl(inviteCode) : "";

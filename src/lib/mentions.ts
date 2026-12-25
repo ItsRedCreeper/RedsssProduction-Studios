@@ -293,7 +293,11 @@ function withProtectedCode(
  */
 export function redactSpoilers(content: string): string {
   return withProtectedCode(content, (masked) => {
-    const redacted = masked.replace(/\|\|[\s\S]*?\|\|/g, "Spoiler");
+    const withHiddenLabels = masked.replace(
+      /\[([^\]]*\|\|[^\]]*)\]\((https?:\/\/[^\s)]+)\)/gi,
+      "[$1](Spoiler)",
+    );
+    const redacted = withHiddenLabels.replace(/\|\|[\s\S]*?\|\|/g, "Spoiler");
     return redacted.replace(
       /\[([^\]]*Spoiler[^\]]*)\]\((https?:\/\/[^\s)]+)\)/gi,
       "[$1](Spoiler)",

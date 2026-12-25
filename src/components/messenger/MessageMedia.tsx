@@ -36,7 +36,21 @@ function safeDownloadName(name: string | undefined | null) {
 }
 
 export function MessageMedia({ message }: MessageMediaProps) {
-  const rawItems = useMemo(() => attachmentsFromMessage(message), [message]);
+  const attachmentKey = JSON.stringify(
+    attachmentsFromMessage(message).map((item) => [
+      item.url,
+      item.spoiler ?? false,
+      item.type ?? "",
+      item.name ?? "",
+    ]),
+  );
+  const rawItems = useMemo(
+    () => attachmentsFromMessage(message),
+    // Re-sign only when the stored attachment URLs or spoiler flags change.
+    // History refreshes replace the message object even when media is unchanged.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [attachmentKey],
+  );
   // Do not paint stored private URLs. They 404 without a fresh signature, and
   // a copied token must not be requested from the browser before re-sign.
   const [items, setItems] = useState<MessageAttachment[]>([]);
@@ -49,7 +63,6 @@ export function MessageMedia({ message }: MessageMediaProps) {
 
   useEffect(() => {
     let cancelled = false;
-    setItems([]);
     void (async () => {
       const next = await Promise.all(
         rawItems.map(async (item) => ({

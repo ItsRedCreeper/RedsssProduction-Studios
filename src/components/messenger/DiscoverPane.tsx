@@ -76,6 +76,7 @@ export function DiscoverPane({
         setError(statsRes.error.message);
         return;
       }
+      setError(null);
       const nextStats: Record<string, ServerStats> = {};
       for (const row of statsRes.data ?? []) {
         nextStats[row.server_id] = {
@@ -120,6 +121,7 @@ export function DiscoverPane({
         setMemberIds((membershipRes.data ?? []).map((row) => row.server_id));
         setMembershipReady(true);
       }
+      if (!publicRes.error && !membershipRes.error) setError(null);
       await refreshStats();
       if (!cancelled && requestId === loadRequest) setLoading(false);
     }

@@ -268,6 +268,7 @@ export function hydrateMessages(
   rows: Tables<"messages">[],
   profiles: MiniProfile[],
   parents: Tables<"messages">[] = [],
+  stubMissingParents = true,
 ): ChatMessage[] {
   const profileMap = new Map(
     profiles.map((profile) => [
@@ -289,7 +290,7 @@ export function hydrateMessages(
         user_id: parent.user_id,
         profiles: profileMap.get(parent.user_id) ?? null,
       };
-    } else if (row.reply_to_id) {
+    } else if (row.reply_to_id && stubMissingParents) {
       // Parent deleted or out of range — keep a stub so the reply bar doesn't vanish.
       reply = {
         id: row.reply_to_id,
@@ -376,24 +377,33 @@ export async function hydrateDmMessageRows(
   ];
 
   const supabase = createClient();
-  const parentsPromise =
+  const loadParents = () =>
     missingParentIds.length > 0
       ? supabase.from("dm_messages").select("*").in("id", missingParentIds)
-      : Promise.resolve({ data: [] as Tables<"dm_messages">[] });
+      : Promise.resolve({ data: [] as Tables<"dm_messages">[], error: null });
 
   const authorIds = rows.map((row) => row.user_id);
-  const [parentResult, authorProfiles] = await Promise.all([
-    parentsPromise,
+  let [parentResult, authorProfiles] = await Promise.all([
+    loadParents(),
     loadProfiles(authorIds),
   ]);
+  if (parentResult.error && missingParentIds.length > 0) {
+    parentResult = await loadParents();
+  }
   const parents = dmRowsToMessages(parentResult.data ?? []);
+  const stubMissingParents = !parentResult.error;
   const missingAuthorIds = parents
     .map((row) => row.user_id)
     .filter((id) => !authorIds.includes(id));
   const extraProfiles =
     missingAuthorIds.length > 0 ? await loadProfiles(missingAuthorIds) : [];
   return fillHiddenReplyAuthors(
-    hydrateMessages(rows, [...authorProfiles, ...extraProfiles], parents),
+    hydrateMessages(
+      rows,
+      [...authorProfiles, ...extraProfiles],
+      parents,
+      stubMissingParents,
+    ),
   );
 }
 
@@ -411,25 +421,34 @@ export async function hydrateMessageRows(
   ];
 
   const supabase = createClient();
-  const parentsPromise =
+  const loadParents = () =>
     missingParentIds.length > 0
       ? supabase.from("messages").select("*").in("id", missingParentIds)
-      : Promise.resolve({ data: [] as Tables<"messages">[] });
+      : Promise.resolve({ data: [] as Tables<"messages">[], error: null });
 
   // Start author profiles in parallel with parent-message fetch.
   const authorIds = rows.map((row) => row.user_id);
-  const [parentResult, authorProfiles] = await Promise.all([
-    parentsPromise,
+  let [parentResult, authorProfiles] = await Promise.all([
+    loadParents(),
     loadProfiles(authorIds),
   ]);
+  if (parentResult.error && missingParentIds.length > 0) {
+    parentResult = await loadParents();
+  }
   const parents = parentResult.data ?? [];
+  const stubMissingParents = !parentResult.error;
   const missingAuthorIds = parents
     .map((row) => row.user_id)
     .filter((id) => !authorIds.includes(id));
   const extraProfiles =
     missingAuthorIds.length > 0 ? await loadProfiles(missingAuthorIds) : [];
   return fillHiddenReplyAuthors(
-    hydrateMessages(rows, [...authorProfiles, ...extraProfiles], parents),
+    hydrateMessages(
+      rows,
+      [...authorProfiles, ...extraProfiles],
+      parents,
+      stubMissingParents,
+    ),
   );
 }
 
