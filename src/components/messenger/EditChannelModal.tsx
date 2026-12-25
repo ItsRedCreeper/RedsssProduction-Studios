@@ -213,7 +213,7 @@ export function EditChannelModal({
 
   async function saveOverview(event?: FormEvent) {
     event?.preventDefault();
-    if (!channel) return;
+    if (!channel || !open) return;
     const trimmed = name.trim().toLowerCase().replace(/\s+/g, "-");
     if (trimmed.length < CHANNEL_NAME_MIN) {
       setError(`Channel name must be at least ${CHANNEL_NAME_MIN} characters.`);
@@ -274,7 +274,7 @@ export function EditChannelModal({
   }
 
   async function savePermissions() {
-    if (!channel || !canEditPermissions) return;
+    if (!channel || !open || !canEditPermissions) return;
     setSaving(true);
     setError(null);
     const supabase = createClient();
@@ -343,7 +343,7 @@ export function EditChannelModal({
   }
 
   async function duplicateChannel() {
-    if (!channel || !onDuplicated) return;
+    if (!channel || !open || !onDuplicated) return;
     setSaving(true);
     setError(null);
     const supabase = createClient();

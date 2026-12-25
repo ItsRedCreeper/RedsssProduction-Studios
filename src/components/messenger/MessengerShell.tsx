@@ -7212,7 +7212,11 @@ export function MessengerShell({
   ]);
 
   useEffect(() => {
-    if (isTimedOut) setInviteOpen(false);
+    if (!isTimedOut) return;
+    setInviteOpen(false);
+    setCreateChannelOpen(false);
+    setCreateCategoryOpen(false);
+    setEditChannelId(null);
   }, [isTimedOut]);
 
   // Poll timeouts — timed_out_until is excluded from realtime publication.
@@ -9784,6 +9788,10 @@ export function MessengerShell({
     categoryId?: string | null;
   }) {
     if (channelPending) return;
+    if (isTimedOut) {
+      setError("You are timed out.");
+      return;
+    }
     if (viewAsRoleId || previewMode) {
       setError("Channel management is off while previewing as a role.");
       return;
@@ -9801,6 +9809,10 @@ export function MessengerShell({
 
   function openCreateCategory() {
     if (channelPending) return;
+    if (isTimedOut) {
+      setError("You are timed out.");
+      return;
+    }
     if (viewAsRoleId || previewMode) {
       setError("Channel management is off while previewing as a role.");
       return;
@@ -14449,7 +14461,7 @@ export function MessengerShell({
 
       {user && activeServer && (
         <CreateCategoryModal
-          open={createCategoryOpen}
+          open={createCategoryOpen && !isTimedOut}
           serverId={activeServer.id}
           categoryCount={categories.length}
           onClose={() => setCreateCategoryOpen(false)}
@@ -14463,7 +14475,7 @@ export function MessengerShell({
 
       {user && activeServer && (
         <CreateChannelModal
-          open={createChannelOpen}
+          open={createChannelOpen && !isTimedOut}
           serverId={activeServer.id}
           categories={categories.filter(
             (category) =>
@@ -14507,7 +14519,7 @@ export function MessengerShell({
 
       {user && activeServer && (
         <EditChannelModal
-          open={!!editChannelId}
+          open={!!editChannelId && !isTimedOut}
           channel={
             channels.find((channel) => channel.id === editChannelId) ?? null
           }

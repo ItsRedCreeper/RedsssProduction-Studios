@@ -93,6 +93,7 @@ export function CreateChannelModal({
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (!open) return;
     const trimmed = name.trim().toLowerCase().replace(/\s+/g, "-");
     if (trimmed.length < CHANNEL_NAME_MIN) {
       setError(`Channel name must be at least ${CHANNEL_NAME_MIN} characters.`);

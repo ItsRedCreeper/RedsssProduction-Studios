@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 preview poll reactions and Discover stats)
+**Last updated:** 2026-12-25 (Pass 34 AutoMod fillers, category sync, and timeout modals)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -215,6 +215,9 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-202** | Med | Preview reaction and tally RPC errors were treated as empty snapshots | Failed public reaction and tally loads keep the previous snapshot |
 | **P34-203** | Med | A transient preview poll error kicked the guest out | Transient chrome misses keep the last good preview; only a confirmed unavailable server tears it down |
 | **P34-204** | Low | Discover stats failure zeroed every card | A failed stats refresh leaves the last good member and online counts |
+| **P34-205** | High | AutoMod still missed several default-ignorable filler characters | Client and database normalizers strip the full default-ignorable set |
+| **P34-206** | High | Category permission save could re-sync channels from a stale catalog | After save, settings re-read live channels and leave unsynced custom maps alone |
+| **P34-207** | Med | Create and Edit channel/category modals stayed writable after a timeout started | Timeout closes those modals and refuses new opens while the timeout is active |
 
 ## Pass 33
 

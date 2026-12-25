@@ -48,6 +48,7 @@ export function CreateCategoryModal({
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    if (!open) return;
     const trimmed = name.trim();
     if (trimmed.length < CATEGORY_NAME_MIN) {
       setError(`Category name must be at least ${CATEGORY_NAME_MIN} characters.`);

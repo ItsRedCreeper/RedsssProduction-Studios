@@ -2082,65 +2082,23 @@ export function ServerSettingsModal({
       setError(updateError?.message ?? "Could not update category permissions.");
       return;
     }
-    // Keep synced channels' stored maps in lockstep with the category.
-    const synced = channels.filter(
-      (channel) =>
-        channel.category_id === category.id && channel.permissions_synced,
-    );
-    if (synced.length > 0) {
-      const { data: syncedRows, error: syncError } = await supabase
-        .from("channels")
-        .update({
-          permission_overrides: nextOverrides,
-          permissions_synced: true,
-        })
-        .in(
-          "id",
-          synced.map((channel) => channel.id),
-        )
-        .select("id");
-      if (syncError || (syncedRows?.length ?? 0) !== synced.length) {
-        const [channelResult, categoryResult] = await Promise.all([
-          supabase.from("channels").select("*").eq("server_id", server.id),
-          fetchServerCategoriesWithOverrides(server.id),
-        ]);
-        if (channelResult.data && categoryResult.data) {
-          onChannelsChanged(
-            channelResult.data as Channel[],
-            (categoryResult.data as Category[]).sort(byPosition),
-          );
-        }
-        setSaving(false);
-        setError(
-          syncError?.message ??
-            "Could not sync every channel with that category.",
-        );
-        return;
-      }
+    // The category trigger already copies the map onto live synced channels.
+    // Re-read so a stale catalog cannot re-sync a channel another manager unsynced.
+    const [channelResult, categoryResult] = await Promise.all([
+      supabase.from("channels").select("*").eq("server_id", server.id),
+      fetchServerCategoriesWithOverrides(server.id),
+    ]);
+    if (channelResult.error || !channelResult.data || !categoryResult.data) {
+      setSaving(false);
+      setError(
+        channelResult.error?.message ??
+          "Could not refresh channels after saving category permissions.",
+      );
+      return;
     }
     onChannelsChanged(
-      (prev) =>
-        prev.map((channel) =>
-          channel.category_id === category.id && channel.permissions_synced
-            ? {
-                ...channel,
-                permission_overrides: nextOverrides,
-                permissions_synced: true,
-              }
-            : channel,
-        ),
-      (prev) =>
-        prev
-          .map((item) =>
-            item.id === category.id
-              ? {
-                  ...item,
-                  ...data,
-                  permission_overrides: nextOverrides,
-                }
-              : item,
-          )
-          .sort(byPosition),
+      channelResult.data as Channel[],
+      (categoryResult.data as Category[]).sort(byPosition),
     );
     setSaving(false);
   }
