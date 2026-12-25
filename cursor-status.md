@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 profile GIF, username, presence, and notes)
+**Last updated:** 2026-12-25 (Pass 34 DM attachment ignore and sticker size)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -144,6 +144,8 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-131** | Med | A failed friend-note load looked like an empty note and could delete the real row | Failed note loads keep the last known note, show the error, and disable save until a successful reload |
 | **P34-132** | Med | `everyone` and `here` were allowed usernames | Signup, Edit Profile, and profile writes reject those broadcast names after Unicode trim |
 | **P34-133** | Low | Friend notes had no database length cap | Notes are capped at 500 characters in the upsert path and with a table CHECK |
+| **P34-134** | High | Inbound-ignored 1:1 attachment paths could still be reused on a new message | `attachment_path_allowed` rejects 1:1 DM files after either-side ignore, matching history and storage reads |
+| **P34-135** | Low | Sticker uploads could skip the 512 KB cap through the 2 MB emoji bucket | Sticker inserts and storage writes reject objects over 512 KB |
 
 ## Pass 33
 
