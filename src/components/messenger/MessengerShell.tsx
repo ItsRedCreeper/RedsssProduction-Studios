@@ -6782,14 +6782,16 @@ export function MessengerShell({
     void (async () => {
       const channelId = activeChannelId;
       const fetchStartedAt = Date.now();
-      const loaded = messagesRef.current.filter(
-        (row) =>
-          row.channel_id === channelId && !row.id.startsWith("temp-"),
-      );
-      const oldestLoadedTs = loaded.reduce(
-        (min, row) => Math.min(min, Date.parse(row.created_at)),
-        Infinity,
-      );
+      const oldestLoadedNow = () => {
+        const rows = messagesRef.current.filter(
+          (row) =>
+            row.channel_id === channelId && !row.id.startsWith("temp-"),
+        );
+        return rows.reduce(
+          (min, row) => Math.min(min, Date.parse(row.created_at)),
+          Infinity,
+        );
+      };
       const pageSize = CHANNEL_MESSAGE_PAGE_SIZE;
       const fetched: ChatMessage[] = [];
       let before: string | null = null;
@@ -6804,6 +6806,13 @@ export function MessengerShell({
           result.error ||
           historySeq !== previewHistorySeqRef.current
         ) {
+          if (
+            !cancelled &&
+            activeChannelRef.current === channelId &&
+            historySeq === previewHistorySeqRef.current
+          ) {
+            setLoadingChannelMessages(false);
+          }
           return;
         }
         if (activeChannelRef.current !== channelId) return;
@@ -6814,6 +6823,7 @@ export function MessengerShell({
         hasMore = result.hasMore;
         if (!result.hasMore || result.messages.length === 0) break;
         const oldestPage = result.messages[0];
+        const oldestLoadedTs = oldestLoadedNow();
         if (
           !Number.isFinite(oldestLoadedTs) ||
           (oldestPage && Date.parse(oldestPage.created_at) <= oldestLoadedTs)

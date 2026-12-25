@@ -107,8 +107,109 @@ export function mentionChipLookbehind() {
   return `(?<![${MENTION_WORD_CHAR_CLASS}])`;
 }
 
-function escapeRegExp(value: string) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+type UnderscoreWrap = { open: number; close: number; len: number };
+
+function underscoreRunLength(text: string, index: number) {
+  let length = 0;
+  while (index + length < text.length && text[index + length] === "_") {
+    length += 1;
+  }
+  return length;
+}
+
+/** Markdown `_italic_` / `__underline__` spans, matching the message renderer. */
+function findUnderscoreWraps(text: string): UnderscoreWrap[] {
+  const wraps: UnderscoreWrap[] = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] !== "_") {
+      i += 1;
+      continue;
+    }
+    const run = underscoreRunLength(text, i);
+    if (run >= 2) {
+      const close = text.indexOf("__", i + 2);
+      if (close > i + 2) {
+        wraps.push({ open: i, close, len: 2 });
+        i = close + 2;
+        continue;
+      }
+    }
+    if (run === 1) {
+      let cursor = i + 1;
+      let close = -1;
+      while (cursor < text.length) {
+        if (text[cursor] !== "_") {
+          cursor += 1;
+          continue;
+        }
+        if (text[cursor + 1] === "_") {
+          cursor += 2;
+          continue;
+        }
+        if (cursor > i + 1) {
+          close = cursor;
+          break;
+        }
+        cursor += 1;
+      }
+      if (close > 0) {
+        wraps.push({ open: i, close, len: 1 });
+        i = close + 1;
+        continue;
+      }
+    }
+    i += Math.max(run, 1);
+  }
+  return wraps;
+}
+
+function underscoreWraps(text: string) {
+  return findUnderscoreWraps(text);
+}
+
+/** True when a mention may start at `index`, including `_@name_` wrappers. */
+export function isMentionStartBoundary(text: string, index: number) {
+  if (index <= 0) return true;
+  const prev = text[index - 1] ?? "";
+  if (!isMentionWordChar(prev)) return true;
+  return underscoreWraps(text).some((wrap) => index === wrap.open + wrap.len);
+}
+
+/** True when a mention may end at `endIndex`, including `_@name_` wrappers. */
+export function isMentionEndBoundary(text: string, endIndex: number) {
+  if (endIndex >= text.length) return true;
+  const next = text[endIndex] ?? "";
+  if (!isMentionWordChar(next)) return true;
+  return underscoreWraps(text).some((wrap) => endIndex === wrap.close);
+}
+
+function replaceBoundedMentions(
+  text: string,
+  token: string,
+  replacement: string,
+) {
+  if (!token) return text;
+  const lower = text.toLowerCase();
+  const needle = token.toLowerCase();
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const idx = lower.indexOf(needle, i);
+    if (idx < 0) {
+      out += text.slice(i);
+      break;
+    }
+    const end = idx + token.length;
+    if (isMentionStartBoundary(text, idx) && isMentionEndBoundary(text, end)) {
+      out += text.slice(i, idx) + replacement;
+      i = end;
+    } else {
+      out += text.slice(i, idx + 1);
+      i = idx + 1;
+    }
+  }
+  return out;
 }
 
 function isBroadcastMentionName(name: string) {
@@ -157,11 +258,7 @@ export function encodeMentions(
     const channels = [...opts.channels].sort((a, b) => b.name.length - a.name.length);
     for (const channel of channels) {
       if (!channel.name) continue;
-      const re = new RegExp(
-        `${mentionEncodePrefix()}#${escapeRegExp(channel.name)}${mentionEncodeSuffix()}`,
-        "giu",
-      );
-      next = next.replace(re, `$1<#${channel.id}>`);
+      next = replaceBoundedMentions(next, `#${channel.name}`, `<#${channel.id}>`);
     }
 
     const roleCounts = new Map<string, number>();
@@ -174,11 +271,7 @@ export function encodeMentions(
     for (const role of roles) {
       if (!role.name || isBroadcastMentionName(role.name)) continue;
       if ((roleCounts.get(role.name.trim().toLowerCase()) ?? 0) !== 1) continue;
-      const re = new RegExp(
-        `${mentionEncodePrefix()}@${escapeRegExp(role.name)}${mentionEncodeSuffix()}`,
-        "giu",
-      );
-      next = next.replace(re, `$1<@&${role.id}>`);
+      next = replaceBoundedMentions(next, `@${role.name}`, `<@&${role.id}>`);
     }
 
     const reservedRoleNames = new Set(
@@ -203,11 +296,7 @@ export function encodeMentions(
       if (reservedRoleNames.has(user.username.trim().toLowerCase())) {
         continue;
       }
-      const re = new RegExp(
-        `${mentionEncodePrefix()}@${escapeRegExp(user.username)}${mentionEncodeSuffix()}`,
-        "giu",
-      );
-      next = next.replace(re, `$1<@${user.id}>`);
+      next = replaceBoundedMentions(next, `@${user.username}`, `<@${user.id}>`);
     }
 
     return next;
@@ -232,27 +321,46 @@ export function extractMentionRoleIds(content: string): string[] {
 
 /** Strip @everyone / @here and role mention tokens when the author lacks permission. */
 export function stripUnauthorizedEveryoneMentions(content: string): string {
-  return withProtectedMarkup(content, (masked) =>
-    masked
-      .replace(/<@&[0-9a-f-]{36}>/gi, "")
-      .replace(
-        new RegExp(
-          `${mentionEncodePrefix()}@(everyone|here)${mentionEncodeSuffix()}`,
-          "giu",
-        ),
-        "$1",
-      ),
-  );
+  return withProtectedMarkup(content, (masked) => {
+    const withoutRoles = masked.replace(/<@&[0-9a-f-]{36}>/gi, "");
+    return replaceBoundedMentions(
+      replaceBoundedMentions(withoutRoles, "@everyone", ""),
+      "@here",
+      "",
+    );
+  });
+}
+
+function textHasBroadcastMention(content: string) {
+  let found = false;
+  withProtectedMarkup(content, (masked) => {
+    const lower = masked.toLowerCase();
+    for (const word of ["everyone", "here"] as const) {
+      const needle = `@${word}`;
+      let from = 0;
+      while (from < lower.length) {
+        const idx = lower.indexOf(needle, from);
+        if (idx < 0) break;
+        if (
+          isMentionStartBoundary(masked, idx) &&
+          isMentionEndBoundary(masked, idx + needle.length)
+        ) {
+          found = true;
+          return masked;
+        }
+        from = idx + 1;
+      }
+    }
+    return masked;
+  });
+  return found;
 }
 
 export function contentHasMentionSignal(content: string): boolean {
   return (
     /<@[0-9a-f-]{36}>/i.test(content) ||
     /<@&[0-9a-f-]{36}>/i.test(content) ||
-    new RegExp(
-      `${mentionEncodePrefix()}@(everyone|here)${mentionEncodeSuffix()}`,
-      "iu",
-    ).test(content) ||
+    textHasBroadcastMention(content) ||
     content.includes("@")
   );
 }

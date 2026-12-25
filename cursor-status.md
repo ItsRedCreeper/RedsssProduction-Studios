@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-25 (Pass 35 in progress)
 
 ## Localhost health
-**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` and `/api/profile-asset` without `src` return 400. Login page renders. `npx tsc --noEmit` passes.
+**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, `POST /api/livekit/token`, and `POST /api/livekit/disconnect` return 401. `/api/server-asset` and `/api/profile-asset` without `src` return 400. Login page renders. `npx tsc --noEmit` passes.
 
 ## Pass 35
 
@@ -187,6 +187,10 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-172** | Med | Off-server Speak/CONNECT/VIEW wakes missed category overrides | Voice permission wakes also listen to `channel_categories` for the seated server |
 | **P35-173** | Med | Roster broadcast remove could be undone by an in-flight snapshot | A remove refetch that finds no seat stamps a leave tombstone before dropping the local row |
 | **P35-174** | High | Failed or cancelled call joins deleted the seat without dropping the LiveKit token | Abandoned call joins remove the seat first, then `/api/livekit/disconnect` |
+| **P35-175** | High | Unauthorized mention strip still rewrote `@everyone` / `@here` inside URLs | Server strip holds bare and bracket URLs, matching client strip and notify |
+| **P35-176** | High | `_@name_` / `__@everyone__` chips did not encode, notify, or strip | Underscore italic and underline wrappers count as mention boundaries on client and SQL |
+| **P35-177** | High | SQL treated `~`, `|`, `>`, emoji, and currency as mention word characters | Mention word checks match the client letter, number, mark, underscore, and ignorable set |
+| **P35-178** | Low | An in-flight preview poll could reset `channelHasMore` after the guest paged older | The poll re-reads the current oldest loaded row and keeps paging until that row is covered |
 
 ## Pass 34
 
