@@ -28,7 +28,7 @@ function activityForPath(pathname: string): {
 export function SiteActivityTracker() {
   const pathname = usePathname();
   const mini = useOptionalMiniMessenger();
-  const miniOpen = !!mini?.open && !!mini?.allowed;
+  const miniOpen = !!mini?.open && !!mini?.allowed && !mini.minimized;
   const lastKey = useRef("");
 
   useEffect(() => {

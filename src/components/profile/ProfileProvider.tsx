@@ -10,6 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import { useOptionalMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
 import { createClient } from "@/lib/supabase/client";
@@ -35,6 +36,10 @@ import {
   type MutualServer,
 } from "@/lib/friends";
 import { messengerDmPath, messengerHomePath } from "@/lib/messenger-routes";
+import {
+  containFixedStyle,
+  messengerPortalRoot,
+} from "@/lib/messenger-portal";
 import {
   loadProfilePresence,
   presenceOrOffline,
@@ -218,6 +223,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     left: number;
     ready: SmallProfileReadyData;
     ignoredByThem?: boolean;
+    miniRoot?: HTMLElement | null;
   } | null>(null);
   const [big, setBig] = useState<{
     profile: FriendProfile;
@@ -750,6 +756,12 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       const reqId = ++openReqRef.current;
       // Capture anchor before async work so scroll/layout can't move it.
       const anchorRect = anchorEl?.getBoundingClientRect() ?? null;
+      const miniRoot =
+        typeof document !== "undefined"
+          ? messengerPortalRoot(anchorEl ?? null)
+          : null;
+      const containedRoot =
+        miniRoot && miniRoot !== document.body ? miniRoot : null;
       const isSelf = !!user && user.id === userId;
 
       // Load everything before opening so the card appears as one finished piece.
@@ -800,6 +812,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           restricted,
         },
         ignoredByThem: ignoreResult.ignored,
+        miniRoot: containedRoot,
       });
     },
     [user],
@@ -1035,11 +1048,16 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     <ProfileContext.Provider value={value}>
       {children}
 
-      {small && (
+      {small && (() => {
+        const miniRoot = small.miniRoot ?? null;
+        const cardPos = miniRoot
+          ? containFixedStyle({ top: small.top, left: small.left }, miniRoot)
+          : { top: small.top, left: small.left };
+        const card = (
         <>
           <button
             type="button"
-            className="fixed inset-0 z-[94]"
+            className={`${miniRoot ? "absolute" : "fixed"} inset-0 z-[94]`}
             aria-label="Close profile card"
             onClick={() => {
               openReqRef.current += 1;
@@ -1049,8 +1067,9 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           <SmallProfileCard
             key={small.profile.id}
             profile={small.profile}
-            top={small.top}
-            left={small.left}
+            top={typeof cardPos.top === "number" ? cardPos.top : small.top}
+            left={typeof cardPos.left === "number" ? cardPos.left : small.left}
+            contained={!!miniRoot}
             ready={small.ready}
             isSelf={!!user && small.profile.id === user.id}
             isBlocked={isBlocked(small.profile.id)}
@@ -1097,7 +1116,11 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
             onUnignore={() => void unignoreUserFn(small.profile.id)}
           />
         </>
-      )}
+        );
+        return miniRoot && typeof document !== "undefined"
+          ? createPortal(card, miniRoot)
+          : card;
+      })()}
 
       {big && (
         <BigProfileModal

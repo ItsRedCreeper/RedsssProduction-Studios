@@ -23,6 +23,7 @@ import { useInboundIgnoredUsers } from "@/hooks/useInboundIgnoredUsers";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
 import { loadIsBlockedBy } from "@/lib/blocking";
 import { registerLeaveDmCall } from "@/lib/dm-call-leave";
+import { messengerDmPath } from "@/lib/messenger-routes";
 import { closeVoiceMenu } from "@/components/messenger/voice/voiceMenuStore";
 import { encodeMissedCallMessage } from "@/lib/missed-call";
 import {
@@ -1480,6 +1481,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         peerNames: args.peerNames,
         createSession: false,
       });
+      if (joined && mini?.allowed) {
+        mini.setPath(messengerDmPath(args.conversationId));
+        mini.openPanel();
+      }
       if (joined && !isGroup) {
         const peerUserId = args.peerUserIds[0];
         const joinGen = sessionGenRef.current;
@@ -1498,7 +1503,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         callOpBusyRef.current = false;
       }
     },
-    [joinMesh, waitForCallLists],
+    [joinMesh, mini, waitForCallLists],
   );
 
   const cancelOutgoing = useCallback(async () => {
@@ -1637,6 +1642,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       peerNames: { [invite.fromUserId]: invite.fromUsername },
       createSession: false,
     });
+    if (joined && mini?.allowed) {
+      mini.setPath(messengerDmPath(invite.conversationId));
+      mini.openPanel();
+    }
     if (joined) {
       const joinGen = sessionGenRef.current;
       window.setTimeout(() => {
@@ -1655,7 +1664,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     } finally {
       callOpBusyRef.current = false;
     }
-  }, [clearDeclinedRing, clearRingTimer, incoming, isRingDeclined, joinMesh, markRingDeclined, stopIncomingAlerts, user, waitForCallLists]);
+  }, [clearDeclinedRing, clearRingTimer, incoming, isRingDeclined, joinMesh, markRingDeclined, mini, stopIncomingAlerts, user, waitForCallLists]);
 
   const declineCall = useCallback(() => {
     const invite = incomingRef.current ?? incoming;

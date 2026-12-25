@@ -94,6 +94,7 @@ type VoicePaneProps = {
   localVideoStream?: MediaStream | null;
   localScreenStream?: MediaStream | null;
   remoteMedia?: Record<string, VoiceRemoteMedia>;
+  contained?: boolean;
 };
 
 function gridClass(count: number) {
@@ -439,6 +440,7 @@ export function VoicePane({
   localVideoStream = null,
   localScreenStream = null,
   remoteMedia = {},
+  contained = false,
 }: VoicePaneProps) {
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   /** Local layout: fill the messenger page area with one screen share. */
@@ -750,10 +752,10 @@ export function VoicePane({
     </div>
   );
 
-  const pageOverlay =
-    pageShareItem && typeof document !== "undefined"
-      ? createPortal(
-          <div className="fixed inset-0 z-[95] flex flex-col bg-black">
+  const pageShareStage = pageShareItem ? (
+          <div
+            className={`${contained ? "absolute" : "fixed"} inset-0 z-[95] flex flex-col bg-black`}
+          >
             <div className="relative min-h-0 flex-1 overflow-hidden">
               <MediaVideo stream={pageShareItem.stream} fit="contain" />
               <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 bg-gradient-to-b from-black/70 to-transparent px-4 py-3">
@@ -772,9 +774,13 @@ export function VoicePane({
               </div>
             </div>
             {controls}
-          </div>,
-          document.body,
-        )
+          </div>
+  ) : null;
+  const pageOverlay =
+    pageShareStage && typeof document !== "undefined"
+      ? contained
+        ? pageShareStage
+        : createPortal(pageShareStage, document.body)
       : null;
 
   return (

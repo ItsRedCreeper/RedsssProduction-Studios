@@ -274,6 +274,13 @@ import type {
 } from "@/components/messenger/types";
 
 const EMPTY_BLOCKED_IDS: string[] = [];
+const miniComposerCache = new Map<
+  string,
+  {
+    drafts: Map<string, string>;
+    files: Map<string, PendingAttachment[]>;
+  }
+>();
 
 function mergeLiveTimelineRows(
   stubbed: ChatMessage[],
@@ -1216,6 +1223,7 @@ export function MessengerShell({
   const draftRef = useRef(draft);
   const draftsByScopeRef = useRef(new Map<string, string>());
   const filesByScopeRef = useRef(new Map<string, PendingAttachment[]>());
+  const miniComposerRestoredRef = useRef(false);
   const pendingFilesRef = useRef(pendingFiles);
   pendingFilesRef.current = pendingFiles;
   const expandedDraftRef = useRef("");
@@ -1241,6 +1249,44 @@ export function MessengerShell({
     : (filesByScopeRef.current.get(scope) ?? []);
   const composerReply = scopeSettled ? replyTo : null;
   draftRef.current = draft;
+  useEffect(() => {
+    if (!isMini || !user?.id || miniComposerRestoredRef.current) return;
+    miniComposerRestoredRef.current = true;
+    const cached = miniComposerCache.get(user.id);
+    if (!cached) return;
+    draftsByScopeRef.current = new Map(cached.drafts);
+    filesByScopeRef.current = new Map(cached.files);
+    const restoredDraft = draftsByScopeRef.current.get(scope) ?? "";
+    const restoredFiles = filesByScopeRef.current.get(scope) ?? [];
+    if (restoredDraft) {
+      setDraft(restoredDraft);
+      expandedDraftRef.current = restoredDraft;
+    }
+    if (restoredFiles.length > 0) {
+      pendingFilesRef.current = restoredFiles;
+      setPendingFiles(restoredFiles);
+    }
+  }, [isMini, user?.id, scope]);
+  useEffect(() => {
+    if (!isMini || !user?.id) return;
+    const userId = user.id;
+    return () => {
+      draftsByScopeRef.current.set(
+        draftSaveScopeRef.current,
+        draftRef.current
+          ? expandedDraftRef.current || draftRef.current
+          : "",
+      );
+      filesByScopeRef.current.set(
+        draftSaveScopeRef.current,
+        pendingFilesRef.current,
+      );
+      miniComposerCache.set(userId, {
+        drafts: new Map(draftsByScopeRef.current),
+        files: new Map(filesByScopeRef.current),
+      });
+    };
+  }, [isMini, user?.id]);
   /** Bumped on browser online / realtime drop so channel/DM effects refetch. */
   const [reconnectTick, setReconnectTick] = useState(0);
   /** Remounts realtime subscriptions after CHANNEL_ERROR / TIMED_OUT. */
@@ -12744,11 +12790,13 @@ export function MessengerShell({
               </p>
               <Link
                 href={`/login?next=${encodeURIComponent(
-                  `${pathname || "/messenger"}${
-                    searchParams.toString()
-                      ? `?${searchParams.toString()}`
-                      : ""
-                  }`,
+                  isMini && typeof window !== "undefined"
+                    ? `${window.location.pathname}${window.location.search}`
+                    : `${pathname || "/messenger"}${
+                        searchParams.toString()
+                          ? `?${searchParams.toString()}`
+                          : ""
+                      }`,
                 )}`}
                 className="rounded-md bg-white px-4 py-2 text-sm font-semibold text-black hover:bg-[#dbdee1]"
               >
@@ -13129,6 +13177,7 @@ export function MessengerShell({
               </div>
             ) : (
               <VoicePane
+                contained={isMini}
                 channelName={visibleActiveChannel.name}
                 joined={connectedHere}
                 muted={muted}

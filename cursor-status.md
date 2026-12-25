@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 composer send locks and pending GIF picks)
+**Last updated:** 2026-12-25 (Pass 34 mini call stage, overlays, and drafts)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -62,6 +62,12 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-47** | High | Switching chats during a channel send could unlock the next chat | Channel send takes a generation lock immediately, and early unlocks are generation-checked |
 | **P34-48** | Med | Overlapping GIF and sticker picks were not serialized | Picks chain on `pendingPickRef` the same way file work already does |
 | **P34-49** | Med | A channel send that resumed before the scope effect could paint into the newly opened chat | The optimistic channel row is appended only while the send channel and scope are still current |
+| **P34-50** | High | Answering a call on a host page never opened the mini stage | Successful accept and join open mini on that DM when mini is allowed |
+| **P34-51** | Med | Voice page-share from mini covered the host page | Mini voice page-share stays inside the floating panel |
+| **P34-52** | Med | Mini profile cards blocked the host page | Cards opened from mini portal into the mini root with a contained backdrop |
+| **P34-53** | Med | Minimizing mini unmounted the shell and dropped unsent drafts | Mini drafts and pending files restore after minimize remount |
+| **P34-54** | Med | Minimized mini left stale messenger activity | Minimized mini yields activity back to the host page tracker |
+| **P34-55** | Low | Mini Sign in returned to `/messenger` instead of the host URL | Mini Sign in uses the host page path, matching session expiry |
 
 ## Pass 33
 
