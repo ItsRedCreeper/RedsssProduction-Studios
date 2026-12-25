@@ -1493,6 +1493,10 @@ export function MessengerShell({
       draftSaveScopeRef.current,
       pendingFilesRef.current,
     );
+    repliesByScopeRef.current.set(draftSaveScopeRef.current, {
+      replyTo: replyToRef.current,
+      replyPing: replyPingRef.current,
+    });
     draftSaveScopeRef.current = scope;
   }
   const scopeSettled = scopeRef.current === scope;
@@ -2295,8 +2299,9 @@ export function MessengerShell({
     uploadAbortRef.current = null;
     setDraft(draftsByScopeRef.current.get(scope) ?? "");
     expandedDraftRef.current = draftsByScopeRef.current.get(scope) ?? "";
-    setReplyTo(null);
-    setReplyPing(true);
+    const restoredReply = repliesByScopeRef.current.get(scope) ?? null;
+    setReplyTo(restoredReply?.replyTo ?? null);
+    setReplyPing(restoredReply?.replyPing ?? true);
     const restoredFiles = filesByScopeRef.current.get(scope) ?? [];
     filesByScopeRef.current.delete(scope);
     pendingFilesRef.current = restoredFiles;
@@ -10605,6 +10610,23 @@ export function MessengerShell({
   const deepLinkHrefRef = useRef<string | null>(null);
   const deepLinkPagesRef = useRef<{ key: string; count: number }>({ key: "", count: 0 });
 
+  function beginChannelReply(message: ChatMessage) {
+    const threadId = message.thread_id ?? null;
+    if (threadId && threadId !== activeThreadId) {
+      const destScope = `${pane}:${activeChannelId ?? ""}:${activeConversationId ?? ""}:${threadId}`;
+      repliesByScopeRef.current.set(destScope, {
+        replyTo: message,
+        replyPing: true,
+      });
+      setSearchOpen(false);
+      setSearchQuery("");
+      setActiveThreadId(threadId);
+      persistMiniThreadParam(threadId);
+    }
+    setReplyTo(message);
+    setReplyPing(true);
+  }
+
   function jumpToMessage(messageId: string) {
     void jumpToMessageAsync(messageId);
   }
@@ -11337,7 +11359,7 @@ export function MessengerShell({
       reply_to_id: replySnapshot?.id ?? null,
       pinned: false,
       is_system: false,
-      thread_id: activeThreadId,
+      thread_id: replySnapshot?.thread_id ?? activeThreadId,
       message_kind: "default",
       poll: null,
       forwarded_from: null,
@@ -11462,7 +11484,7 @@ export function MessengerShell({
         user_id: user.id,
         content: text,
         reply_to_id: replySnapshot?.id ?? null,
-        thread_id: activeThreadId,
+        thread_id: replySnapshot?.thread_id ?? activeThreadId,
         attachment_url: first?.url ?? null,
         attachment_type: first?.type ?? null,
         attachments: uploadedAttachments,
@@ -14867,7 +14889,7 @@ export function MessengerShell({
                 pollVotesByMessage={visiblePollVotesByMessage}
                 onReply={(message) => {
                 if (sendingRef.current) return;
-                setReplyTo(message);
+                beginChannelReply(message);
               }}
                 onEdit={editChannel}
                 onDelete={deleteChannel}
@@ -15260,16 +15282,43 @@ export function MessengerShell({
               <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-transparent transition-colors group-hover:bg-accent group-active:bg-accent" />
             </div>
             <div className="messenger-header flex h-11 shrink-0 items-center gap-2 bg-[var(--ms-sidebar)] px-3 text-sm font-semibold text-white sm:px-4">
-              <span className="min-w-0 flex-1 truncate">Voice Chat</span>
-              <button
-                type="button"
-                onClick={() => setVoiceChatOpen(false)}
-                className={`rounded-md px-2 py-1 text-xs font-medium text-[var(--ms-text)] hover:bg-white/10 ${
-                  isMini || previewMode ? "" : "lg:hidden"
-                }`}
-              >
-                Close
-              </button>
+              {activeThreadId ? (
+                <>
+                  <MessagesSquare className="h-4 w-4 text-[var(--ms-text-muted)]" strokeWidth={1.75} />
+                  <span className="min-w-0 flex-1 truncate">
+                    {enforceLiveHistoryWindow
+                      ? "Thread"
+                      : (channelThreads.find(
+                          (thread) =>
+                            thread.id === activeThreadId &&
+                            thread.channel_id === activeChannelId,
+                        )?.name ?? "Thread")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveThreadId(null);
+                      persistMiniThreadParam(null);
+                    }}
+                    className="rounded-md px-2 py-1 text-xs font-medium text-[var(--ms-text)] hover:bg-white/10"
+                  >
+                    Close
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="min-w-0 flex-1 truncate">Voice Chat</span>
+                  <button
+                    type="button"
+                    onClick={() => setVoiceChatOpen(false)}
+                    className={`rounded-md px-2 py-1 text-xs font-medium text-[var(--ms-text)] hover:bg-white/10 ${
+                      isMini || previewMode ? "" : "lg:hidden"
+                    }`}
+                  >
+                    Close
+                  </button>
+                </>
+              )}
             </div>
             <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               <ChatTimeline
@@ -15282,7 +15331,7 @@ export function MessengerShell({
                 emptyIcon="hash"
                 emptyTitle={`Welcome to ${visibleActiveChannel?.name ?? "voice"} chat`}
                 emptyBody="This chat is for people in this voice channel. Messages stay with the channel."
-                scrollKey={`voice:${activeChannelId ?? ""}`}
+                scrollKey={`voice:${activeChannelId ?? ""}:${activeThreadId ?? "main"}`}
                 currentUserId={user?.id ?? null}
                 currentUsername={profile?.username ?? null}
                 roleNames={roleNames}
@@ -15312,7 +15361,7 @@ export function MessengerShell({
                 canAddReactions={canAddReactions}
                 onReply={(message) => {
                 if (sendingRef.current) return;
-                setReplyTo(message);
+                beginChannelReply(message);
               }}
                 onEdit={editChannel}
                 onDelete={deleteChannel}

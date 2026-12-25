@@ -193,6 +193,9 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-178** | Low | An in-flight preview poll could reset `channelHasMore` after the guest paged older | The poll re-reads the current oldest loaded row and keeps paging until that row is covered |
 | **P35-179** | High | Decline still blocked a new 1:1 ring after the previous session ended | Decline is bound to the declined session, and invite, recover, Join, Accept, and banners allow a later Start |
 | **P35-180** | High | Reverse Start joined a ghost 1:1 seat and waited for a second click to ring | If the peer never appears in LiveKit, that same Start leaves, force-reclaims, and rings |
+| **P35-181** | High | Search Reply on a thread hit posted as a main-channel reply and failed | Reply on a thread hit opens that thread and sends with the target `thread_id` |
+| **P35-182** | Med | Voice chat could open a thread with no thread Close control | Voice chat reuses the thread header and Close button, and the timeline scroll key includes the thread |
+| **P35-183** | Med | Switching between a channel and its thread dropped the reply target | Reply targets are saved and restored per composer scope with the draft |
 
 ## Pass 34
 
