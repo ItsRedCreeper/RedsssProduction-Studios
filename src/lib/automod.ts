@@ -5,9 +5,12 @@ export type AutomodRule = {
   action: string;
 };
 
-/** NFKC + strip format chars so zero-width inserts cannot hide a keyword. */
+/** NFKC + strip format and default-ignorable fillers so inserts cannot hide a keyword. */
 export function normalizeAutomodText(value: string): string {
-  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").toLowerCase();
+  return value
+    .normalize("NFKC")
+    .replace(/[\p{Cf}\u034F\u115F\u1160\u3164\uFFA0\uFE00-\uFE0F]/gu, "")
+    .toLowerCase();
 }
 
 /** Returns matching keyword if content should be blocked. */

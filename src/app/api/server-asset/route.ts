@@ -33,11 +33,32 @@ const SAFE_IMAGE_TYPES = new Set([
   "image/apng",
 ]);
 
-function fileResponse(blob: Blob, bucket: string) {
+function isGifBytes(bytes: Uint8Array) {
+  return (
+    bytes.length >= 6 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  );
+}
+
+async function fileResponse(blob: Blob, bucket: string, path: string) {
   const rawType = (blob.type || "").split(";")[0]?.trim().toLowerCase() ?? "";
+  const stickerPath = bucket === "server-emojis" && path.includes("/stickers/");
+  let body: Blob = blob;
+  let sniffedGif = false;
+  if (stickerPath) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    sniffedGif = isGifBytes(bytes) || rawType === "image/gif";
+    body = new Blob([bytes], { type: blob.type });
+  }
   const isSafeImage =
     SAFE_IMAGE_TYPES.has(rawType) &&
-    !(bucket === "server-icons" && rawType === "image/gif");
+    !(bucket === "server-icons" && rawType === "image/gif") &&
+    !sniffedGif;
   const headers: Record<string, string> = {
     "Content-Type": isSafeImage ? rawType : "application/octet-stream",
     "Cache-Control": "private, max-age=60",
@@ -47,7 +68,7 @@ function fileResponse(blob: Blob, bucket: string) {
   if (!isSafeImage) {
     headers["Content-Disposition"] = "attachment";
   }
-  return new NextResponse(blob, { headers });
+  return new NextResponse(body, { headers });
 }
 
 export async function GET(request: Request) {
@@ -68,7 +89,9 @@ export async function GET(request: Request) {
   }
 
   const own = await supabase.storage.from(parsed.bucket).download(parsed.path);
-  if (!own.error && own.data) return fileResponse(own.data, parsed.bucket);
+  if (!own.error && own.data) {
+    return fileResponse(own.data, parsed.bucket, parsed.path);
+  }
 
   if (
     invite &&
@@ -93,7 +116,9 @@ export async function GET(request: Request) {
       const file = await admin.storage
         .from("server-icons")
         .download(parsed.path);
-      if (!file.error && file.data) return fileResponse(file.data, "server-icons");
+      if (!file.error && file.data) {
+        return fileResponse(file.data, "server-icons", parsed.path);
+      }
     }
   }
 

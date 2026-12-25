@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 keep-placed permissions, Settings category maps, and create catalog)
+**Last updated:** 2026-12-25 (Pass 34 AutoMod fillers, sticker GIFs, icon URLs, and invite deletes)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -114,6 +114,10 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-100** | High | Create or move could unsync a private inherited map without Manage Permissions | `keep_placed` now runs before manage-scope, requires Manage Permissions to write VIEW, and fully manageable categories must also be viewable from the category map |
 | **P34-101** | High | Server Settings could unsync a synced channel from a stale category map | Permission save and Match category re-read the live channel and category, abort on effective-map drift, and refresh both catalogs |
 | **P34-102** | Med | Successful channel create replaced the shell category catalog with the picker subset | Create Channel returns only the new channel, and the shell keeps the full category catalog |
+| **P34-103** | Med | AutoMod keyword match still missed combining grapheme joiners, variation selectors, and Hangul fillers | Client and database normalizers strip those default-ignorable characters along with format characters |
+| **P34-104** | Med | Stickers could store GIF bytes under a PNG or WebP URL | Sticker uploads must be PNG or WebP by path and MIME, and the asset proxy refuses GIF bodies on sticker paths |
+| **P34-105** | Med | Server icon `.gif` URL checks were skipped when `?v=` was appended | Icon URLs must be `icon.(png\|jpg\|jpeg\|webp)` with an optional `?v=` cache buster |
+| **P34-106** | Low | Timed-out invite creators could still delete their invites | Creator invite deletes now require the member not to be timed out |
 
 ## Pass 33
 
