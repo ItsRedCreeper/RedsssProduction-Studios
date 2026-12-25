@@ -28,6 +28,12 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-13** | Med | Mini profile overlays still covered the host page | Big profile, edit, crop, Block, and Ignore portal into the mini root |
 | **P35-14** | Med | Minimized mini could keep publishing messenger activity | Messenger activity pauses while mini is minimized |
 | **P35-15** | Critical | PostgREST pre-request hook was not executable by `anon` or `authenticated` | Restored `EXECUTE` on `private.enforce_confirmed_google_link()` for those roles |
+| **P35-16** | Med | Voice camera-quality restart could write `camera_on` onto a newer session | Camera-quality restarts use the same session/op/gen guard as screen quality, and media-flag writes stay bound to the starting session |
+| **P35-17** | Med | Screen-quality restart raced the share toggle | Share toggles ignore clicks while a screen-quality restart is in flight |
+| **P35-18** | Med | Overlapping quality changes could leave capture on the old preset | Quality restarts serialize and reapply the latest selected preset before clearing pending |
+| **P35-19** | Med | Voice and call kept separate device and quality prefs | Device and quality prefs share one store across voice and call |
+| **P35-20** | Med | Unmute still worked after mic permission loss | Unmute stays blocked until a live local mic track returns |
+| **P35-21** | Med | Camera/screen flags could persist on after Speak revoke | On-flags persist only while Speak is allowed and the same session still has the live track |
 
 ## Pass 34
 

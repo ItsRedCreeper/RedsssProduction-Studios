@@ -479,6 +479,16 @@ export class LiveKitMediaSession {
    * Mute keeps the mic published (silence) so unmute is instant and remotes
    * don't churn subscribe/unsubscribe. Falls back to enable/disable if needed.
    */
+  hasLiveMicrophone() {
+    const room = this.room;
+    if (!room || !this.TrackSource) return false;
+    const pub = room.localParticipant.getTrackPublication(
+      this.TrackSource.Microphone as never,
+    );
+    const track = pub?.track as LocalTrack | undefined;
+    return !!track?.mediaStreamTrack && track.mediaStreamTrack.readyState === "live";
+  }
+
   setMuted(muted: boolean) {
     this.muted = muted;
     if (muted && this.localIdentity) {

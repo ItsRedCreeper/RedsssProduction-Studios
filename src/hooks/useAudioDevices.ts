@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 const INPUT_KEY = "redsss-voice-input-device";
 const OUTPUT_KEY = "redsss-voice-output-device";
@@ -69,20 +69,102 @@ function resolveSelection(
   return devices[0]?.deviceId ?? "";
 }
 
+const AUDIO_PREFS_EVENT = "redsss-audio-prefs-changed";
+
+type AudioPrefsSnapshot = {
+  inputDeviceId: string;
+  outputDeviceId: string;
+  inputVolume: number;
+  outputVolume: number;
+  hydrated: boolean;
+};
+
+let audioPrefs: AudioPrefsSnapshot = {
+  inputDeviceId: "",
+  outputDeviceId: "",
+  inputVolume: 1,
+  outputVolume: 1,
+  hydrated: false,
+};
+const audioPrefsListeners = new Set<() => void>();
+
+function emitAudioPrefs() {
+  for (const listener of audioPrefsListeners) listener();
+}
+
+function hydrateAudioPrefs() {
+  if (audioPrefs.hydrated || typeof window === "undefined") return;
+  audioPrefs = {
+    inputDeviceId: readStored(INPUT_KEY),
+    outputDeviceId: readStored(OUTPUT_KEY),
+    inputVolume: readVolume(INPUT_VOL_KEY, 1),
+    outputVolume: readVolume(OUTPUT_VOL_KEY, 1),
+    hydrated: true,
+  };
+}
+
+function subscribeAudioPrefs(onStoreChange: () => void) {
+  audioPrefsListeners.add(onStoreChange);
+  return () => {
+    audioPrefsListeners.delete(onStoreChange);
+  };
+}
+
+function getAudioPrefsSnapshot() {
+  hydrateAudioPrefs();
+  return audioPrefs;
+}
+
+const serverAudioPrefs: AudioPrefsSnapshot = {
+  inputDeviceId: "",
+  outputDeviceId: "",
+  inputVolume: 1,
+  outputVolume: 1,
+  hydrated: false,
+};
+
+function getServerAudioPrefsSnapshot() {
+  return serverAudioPrefs;
+}
+
+function writeAudioPrefs(patch: Partial<AudioPrefsSnapshot>) {
+  hydrateAudioPrefs();
+  audioPrefs = { ...audioPrefs, ...patch, hydrated: true };
+  emitAudioPrefs();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(AUDIO_PREFS_EVENT));
+  }
+}
+
 export function useAudioDevices() {
   const [inputs, setInputs] = useState<AudioDeviceChoice[]>([]);
   const [outputs, setOutputs] = useState<AudioDeviceChoice[]>([]);
-  const [inputDeviceId, setInputDeviceIdState] = useState("");
-  const [outputDeviceId, setOutputDeviceIdState] = useState("");
-  const [inputVolume, setInputVolumeState] = useState(1);
-  const [outputVolume, setOutputVolumeState] = useState(1);
+  const prefs = useSyncExternalStore(
+    subscribeAudioPrefs,
+    getAudioPrefsSnapshot,
+    getServerAudioPrefsSnapshot,
+  );
   const [ready, setReady] = useState(false);
-  const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
-    setInputVolumeState(readVolume(INPUT_VOL_KEY, 1));
-    setOutputVolumeState(readVolume(OUTPUT_VOL_KEY, 1));
-    setHydrated(true);
+    hydrateAudioPrefs();
+    emitAudioPrefs();
+    function onStorage() {
+      audioPrefs = {
+        inputDeviceId: readStored(INPUT_KEY),
+        outputDeviceId: readStored(OUTPUT_KEY),
+        inputVolume: readVolume(INPUT_VOL_KEY, 1),
+        outputVolume: readVolume(OUTPUT_VOL_KEY, 1),
+        hydrated: true,
+      };
+      emitAudioPrefs();
+    }
+    window.addEventListener("storage", onStorage);
+    window.addEventListener(AUDIO_PREFS_EVENT, onStorage);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(AUDIO_PREFS_EVENT, onStorage);
+    };
   }, []);
 
   const refresh = useCallback(async () => {
@@ -108,24 +190,29 @@ export function useAudioDevices() {
       setInputs(nextInputs);
       setOutputs(nextOutputs);
 
-      setInputDeviceIdState((current) => {
-        const stored = readStored(INPUT_KEY) || current;
-        if (stored && nextInputs.some((device) => device.deviceId === stored)) {
-          return stored;
-        }
+      const currentInput = getAudioPrefsSnapshot().inputDeviceId;
+      const storedInput = readStored(INPUT_KEY) || currentInput;
+      if (storedInput && nextInputs.some((device) => device.deviceId === storedInput)) {
+        if (storedInput !== currentInput) writeAudioPrefs({ inputDeviceId: storedInput });
+      } else {
         const next = resolveSelection("", nextInputs, "input");
-        if (!stored && next) writeStored(INPUT_KEY, next);
-        return next || stored;
-      });
-      setOutputDeviceIdState((current) => {
-        const stored = readStored(OUTPUT_KEY) || current;
-        if (stored && nextOutputs.some((device) => device.deviceId === stored)) {
-          return stored;
+        if (!storedInput && next) writeStored(INPUT_KEY, next);
+        writeAudioPrefs({ inputDeviceId: next || storedInput });
+      }
+      const currentOutput = getAudioPrefsSnapshot().outputDeviceId;
+      const storedOutput = readStored(OUTPUT_KEY) || currentOutput;
+      if (
+        storedOutput &&
+        nextOutputs.some((device) => device.deviceId === storedOutput)
+      ) {
+        if (storedOutput !== currentOutput) {
+          writeAudioPrefs({ outputDeviceId: storedOutput });
         }
+      } else {
         const next = resolveSelection("", nextOutputs, "output");
-        if (!stored && next) writeStored(OUTPUT_KEY, next);
-        return next || stored;
-      });
+        if (!storedOutput && next) writeStored(OUTPUT_KEY, next);
+        writeAudioPrefs({ outputDeviceId: next || storedOutput });
+      }
       setReady(true);
     } catch {
       setInputs([]);
@@ -142,36 +229,36 @@ export function useAudioDevices() {
   }, [refresh]);
 
   const setInputDeviceId = useCallback((deviceId: string) => {
-    setInputDeviceIdState(deviceId);
     writeStored(INPUT_KEY, deviceId);
+    writeAudioPrefs({ inputDeviceId: deviceId });
   }, []);
 
   const setOutputDeviceId = useCallback((deviceId: string) => {
-    setOutputDeviceIdState(deviceId);
     writeStored(OUTPUT_KEY, deviceId);
+    writeAudioPrefs({ outputDeviceId: deviceId });
   }, []);
 
   const setInputVolume = useCallback((value: number) => {
     const next = Math.min(1, Math.max(0, value));
-    setInputVolumeState(next);
     writeStored(INPUT_VOL_KEY, String(next));
+    writeAudioPrefs({ inputVolume: next });
   }, []);
 
   const setOutputVolume = useCallback((value: number) => {
     const next = Math.min(1, Math.max(0, value));
-    setOutputVolumeState(next);
     writeStored(OUTPUT_VOL_KEY, String(next));
+    writeAudioPrefs({ outputVolume: next });
   }, []);
 
   return useMemo(
     () => ({
-      ready: ready && hydrated,
+      ready: ready && prefs.hydrated,
       inputs,
       outputs,
-      inputDeviceId,
-      outputDeviceId,
-      inputVolume,
-      outputVolume,
+      inputDeviceId: prefs.inputDeviceId,
+      outputDeviceId: prefs.outputDeviceId,
+      inputVolume: prefs.inputVolume,
+      outputVolume: prefs.outputVolume,
       setInputDeviceId,
       setOutputDeviceId,
       setInputVolume,
@@ -180,13 +267,9 @@ export function useAudioDevices() {
     }),
     [
       ready,
-      hydrated,
+      prefs,
       inputs,
       outputs,
-      inputDeviceId,
-      outputDeviceId,
-      inputVolume,
-      outputVolume,
       setInputDeviceId,
       setOutputDeviceId,
       setInputVolume,
