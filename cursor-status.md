@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 closed DM invites and live inbound ignore)
+**Last updated:** 2026-12-25 (Pass 34 jump history gaps and search order)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -208,6 +208,8 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-195** | Med | Invite People could not deliver into a closed 1:1 | Invite delivery unhides the sender through `ensure_dm_conversation` before inserting the DM |
 | **P34-196** | Med | Friends Add search kept a one-shot inbound-ignore check | Search results also follow the live inbound-ignore list |
 | **P34-197** | Med | Open profile cards did not refresh inbound ignore | Open cards hide Message, Friend, and Favorite when the live inbound-ignore list changes |
+| **P34-198** | High | Jumping to an unloaded message injected a lone row and left a history gap | Jumps fetch only to learn the target, then page a contiguous window instead of splicing one row |
+| **P34-199** | Low | Main-channel search dumped thread hits out of time order | Search extras are sorted and merged with main-channel hits chronologically |
 
 ## Pass 33
 

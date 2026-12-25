@@ -9363,7 +9363,9 @@ export function MessengerShell({
           const rowTs = Date.parse(row.created_at);
           return !Number.isNaN(rowTs) && rowTs >= fetchStartedAt - 1000;
         });
-        return [...live, ...extras];
+        return [...live, ...extras].sort(
+          (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+        );
       });
       const extraIds = extras.map((row) => row.id);
       if (extraIds.length === 0) return;
@@ -9536,9 +9538,8 @@ export function MessengerShell({
   const visibleMessages = useMemo(
     () =>
       searchNeedle
-        ? [
-            ...threadScopedMessages,
-            ...(!activeThreadId
+        ? (() => {
+            const extras = !activeThreadId
               ? searchExtraHits.filter((message) => {
                   if (threadScopedMessages.some((row) => row.id === message.id)) {
                     return false;
@@ -9555,8 +9556,13 @@ export function MessengerShell({
                   }
                   return true;
                 })
-              : []),
-          ].filter((message) => messageMatchesSearch(message, searchNeedle))
+              : [];
+            return [...threadScopedMessages, ...extras]
+              .sort(
+                (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+              )
+              .filter((message) => messageMatchesSearch(message, searchNeedle));
+          })()
         : threadScopedMessages,
     // messageMatchesSearch closes over display names and mention maps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -9946,41 +9952,28 @@ export function MessengerShell({
       jumpDmMode
         ? conversationRef.current === jumpConversationId
         : activeChannelRef.current === jumpChannelId;
+    if ((messageDeletedAtRef.current.get(messageId) ?? 0) > 0) return;
     const pinned =
       pinnedExtra.find((message) => message.id === messageId) ??
       searchExtraHits.find((message) => message.id === messageId);
     const loaded =
       messages.find((message) => message.id === messageId) ??
-      dmMessages.find((message) => message.id === messageId);
+      dmMessages.find((message) => message.id === messageId) ??
+      (openThreadStarter?.id === messageId ? openThreadStarter : undefined);
     let resolved = pinned ?? loaded ?? null;
     if (!resolved) {
+      // Fetch only to learn existence / thread_id. Inserting a lone row
+      // would become the paging cursor and skip the history gap.
       resolved = jumpDmMode
         ? await loadSingleDmMessage(messageId)
         : await loadSingleMessage(messageId);
       if (!stillHere()) return;
       if (
         resolved &&
-        ((jumpDmMode && resolved.channel_id === jumpConversationId) ||
-          (!jumpDmMode && resolved.channel_id === jumpChannelId))
+        ((jumpDmMode && resolved.channel_id !== jumpConversationId) ||
+          (!jumpDmMode && resolved.channel_id !== jumpChannelId))
       ) {
-        const fetched = resolved;
-        if (jumpDmMode) {
-          setDmMessages((prev) =>
-            prev.some((message) => message.id === fetched.id)
-              ? prev
-              : [...prev, fetched].sort(
-                  (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
-                ),
-          );
-        } else {
-          setMessages((prev) =>
-            prev.some((message) => message.id === fetched.id)
-              ? prev
-              : [...prev, fetched].sort(
-                  (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
-                ),
-          );
-        }
+        resolved = null;
       }
     }
     if (!stillHere()) return;
@@ -10192,7 +10185,7 @@ export function MessengerShell({
       const loadedRow =
         messages.find((message) => message.id === msgId) ??
         dmMessages.find((message) => message.id === msgId) ??
-        null;
+        (openThreadStarter?.id === msgId ? openThreadStarter : null);
       if (
         loadedRow?.thread_id &&
         loadedRow.thread_id !== activeThreadId &&
@@ -10234,14 +10227,7 @@ export function MessengerShell({
               );
               return;
             }
-            setDmMessages((prev) =>
-              prev.some((message) => message.id === fetched.id)
-                ? prev
-                : [...prev, fetched].sort(
-                    (a, b) =>
-                      Date.parse(a.created_at) - Date.parse(b.created_at),
-                  ),
-            );
+            // Do not inject a lone row into the paging window.
           } else {
             if (
               fetched.channel_id &&
@@ -10263,14 +10249,7 @@ export function MessengerShell({
                 return;
               }
             }
-            setMessages((prev) =>
-              prev.some((message) => message.id === fetched.id)
-                ? prev
-                : [...prev, fetched].sort(
-                    (a, b) =>
-                      Date.parse(a.created_at) - Date.parse(b.created_at),
-                  ),
-            );
+            // Do not inject a lone row into the paging window.
             if (fetched.thread_id && fetched.thread_id !== activeThreadId) {
               const keep = new URLSearchParams();
               keep.set("msg", msgId);
@@ -10286,10 +10265,6 @@ export function MessengerShell({
               return;
             }
           }
-          timer = window.setTimeout(() => {
-            void attempt();
-          }, 80);
-          return;
         }
       }
       const canPage = dmMode
