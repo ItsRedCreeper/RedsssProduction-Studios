@@ -4777,25 +4777,13 @@ function RoleRow({
       ? (raw as Record<string, boolean>)
       : {};
   });
-
-  useEffect(() => {
-    setName(role.is_default ? "@everyone" : role.name);
-    setColor(role.color || "#dc2626");
-    setHoist(Boolean(role.hoist));
-    const raw = role.permissions;
-    setPerms(
-      raw && typeof raw === "object" && !Array.isArray(raw)
-        ? (raw as Record<string, boolean>)
-        : {},
-    );
-  }, [role.name, role.color, role.hoist, role.permissions, role.is_default]);
-
   const baselinePerms =
     role.permissions &&
     typeof role.permissions === "object" &&
     !Array.isArray(role.permissions)
       ? (role.permissions as Record<string, boolean>)
       : {};
+  const permissionsKey = JSON.stringify(baselinePerms);
   const dirty =
     (!role.is_default && name.trim() !== role.name) ||
     (!role.is_default &&
@@ -4805,6 +4793,21 @@ function RoleRow({
     ROLE_PERMISSION_OPTIONS.some(
       (option) => Boolean(perms[option.key]) !== Boolean(baselinePerms[option.key]),
     );
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+
+  useEffect(() => {
+    if (dirtyRef.current) return;
+    setName(role.is_default ? "@everyone" : role.name);
+    setColor(role.color || "#dc2626");
+    setHoist(Boolean(role.hoist));
+    const raw = role.permissions;
+    setPerms(
+      raw && typeof raw === "object" && !Array.isArray(raw)
+        ? (raw as Record<string, boolean>)
+        : {},
+    );
+  }, [role.name, role.color, role.hoist, permissionsKey, role.is_default]);
 
   return (
     <div className="space-y-3 rounded-md bg-[var(--ms-sidebar)] px-3 py-3">

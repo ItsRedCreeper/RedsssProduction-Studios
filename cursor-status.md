@@ -201,6 +201,7 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-186** | High | Role assign/remove could write a stale `roleIds` list back after reload | Assign and remove rebuild `roleIds` from the live member list |
 | **P35-187** | High | Polls were votable before votes hydrated, so a re-click upserted and RLS rejected the write | Polls stay read-only until votes merge, votes insert instead of upsert, and failed writes drop the mutation stamp |
 | **P35-188** | Med | Poll create did not re-check options after mention encode and strip | Encoded options drop empties and re-run the uniqueness check before insert |
+| **P35-189** | Med | Live role reloads wiped unsaved Roles editor changes | Dirty role rows keep in-progress edits, and permission maps compare by value |
 
 ## Pass 34
 
