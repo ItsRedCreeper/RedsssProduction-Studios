@@ -34,6 +34,10 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-19** | Med | Voice and call kept separate device and quality prefs | Device and quality prefs share one store across voice and call |
 | **P35-20** | Med | Unmute still worked after mic permission loss | Unmute stays blocked until a live local mic track returns |
 | **P35-21** | Med | Camera/screen flags could persist on after Speak revoke | On-flags persist only while Speak is allowed and the same session still has the live track |
+| **P35-22** | High | Reserved usernames still accepted default-ignorable lookalikes | Reserved matching strips the full default-ignorable set before comparing |
+| **P35-23** | High | Profile GIF blocking still trusted name and MIME instead of file bytes | Profile uploads sniff magic bytes, the bucket is private, and reads go through a GIF-rejecting proxy |
+| **P35-24** | Med | Friends list could paint raw Invisible/online presence from profile realtime | Friends presence now comes from the redacted presence feed |
+| **P35-25** | Med | Reserved names still allowed homoglyphs and internal spacing | Reserved matching uses a confusable skeleton and collapsed whitespace, and tabs/newlines are rejected |
 
 ## Pass 34
 

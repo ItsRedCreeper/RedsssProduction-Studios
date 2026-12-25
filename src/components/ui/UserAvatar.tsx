@@ -1,4 +1,5 @@
 import { avatarLetter } from "@/lib/avatar";
+import { profileAssetSrc } from "@/lib/profile-asset";
 
 type UserAvatarProps = {
   username: string;
@@ -35,7 +36,7 @@ export function UserAvatar({
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
-        src={avatarUrl}
+        src={profileAssetSrc(avatarUrl)}
         alt=""
         data-speaking={speaking ? "true" : undefined}
         className={`${sizeClasses[size]} shrink-0 rounded-full object-cover ${speakingClass} ${className}`}

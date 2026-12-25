@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { DEFAULT_BANNER_COLOR, resolveBannerColor } from "@/lib/profile-banner";
+import { profileAssetSrc } from "@/lib/profile-asset";
 
 type ProfileBannerProps = {
   bannerUrl?: string | null;
@@ -24,7 +25,7 @@ export function ProfileBanner({
       {bannerUrl ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={bannerUrl}
+          src={profileAssetSrc(bannerUrl)}
           alt=""
           className="absolute inset-0 h-full w-full object-cover"
         />

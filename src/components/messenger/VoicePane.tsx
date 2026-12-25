@@ -16,6 +16,7 @@ import { HoverTip } from "@/components/ui/HoverTip";
 import { VoiceChannelControls } from "@/components/messenger/VoiceChannelControls";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { avatarAccentColor } from "@/lib/avatar";
+import { profileAssetSrc } from "@/lib/profile-asset";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
 import type { MemberView, VoiceState } from "@/components/messenger/types";
 import type { VoiceRemoteMedia } from "@/components/messenger/voice/voiceSessionContext";
@@ -264,7 +265,7 @@ function VoiceTile({
                 />
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={member!.avatar_url!}
+                  src={profileAssetSrc(member!.avatar_url!)}
                   alt=""
                   aria-hidden
                   className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-30 blur-2xl"

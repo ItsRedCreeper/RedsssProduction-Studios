@@ -295,9 +295,6 @@ export function FriendsPanel({
         (payload) => {
           const row = payload.new as {
             id?: string;
-            status?: string;
-            status_text?: string | null;
-            last_seen_at?: string | null;
             avatar_url?: string | null;
             username?: string;
           };
@@ -310,15 +307,6 @@ export function FriendsPanel({
                     ...edge,
                     other: {
                       ...edge.other,
-                      status: row.status ?? edge.other.status,
-                      status_text:
-                        row.status_text !== undefined
-                          ? row.status_text
-                          : edge.other.status_text,
-                      last_seen_at:
-                        row.last_seen_at !== undefined
-                          ? row.last_seen_at
-                          : edge.other.last_seen_at,
                       avatar_url:
                         row.avatar_url !== undefined
                           ? row.avatar_url
@@ -432,8 +420,8 @@ export function FriendsPanel({
     return sortedFriends.filter((edge) => {
       const live = presenceFeed?.get(edge.other.id);
       const display = resolveDisplayStatus(
-        live?.status ?? edge.other.status,
-        live?.lastSeenAt ?? edge.other.last_seen_at,
+        live?.status ?? "offline",
+        live?.lastSeenAt ?? null,
       );
       return isPresenceOnline(display);
     });
@@ -864,8 +852,8 @@ export function FriendsPanel({
                         />
                         <LiveStatusDot
                           userId={edge.other.id}
-                          status={edge.other.status}
-                          lastSeenAt={edge.other.last_seen_at}
+                          status={presenceFeed?.get(edge.other.id)?.status ?? "offline"}
+                          lastSeenAt={presenceFeed?.get(edge.other.id)?.lastSeenAt ?? null}
                           ringClassName="ring-[var(--ms-sidebar)]"
                         />
                       </span>
@@ -899,9 +887,11 @@ export function FriendsPanel({
                         </p>
                         <PresenceCaption
                           userId={edge.other.id}
-                          status={edge.other.status}
-                          lastSeenAt={edge.other.last_seen_at}
-                          customStatus={edge.other.status_text}
+                          status={presenceFeed?.get(edge.other.id)?.status ?? "offline"}
+                          lastSeenAt={presenceFeed?.get(edge.other.id)?.lastSeenAt ?? null}
+                          customStatus={
+                            presenceFeed?.get(edge.other.id)?.statusText ?? null
+                          }
                           className="mt-0.5"
                           truncateClassName="group-hover:truncate group-focus-within:truncate"
                         />
@@ -1157,9 +1147,9 @@ export function FriendsPanel({
                                     : statusLabel(
                                       resolveDisplayStatus(
                                         presenceFeed?.get(person.id)?.status ??
-                                          person.status,
+                                          "offline",
                                         presenceFeed?.get(person.id)
-                                          ?.lastSeenAt ?? person.last_seen_at,
+                                          ?.lastSeenAt ?? null,
                                       ),
                                     )}
                           </span>

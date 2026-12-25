@@ -1,4 +1,5 @@
 import { USERNAME_MAX, USERNAME_MIN } from "@/lib/field-limits";
+import { reservedUsernameSkeleton } from "@/lib/username-skeleton";
 
 const RESERVED_BROADCAST = new Set([
   "everyone",
@@ -11,14 +12,16 @@ const HIDDEN_USERNAME_CHARS =
   /[\u00A0\u00AD\u034F\u061C\u115F\u1160\u1680\u17B4\u17B5\u180B-\u180F\u2000-\u200F\u2028-\u202F\u205F\u2060-\u206F\u3000\u3164\uFE00-\uFE0F\uFEFF\uFFA0]/;
 
 const DEFAULT_IGNORABLE =
-  /[\p{Cf}\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFF8]/gu;
+  /[\p{Cf}\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFF8\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]/gu;
 
 export function normalizeUsername(value: string) {
   return value.trim();
 }
 
 function reservedUsernameKey(value: string) {
-  return value.normalize("NFKC").replace(DEFAULT_IGNORABLE, "").toLowerCase();
+  return reservedUsernameSkeleton(
+    value.normalize("NFKC").replace(DEFAULT_IGNORABLE, "").toLowerCase(),
+  );
 }
 
 export function usernameValidationError(
@@ -26,6 +29,9 @@ export function usernameValidationError(
   options?: { allowOwnerName?: boolean },
 ) {
   const trimmed = normalizeUsername(value);
+  if (/[\t\n\r]/.test(value) || /[\t\n\r]/.test(trimmed)) {
+    return "Username cannot include tabs or line breaks.";
+  }
   if (HIDDEN_USERNAME_CHARS.test(trimmed) || HIDDEN_USERNAME_CHARS.test(trimmed.normalize("NFKC"))) {
     return "Username cannot include hidden spacing characters.";
   }

@@ -603,16 +603,22 @@ export async function uploadProfileAsset(
   }
 
   const uploadFile = fitted.file;
-  const supabase = createClient();
-  const ext = uploadFile.name.split(".").pop()?.toLowerCase() || "webp";
-  const path = `${userId}/${kind}-${Date.now()}.${ext}`;
-  const { error } = await supabase.storage
-    .from("profile-assets")
-    .upload(path, uploadFile, {
-      contentType: uploadFile.type || "image/webp",
-      upsert: true,
-    });
-  if (error) return { url: null as string | null, error: error.message };
-  const { data } = supabase.storage.from("profile-assets").getPublicUrl(path);
-  return { url: data.publicUrl, error: null as string | null };
+  const body = new FormData();
+  body.set("file", uploadFile);
+  body.set("kind", kind);
+  const response = await fetch("/api/profile-asset", {
+    method: "POST",
+    body,
+    credentials: "same-origin",
+  });
+  const payload = (await response.json().catch(() => null)) as
+    | { url?: string; error?: string }
+    | null;
+  if (!response.ok || !payload?.url) {
+    return {
+      url: null as string | null,
+      error: payload?.error ?? "Could not upload that image.",
+    };
+  }
+  return { url: payload.url, error: null as string | null };
 }
