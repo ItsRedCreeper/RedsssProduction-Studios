@@ -191,6 +191,8 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-176** | High | `_@name_` / `__@everyone__` chips did not encode, notify, or strip | Underscore italic and underline wrappers count as mention boundaries on client and SQL |
 | **P35-177** | High | SQL treated `~`, `|`, `>`, emoji, and currency as mention word characters | Mention word checks match the client letter, number, mark, underscore, and ignorable set |
 | **P35-178** | Low | An in-flight preview poll could reset `channelHasMore` after the guest paged older | The poll re-reads the current oldest loaded row and keeps paging until that row is covered |
+| **P35-179** | High | Decline still blocked a new 1:1 ring after the previous session ended | Decline is bound to the declined session, and invite, recover, Join, Accept, and banners allow a later Start |
+| **P35-180** | High | Reverse Start joined a ghost 1:1 seat and waited for a second click to ring | If the peer never appears in LiveKit, that same Start leaves, force-reclaims, and rings |
 
 ## Pass 34
 

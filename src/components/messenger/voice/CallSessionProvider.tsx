@@ -292,7 +292,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const joiningIsGroupRef = useRef(false);
   const joiningPeerIdsRef = useRef<string[]>([]);
   const ghostJoinIdsRef = useRef<Set<string>>(new Set());
-  const declinedRingsRef = useRef<Map<string, number>>(new Map());
+  const declinedRingsRef = useRef<
+    Map<
+      string,
+      { expiresAt: number; declinedAt: number; sessionCreatedAt: string | null }
+    >
+  >(new Map());
   const callOpBusyRef = useRef(false);
   const leaveInflightRef = useRef<Promise<void> | null>(null);
   const lastCallSignalResubAtRef = useRef(0);
@@ -314,16 +319,28 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
 
   const pruneDeclinedRings = useCallback(() => {
     const now = Date.now();
-    for (const [conversationId, expiresAt] of declinedRingsRef.current) {
-      if (expiresAt <= now) declinedRingsRef.current.delete(conversationId);
+    for (const [conversationId, row] of declinedRingsRef.current) {
+      if (row.expiresAt <= now) declinedRingsRef.current.delete(conversationId);
     }
   }, []);
 
   const isRingDeclined = useCallback(
-    (conversationId: string) => {
+    (conversationId: string, sessionCreatedAt?: string | null) => {
       pruneDeclinedRings();
-      const expiresAt = declinedRingsRef.current.get(conversationId);
-      return !!expiresAt && expiresAt > Date.now();
+      const row = declinedRingsRef.current.get(conversationId);
+      if (!row || row.expiresAt <= Date.now()) return false;
+      if (sessionCreatedAt) {
+        if (
+          row.sessionCreatedAt &&
+          sessionCreatedAt !== row.sessionCreatedAt
+        ) {
+          return false;
+        }
+        const created = Date.parse(sessionCreatedAt);
+        // A later Start is a new ring, even if the previous Decline TTL is open.
+        if (!Number.isNaN(created) && created > row.declinedAt) return false;
+      }
+      return true;
     },
     [pruneDeclinedRings],
   );
@@ -331,10 +348,22 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const markRingDeclined = useCallback(
     (conversationId: string) => {
       pruneDeclinedRings();
-      declinedRingsRef.current.set(
-        conversationId,
-        Date.now() + DECLINED_RING_TTL_MS,
-      );
+      const now = Date.now();
+      declinedRingsRef.current.set(conversationId, {
+        expiresAt: now + DECLINED_RING_TTL_MS,
+        declinedAt: now,
+        sessionCreatedAt: null,
+      });
+      void createClient()
+        .from("dm_call_sessions")
+        .select("created_at")
+        .eq("conversation_id", conversationId)
+        .maybeSingle()
+        .then(({ data }) => {
+          const current = declinedRingsRef.current.get(conversationId);
+          if (!current || current.declinedAt !== now) return;
+          current.sessionCreatedAt = data?.created_at ?? null;
+        });
       if (incomingRef.current?.conversationId === conversationId) {
         incomingRef.current = null;
       }
@@ -400,7 +429,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       ? declinedRingsRef.current.get(incoming.conversationId)
       : undefined;
     incomingRef.current =
-      incoming && !(declinedUntil && declinedUntil > Date.now())
+      incoming && !(declinedUntil && declinedUntil.expiresAt > Date.now())
         ? incoming
         : null;
   }
@@ -1160,10 +1189,15 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       if (!isGroup && isRingDeclined(args.conversationId)) {
         const { data: liveSession } = await createClient()
           .from("dm_call_sessions")
-          .select("conversation_id")
+          .select("conversation_id, created_at")
           .eq("conversation_id", args.conversationId)
           .maybeSingle();
-        if (liveSession) return false;
+        if (
+          liveSession &&
+          isRingDeclined(args.conversationId, liveSession.created_at)
+        ) {
+          return false;
+        }
         clearDeclinedRing(args.conversationId);
       }
       // 1:1 defense: never ring someone you've blocked/ignored (UI should hide,
@@ -1259,7 +1293,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
                 !callJoinedPeersRef.current.has(peerUserId)
               ) {
                 ghostJoinIdsRef.current.add(args.conversationId);
-                void leaveCall();
+                void (async () => {
+                  await leaveCall();
+                  await startCallRef.current?.(args);
+                })();
               }
             }, 8_000);
           }
@@ -1475,7 +1512,18 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       const opGen = sessionGenRef.current;
       const isGroup = !!args.isGroup;
       if (!isGroup && isRingDeclined(args.conversationId)) {
-        return;
+        const { data: liveSession } = await createClient()
+          .from("dm_call_sessions")
+          .select("created_at")
+          .eq("conversation_id", args.conversationId)
+          .maybeSingle();
+        if (
+          liveSession &&
+          isRingDeclined(args.conversationId, liveSession.created_at)
+        ) {
+          return;
+        }
+        clearDeclinedRing(args.conversationId);
       }
       // Match startCall — never join a 1:1 with a blocked/ignored peer.
       if (!isGroup) {
@@ -1608,7 +1656,20 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       setMicError("Could not load block and ignore lists. Try again.");
       return;
     }
-    if (isRingDeclined(invite.conversationId)) return;
+    if (isRingDeclined(invite.conversationId)) {
+      const { data: liveSession } = await createClient()
+        .from("dm_call_sessions")
+        .select("created_at")
+        .eq("conversation_id", invite.conversationId)
+        .maybeSingle();
+      if (
+        liveSession &&
+        isRingDeclined(invite.conversationId, liveSession.created_at)
+      ) {
+        return;
+      }
+      clearDeclinedRing(invite.conversationId);
+    }
     const declineHidden = () => {
       stopIncomingAlerts();
       markRingDeclined(invite.conversationId);
@@ -2047,7 +2108,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     const supabase = createClient();
     const { data: sessions, error: sessionsError } = await supabase
       .from("dm_call_sessions")
-      .select("conversation_id, with_video, started_by")
+      .select("conversation_id, with_video, started_by, created_at")
       .in("conversation_id", conversationIds);
     if (requestId !== openCallsRequestRef.current) return;
     const { data: parts, error: partsError } = await supabase
@@ -2067,7 +2128,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     for (const session of sessions ?? []) {
       const participantCount = counts.get(session.conversation_id) ?? 0;
       if (participantCount === 0) continue;
-      if (isRingDeclined(session.conversation_id)) continue;
+      if (isRingDeclined(session.conversation_id, session.created_at)) continue;
       next[session.conversation_id] = {
         conversationId: session.conversation_id,
         withVideo: session.with_video,
@@ -2084,6 +2145,25 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
 
       if (msg.kind === "invite") {
         if (isRingDeclined(msg.conversationId)) {
+          void (async () => {
+            const { data: liveSession } = await createClient()
+              .from("dm_call_sessions")
+              .select("created_at")
+              .eq("conversation_id", msg.conversationId)
+              .maybeSingle();
+            if (
+              liveSession &&
+              isRingDeclined(msg.conversationId, liveSession.created_at)
+            ) {
+              return;
+            }
+            if (!liveSession) {
+              clearDeclinedRing(msg.conversationId);
+              return;
+            }
+            clearDeclinedRing(msg.conversationId);
+            handleCtrlMessageRef.current?.(msg);
+          })();
           return;
         }
         const declineBusyOrHidden = () => {
@@ -2232,7 +2312,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             // Re-check session right before showing modal so a cancel during awaits isn't resurrected.
             const { data: stillLive, error: stillLiveError } = await supabase
               .from("dm_call_sessions")
-              .select("conversation_id")
+              .select("conversation_id, created_at")
               .eq("conversation_id", msg.conversationId)
               .eq("started_by", msg.from)
               .maybeSingle();
@@ -2261,7 +2341,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               }
               return;
             }
-            if (isRingDeclined(msg.conversationId)) {
+            if (isRingDeclined(msg.conversationId, stillLive.created_at)) {
               if (pendingIncomingRef.current === msg.conversationId) {
                 pendingIncomingRef.current = null;
               }
@@ -2414,6 +2494,16 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
                 prev?.conversationId === msg.conversationId ? null : prev,
               );
             }
+          })();
+        } else {
+          void (async () => {
+            const { data: session, error: sessionError } = await createClient()
+              .from("dm_call_sessions")
+              .select("conversation_id")
+              .eq("conversation_id", msg.conversationId)
+              .maybeSingle();
+            if (sessionError || session) return;
+            clearDeclinedRing(msg.conversationId);
           })();
         }
         const active = connectionRef.current;
@@ -3042,7 +3132,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     for (const session of sessions) {
       const convo = convoById.get(session.conversation_id);
       if (!convo || convo.is_group) continue;
-      if (isRingDeclined(session.conversation_id)) continue;
+      if (isRingDeclined(session.conversation_id, session.created_at)) continue;
       const stamped = Date.parse(session.updated_at || session.created_at);
       if (!Number.isNaN(stamped) && stamped < cutoff) continue;
 
@@ -3122,7 +3212,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         .eq("id", session.started_by)
         .maybeSingle();
       const name = caller?.username?.trim() || "Someone";
-      if (isRingDeclined(session.conversation_id)) continue;
+      if (isRingDeclined(session.conversation_id, session.created_at)) continue;
       const nextIncoming = {
         conversationId: session.conversation_id,
         fromUserId: session.started_by,
@@ -3289,6 +3379,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   // leaveCall identity changes often — keep stable refs for listeners/teardown.
   const leaveCallRef = useRef(leaveCall);
   leaveCallRef.current = leaveCall;
+  const startCallRef = useRef<typeof startCall | null>(null);
+  startCallRef.current = startCall;
+  const handleCtrlMessageRef = useRef<typeof handleCtrlMessage | null>(null);
+  handleCtrlMessageRef.current = handleCtrlMessage;
   const clearRingTimerRef = useRef(clearRingTimer);
   clearRingTimerRef.current = clearRingTimer;
 
