@@ -43,6 +43,7 @@ type ChatTimelineProps = {
   /** Highest-role username colors for channel message authors. */
   roleColorByUserId?: Record<string, string>;
   readOnly?: boolean;
+  canSend?: boolean;
   lockedMessageIds?: ReadonlySet<string>;
   canAddReactions?: boolean;
   revealHiddenAuthors?: boolean;
@@ -154,6 +155,7 @@ export function ChatTimeline({
   serverNickByUserId,
   roleColorByUserId,
   readOnly = false,
+  canSend = true,
   lockedMessageIds,
   canAddReactions = true,
   revealHiddenAuthors = false,
@@ -549,6 +551,7 @@ export function ChatTimeline({
                     serverNickByUserId={serverNickByUserId}
                     roleColorByUserId={roleColorByUserId}
                     readOnly={readOnly || !!lockedMessageIds?.has(message.id)}
+                    canSend={canSend}
                     canAddReactions={canAddReactions}
                     revealHiddenAuthors={revealHiddenAuthors}
                     reactions={reactionMap[message.id] ?? []}

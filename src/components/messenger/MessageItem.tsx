@@ -168,6 +168,8 @@ type MessageItemProps = {
   roleColorByUserId?: Record<string, string>;
   /** Discover preview: look around only — no reply/edit/react/delete. */
   readOnly?: boolean;
+  /** When false, hide Reply, Edit, and Create Thread. Copy stays available. */
+  canSend?: boolean;
   /** When false, existing pills can still remove your reaction. */
   canAddReactions?: boolean;
   /** Managers who can already see hidden authors should also see their quotes. */
@@ -214,6 +216,7 @@ export function MessageItem({
   serverNickByUserId,
   roleColorByUserId,
   readOnly = false,
+  canSend = true,
   canAddReactions = true,
   revealHiddenAuthors = false,
   customEmojis = [],
@@ -286,13 +289,15 @@ export function MessageItem({
     !revealHiddenAuthors &&
     (replyListsPending || replyBlocked || replyIgnored || replyInboundBlocked);
   const showToolbar = !readOnly && !message.optimistic && !editing;
+  const showCopyOnly = readOnly && !message.optimistic && !editing;
+  const canWrite = canSend && !readOnly;
 
   function openAuthorProfile(element: HTMLElement) {
     void profileUi?.openSmallProfile(message.user_id, element);
   }
 
   useEffect(() => {
-    if (readOnly || !isOwn || message.is_system) return;
+    if (readOnly || !canSend || !isOwn || message.is_system) return;
     if (requestEditMessageId !== message.id) return;
     setEditDraft(displayUserFacingText(message.content, mentionMaps));
     setEditError(null);
@@ -859,6 +864,7 @@ export function MessageItem({
               </div>
             </>
           )}
+          {canWrite ? (
           <HoverTip label="Reply" delayMs={40}>
             <button
               type="button"
@@ -869,6 +875,7 @@ export function MessageItem({
               <Reply className="h-4 w-4" strokeWidth={1.75} />
             </button>
           </HoverTip>
+          ) : null}
           {onTogglePin && (
             <HoverTip
               label={message.pinned ? "Unpin Message" : "Pin Message"}
@@ -888,7 +895,7 @@ export function MessageItem({
               </button>
             </HoverTip>
           )}
-          {isOwn && !message.forwarded_from && message.message_kind !== "poll" && (
+          {canWrite && isOwn && !message.forwarded_from && message.message_kind !== "poll" && (
             <HoverTip label="Edit" delayMs={40}>
               <button
                 type="button"
@@ -940,6 +947,7 @@ export function MessageItem({
                 )}
                 {copied ? "Copied" : "Copy Text"}
               </button>
+              {canWrite ? (
               <button
                 type="button"
                 onClick={() => {
@@ -951,6 +959,7 @@ export function MessageItem({
                 <Reply className="h-4 w-4" strokeWidth={1.75} />
                 Reply
               </button>
+              ) : null}
               {onTogglePin && (
                 <button
                   type="button"
@@ -981,7 +990,7 @@ export function MessageItem({
                   Forward
                 </button>
               )}
-              {onCreateThread && !message.is_system && !message.thread_id && (
+              {canWrite && onCreateThread && !message.is_system && !message.thread_id && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1019,7 +1028,7 @@ export function MessageItem({
                   Copy Message Link
                 </button>
               )}
-              {isOwn && !message.forwarded_from && message.message_kind !== "poll" && (
+              {canWrite && isOwn && !message.forwarded_from && message.message_kind !== "poll" && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1053,6 +1062,24 @@ export function MessageItem({
           </div>
         </div>
       )}
+      {showCopyOnly ? (
+        <div className="absolute -top-3 right-4 z-10 hidden items-center overflow-visible rounded-xl border border-white/[0.08] bg-[#111214] shadow-lg shadow-black/40 group-hover:flex group-focus-within:flex">
+          <HoverTip label="Copy Text" delayMs={40}>
+            <button
+              type="button"
+              onClick={() => void copyText()}
+              className="p-1.5 text-[#b5bac1] transition-colors hover:bg-[var(--ms-sidebar)] hover:text-foreground"
+              aria-label="Copy Text"
+            >
+              {copied ? (
+                <Check className="h-4 w-4" strokeWidth={2} />
+              ) : (
+                <Copy className="h-4 w-4" strokeWidth={1.75} />
+              )}
+            </button>
+          </HoverTip>
+        </div>
+      ) : null}
     </article>
     <ConfirmModal
       open={deleteOpen}

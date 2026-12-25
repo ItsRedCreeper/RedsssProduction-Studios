@@ -6586,7 +6586,15 @@ export function MessengerShell({
   }, [pinsOpen, activeChannelId, activeChannel?.type, reconnectTick]);
 
   useEffect(() => {
-    if (!pinsOpen || !dmMode || !activeConversationId) return;
+    if (
+      !pinsOpen ||
+      !dmMode ||
+      !activeConversationId ||
+      dmConversationUnavailable ||
+      dmRelationPending
+    ) {
+      return;
+    }
     const conversationId = activeConversationId;
     const supabase = createClient();
     let cancelled = false;
@@ -6615,7 +6623,21 @@ export function MessengerShell({
     return () => {
       cancelled = true;
     };
-  }, [pinsOpen, dmMode, activeConversationId, reconnectTick]);
+  }, [
+    pinsOpen,
+    dmMode,
+    activeConversationId,
+    reconnectTick,
+    dmConversationUnavailable,
+    dmRelationPending,
+  ]);
+
+  useEffect(() => {
+    if (!dmMode) return;
+    if (!dmConversationUnavailable && !dmRelationPending) return;
+    setPinsOpen(false);
+    setPinnedExtra([]);
+  }, [dmMode, dmConversationUnavailable, dmRelationPending]);
 
   useLayoutEffect(() => {
     if (!pinsOpen) {
@@ -8841,6 +8863,7 @@ export function MessengerShell({
   ]);
 
   const pinList = useMemo(() => {
+    if (dmMode && (dmConversationUnavailable || dmRelationPending)) return [];
     const map = new Map<string, ChatMessage>();
     const source = dmMode ? unblockedDmMessages : unblockedMessages;
     for (const message of pinnedExtra) {
@@ -8895,6 +8918,8 @@ export function MessengerShell({
     messages,
     activeChannelId,
     activeConversationId,
+    dmConversationUnavailable,
+    dmRelationPending,
   ]);
 
   const searchNeedle =
@@ -11209,6 +11234,18 @@ export function MessengerShell({
       setError("This thread is archived.");
       return;
     }
+    if (
+      dmMode &&
+      !activeThread?.isGroup &&
+      (dmRelationPending ||
+        dmBlocked ||
+        dmIgnored ||
+        dmBlockedByThem !== false ||
+        dmIgnoredByThem !== false)
+    ) {
+      setError("This conversation isn't accepting messages.");
+      return;
+    }
     if (!user || messageId.startsWith("temp-")) return;
     const userId = user.id;
     const existing = reactions.find(
@@ -11544,6 +11581,10 @@ export function MessengerShell({
     if (viewAsRoleId || previewMode) return;
     if (isTimedOut) {
       setError("You are timed out in this server.");
+      return;
+    }
+    if (!canSendMessages) {
+      setError("You don't have permission to send messages.");
       return;
     }
     if (!user || !activeServer || !activeChannelId) return;
@@ -12732,7 +12773,9 @@ export function MessengerShell({
               (textMode || dmMode || voiceMode) &&
               !channelPending &&
               !previewMode &&
-              (dmMode || canViewActiveChannel)
+              (dmMode
+                ? !dmConversationUnavailable && !dmRelationPending
+                : canViewActiveChannel)
             }
             showMembers={
               textMode &&
@@ -13064,6 +13107,14 @@ export function MessengerShell({
               onLoadOlder={() => void loadOlderDm()}
               preferFriendNickname
               mentionMaps={mentionMaps}
+              readOnly={
+                dmRelationPending ||
+                (!activeThread?.isGroup &&
+                  (dmBlocked ||
+                    dmIgnored ||
+                    dmBlockedByThem !== false ||
+                    dmIgnoredByThem !== false))
+              }
               showChannelStart={!searchNeedle}
               disableGrouping={!!searchNeedle}
               firstUnreadMessageId={
@@ -13172,6 +13223,7 @@ export function MessengerShell({
                   !canPostInActiveThread ||
                   isTimedOut
                 }
+                canSend={canSendMessages}
                 canAddReactions={canAddReactions}
                 showChannelStart={!searchNeedle && !activeThreadId}
                 disableGrouping={!!searchNeedle}
@@ -13206,7 +13258,11 @@ export function MessengerShell({
                     : (message) => void markMessageUnread(message)
                 }
                 onCreateThread={
-                  previewMode || viewAsRoleId || activeThreadId || isTimedOut
+                  previewMode ||
+                  viewAsRoleId ||
+                  activeThreadId ||
+                  isTimedOut ||
+                  !canSendMessages
                     ? undefined
                     : (message) => void createThreadFromMessage(message)
                 }
@@ -13612,6 +13668,7 @@ export function MessengerShell({
                   !canPostInActiveThread ||
                   isTimedOut
                 }
+                canSend={canSendMessages}
                 canAddReactions={canAddReactions}
                 onReply={setReplyTo}
                 onEdit={editChannel}

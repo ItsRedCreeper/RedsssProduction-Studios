@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 inbound ignore reactions, forwards, and pickers)
+**Last updated:** 2026-12-25 (Pass 34 DM pins and read-only message actions)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -86,6 +86,9 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-71** | Med | Profile cards treated inbound ignore as your own ignore | Ignore vs Unignore follows outbound ignore; Message and Friend hide on either-side ignore |
 | **P34-72** | Med | Group DM and Invite People pickers still listed inbound-ignored friends | Both pickers omit inbound ignorers, matching inbound blockers |
 | **P34-73** | Med | Friends list still offered Message and Call after the peer ignored you | Those actions hide until inbound lists are ready and stay hidden for inbound ignorers |
+| **P34-74** | High | Ignored or unavailable 1:1s still loaded pins and could show a pin count | Pins hide, the panel closes, and the DM pin fetch skips while the 1:1 is unavailable or still checking |
+| **P34-75** | Med | Blocked 1:1 action menus still offered write actions | The DM timeline is read-only while a 1:1 is blocked, ignored, or still checking; Copy Text stays available |
+| **P34-76** | Low | View-only channels still showed Reply, Edit, and Create Thread | Those actions hide without Send Messages; Copy, Forward, and Pin keep their own permission gates |
 
 ## Pass 33
 
