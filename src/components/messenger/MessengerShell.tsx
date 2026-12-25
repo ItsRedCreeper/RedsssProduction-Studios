@@ -4269,6 +4269,20 @@ export function MessengerShell({
       ) {
         setCategories(withCategoryOverrides(categoryResult.data));
       }
+      if (
+        channelApplyId === channelApplySeqRef.current &&
+        catalogApplyId === catalogApplySeqRef.current &&
+        channelResult.data &&
+        !channelResult.error &&
+        categoryResult.data &&
+        !categoryResult.error
+      ) {
+        chromeSnapshotRef.current = {
+          serverId,
+          channels: channelResult.data as Channel[],
+          categories: withCategoryOverrides(categoryResult.data),
+        };
+      }
       const rolesByUser = new Map<string, string[]>();
       for (const row of roleResult.data ?? []) {
         const list = rolesByUser.get(row.user_id) ?? [];
@@ -4380,6 +4394,18 @@ export function MessengerShell({
       }
       if (categoryResult.data && !categoryResult.error) {
         setCategories(withCategoryOverrides(categoryResult.data));
+      }
+      if (
+        channelResult.data &&
+        !channelResult.error &&
+        categoryResult.data &&
+        !categoryResult.error
+      ) {
+        chromeSnapshotRef.current = {
+          serverId,
+          channels: channelResult.data as Channel[],
+          categories: withCategoryOverrides(categoryResult.data),
+        };
       }
     }
     const reloadCatalog = () => {
@@ -8469,6 +8495,7 @@ export function MessengerShell({
           messagesRef.current,
           fetchStartedAt,
           false,
+          messageDeletedAtRef.current,
         ),
       );
       setThreadHasMore(result.hasMore);
@@ -14295,6 +14322,13 @@ export function MessengerShell({
             categoriesCatalogRef.current = resolvedCategories;
             setChannels(resolvedChannels);
             setCategories(resolvedCategories);
+            if (chromeSnapshotRef.current?.serverId === activeServer.id) {
+              chromeSnapshotRef.current = {
+                serverId: activeServer.id,
+                channels: resolvedChannels,
+                categories: resolvedCategories,
+              };
+            }
             setChannelServerMap((prev) => {
               const next = { ...prev };
               for (const channel of resolvedChannels) {

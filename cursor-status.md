@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 permissions, preview, unread, invites, and category maps)
+**Last updated:** 2026-12-25 (Pass 34 category replica identity, thread deletes, and catalog snapshots)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -162,6 +162,9 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-149** | Med | Discover preview marked off-page reply quotes deleted because guests cannot read `messages` | Preview loads keep the public RPC quote and skip the member parent-existence stub |
 | **P34-150** | High | 1:1 unread stayed on the site-wide bell after the peer ignored you | `UnreadProvider` polls inbound ignorers on every page and refreshes when that set changes |
 | **P34-151** | High | Deleting a channel turned channel invites into server-wide join links | `invites.channel_id` now cascades on channel delete, and the FK column is indexed |
+| **P34-152** | High | Category rename, permission save, delete, and server delete failed after overwrite maps left realtime | `channel_categories` replica identity is `(id, server_id)`, and `permission_overrides` stays unpublished |
+| **P34-153** | High | An open thread reload could restore a reply deleted during parent hydration | Thread reloads pass the delete tombstone map into the live merge |
+| **P34-154** | Med | A catalog reload error restored the original chrome snapshot and dropped later channel or category edits | Successful catalog applies and settings catalog writes refresh the chrome snapshot |
 
 ## Pass 33
 
