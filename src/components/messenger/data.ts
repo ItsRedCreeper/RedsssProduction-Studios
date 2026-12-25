@@ -825,6 +825,18 @@ export async function loadOlderDmMessages(
   };
 }
 
+export async function loadSingleDmMessage(messageId: string) {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("dm_messages")
+    .select("*")
+    .eq("id", messageId)
+    .maybeSingle();
+  if (error || !data) return null;
+  const [hydrated] = await hydrateDmMessageRows([data]);
+  return hydrated ?? null;
+}
+
 export async function loadSingleMessage(messageId: string) {
   const supabase = createClient();
   const { data, error } = await supabase

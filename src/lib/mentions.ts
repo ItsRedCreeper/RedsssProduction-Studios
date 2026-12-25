@@ -136,7 +136,7 @@ export function encodeMentions(
     for (const channel of channels) {
       if (!channel.name) continue;
       const re = new RegExp(
-        `(^|[^A-Za-z0-9_])#${escapeRegExp(channel.name)}(?=$|[\\s.,!?;:])`,
+        `(^|[^A-Za-z0-9_])#${escapeRegExp(channel.name)}(?=$|[^A-Za-z0-9_])`,
         "gi",
       );
       next = next.replace(re, `$1<#${channel.id}>`);
@@ -153,7 +153,7 @@ export function encodeMentions(
       if (!role.name || isBroadcastMentionName(role.name)) continue;
       if ((roleCounts.get(role.name.trim().toLowerCase()) ?? 0) !== 1) continue;
       const re = new RegExp(
-        `(^|[^A-Za-z0-9_])@${escapeRegExp(role.name)}(?=$|[\\s.,!?;:])`,
+        `(^|[^A-Za-z0-9_])@${escapeRegExp(role.name)}(?=$|[^A-Za-z0-9_])`,
         "gi",
       );
       next = next.replace(re, `$1<@&${role.id}>`);
@@ -182,7 +182,7 @@ export function encodeMentions(
         continue;
       }
       const re = new RegExp(
-        `(^|[^A-Za-z0-9_])@${escapeRegExp(user.username)}(?=$|[\\s.,!?;:])`,
+        `(^|[^A-Za-z0-9_])@${escapeRegExp(user.username)}(?=$|[^A-Za-z0-9_])`,
         "gi",
       );
       next = next.replace(re, `$1<@${user.id}>`);

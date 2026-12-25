@@ -173,6 +173,7 @@ import {
   loadPublicPollVotes,
   loadPublicServerPreview,
   loadSingleMessage,
+  loadSingleDmMessage,
   enqueueChannelReadWrite,
   saveChannelRead,
   uploadAttachment,
@@ -7853,22 +7854,24 @@ export function MessengerShell({
     if (user?.id && profile?.username && !usersById[user.id]) {
       usersById[user.id] = { id: user.id, username: profile.username };
     }
-    for (const thread of threads) {
-      const ids = thread.isGroup
-        ? (thread.participantIds ?? [])
-        : thread.otherUserId
-          ? [thread.otherUserId]
-          : [];
-      for (const id of ids) {
-        if (usersById[id] || isMessageHidden(id)) continue;
-        usersById[id] = {
-          id,
-          username:
-            profileUi?.nicknameFor(id)?.trim() ||
-            (!thread.isGroup && id === thread.otherUserId
-              ? thread.username
-              : "User"),
-        };
+    if (dmMode || previewMode || pane !== "server") {
+      for (const thread of threads) {
+        const ids = thread.isGroup
+          ? (thread.participantIds ?? [])
+          : thread.otherUserId
+            ? [thread.otherUserId]
+            : [];
+        for (const id of ids) {
+          if (usersById[id] || isMessageHidden(id)) continue;
+          usersById[id] = {
+            id,
+            username:
+              profileUi?.nicknameFor(id)?.trim() ||
+              (!thread.isGroup && id === thread.otherUserId
+                ? thread.username
+                : "User"),
+          };
+        }
       }
     }
     const rolesById: MentionMaps["rolesById"] = {};
@@ -9422,15 +9425,7 @@ export function MessengerShell({
       searchPageRef.current = { key: "", count: 0 };
       return;
     }
-    const mainChannelMatchCount = threadScopedMessages.filter((message) =>
-      messageMatchesSearch(message, searchNeedle),
-    ).length;
-    const matchCount = dmMode
-      ? visibleDmMessages.length
-      : activeThreadId
-        ? visibleMessages.length
-        : mainChannelMatchCount;
-    if (matchCount > 0 || loadingOlderMessages) return;
+    if (loadingOlderMessages) return;
     const canPage = dmMode
       ? dmHasMore
       : activeThreadId
@@ -9749,12 +9744,48 @@ export function MessengerShell({
   const deepLinkPagesRef = useRef<{ key: string; count: number }>({ key: "", count: 0 });
 
   function jumpToMessage(messageId: string) {
+    void jumpToMessageAsync(messageId);
+  }
+
+  async function jumpToMessageAsync(messageId: string) {
     setShowUnreadDivider(false);
     const pinned =
       pinnedExtra.find((message) => message.id === messageId) ??
       searchExtraHits.find((message) => message.id === messageId);
-    const loaded = messages.find((message) => message.id === messageId);
-    const threadId = pinned?.thread_id ?? loaded?.thread_id ?? null;
+    const loaded =
+      messages.find((message) => message.id === messageId) ??
+      dmMessages.find((message) => message.id === messageId);
+    let resolved = pinned ?? loaded ?? null;
+    if (!resolved) {
+      resolved = dmMode
+        ? await loadSingleDmMessage(messageId)
+        : await loadSingleMessage(messageId);
+      if (
+        resolved &&
+        ((dmMode && resolved.channel_id === activeConversationId) ||
+          (!dmMode && resolved.channel_id === activeChannelId))
+      ) {
+        const fetched = resolved;
+        if (dmMode) {
+          setDmMessages((prev) =>
+            prev.some((message) => message.id === fetched.id)
+              ? prev
+              : [...prev, fetched].sort(
+                  (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+                ),
+          );
+        } else {
+          setMessages((prev) =>
+            prev.some((message) => message.id === fetched.id)
+              ? prev
+              : [...prev, fetched].sort(
+                  (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+                ),
+          );
+        }
+      }
+    }
+    const threadId = resolved?.thread_id ?? null;
     if (searchOpen) {
       setSearchOpen(false);
       setSearchQuery("");
@@ -9779,14 +9810,14 @@ export function MessengerShell({
       setPinsOpen(false);
       return;
     }
-    // Leave thread view when the target is a main-channel / other-thread row.
+    // Stay in the open thread when the parent reply is not loaded yet.
     if (activeThreadId) {
-      const inThread = threadScopedMessages.some(
-        (message) => message.id === messageId,
-      );
-      if (!inThread) {
+      const inThread =
+        threadScopedMessages.some((message) => message.id === messageId) ||
+        resolved?.thread_id === activeThreadId;
+      if (!inThread && threadId !== activeThreadId) {
         setJumpTarget({ id: messageId, pages: 0 });
-        setActiveThreadId(null);
+        setActiveThreadId(threadId);
         return;
       }
     }

@@ -179,12 +179,12 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
 
   const namedPatterns: NamedPattern[] = [
     {
-      re: /(?<![A-Za-z0-9_])@everyone(?=$|[\s.,!?;:])/i,
+      re: /(?<![A-Za-z0-9_])@everyone(?=$|[^A-Za-z0-9_])/i,
       kind: "everyone",
       label: "everyone",
     },
     {
-      re: /(?<![A-Za-z0-9_])@here(?=$|[\s.,!?;:])/i,
+      re: /(?<![A-Za-z0-9_])@here(?=$|[^A-Za-z0-9_])/i,
       kind: "everyone",
       label: "here",
     },
@@ -197,7 +197,7 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
     if (/^(everyone|here)$/i.test(user.username)) continue;
     namedPatterns.push({
       re: new RegExp(
-        `(?<![A-Za-z0-9_])@${escapeRegExp(user.username)}(?=$|[\\s.,!?;:])`,
+        `(?<![A-Za-z0-9_])@${escapeRegExp(user.username)}(?=$|[^A-Za-z0-9_])`,
         "i",
       ),
       kind: "user",
@@ -209,7 +209,7 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
     if (!role.name || /^(everyone|here)$/i.test(role.name)) continue;
     namedPatterns.push({
       re: new RegExp(
-        `(?<![A-Za-z0-9_])@${escapeRegExp(role.name)}(?=$|[\\s.,!?;:])`,
+        `(?<![A-Za-z0-9_])@${escapeRegExp(role.name)}(?=$|[^A-Za-z0-9_])`,
         "i",
       ),
       kind: "role",
@@ -223,7 +223,7 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
     if (!channel.name) continue;
     namedPatterns.push({
       re: new RegExp(
-        `(?<![A-Za-z0-9_])#${escapeRegExp(channel.name)}(?=$|[\\s.,!?;:])`,
+        `(?<![A-Za-z0-9_])#${escapeRegExp(channel.name)}(?=$|[^A-Za-z0-9_])`,
         "i",
       ),
       kind: "channel",
@@ -236,7 +236,7 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
     for (const name of [...roleNameList].sort((a, b) => b.length - a.length)) {
       namedPatterns.push({
         re: new RegExp(
-          `(?<![A-Za-z0-9_])@${escapeRegExp(name)}(?=$|[\\s.,!?;:])`,
+          `(?<![A-Za-z0-9_])@${escapeRegExp(name)}(?=$|[^A-Za-z0-9_])`,
           "i",
         ),
         kind: "role",
@@ -248,7 +248,7 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
     )) {
       namedPatterns.push({
         re: new RegExp(
-          `(?<![A-Za-z0-9_])#${escapeRegExp(name)}(?=$|[\\s.,!?;:])`,
+          `(?<![A-Za-z0-9_])#${escapeRegExp(name)}(?=$|[^A-Za-z0-9_])`,
           "i",
         ),
         kind: "channel",

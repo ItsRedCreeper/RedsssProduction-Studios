@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 DM attachment ignore and sticker size)
+**Last updated:** 2026-12-25 (Pass 34 mention decode, jump, search, and notify)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -146,6 +146,12 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-133** | Low | Friend notes had no database length cap | Notes are capped at 500 characters in the upsert path and with a table CHECK |
 | **P34-134** | High | Inbound-ignored 1:1 attachment paths could still be reused on a new message | `attachment_path_allowed` rejects 1:1 DM files after either-side ignore, matching history and storage reads |
 | **P34-135** | Low | Sticker uploads could skip the 512 KB cap through the 2 MB emoji bucket | Sticker inserts and storage writes reject objects over 512 KB |
+| **P34-136** | High | Server mention decode maps still filled names from DM peers who cannot view the open channel | DM thread backfill runs only in DM or preview mode, so server decode stays on the visible unhidden member set |
+| **P34-137** | High | Jumping to an unloaded thread reply left the thread and failed on the main timeline | Jump fetches the target by id, keeps or opens its thread, and injects the row before paging |
+| **P34-138** | Med | Free-typed mentions did not encode before `)`, `]`, or apostrophes | User, role, and channel encode and chips end at any non-word character |
+| **P34-139** | Med | Search stopped paging older history after the first loaded match | Search keeps paging until history ends or the 20-page cap |
+| **P34-140** | Med | Mentions added by edit after 2 minutes never notified | Mention notify also allows a recent `edited_at`, and existing per-message rows still dedupe |
+| **P34-141** | Low | Mention and reply notification previews deleted `@` and `#` labels | Previews expand user, role, and channel tokens before leftover markup is stripped |
 
 ## Pass 33
 
