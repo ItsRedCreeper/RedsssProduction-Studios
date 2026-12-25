@@ -15242,7 +15242,9 @@ export function MessengerShell({
               aria-valuemax={VOICE_CHAT_MAX}
               aria-valuenow={voiceChatWidth}
               onPointerDown={beginVoiceChatResize}
-              className="group absolute inset-y-0 -left-1 z-30 hidden w-2 cursor-ew-resize touch-none sm:block"
+              className={`group absolute inset-y-0 -left-1 z-30 hidden w-2 cursor-ew-resize touch-none ${
+                isMini ? "" : "lg:block"
+              }`}
             >
               <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-transparent transition-colors group-hover:bg-accent group-active:bg-accent" />
             </div>

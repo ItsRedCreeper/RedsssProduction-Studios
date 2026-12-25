@@ -541,7 +541,7 @@ export function VoiceChannelControls({
 
   return (
     <div
-      className={`flex items-center gap-0.5 ${
+      className={`flex flex-wrap items-center gap-0.5 ${
         compact
           ? "mt-1 mb-2 ml-2 rounded-xl border border-white/[0.04] bg-[var(--ms-border)]/80 px-1.5 py-1.5"
           : ""

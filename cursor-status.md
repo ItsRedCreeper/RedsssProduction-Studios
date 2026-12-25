@@ -179,6 +179,8 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-164** | Med | URL parsing truncated balanced `)` and masked Wikipedia links | Trailing `)` stays when it closes a `(` in the URL, and masked destinations allow balanced parentheses |
 | **P35-165** | Med | A URL inside a markdown label unfurled a glued destination | Bare URL matches stop at `]`, and masked-link labels do not wrap another anchor |
 | **P35-166** | Med | One spoilered copy of a URL hid the preview for a visible copy | A URL stays spoilered only when every occurrence is spoilered |
+| **P35-167** | Med | Voice chat resize handle showed while the pane was still a full-width overlay | The handle appears only on desktop columns, and stays hidden in mini |
+| **P35-168** | Med | Voice connection controls clipped in the default and mini sidebars | The voice control row wraps so Disconnect and share stay reachable |
 
 ## Pass 34
 
