@@ -85,14 +85,21 @@ async function ensureChannelInvite(
   userId: string,
 ) {
   const supabase = createClient();
-  const { data: existing } = await supabase
+  const { data: existingRows, error: existingError } = await supabase
     .from("invites")
     .select("*")
     .eq("server_id", serverId)
     .eq("channel_id", channelId)
     .eq("creator_id", userId)
     .eq("is_permanent", false)
-    .maybeSingle();
+    .order("created_at", { ascending: false });
+  if (existingError) throw new Error(existingError.message);
+  const now = Date.now();
+  const existing = (existingRows ?? []).find((row) => {
+    if (row.expires_at && Date.parse(row.expires_at) <= now) return false;
+    if (row.max_uses != null && (row.uses ?? 0) >= row.max_uses) return false;
+    return true;
+  });
   if (existing) return existing;
 
   const code = makeInviteCode();

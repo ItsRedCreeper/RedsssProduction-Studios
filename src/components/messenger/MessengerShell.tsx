@@ -883,6 +883,8 @@ export function MessengerShell({
   const pinMutatedAtRef = useRef(new Map<string, number>());
   const pinToggleGenRef = useRef(new Map<string, number>());
   const memberNickAtRef = useRef(new Map<string, number>());
+  const memberTimeoutAtRef = useRef(new Map<string, number>());
+  const memberRoleAtRef = useRef(new Map<string, number>());
   const messageDeletedAtRef = useRef(new Map<string, number>());
   const voteMutatedAtRef = useRef(new Map<string, number>());
   const reactionMutatedAtRef = useRef(new Map<string, number>());
@@ -3417,15 +3419,20 @@ export function MessengerShell({
           if (leftAt >= memberFetchStarted) return [];
           const live = previous.get(row.user_id);
           const nickAt = memberNickAtRef.current.get(row.user_id) ?? 0;
+          const timeoutAt = memberTimeoutAtRef.current.get(row.user_id) ?? 0;
+          const roleAt = memberRoleAtRef.current.get(row.user_id) ?? 0;
           const keepLiveNick = !!live && nickAt >= memberFetchStarted;
+          const keepLiveTimeout = !!live && timeoutAt >= memberFetchStarted;
+          const keepLiveRoles = !!live && roleAt >= memberFetchStarted;
           return [
             {
               ...row,
               nickname: keepLiveNick ? live.nickname : row.nickname,
               joined_at: live?.joined_at ?? row.joined_at,
-              timed_out_until: live?.timed_out_until ?? row.timed_out_until ?? null,
-              roleIds:
-                live && live.roleIds.length > 0 ? live.roleIds : row.roleIds,
+              timed_out_until: keepLiveTimeout
+                ? (live.timed_out_until ?? null)
+                : (row.timed_out_until ?? null),
+              roleIds: keepLiveRoles ? live.roleIds : row.roleIds,
               username: live?.username || row.username,
               avatar_url: live?.avatar_url ?? row.avatar_url,
               status: live?.status ?? row.status,
@@ -3462,15 +3469,20 @@ export function MessengerShell({
           const memberProfile = profileMap.get(row.user_id);
           const joinedAt = memberJoinAtRef.current.get(row.user_id) ?? 0;
           const nickAt = memberNickAtRef.current.get(row.user_id) ?? 0;
+          const timeoutAt = memberTimeoutAtRef.current.get(row.user_id) ?? 0;
+          const roleAt = memberRoleAtRef.current.get(row.user_id) ?? 0;
           const keepLiveRoles =
-            joinedAt >= memberFetchStarted || live.roleIds.length > 0;
+            joinedAt >= memberFetchStarted || roleAt >= memberFetchStarted;
           return [
             {
               ...row,
               nickname:
                 nickAt >= memberFetchStarted ? live.nickname : row.nickname,
               joined_at: live.joined_at,
-              timed_out_until: live.timed_out_until ?? null,
+              timed_out_until:
+                timeoutAt >= memberFetchStarted
+                  ? (live.timed_out_until ?? null)
+                  : (row.timed_out_until ?? null),
               roleIds: keepLiveRoles ? live.roleIds : row.roleIds,
               username:
                 memberProfile?.username || live.username || "Unknown",
@@ -4008,14 +4020,17 @@ export function MessengerShell({
                   data.map((item) => [item.user_id, item.timed_out_until]),
                 );
                 setMembers((prev) =>
-                  prev.map((member) => ({
-                    ...member,
-                    timed_out_until: timeoutByUser.has(member.user_id)
-                      ? (timeoutByUser.get(member.user_id) ?? null)
-                      : member.user_id === user.id
-                        ? (member.timed_out_until ?? null)
-                        : null,
-                  })),
+                  prev.map((member) => {
+                    memberTimeoutAtRef.current.set(member.user_id, Date.now());
+                    return {
+                      ...member,
+                      timed_out_until: timeoutByUser.has(member.user_id)
+                        ? (timeoutByUser.get(member.user_id) ?? null)
+                        : member.user_id === user.id
+                          ? (member.timed_out_until ?? null)
+                          : null,
+                    };
+                  }),
                 );
               });
           },
@@ -4056,6 +4071,7 @@ export function MessengerShell({
               const roleIds = (rolesResult.data ?? []).map(
                 (r) => r.role_id as string,
               );
+              memberRoleAtRef.current.set(row.user_id!, Date.now());
               setMembers((prev) => {
                 if (prev.some((member) => member.user_id === row.user_id)) {
                   return prev.map((member) =>
@@ -4140,6 +4156,7 @@ export function MessengerShell({
 
     async function reloadRoles() {
       const requestId = ++rolesReloadRequest.current;
+      const roleFetchStarted = Date.now();
       const channelApplyId = ++channelApplySeqRef.current;
       const catalogApplyId = ++catalogApplySeqRef.current;
       const [roleResult, rolesTable, channelResult, categoryResult] =
@@ -4221,7 +4238,8 @@ export function MessengerShell({
       }
       setMembers((prev) =>
         prev.map((member) => {
-          if (!rolesByUser.has(member.user_id)) return member;
+          const roleAt = memberRoleAtRef.current.get(member.user_id) ?? 0;
+          if (roleAt >= roleFetchStarted) return member;
           const roleIds = [...new Set(rolesByUser.get(member.user_id) ?? [])];
           return { ...member, roleIds };
         }),
@@ -4252,7 +4270,13 @@ export function MessengerShell({
           table: "member_roles",
           filter: `server_id=eq.${serverId}`,
         },
-        () => {
+        (payload) => {
+          const row = (payload.new ?? payload.old) as {
+            user_id?: string;
+          } | null;
+          if (row?.user_id) {
+            memberRoleAtRef.current.set(row.user_id, Date.now());
+          }
           void reloadRoles();
         },
       )
@@ -7039,6 +7063,7 @@ export function MessengerShell({
             : member.user_id === selfId
               ? (member.timed_out_until ?? null)
               : null;
+          memberTimeoutAtRef.current.set(member.user_id, Date.now());
           if ((member.timed_out_until ?? null) === nextUntil) return member;
           changed = true;
           return { ...member, timed_out_until: nextUntil };
@@ -12093,6 +12118,10 @@ export function MessengerShell({
   }
 
   function openInvite() {
+    if (isTimedOut) {
+      setError("You are timed out.");
+      return;
+    }
     if (!canCreateInvites) {
       setError("You don't have permission to create invites.");
       return;
@@ -12661,7 +12690,9 @@ export function MessengerShell({
             }
             onSelectChannel={selectChannel}
             onInvite={
-              manageUiAllowed && canCreateInvites ? openInvite : undefined
+              manageUiAllowed && canCreateInvites && !isTimedOut
+                ? openInvite
+                : undefined
             }
             onSettings={
               manageUiAllowed && canOpenServerSettings
@@ -12775,7 +12806,9 @@ export function MessengerShell({
                     : []
                 }
                 onInvite={
-                  manageUiAllowed && canCreateInvites ? openInvite : undefined
+                  manageUiAllowed && canCreateInvites && !isTimedOut
+                    ? openInvite
+                    : undefined
                 }
                 onSettings={
                   manageUiAllowed && canOpenServerSettings

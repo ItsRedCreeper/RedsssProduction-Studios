@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 missed-call chrome, spoilers, pins, and mention chips)
+**Last updated:** 2026-12-25 (Pass 34 timeouts, role reloads, and invite gates)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -104,6 +104,10 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-89** | Med | Pin notices failed the system-message check and never appeared | Pin notices insert with `message_kind: 'text'`, the trigger also accepts `'default'`, and insert failures are logged |
 | **P34-90** | Med | Mention chips still matched mid-word `@` and `#` | Named mention chips require a start or non-word boundary, matching encode |
 | **P34-91** | Low | DM send wrote an unredacted inbox preview | Successful DM sends set the preview through the same spoiler-redacting helper as inbox loads |
+| **P34-92** | Med | Same-server member reloads kept a stale timeout and dropped the RPC snapshot | Timeout writes are stamped, and reloads apply the RPC timeout unless a live timeout write landed after fetch start |
+| **P34-93** | Med | Role reloads could wipe a grant or restore a revoke that landed during the fetch | `member_roles` writes are stamped, and a reload keeps live `roleIds` when that member changed after fetch start |
+| **P34-95** | Med | Timed-out members could still open Invite People and copy a permanent link | Invite People hides while timed out, and `openInvite()` refuses timeout |
+| **P34-96** | Med | Channel Invite People could reuse an expired invite or fail on duplicate rows | Channel invite lookup keeps only still-valid rows and mints a new never-expiring invite when none remain |
 
 ## Pass 33
 
