@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-21 (Pass 34 inbound-ignore reply notifications)
+**Last updated:** 2026-12-25 (Pass 34 inbound-ignore DM reads and profile tag insert lock)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -33,6 +33,10 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-18** | Low | Phone sheet stayed open when reselecting the current chat | `selectChannel` and `selectThread` close the mobile list even when the selection does not change |
 | **P34-19** | Low | Mobile site menu and voice menu could open together | Opening either menu closes the other |
 | **P34-20** | High | 1:1 reply notifications stayed on the bell after the peer ignored you and opened an unavailable chat | DM mention/reply visibility and ignore cleanup hide those rows, the bell skips inbound ignorers, and notification clicks refuse blocked or ignored 1:1s |
+| **P34-21** | High | 1:1 DM history and last-message reads still succeeded after inbound ignore | SELECT and DELETE use either-side ignore without treating a closed DM as hidden history |
+| **P34-22** | High | 1:1 DM attachment signing still used block-only checks | Scoped, legacy, and forwarded DM attachment reads use the same either-side ignore helper |
+| **P34-23** | Med | A client could unhide a 1:1 after inbound ignore | Participant updates reject `hidden = false` when the 1:1 peer is blocked or ignored either way |
+| **P34-24** | Med | A missing profile INSERT could forge Pioneer or Funder tags | BEFORE INSERT forces `profile_tags` to `{}` unless the tag-grant bypass is set |
 
 ## Pass 33
 
