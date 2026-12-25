@@ -186,6 +186,7 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-171** | Med | Screen-quality restart cleared `screen_on` | Screen-off is ignored while a quality restart is pending, and heartbeat keeps `screen_on` during that restart |
 | **P35-172** | Med | Off-server Speak/CONNECT/VIEW wakes missed category overrides | Voice permission wakes also listen to `channel_categories` for the seated server |
 | **P35-173** | Med | Roster broadcast remove could be undone by an in-flight snapshot | A remove refetch that finds no seat stamps a leave tombstone before dropping the local row |
+| **P35-174** | High | Failed or cancelled call joins deleted the seat without dropping the LiveKit token | Abandoned call joins remove the seat first, then `/api/livekit/disconnect` |
 
 ## Pass 34
 

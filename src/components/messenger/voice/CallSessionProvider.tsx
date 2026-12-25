@@ -807,6 +807,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       const joinStillOwns = () =>
         connectionRef.current?.conversationId === args.conversationId ||
         joiningConversationIdRef.current === args.conversationId;
+      const dropAbandonedCallJoin = async () => {
+        if (joinStillOwns()) return;
+        await removeSelfPresence(args.conversationId);
+        await disconnectLiveKitRoom(callRoomName(args.conversationId));
+      };
       let peersLive = false;
       const session = new LiveKitMediaSession({
         onPeerJoined: (peerId) => {
@@ -990,9 +995,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         }
         if (gen !== sessionGenRef.current) {
           // Only keep the seat if a newer join is targeting this exact same conversation.
-          if (!joinStillOwns()) {
-            await removeSelfPresence(args.conversationId);
-          }
+          await dropAbandonedCallJoin();
           await session.dispose();
           if (sessionRef.current === session) sessionRef.current = null;
           return false;
@@ -1002,9 +1005,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         );
         if (gen !== sessionGenRef.current) {
           // Only keep the seat if a newer join is targeting this exact same conversation.
-          if (!joinStillOwns()) {
-            await removeSelfPresence(args.conversationId);
-          }
+          await dropAbandonedCallJoin();
           await session.dispose();
           if (sessionRef.current === session) sessionRef.current = null;
           return false;
@@ -1012,9 +1013,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         await session.connect({ url, token, identity: user.id });
         if (gen !== sessionGenRef.current) {
           // Only keep the seat if a newer join is targeting this exact same conversation.
-          if (!joinStillOwns()) {
-            await removeSelfPresence(args.conversationId);
-          }
+          await dropAbandonedCallJoin();
           await session.dispose();
           if (sessionRef.current === session) sessionRef.current = null;
           return false;
@@ -1029,9 +1028,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         }
         if (gen !== sessionGenRef.current) {
           // Only keep the seat if a newer join is targeting this exact same conversation.
-          if (!joinStillOwns()) {
-            await removeSelfPresence(args.conversationId);
-          }
+          await dropAbandonedCallJoin();
           await session.dispose();
           if (sessionRef.current === session) sessionRef.current = null;
           return false;
@@ -1047,6 +1044,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         }
         if (gen === sessionGenRef.current || !joinStillOwns()) {
           await removeSelfPresence(args.conversationId);
+          await disconnectLiveKitRoom(callRoomName(args.conversationId));
         }
         await session.dispose();
         if (sessionRef.current === session) sessionRef.current = null;
@@ -1059,9 +1057,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
 
       if (gen !== sessionGenRef.current) {
-        if (!joinStillOwns()) {
-          await removeSelfPresence(args.conversationId);
-        }
+        await dropAbandonedCallJoin();
         await session.dispose();
         if (sessionRef.current === session) sessionRef.current = null;
         return false;
@@ -1077,9 +1073,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           .eq("conversation_id", args.conversationId);
         if (gen !== sessionGenRef.current) {
           // Only keep the seat if a newer join is targeting this exact same conversation.
-          if (!joinStillOwns()) {
-            await removeSelfPresence(args.conversationId);
-          }
+          await dropAbandonedCallJoin();
           await session.dispose();
           if (sessionRef.current === session) sessionRef.current = null;
           return false;
@@ -1319,7 +1313,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           setOutgoing(null);
         }
         if (joined) await leaveCall();
-        else await removeSelfPresence(args.conversationId);
+        else {
+          await removeSelfPresence(args.conversationId);
+          await disconnectLiveKitRoom(callRoomName(args.conversationId));
+        }
         return false;
       }
       // Re-check block after connect latency (peer may have blocked mid-join).
