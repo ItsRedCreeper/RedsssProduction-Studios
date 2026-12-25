@@ -275,6 +275,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const screenSharingRef = useRef(false);
   const cameraQualityPendingRef = useRef(false);
   const screenQualityPendingRef = useRef(false);
+  const setCameraQualityRef = useRef<(quality: CameraQualityId) => Promise<void>>(
+    async () => {},
+  );
+  const setScreenQualityRef = useRef<(quality: ScreenQualityId) => Promise<void>>(
+    async () => {},
+  );
   const micLostRef = useRef(false);
   const persistMediaFlagsRef = useRef<
     ((camera: boolean, screen: boolean) => Promise<void>) | null
@@ -1800,9 +1806,16 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         sessionRef.current?.setMuted(true);
       } else if (muteLinkedRef.current) {
         muteLinkedRef.current = false;
-        setMuted(false);
-        mutedRef.current = false;
-        sessionRef.current?.setMuted(false);
+        if (micLostRef.current || !sessionRef.current?.hasLiveMicrophone()) {
+          micLostRef.current = true;
+          setMuted(true);
+          mutedRef.current = true;
+          sessionRef.current?.setMuted(true);
+        } else {
+          setMuted(false);
+          mutedRef.current = false;
+          sessionRef.current?.setMuted(false);
+        }
       }
       // else: was muted before deafen — stay muted
       return next;
@@ -1866,8 +1879,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         return;
       }
       const activeSession = sessionRef.current;
+      const startedQuality = mediaQualityRef.current.cameraQuality;
       const stream = await activeSession.setCameraEnabled(true, {
-        quality: mediaQualityRef.current.cameraQuality,
+        quality: startedQuality,
       });
       if (!stream) {
         setMicError("Camera failed to start.");
@@ -1880,6 +1894,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       setMicError(null);
       cameraOnRef.current = true;
       await persistMediaFlags(true, screenSharingRef.current);
+      if (mediaQualityRef.current.cameraQuality !== startedQuality) {
+        void setCameraQualityRef.current(mediaQualityRef.current.cameraQuality);
+      }
     } finally {
       cameraStartPendingRef.current = false;
     }
@@ -1900,8 +1917,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     screenSharePendingRef.current = true;
     try {
       const activeSession = sessionRef.current;
+      const startedQuality = mediaQualityRef.current.screenQuality;
       const stream = await activeSession.setScreenShareEnabled(true, {
-        quality: mediaQualityRef.current.screenQuality,
+        quality: startedQuality,
       });
       if (!stream) return;
       if (sessionRef.current !== activeSession || !connectionRef.current) {
@@ -1912,6 +1930,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       setMicError(null);
       screenSharingRef.current = true;
       await persistMediaFlags(cameraOnRef.current, true);
+      if (mediaQualityRef.current.screenQuality !== startedQuality) {
+        void setScreenQualityRef.current(mediaQualityRef.current.screenQuality);
+      }
     } finally {
       screenSharePendingRef.current = false;
     }
@@ -2007,6 +2028,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     },
     [mediaQuality, persistMediaFlags],
   );
+  setCameraQualityRef.current = setCameraQuality;
+  setScreenQualityRef.current = setScreenQuality;
 
   const watchConversation = useCallback((conversationId: string | null) => {
     setWatchId(conversationId);

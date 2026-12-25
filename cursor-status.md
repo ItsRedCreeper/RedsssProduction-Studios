@@ -115,6 +115,10 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-100** | High | Minimized mini still treated the hidden timeline as viewed | Minimized mini skips auto-mark-read and counts live inserts as unread until restore |
 | **P35-101** | Med | Minimized mini still burned `?msg=` and in-progress jumps | Jump handling pauses while mini is minimized and retries on restore |
 | **P35-102** | Med | Minimize could leave a late messenger activity write in place | Activity writes are sequenced, and a stale completion republishes the latest activity |
+| **P35-103** | Med | Device fallback prefs were overwritten from localStorage | Fallback device ids persist before the prefs event, and same-tab listeners keep the in-memory snapshot |
+| **P35-104** | High | Voice heartbeat could republish `camera_on` after Speak revoke during a quality restart | Heartbeat camera flags stay off while Speak is locked, and Speak lock clears the quality-pending flag |
+| **P35-105** | Med | Camera or screen quality changes during start were ignored | A successful camera or share start reapplies the latest selected quality |
+| **P35-106** | Med | Undeafen could unmute after mic loss | Linked undeafen stays muted until a live local mic track is present |
 
 ## Pass 34
 

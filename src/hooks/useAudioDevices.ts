@@ -159,11 +159,14 @@ export function useAudioDevices() {
       };
       emitAudioPrefs();
     }
+    function onPrefsEvent() {
+      emitAudioPrefs();
+    }
     window.addEventListener("storage", onStorage);
-    window.addEventListener(AUDIO_PREFS_EVENT, onStorage);
+    window.addEventListener(AUDIO_PREFS_EVENT, onPrefsEvent);
     return () => {
       window.removeEventListener("storage", onStorage);
-      window.removeEventListener(AUDIO_PREFS_EVENT, onStorage);
+      window.removeEventListener(AUDIO_PREFS_EVENT, onPrefsEvent);
     };
   }, []);
 
@@ -196,7 +199,7 @@ export function useAudioDevices() {
         if (storedInput !== currentInput) writeAudioPrefs({ inputDeviceId: storedInput });
       } else {
         const next = resolveSelection("", nextInputs, "input");
-        if (!storedInput && next) writeStored(INPUT_KEY, next);
+        if (next) writeStored(INPUT_KEY, next);
         writeAudioPrefs({ inputDeviceId: next || storedInput });
       }
       const currentOutput = getAudioPrefsSnapshot().outputDeviceId;
@@ -210,7 +213,7 @@ export function useAudioDevices() {
         }
       } else {
         const next = resolveSelection("", nextOutputs, "output");
-        if (!storedOutput && next) writeStored(OUTPUT_KEY, next);
+        if (next) writeStored(OUTPUT_KEY, next);
         writeAudioPrefs({ outputDeviceId: next || storedOutput });
       }
       setReady(true);

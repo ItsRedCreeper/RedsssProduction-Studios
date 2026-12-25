@@ -132,6 +132,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const cameraQualityPendingRef = useRef(false);
   const cameraStartPendingRef = useRef(false);
   const screenQualityPendingRef = useRef(false);
+  const setCameraQualityRef = useRef<(quality: CameraQualityId) => Promise<void>>(
+    async () => {},
+  );
+  const setScreenQualityRef = useRef<(quality: ScreenQualityId) => Promise<void>>(
+    async () => {},
+  );
   const broadcastRef = useRef<ReturnType<ReturnType<typeof createClient>["channel"]> | null>(
     null,
   );
@@ -1166,8 +1172,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         setMicError("You don't have permission to turn on your camera.");
         return;
       }
+      const startedQuality = mediaQualityRef.current.cameraQuality;
       const stream = await session.setCameraEnabled(true, {
-        quality: mediaQualityRef.current.cameraQuality,
+        quality: startedQuality,
       });
       if (!stream) {
         setMicError("Camera failed to start.");
@@ -1180,6 +1187,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       setMicError(null);
       cameraOnRef.current = true;
       await persistMediaFlags(true, screenSharingRef.current);
+      if (mediaQualityRef.current.cameraQuality !== startedQuality) {
+        void setCameraQualityRef.current(mediaQualityRef.current.cameraQuality);
+      }
     } finally {
       cameraStartPendingRef.current = false;
     }
@@ -1205,8 +1215,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     if (screenSharePendingRef.current) return;
     screenSharePendingRef.current = true;
     try {
+      const startedQuality = mediaQualityRef.current.screenQuality;
       const stream = await session.setScreenShareEnabled(true, {
-        quality: mediaQualityRef.current.screenQuality,
+        quality: startedQuality,
       });
       if (!stream) return;
       if (speakLockedRef.current || !connectionRef.current) {
@@ -1217,6 +1228,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       setMicError(null);
       screenSharingRef.current = true;
       await persistMediaFlags(cameraOnRef.current, true);
+      if (mediaQualityRef.current.screenQuality !== startedQuality) {
+        void setScreenQualityRef.current(mediaQualityRef.current.screenQuality);
+      }
     } finally {
       screenSharePendingRef.current = false;
     }
@@ -1296,6 +1310,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       screenQualityPendingRef.current;
     cameraOnRef.current = false;
     screenSharingRef.current = false;
+    cameraQualityPendingRef.current = false;
+    screenQualityPendingRef.current = false;
     if (hadCamera) {
       await session.setCameraEnabled(false);
     }
@@ -1359,6 +1375,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     },
     [mediaQuality, persistMediaFlags],
   );
+  setCameraQualityRef.current = setCameraQuality;
+  setScreenQualityRef.current = setScreenQuality;
 
   const toggleDeafen = useCallback(() => {
     if (deafenedRef.current) {
@@ -1366,8 +1384,17 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       if (muteLinkedRef.current) {
         setMuteLinked(false);
         muteLinkedRef.current = false;
-        // Stay muted when Speak is locked; only clear deafen+linked mute.
-        void persistFlags(speakLockedRef.current, false);
+        // Stay muted when Speak is locked or the mic is gone.
+        if (speakLockedRef.current || micLostRef.current) {
+          void persistFlags(true, false);
+          return;
+        }
+        if (!sessionRef.current?.hasLiveMicrophone()) {
+          micLostRef.current = true;
+          void persistFlags(true, false);
+          return;
+        }
+        void persistFlags(false, false);
         return;
       }
       void persistFlags(mutedRef.current, false);
@@ -1667,7 +1694,9 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         .from("voice_states")
         .update({
           updated_at: updatedAt,
-          camera_on: cameraOnRef.current || cameraQualityPendingRef.current,
+          camera_on:
+            !speakLockedRef.current &&
+            (cameraOnRef.current || cameraQualityPendingRef.current),
           screen_on: screenSharingRef.current,
         })
         .eq("user_id", userId)
@@ -2182,7 +2211,16 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       } else if (muteLinkedRef.current) {
         muteLinkedRef.current = false;
         setMuteLinked(false);
-        void persistFlags(speakLockedRef.current, false);
+        if (
+          speakLockedRef.current ||
+          micLostRef.current ||
+          !sessionRef.current?.hasLiveMicrophone()
+        ) {
+          micLostRef.current = true;
+          void persistFlags(true, false);
+        } else {
+          void persistFlags(false, false);
+        }
       } else {
         void persistFlags(mutedRef.current, false);
       }
