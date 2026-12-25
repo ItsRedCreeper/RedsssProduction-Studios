@@ -769,6 +769,7 @@ export function MessageComposer({
             >
               <button
                 type="button"
+                disabled={sending}
                 onClick={() => onReplyPingChange(!replyPing)}
                 className={`rounded-md px-2 py-1 text-[11px] font-semibold ${
                   replyPing
@@ -784,6 +785,7 @@ export function MessageComposer({
           <HoverTip label="Cancel Reply" delayMs={40}>
             <button
               type="button"
+              disabled={sending}
               onClick={onCancelReply}
               className="rounded-md p-1 text-[var(--ms-text-muted)] hover:bg-white/10 hover:text-white"
               aria-label="Cancel reply"
@@ -1192,6 +1194,7 @@ export function MessageComposer({
                 if (
                   event.key === "Escape" &&
                   replying &&
+                  !sending &&
                   !composerDraftHasContent(draft) &&
                   pendingFiles.length === 0
                 ) {

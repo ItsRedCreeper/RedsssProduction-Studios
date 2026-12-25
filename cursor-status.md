@@ -83,6 +83,9 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-68** | High | Mid-word mentions still encoded after non-ASCII or invisible characters | Encode, chips, strip, and notify treat letters, numbers, `_`, and default-ignorables as word characters |
 | **P35-69** | High | Mention and reply notification previews still decoded hidden user names | Previews expand a user token only when the recipient may see that member |
 | **P35-70** | High | Polls skipped mention encode, notify, and `@everyone` strip | Poll question and options encode and strip like messages, and notify scans the stored poll text |
+| **P35-71** | High | Closing mini during the pre-send GIF wait could restore the draft and double-post | Mini registers the in-flight send as soon as the lock is taken and holds Sending until that send settles |
+| **P35-72** | High | History and reconnect merges could keep an optimistic temp beside the saved row | Timeline merges drop a temp once the matching saved message is present |
+| **P35-73** | Med | Reply cancel stayed live during send and the stale reply was still posted | Sends snapshot reply and ping at lock time, reply controls stay disabled while sending, and reply clears only if it still matches that snapshot |
 
 ## Pass 34
 
