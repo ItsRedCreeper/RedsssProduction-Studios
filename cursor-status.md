@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 server-switch chrome and pending menu gates)
+**Last updated:** 2026-12-25 (Pass 34 Server Settings timeout, catalog, and overview locks)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -129,6 +129,11 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-116** | Med | Open-call realtime had no `CHANNEL_ERROR` recovery | `dm-call-open` remounts after channel errors with a 5s debounce, and inbox/ctrl remounts use the same backoff |
 | **P34-117** | Med | A transient ignore RPC error hung up live 1:1 calls | Ignore RPC errors temp-mute and keep the call; hangup only happens when the check succeeds and returns ignored |
 | **P34-118** | High | Switching servers or going Home kept the previous server’s roles, members, and view-as state | Chrome clears immediately on server change or Home, and Settings, Invite, Create, and the phone server menu stay gated while the new server is pending |
+| **P34-119** | High | Timed-out channel and category permission editors stayed writable | Permissions hide while timed out, overwrite toggles disable, and rename, delete, and permission panels close |
+| **P34-120** | High | Opening Server Settings could overwrite a newer roles, invites, assets, AutoMod, or bans catalog | The open load ignores a catalog slice after a local write or newer role reload, catalog writes wait for the first load, and ban profiles recheck cancel |
+| **P34-121** | Med | Create Channel defaulted to No category for non-owners before manageable categories loaded | The default waits for roles and fully manageable category ids, then picks the first category the actor can fully manage |
+| **P34-122** | Med | Overview could save stale server name, description, and discoverable flag after a live update | A clean form rebases from the live server row, and save re-reads that row and refuses if it moved under a dirty draft |
+| **P34-123** | Med | Opening settings while timed out still tried to mint the permanent invite | Permanent invite mint skips while writes are locked and retries after the timeout ends |
 
 ## Pass 33
 

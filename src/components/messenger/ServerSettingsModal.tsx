@@ -267,6 +267,9 @@ export function ServerSettingsModal({
   const [manageableCategoryIds, setManageableCategoryIds] = useState<Set<string>>(
     new Set(),
   );
+  const [manageableCategoriesReady, setManageableCategoriesReady] =
+    useState(false);
+  const [settingsCatalogReady, setSettingsCatalogReady] = useState(false);
   const [inviteExpiryHours, setInviteExpiryHours] = useState<number | "never">(
     168,
   );
@@ -277,8 +280,22 @@ export function ServerSettingsModal({
   const [emojiBusy, setEmojiBusy] = useState(false);
   const emojiFileRef = useRef<HTMLInputElement | null>(null);
   const creatingInvite = useRef(false);
+  const catalogEpochRef = useRef({
+    roles: 0,
+    invites: 0,
+    emojis: 0,
+    stickers: 0,
+    automod: 0,
+    bans: 0,
+  });
 
   const writesLocked = isTimedOut && !isOwner;
+  const writesLockedRef = useRef(writesLocked);
+  writesLockedRef.current = writesLocked;
+
+  function bumpCatalog(slice: keyof typeof catalogEpochRef.current) {
+    catalogEpochRef.current[slice] += 1;
+  }
   const canEditOverview = isOwner || canManageServer;
   const actorPerms = isOwner
     ? (Object.fromEntries(
@@ -379,9 +396,14 @@ export function ServerSettingsModal({
   }, [transferOpen]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setSettingsCatalogReady(false);
+      return;
+    }
     const supabase = createClient();
     let cancelled = false;
+    const startedEpoch = { ...catalogEpochRef.current };
+    setSettingsCatalogReady(false);
 
     async function load() {
       const [
@@ -426,18 +448,24 @@ export function ServerSettingsModal({
         ]);
       if (cancelled) return;
       if (rolesResult.error) setError(rolesResult.error.message);
-      else {
+      else if (catalogEpochRef.current.roles === startedEpoch.roles) {
         const next = [...(rolesResult.data ?? [])].sort(compareRolePositionDesc);
         setRoles(next);
         onRolesChanged?.(next);
       }
       if (invitesResult.error) setError(invitesResult.error.message);
       if (emojiResult.error) setError(emojiResult.error.message);
-      else setServerEmojis((emojiResult.data as ServerEmoji[]) ?? []);
+      else if (catalogEpochRef.current.emojis === startedEpoch.emojis) {
+        setServerEmojis((emojiResult.data as ServerEmoji[]) ?? []);
+      }
       if (stickersResult.error) setError(stickersResult.error.message);
-      else setServerStickers((stickersResult.data as ServerSticker[]) ?? []);
+      else if (catalogEpochRef.current.stickers === startedEpoch.stickers) {
+        setServerStickers((stickersResult.data as ServerSticker[]) ?? []);
+      }
       if (automodResult.error) setError(automodResult.error.message);
-      else setAutomodRules((automodResult.data as AutomodRuleRow[]) ?? []);
+      else if (catalogEpochRef.current.automod === startedEpoch.automod) {
+        setAutomodRules((automodResult.data as AutomodRuleRow[]) ?? []);
+      }
       if (!bansResult.error) {
         const rows = bansResult.data ?? [];
         const ids = rows.map((row) => row.user_id);
@@ -447,19 +475,30 @@ export function ServerSettingsModal({
             .from("profiles")
             .select("id, username")
             .in("id", ids);
+          if (cancelled) return;
           for (const profile of profiles ?? []) {
             names[profile.id] = profile.username;
           }
         }
-        setBans(
-          rows.map((row) => ({
-            ...row,
-            username: names[row.user_id],
-          })),
-        );
+        if (
+          !cancelled &&
+          catalogEpochRef.current.bans === startedEpoch.bans
+        ) {
+          setBans(
+            rows.map((row) => ({
+              ...row,
+              username: names[row.user_id],
+            })),
+          );
+        }
       }
       let loadedInvites = invitesResult.data ?? [];
-      if (!invitesResult.error) setInvites(loadedInvites);
+      if (
+        !invitesResult.error &&
+        catalogEpochRef.current.invites === startedEpoch.invites
+      ) {
+        setInvites(loadedInvites);
+      }
 
       // Ensure the single permanent invite exists for older servers.
       const permanent = loadedInvites.find(
@@ -467,6 +506,7 @@ export function ServerSettingsModal({
       );
       if (
         (isOwner || canCreateInvites) &&
+        !writesLockedRef.current &&
         !invitesResult.error &&
         !permanent &&
         !creatingInvite.current
@@ -488,8 +528,12 @@ export function ServerSettingsModal({
             .select("*")
             .single();
           if (!cancelled && !insertError && data) {
-            loadedInvites = [data, ...loadedInvites];
-            setInvites(loadedInvites);
+            bumpCatalog("invites");
+            setInvites((prev) =>
+              prev.some((invite) => invite.id === data.id)
+                ? prev
+                : [data, ...prev],
+            );
           } else if (!cancelled && insertError) {
             const duplicate =
               insertError.code === "23505" ||
@@ -505,8 +549,12 @@ export function ServerSettingsModal({
                 .is("channel_id", null)
                 .maybeSingle();
               if (!cancelled && raced) {
-                loadedInvites = [raced, ...loadedInvites];
-                setInvites(loadedInvites);
+                bumpCatalog("invites");
+                setInvites((prev) =>
+                  prev.some((invite) => invite.id === raced.id)
+                    ? prev
+                    : [raced, ...prev],
+                );
               } else if (!cancelled) {
                 setError(insertError.message);
               }
@@ -518,19 +566,27 @@ export function ServerSettingsModal({
           creatingInvite.current = false;
         }
       }
+      if (!cancelled) setSettingsCatalogReady(true);
     }
 
     void load();
     return () => {
       cancelled = true;
     };
-  }, [open, server.id, userId]);
+  }, [open, server.id, userId, writesLocked, isOwner, canCreateInvites]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setManageableCategoriesReady(false);
+      return;
+    }
     let cancelled = false;
+    setManageableCategoriesReady(false);
     void loadFullyManageableCategoryIds(server.id).then((ids) => {
-      if (!cancelled) setManageableCategoryIds(ids);
+      if (!cancelled) {
+        setManageableCategoryIds(ids);
+        setManageableCategoriesReady(true);
+      }
     });
     return () => {
       cancelled = true;
@@ -564,6 +620,7 @@ export function ServerSettingsModal({
               if (cancelled || currentRequest !== requestId) return;
               if (rolesError || !data) return;
               const next = [...data].sort(compareRolePositionDesc);
+              bumpCatalog("roles");
               setRoles(next);
               onRolesChanged?.(next);
             });
@@ -580,6 +637,40 @@ export function ServerSettingsModal({
     name.trim() !== server.name ||
     (description.trim() || "") !== (server.description?.trim() || "") ||
     isPublic !== server.is_public;
+  const overviewBaseRef = useRef({
+    name: server.name,
+    description: server.description ?? "",
+    isPublic: server.is_public,
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    overviewBaseRef.current = {
+      name: server.name,
+      description: server.description ?? "",
+      isPublic: server.is_public,
+    };
+  }, [open, server.id]);
+
+  useEffect(() => {
+    if (!open) return;
+    const baseline = overviewBaseRef.current;
+    const formClean =
+      name.trim() === baseline.name.trim() &&
+      (description.trim() || "") === (baseline.description.trim() || "") &&
+      isPublic === baseline.isPublic;
+    if (!formClean) return;
+    setName(server.name);
+    setDescription(server.description ?? "");
+    setIsPublic(server.is_public);
+    overviewBaseRef.current = {
+      name: server.name,
+      description: server.description ?? "",
+      isPublic: server.is_public,
+    };
+    // Rebase only when the live server row moves under a clean form.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, server.name, server.description, server.is_public]);
 
   function requestClose() {
     if (overviewDirty) {
@@ -605,6 +696,9 @@ export function ServerSettingsModal({
       setChannelCategoryId("");
       return;
     }
+    const defaultsReady =
+      isOwner || (settingsCatalogReady && manageableCategoriesReady);
+    if (!defaultsReady) return;
     const firstManageable = [...categories]
       .sort(byPosition)
       .find((category) => canFullyManageCategory(category.id));
@@ -619,7 +713,25 @@ export function ServerSettingsModal({
     ) {
       setChannelCategoryId(firstManageable?.id ?? "");
     }
-  }, [open, categories, channelCategoryId]);
+  }, [
+    open,
+    categories,
+    channelCategoryId,
+    isOwner,
+    settingsCatalogReady,
+    manageableCategoriesReady,
+    roles,
+    manageableCategoryIds,
+    writesLocked,
+  ]);
+
+  useEffect(() => {
+    if (!writesLocked) return;
+    setEditingChannelId(null);
+    setConfirmChannelId(null);
+    setPermsChannelId(null);
+    setPermsCategoryId(null);
+  }, [writesLocked]);
 
   useEffect(() => {
     if (!open || roles.length === 0) return;
@@ -635,6 +747,12 @@ export function ServerSettingsModal({
   function rejectIfWritesLocked() {
     if (!writesLocked) return false;
     setError("You are timed out in this server.");
+    return true;
+  }
+
+  function rejectIfCatalogPending() {
+    if (settingsCatalogReady) return false;
+    setError("Settings are still loading.");
     return true;
   }
 
@@ -657,6 +775,27 @@ export function ServerSettingsModal({
     setSaving(true);
     setError(null);
     const supabase = createClient();
+    const { data: liveServer, error: liveError } = await supabase
+      .from("servers")
+      .select("*")
+      .eq("id", server.id)
+      .maybeSingle();
+    if (liveError || !liveServer) {
+      setSaving(false);
+      setError(liveError?.message ?? "Could not save server.");
+      return;
+    }
+    const baseline = overviewBaseRef.current;
+    if (
+      liveServer.name !== baseline.name ||
+      (liveServer.description ?? "") !== (baseline.description ?? "") ||
+      Boolean(liveServer.is_public) !== baseline.isPublic
+    ) {
+      onServerUpdated(liveServer);
+      setSaving(false);
+      setError("This server changed. Review the latest details and save again.");
+      return;
+    }
     const { data, error: updateError } = await supabase
       .from("servers")
       .update({
@@ -672,6 +811,11 @@ export function ServerSettingsModal({
       setError(updateError?.message ?? "Could not save server.");
       return;
     }
+    overviewBaseRef.current = {
+      name: data.name,
+      description: data.description ?? "",
+      isPublic: data.is_public,
+    };
     onServerUpdated(data);
   }
 
@@ -929,6 +1073,7 @@ export function ServerSettingsModal({
       setError("You are timed out in this server.");
       return;
     }
+    if (rejectIfCatalogPending()) return;
     const trimmed = roleName.trim();
     if (trimmed.length < ROLE_NAME_MIN) {
       setError(`Role name must be at least ${ROLE_NAME_MIN} characters.`);
@@ -971,6 +1116,7 @@ export function ServerSettingsModal({
         : role,
     );
     const next = [...bumped, createdRole].sort(compareRolePositionDesc);
+    bumpCatalog("roles");
     setRoles(next);
     onRolesChanged?.(next);
     setRoleName("");
@@ -985,6 +1131,7 @@ export function ServerSettingsModal({
     nextHoist: boolean,
   ) {
     if (rejectIfWritesLocked()) return;
+    if (rejectIfCatalogPending()) return;
     if (
       !canManageRoleTarget(roles, actorRoleIds, role, { isOwner })
     ) {
@@ -1056,6 +1203,7 @@ export function ServerSettingsModal({
       const next = roles
         .map((item) => (item.id === liveRole.id ? (liveRole as Role) : item))
         .sort(compareRolePositionDesc);
+      bumpCatalog("roles");
       setRoles(next);
       onRolesChanged?.(next);
       setError("This role changed. Review it and save again.");
@@ -1079,12 +1227,14 @@ export function ServerSettingsModal({
     const next = roles
       .map((item) => (item.id === role.id ? data : item))
       .sort(compareRolePositionDesc);
+    bumpCatalog("roles");
     setRoles(next);
     onRolesChanged?.(next);
   }
 
   async function moveRole(roleId: string, direction: -1 | 1) {
     if (rejectIfWritesLocked()) return;
+    if (rejectIfCatalogPending()) return;
     // Display is highest-first; direction -1 = move up in list = higher position.
     // Discord: @everyone / default Member stays pinned at the bottom.
     const ordered = [...roles].sort(compareRolePositionDesc);
@@ -1121,12 +1271,14 @@ export function ServerSettingsModal({
     const byId = new Map(roles.map((role) => [role.id, role]));
     for (const row of swapped) byId.set(row.id, row);
     const next = [...byId.values()].sort(compareRolePositionDesc);
+    bumpCatalog("roles");
     setRoles(next);
     onRolesChanged?.(next);
   }
 
   async function deleteRole(roleId: string) {
     if (rejectIfWritesLocked()) return;
+    if (rejectIfCatalogPending()) return;
     const target = roles.find((role) => role.id === roleId);
     if (target?.is_default) {
       setError("The @everyone role cannot be deleted.");
@@ -1151,6 +1303,7 @@ export function ServerSettingsModal({
       return;
     }
     const next = roles.filter((role) => role.id !== roleId);
+    bumpCatalog("roles");
     setRoles(next);
     onRolesChanged?.(next);
     onMembersChanged(
@@ -1348,6 +1501,7 @@ export function ServerSettingsModal({
 
   async function banMember(memberId: string) {
     if (rejectIfWritesLocked()) return;
+    if (rejectIfCatalogPending()) return;
     if (!canBanMembers && !isOwner) return;
     if (memberId === server.owner_id || memberId === userId) return;
     const target = members.find((member) => member.user_id === memberId);
@@ -1411,6 +1565,7 @@ export function ServerSettingsModal({
       .eq("user_id", memberId);
     setSaving(false);
     onMembersChanged(members.filter((member) => member.user_id !== memberId));
+    bumpCatalog("bans");
     setBans((prev) => [
       {
         user_id: memberId,
@@ -1429,6 +1584,7 @@ export function ServerSettingsModal({
 
   async function unbanMember(memberId: string) {
     if (rejectIfWritesLocked()) return;
+    if (rejectIfCatalogPending()) return;
     if (!canBanMembers && !isOwner) return;
     const ban = bans.find((row) => row.user_id === memberId);
     if (ban && !canUnbanRow(ban)) {
@@ -1447,12 +1603,14 @@ export function ServerSettingsModal({
       setError(deleteError?.message ?? "Could not remove that ban.");
       return;
     }
+    bumpCatalog("bans");
     setBans((prev) => prev.filter((ban) => ban.user_id !== memberId));
   }
 
   async function createTimedInvite(event: FormEvent) {
     event.preventDefault();
     if (rejectIfWritesLocked()) return;
+    if (rejectIfCatalogPending()) return;
     if (!canCreateInvites && !isOwner) return;
     if (server.invites_paused) {
       setError("Invites are paused for this server.");
@@ -1486,11 +1644,13 @@ export function ServerSettingsModal({
       setError(insertError?.message ?? "Could not create invite.");
       return;
     }
+    bumpCatalog("invites");
     setInvites((prev) => [data, ...prev]);
     setInviteMaxUses("");
   }
 
   async function deleteInvite(inviteId: string) {
+    if (rejectIfCatalogPending()) return;
     const invite = invites.find((row) => row.id === inviteId);
     if (invite && !canDeleteInviteRow(invite)) {
       setError("You can only revoke invites you created.");
@@ -1511,6 +1671,7 @@ export function ServerSettingsModal({
       setError("Could not revoke invite (permission denied or already removed).");
       return;
     }
+    bumpCatalog("invites");
     setInvites((prev) => prev.filter((invite) => invite.id !== inviteId));
   }
 
@@ -2128,6 +2289,7 @@ export function ServerSettingsModal({
   async function uploadServerEmoji(event: FormEvent) {
     event.preventDefault();
     if (rejectIfWritesLocked()) return;
+    if (rejectIfCatalogPending()) return;
     if (!canManageEmojis) {
       setError("You don't have permission to manage emojis.");
       return;
@@ -2202,6 +2364,7 @@ export function ServerSettingsModal({
       setError(insertError?.message ?? "Could not save emoji.");
       return;
     }
+    bumpCatalog("emojis");
     setServerEmojis((prev) =>
       [...prev, data as ServerEmoji].sort((a, b) => a.name.localeCompare(b.name)),
     );
@@ -2213,6 +2376,7 @@ export function ServerSettingsModal({
 
   async function deleteServerEmoji(emoji: ServerEmoji) {
     if (rejectIfWritesLocked()) return;
+    if (rejectIfCatalogPending()) return;
     if (!canManageEmojis) {
       setError("You don't have permission to manage emojis.");
       return;
@@ -2239,6 +2403,7 @@ export function ServerSettingsModal({
     if (pathMatch?.[1]) {
       void supabase.storage.from("server-emojis").remove([decodeURIComponent(pathMatch[1])]);
     }
+    bumpCatalog("emojis");
     setServerEmojis((prev) => prev.filter((row) => row.id !== emoji.id));
     // Drop cached render so deleted IDs don't keep showing in messages/picker.
     invalidateEmojiCache(emoji.id);
@@ -2249,6 +2414,7 @@ export function ServerSettingsModal({
   async function uploadServerSticker(event: FormEvent) {
     event.preventDefault();
     if (rejectIfWritesLocked()) return;
+    if (rejectIfCatalogPending()) return;
     if (!canManageEmojis && !isOwner) {
       setError("You don't have permission to manage stickers.");
       return;
@@ -2308,6 +2474,7 @@ export function ServerSettingsModal({
       setError(insertError?.message ?? "Could not save sticker.");
       return;
     }
+    bumpCatalog("stickers");
     setServerStickers((prev) =>
       [...prev, data as ServerSticker].sort((a, b) =>
         a.name.localeCompare(b.name),
@@ -2321,6 +2488,7 @@ export function ServerSettingsModal({
 
   async function deleteServerSticker(sticker: ServerSticker) {
     if (rejectIfWritesLocked()) return;
+    if (rejectIfCatalogPending()) return;
     if (!canManageEmojis && !isOwner) {
       setError("You don't have permission to manage stickers.");
       return;
@@ -2354,6 +2522,7 @@ export function ServerSettingsModal({
         .from("server-emojis")
         .remove([decodeURIComponent(emojiStickersMatch[1])]);
     }
+    bumpCatalog("stickers");
     setServerStickers((prev) => prev.filter((row) => row.id !== sticker.id));
     setStickerBusy(false);
     onEmojisChanged?.();
@@ -2362,6 +2531,7 @@ export function ServerSettingsModal({
   async function createAutomodRule(event: FormEvent) {
     event.preventDefault();
     if (rejectIfWritesLocked()) return;
+    if (rejectIfCatalogPending()) return;
     if (!canManageServer && !isOwner) return;
     const name = automodRuleName.trim();
     if (name.length < 2) {
@@ -2395,6 +2565,7 @@ export function ServerSettingsModal({
       setError(insertError?.message ?? "Could not create AutoMod rule.");
       return;
     }
+    bumpCatalog("automod");
     setAutomodRules((prev) => [...prev, data as AutomodRuleRow]);
     setAutomodRuleName("");
     setAutomodKeywords("");
@@ -2403,6 +2574,7 @@ export function ServerSettingsModal({
 
   async function setAutomodRuleEnabled(ruleId: string, enabled: boolean) {
     if (rejectIfWritesLocked()) return;
+    if (rejectIfCatalogPending()) return;
     if (!canManageServer && !isOwner) return;
     setAutomodBusy(true);
     setError(null);
@@ -2418,6 +2590,7 @@ export function ServerSettingsModal({
       setError(updateError?.message ?? "Could not update rule.");
       return;
     }
+    bumpCatalog("automod");
     setAutomodRules((prev) =>
       prev.map((rule) => (rule.id === ruleId ? (data as AutomodRuleRow) : rule)),
     );
@@ -2426,6 +2599,7 @@ export function ServerSettingsModal({
 
   async function deleteAutomodRule(ruleId: string) {
     if (rejectIfWritesLocked()) return;
+    if (rejectIfCatalogPending()) return;
     if (!canManageServer && !isOwner) return;
     setAutomodBusy(true);
     setError(null);
@@ -2444,6 +2618,7 @@ export function ServerSettingsModal({
       setError("Could not delete AutoMod rule (permission denied or already removed).");
       return;
     }
+    bumpCatalog("automod");
     setAutomodRules((prev) => prev.filter((rule) => rule.id !== ruleId));
     onAutomodChanged?.();
   }
@@ -2899,7 +3074,12 @@ export function ServerSettingsModal({
                     />
                     <button
                       type="submit"
-                      disabled={saving || writesLocked || !roleName.trim()}
+                      disabled={
+                        saving ||
+                        writesLocked ||
+                        !settingsCatalogReady ||
+                        !roleName.trim()
+                      }
                       className="flex w-full items-center justify-center gap-1 rounded-md bg-[#3f4147] px-2 py-1.5 text-sm font-medium text-white hover:bg-[#4e5058] disabled:opacity-50"
                     >
                       <Plus className="h-4 w-4" strokeWidth={2} />
@@ -3532,7 +3712,12 @@ export function ServerSettingsModal({
                   </label>
                   <button
                     type="submit"
-                    disabled={saving || writesLocked || Boolean(server.invites_paused)}
+                    disabled={
+                      saving ||
+                      writesLocked ||
+                      !settingsCatalogReady ||
+                      Boolean(server.invites_paused)
+                    }
                     className="rounded-md bg-accent px-3 py-2 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
                   >
                     Create Invite
@@ -3620,7 +3805,9 @@ export function ServerSettingsModal({
                       const privateCategory = isPrivateChannel(
                         category.permission_overrides,
                       );
-                      const permsOpen = permsCategoryId === category.id;
+                      const permsOpen =
+                        permsCategoryId === category.id &&
+                        canFullyManageCategory(category.id);
                       const grantableRoles = roles
                         .filter((role) => !role.is_default)
                         .sort(compareRolePositionDesc);
@@ -3651,7 +3838,7 @@ export function ServerSettingsModal({
                                 <input
                                   type="checkbox"
                                   checked={privateCategory}
-                                  disabled={saving}
+                                  disabled={saving || writesLocked}
                                   onChange={(event) => {
                                     let next = setChannelPrivate(
                                       category.permission_overrides,
@@ -3717,7 +3904,7 @@ export function ServerSettingsModal({
                                               <input
                                                 type="checkbox"
                                                 checked={allowed}
-                                                disabled={saving}
+                                                disabled={saving || writesLocked}
                                                 onChange={(event) =>
                                                   void saveCategoryOverrides(
                                                     category,
@@ -3853,7 +4040,9 @@ export function ServerSettingsModal({
                       PERMISSIONS.MANAGE_CHANNELS,
                     );
                     const permsOpen =
-                      permsChannelId === channel.id && canEditChannelPerms;
+                      permsChannelId === channel.id &&
+                      canEditChannelPerms &&
+                      !writesLocked;
                     const grantableRoles = roles
                       .filter((role) => !role.is_default)
                       .sort(compareRolePositionDesc);
@@ -3882,7 +4071,8 @@ export function ServerSettingsModal({
                             />
                           ) : null}
                           {editingChannelId === channel.id &&
-                          canEditChannelSettings ? (
+                          canEditChannelSettings &&
+                          !writesLocked ? (
                             <>
                               <input
                                 value={editChannelName}
@@ -3921,7 +4111,7 @@ export function ServerSettingsModal({
                                     "Category"
                                   : "No category"}
                               </span>
-                              {canEditChannelPerms && (
+                              {canEditChannelPerms && !writesLocked && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -3965,7 +4155,7 @@ export function ServerSettingsModal({
                                 Rename
                               </button>
                               ) : null}
-                              {confirmChannelId === channel.id ? (
+                              {confirmChannelId === channel.id && !writesLocked ? (
                                 <>
                                   <button
                                     type="button"
@@ -4004,7 +4194,7 @@ export function ServerSettingsModal({
                               <input
                                 type="checkbox"
                                 checked={privateChannel}
-                                disabled={saving}
+                                disabled={saving || writesLocked}
                                 onChange={(event) => {
                                   let next = setChannelPrivate(
                                     channelOverrides,
@@ -4061,7 +4251,7 @@ export function ServerSettingsModal({
                                             <input
                                               type="checkbox"
                                               checked={allowed}
-                                              disabled={saving}
+                                              disabled={saving || writesLocked}
                                               onChange={(event) =>
                                                 void saveChannelOverrides(
                                                   channel,
