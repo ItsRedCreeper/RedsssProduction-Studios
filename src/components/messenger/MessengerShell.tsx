@@ -9828,6 +9828,13 @@ export function MessengerShell({
 
   async function jumpToMessageAsync(messageId: string) {
     setShowUnreadDivider(false);
+    const jumpChannelId = activeChannelId;
+    const jumpConversationId = activeConversationId;
+    const jumpDmMode = dmMode;
+    const stillHere = () =>
+      jumpDmMode
+        ? conversationRef.current === jumpConversationId
+        : activeChannelRef.current === jumpChannelId;
     const pinned =
       pinnedExtra.find((message) => message.id === messageId) ??
       searchExtraHits.find((message) => message.id === messageId);
@@ -9836,16 +9843,17 @@ export function MessengerShell({
       dmMessages.find((message) => message.id === messageId);
     let resolved = pinned ?? loaded ?? null;
     if (!resolved) {
-      resolved = dmMode
+      resolved = jumpDmMode
         ? await loadSingleDmMessage(messageId)
         : await loadSingleMessage(messageId);
+      if (!stillHere()) return;
       if (
         resolved &&
-        ((dmMode && resolved.channel_id === activeConversationId) ||
-          (!dmMode && resolved.channel_id === activeChannelId))
+        ((jumpDmMode && resolved.channel_id === jumpConversationId) ||
+          (!jumpDmMode && resolved.channel_id === jumpChannelId))
       ) {
         const fetched = resolved;
-        if (dmMode) {
+        if (jumpDmMode) {
           setDmMessages((prev) =>
             prev.some((message) => message.id === fetched.id)
               ? prev
@@ -9864,6 +9872,7 @@ export function MessengerShell({
         }
       }
     }
+    if (!stillHere()) return;
     const threadId = resolved?.thread_id ?? null;
     if (searchOpen) {
       setSearchOpen(false);
@@ -9991,6 +10000,9 @@ export function MessengerShell({
     if (dmMode && loadingDmMessages) return;
     if (!relationListsReady || !inboundReady) return;
     if (dmMode && (dmRelationPending || dmConversationUnavailable)) return;
+    // Bare /messenger/channels/:serverId?msg= has no timeline yet. Wait for the
+    // channel redirect instead of burning the jump on an empty pane.
+    if (pane === "server" && !activeChannelId) return;
     // Channel threads only apply on server panes — ignore on home/DM routes.
     if (threadId && pane !== "server") return;
 
@@ -10066,6 +10078,109 @@ export function MessengerShell({
         setDeepLinkJumpPending(false);
         return;
       }
+      const loadedRow =
+        messages.find((message) => message.id === msgId) ??
+        dmMessages.find((message) => message.id === msgId) ??
+        null;
+      if (
+        loadedRow?.thread_id &&
+        loadedRow.thread_id !== activeThreadId &&
+        !previewMode &&
+        pane === "server"
+      ) {
+        const keep = new URLSearchParams();
+        keep.set("msg", msgId);
+        keep.set("thread", loadedRow.thread_id);
+        if (activeServerId && (loadedRow.channel_id || activeChannelId)) {
+          navigate(
+            `${messengerChannelPath(
+              activeServerId,
+              loadedRow.channel_id || activeChannelId || "",
+            )}?${keep.toString()}`,
+            "replace",
+          );
+        } else {
+          setActiveThreadId(loadedRow.thread_id);
+        }
+        return;
+      }
+      const alreadyLoaded = !!loadedRow;
+      // Preview guests cannot SELECT messages, so keep public paging there.
+      if (!alreadyLoaded && !previewMode) {
+        const fetched = dmMode
+          ? await loadSingleDmMessage(msgId)
+          : await loadSingleMessage(msgId);
+        if (cancelled) return;
+        if (fetched) {
+          if (dmMode) {
+            if (
+              fetched.channel_id &&
+              fetched.channel_id !== conversationRef.current
+            ) {
+              navigate(
+                `${messengerDmPath(fetched.channel_id)}?msg=${encodeURIComponent(msgId)}`,
+                "replace",
+              );
+              return;
+            }
+            setDmMessages((prev) =>
+              prev.some((message) => message.id === fetched.id)
+                ? prev
+                : [...prev, fetched].sort(
+                    (a, b) =>
+                      Date.parse(a.created_at) - Date.parse(b.created_at),
+                  ),
+            );
+          } else {
+            if (
+              fetched.channel_id &&
+              fetched.channel_id !== activeChannelRef.current &&
+              visibleChannelIdsRef.current.has(fetched.channel_id)
+            ) {
+              const serverId =
+                channelServerMapRef.current[fetched.channel_id] ??
+                activeServerId;
+              if (serverId) {
+                const keep = new URLSearchParams();
+                keep.set("msg", msgId);
+                if (fetched.thread_id) keep.set("thread", fetched.thread_id);
+                else if (threadId) keep.set("thread", threadId);
+                navigate(
+                  `${messengerChannelPath(serverId, fetched.channel_id)}?${keep.toString()}`,
+                  "replace",
+                );
+                return;
+              }
+            }
+            setMessages((prev) =>
+              prev.some((message) => message.id === fetched.id)
+                ? prev
+                : [...prev, fetched].sort(
+                    (a, b) =>
+                      Date.parse(a.created_at) - Date.parse(b.created_at),
+                  ),
+            );
+            if (fetched.thread_id && fetched.thread_id !== activeThreadId) {
+              const keep = new URLSearchParams();
+              keep.set("msg", msgId);
+              keep.set("thread", fetched.thread_id);
+              if (activeServerId && activeChannelId) {
+                navigate(
+                  `${messengerChannelPath(activeServerId, activeChannelId)}?${keep.toString()}`,
+                  "replace",
+                );
+              } else {
+                setActiveThreadId(fetched.thread_id);
+              }
+              return;
+            }
+          }
+          timer = window.setTimeout(() => {
+            void attempt();
+          }, 80);
+          return;
+        }
+      }
       const canPage = dmMode
         ? dmHasMore
         : activeThreadId
@@ -10076,13 +10191,11 @@ export function MessengerShell({
         return;
       }
       if (canPage && deepLinkPagesRef.current.count < 20) {
+        // Increment once per page. Awaiting loadOlder* re-runs this effect
+        // through loadingOlderMessages and used to count the same page twice.
         deepLinkPagesRef.current.count += 1;
-        if (dmMode) await loadOlderDm();
-        else await loadOlderChannel();
-        if (cancelled) return;
-        timer = window.setTimeout(() => {
-          void attempt();
-        }, 80);
+        if (dmMode) void loadOlderDm();
+        else void loadOlderChannel();
         return;
       }
       for (let tries = 0; tries < 6; tries += 1) {
@@ -10136,6 +10249,9 @@ export function MessengerShell({
     inboundReady,
     dmRelationPending,
     dmConversationUnavailable,
+    previewMode,
+    messages,
+    dmMessages,
   ]);
 
   async function sendChannel(contentOverride?: string) {

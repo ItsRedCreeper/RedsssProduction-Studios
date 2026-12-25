@@ -160,26 +160,6 @@ export function FloatingMessengerPanel({
 
   if (!mini.open) return null;
 
-  if (mini.minimized) {
-    return (
-      <button
-        type="button"
-        onClick={() => mini.setMinimized(false)}
-        className="fixed bottom-4 right-4 z-[85] flex max-w-[min(90vw,20rem)] items-center gap-2 rounded-full border border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-3 py-2 text-left shadow-2xl shadow-black/50"
-      >
-        <span
-          className={`h-2 w-2 shrink-0 rounded-full ${
-            connected ? "bg-[var(--ms-connected,#23a559)]" : "bg-[#4e5058]"
-          }`}
-        />
-        <span className="min-w-0 truncate text-xs font-semibold text-white">
-          {title}
-        </span>
-        <span className="text-[10px] text-[var(--ms-text-muted)]">Restore</span>
-      </button>
-    );
-  }
-
   const style = isMobile
     ? {
         left: 0,
@@ -204,12 +184,34 @@ export function FloatingMessengerPanel({
     : !!voice?.screenSharing;
 
   return (
+    <>
+      {mini.minimized ? (
+        <button
+          type="button"
+          onClick={() => mini.setMinimized(false)}
+          className="fixed bottom-4 right-4 z-[85] flex max-w-[min(90vw,20rem)] items-center gap-2 rounded-full border border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-3 py-2 text-left shadow-2xl shadow-black/50"
+        >
+          <span
+            className={`h-2 w-2 shrink-0 rounded-full ${
+              connected ? "bg-[var(--ms-connected,#23a559)]" : "bg-[#4e5058]"
+            }`}
+          />
+          <span className="min-w-0 truncate text-xs font-semibold text-white">
+            {title}
+          </span>
+          <span className="text-[10px] text-[var(--ms-text-muted)]">Restore</span>
+        </button>
+      ) : null}
     <div
       ref={panelRef}
       data-mini-messenger-root=""
       role="dialog"
       aria-label="Messenger"
-      className="fixed z-[85] flex flex-col overflow-hidden rounded-xl border border-[var(--ms-border)] bg-[var(--ms-chat)] shadow-2xl shadow-black/60"
+      aria-hidden={mini.minimized}
+      hidden={mini.minimized}
+      className={`fixed z-[85] flex-col overflow-hidden rounded-xl border border-[var(--ms-border)] bg-[var(--ms-chat)] shadow-2xl shadow-black/60 ${
+        mini.minimized ? "hidden" : "flex"
+      }`}
       style={{ ...style, transform: "translateZ(0)" }}
     >
       {!isMobile ? (
@@ -332,6 +334,7 @@ export function FloatingMessengerPanel({
         {children}
       </div>
     </div>
+    </>
   );
 }
 

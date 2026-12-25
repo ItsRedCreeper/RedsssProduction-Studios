@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 pending Google cancel and disconnect revoke)
+**Last updated:** 2026-12-25 (Pass 34 deep-link jumps and mini thread restore)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -193,6 +193,11 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-180** | Low | Escape during a busy crop closed the big profile and tore down edit | Crop stays on the Escape stack while exporting and ignores cancel until it finishes |
 | **P34-181** | High | Unlinking a pending Google identity dropped the confirm lock and left the session alive | Cancel unlinks and revokes every session in one RPC, and raw Google unlinks stay blocked while the link is pending |
 | **P34-182** | High | Disconnect Google skipped other-session revoke when session refresh failed | After unlink, other sessions are always revoked, including when refresh fails |
+| **P34-183** | High | In-app jumps could inject a fetched message after the user already switched chats | Jumps abort unless the original channel or DM is still open |
+| **P34-184** | High | Copied `?msg=` links never fetched the target by id, so older or thread replies missed | Deep links load the row by id, open its thread, and move to the owning chat when needed |
+| **P34-185** | Med | Deep-link paging counted each history page twice and stopped around 10 pages | Paging waits for the in-flight page to finish and counts each page once |
+| **P34-186** | Med | Bare server `?msg=` links jumped before the channel redirect and burned the handler | Those links wait for a channel, then open the message’s visible channel |
+| **P34-187** | Med | Minimizing mini messenger unmounted the shell and dropped the open thread | Minimize hides the panel and keeps the shell mounted so the thread stays open |
 
 ## Pass 33
 
