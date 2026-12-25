@@ -2084,6 +2084,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               }
               return;
             }
+            const { data: ignoredEither, error: ignoreErr } = await supabase.rpc(
+              "are_users_ignored",
+              { a: user.id, b: msg.from },
+            );
+            if (ignoreErr || ignoredEither) {
+              declineBusyOrHidden();
+              if (pendingIncomingRef.current === msg.conversationId) {
+                pendingIncomingRef.current = null;
+              }
+              return;
+            }
             const nextIncoming = {
               conversationId: msg.conversationId,
               fromUserId: msg.from,
@@ -2828,20 +2839,22 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       .neq("started_by", user.id);
     if (!sessions?.length) return;
 
-    const { data: convos } = await supabase
+    const { data: convos, error: convosError } = await supabase
       .from("dm_conversations")
       .select("id, is_group")
       .in(
         "id",
         sessions.map((session) => session.conversation_id),
       );
-    const groupIds = new Set(
-      (convos ?? []).filter((row) => row.is_group).map((row) => row.id),
+    if (convosError) return;
+    const convoById = new Map(
+      (convos ?? []).map((row) => [row.id, row] as const),
     );
 
     const cutoff = Date.now() - (RING_TIMEOUT_MS + 8_000);
     for (const session of sessions) {
-      if (groupIds.has(session.conversation_id)) continue;
+      const convo = convoById.get(session.conversation_id);
+      if (!convo || convo.is_group) continue;
       if (isRingDeclined(session.conversation_id)) continue;
       const stamped = Date.parse(session.updated_at || session.created_at);
       if (!Number.isNaN(stamped) && stamped < cutoff) continue;
@@ -2883,6 +2896,25 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         const { blockedByThem, error: blockErr } = await loadIsBlockedBy(session.started_by);
         if (blockErr) continue;
         if (blockedByThem) {
+          const uid = userIdRef.current;
+          if (uid) {
+            const declinePayload: CtrlPayload = {
+              kind: "decline",
+              from: uid,
+              conversationId: session.conversation_id,
+            };
+            void broadcastCtrl(session.conversation_id, declinePayload);
+            void broadcastInbox(session.started_by, declinePayload);
+          }
+          continue;
+        }
+      }
+      {
+        const { data: ignoredEither, error: ignoreErr } = await supabase.rpc(
+          "are_users_ignored",
+          { a: user.id, b: session.started_by },
+        );
+        if (ignoreErr || ignoredEither) {
           const uid = userIdRef.current;
           if (uid) {
             const declinePayload: CtrlPayload = {

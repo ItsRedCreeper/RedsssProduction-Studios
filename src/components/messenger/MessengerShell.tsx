@@ -2593,13 +2593,25 @@ export function MessengerShell({
         .eq("conversation_id", activeConversationId)
         .maybeSingle();
       if (cancelled || !mine) return;
-      const { data: convo } = await supabase
-        .from("dm_conversations")
-        .select("is_group")
-        .eq("id", activeConversationId)
-        .maybeSingle();
+      let convo: { is_group: boolean } | null = null;
+      let convoError: { message: string } | null = null;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const result = await supabase
+          .from("dm_conversations")
+          .select("is_group")
+          .eq("id", activeConversationId)
+          .maybeSingle();
+        convo = result.data;
+        convoError = result.error;
+        if (!convoError && convo) break;
+        await new Promise((resolve) =>
+          window.setTimeout(resolve, 250 * (attempt + 1)),
+        );
+        if (cancelled) return;
+      }
       if (cancelled) return;
-      if (convo?.is_group) {
+      if (convoError || !convo) return;
+      if (convo.is_group) {
         await unhideOwnDm(activeConversationId);
         return;
       }
@@ -2675,13 +2687,25 @@ export function MessengerShell({
         .maybeSingle();
       if (cancelled) return;
       if (asConvo?.conversation_id) {
-        const { data: convo } = await supabase
-          .from("dm_conversations")
-          .select("is_group")
-          .eq("id", asConvo.conversation_id)
-          .maybeSingle();
+        let convo: { is_group: boolean } | null = null;
+        let convoError: { message: string } | null = null;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const result = await supabase
+            .from("dm_conversations")
+            .select("is_group")
+            .eq("id", asConvo.conversation_id)
+            .maybeSingle();
+          convo = result.data;
+          convoError = result.error;
+          if (!convoError && convo) break;
+          await new Promise((resolve) =>
+            window.setTimeout(resolve, 250 * (attempt + 1)),
+          );
+          if (cancelled) return;
+        }
         if (cancelled) return;
-        if (convo?.is_group) {
+        if (convoError || !convo) return;
+        if (convo.is_group) {
           await unhideOwnDm(asConvo.conversation_id);
           if (cancelled) return;
           navigate(messengerDmPath(asConvo.conversation_id), "replace");

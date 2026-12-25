@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 AutoMod fillers, sticker GIFs, icon URLs, and invite deletes)
+**Last updated:** 2026-12-25 (Pass 34 group DM landing, call recover, ignore rings, and block replies)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -118,6 +118,10 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-104** | Med | Stickers could store GIF bytes under a PNG or WebP URL | Sticker uploads must be PNG or WebP by path and MIME, and the asset proxy refuses GIF bodies on sticker paths |
 | **P34-105** | Med | Server icon `.gif` URL checks were skipped when `?v=` was appended | Icon URLs must be `icon.(png\|jpg\|jpeg\|webp)` with an optional `?v=` cache buster |
 | **P34-106** | Low | Timed-out invite creators could still delete their invites | Creator invite deletes now require the member not to be timed out |
+| **P34-107** | High | Group DM landing treated a missing conversation lookup as a 1:1 and could bounce or unhide the wrong chat | Landing retries the conversation lookup and runs 1:1 checks only when `is_group` is false |
+| **P34-108** | Med | Missed-call recover could ring a group call as a 1:1 when the conversation lookup failed | Recover skips the pass on lookup error and rings only when the conversation row exists and is not a group |
+| **P34-110** | Med | Incoming 1:1 rings showed before inbound ignore was checked | Live invites and recover decline and skip the modal when either side is ignored or the ignore check fails |
+| **P34-111** | Med | Block hid 1:1 reply notifications, then unblock made them visible again | Block cleanup deletes those 1:1 mention and reply rows, matching ignore |
 
 ## Pass 33
 
