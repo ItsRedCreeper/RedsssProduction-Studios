@@ -18,7 +18,12 @@ function parseAsset(src: string) {
     /^\/storage\/v1\/object\/(?:public|sign|authenticated)\/(server-emojis|server-icons)\/(.+)$/,
   );
   if (!match || !BUCKETS.has(match[1])) return null;
-  const path = decodeURIComponent(match[2]);
+  let path: string;
+  try {
+    path = decodeURIComponent(match[2]);
+  } catch {
+    return null;
+  }
   if (!path || path.includes("..") || path.startsWith("/")) return null;
   return { bucket: match[1], path };
 }

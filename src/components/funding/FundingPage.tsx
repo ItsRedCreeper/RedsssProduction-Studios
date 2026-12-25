@@ -68,7 +68,10 @@ export function FundingPage() {
   const [totalRaised, setTotalRaised] = useState(0);
   const [totalError, setTotalError] = useState<string | null>(null);
   const totalLoadedRef = useRef(false);
+  const listLoadedRef = useRef(false);
+  const goalLoadedRef = useRef(false);
   const [goal, setGoal] = useState<FundingGoal | null>(null);
+  const [goalLoadError, setGoalLoadError] = useState<string | null>(null);
 
   const [pickerUsers, setPickerUsers] = useState<FundingFunderProfile[]>([]);
   const [pickerError, setPickerError] = useState<string | null>(null);
@@ -106,8 +109,10 @@ export function FundingPage() {
       loadFundingGoal(),
     ]);
 
-    if (listResult.error) setListError(listResult.error);
-    else {
+    if (listResult.error) {
+      if (!listLoadedRef.current) setListError(listResult.error);
+    } else {
+      listLoadedRef.current = true;
       setListError(null);
       setContributions(listResult.contributions);
     }
@@ -121,7 +126,11 @@ export function FundingPage() {
       setTotalError(null);
       setTotalRaised(totalResult.total);
     }
-    if (!goalResult.error) {
+    if (goalResult.error) {
+      if (!goalLoadedRef.current) setGoalLoadError(goalResult.error);
+    } else {
+      goalLoadedRef.current = true;
+      setGoalLoadError(null);
       setGoal(goalResult.goal);
       if (goalResult.goal && !goalFormDirtyRef.current) {
         setGoalTarget(String(goalResult.goal.target_amount));
@@ -385,6 +394,8 @@ export function FundingPage() {
             <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-[var(--ms-text-muted,#949ba4)]">
               {goal.description}
             </p>
+          ) : goalLoadError ? (
+            <p className="mt-2 text-sm text-[#ed4245]">{goalLoadError}</p>
           ) : null}
         </section>
 
@@ -634,7 +645,7 @@ export function FundingPage() {
 
         <section className="mt-4 rounded-lg border border-[var(--ms-border,#1e1f22)] bg-[var(--ms-sidebar,#2b2d31)] p-5 sm:p-6">
           <h2 className={LABEL}>Last funders</h2>
-          {listError ? (
+          {listError && contributions.length === 0 ? (
             <p className="mt-3 text-sm text-[#ed4245]">{listError}</p>
           ) : contributions.length === 0 ? (
             <p className="mt-3 text-sm text-[var(--ms-text-muted,#949ba4)]">

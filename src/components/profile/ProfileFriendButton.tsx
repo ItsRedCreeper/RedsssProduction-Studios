@@ -40,6 +40,7 @@ export function ProfileFriendButton({
   );
   const [edgeId, setEdgeId] = useState<string | null>(initialEdgeId);
   const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [blockedByThem, setBlockedByThem] = useState(
     initialBlockedByThem ?? false,
   );
@@ -102,6 +103,10 @@ export function ProfileFriendButton({
       }
       const result = await loadFriendshipWith(otherUserId);
       if (cancelled) return;
+      if (result.error) {
+        setRelationReady(true);
+        return;
+      }
       setStatus(result.status);
       setEdgeId(result.edgeId);
       setRelationReady(true);
@@ -149,7 +154,11 @@ export function ProfileFriendButton({
     setBusy(true);
     const { error } = await sendFriendRequest(user.id, otherUserId);
     setBusy(false);
-    if (error) return;
+    if (error) {
+      setActionError(error);
+      return;
+    }
+    setActionError(null);
     setStatus("outgoing");
   }
 
@@ -158,7 +167,11 @@ export function ProfileFriendButton({
     setBusy(true);
     const { error } = await acceptFriendRequest(edgeId);
     setBusy(false);
-    if (error) return;
+    if (error) {
+      setActionError(error);
+      return;
+    }
+    setActionError(null);
     setStatus("friends");
   }
 
@@ -219,27 +232,37 @@ export function ProfileFriendButton({
 
   if (status === "incoming") {
     return (
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => void handleAccept()}
-        className={`${base} bg-accent text-white hover:bg-accent-hover disabled:opacity-60 ${className}`}
-      >
-        <UserPlus className="h-4 w-4" strokeWidth={1.75} />
-        Accept
-      </button>
+      <span className="inline-flex flex-col items-stretch gap-1">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void handleAccept()}
+          className={`${base} bg-accent text-white hover:bg-accent-hover disabled:opacity-60 ${className}`}
+        >
+          <UserPlus className="h-4 w-4" strokeWidth={1.75} />
+          Accept
+        </button>
+        {actionError ? (
+          <span className="text-xs text-[#ed4245]">{actionError}</span>
+        ) : null}
+      </span>
     );
   }
 
   return (
-    <button
-      type="button"
-      disabled={busy}
-      onClick={() => void handleAdd()}
-      className={`${base} bg-[#3f4147] text-white hover:bg-[#4e5058] disabled:opacity-60 ${className}`}
-    >
-      <UserPlus className="h-4 w-4" strokeWidth={1.75} />
-      Add Friend
-    </button>
+    <span className="inline-flex flex-col items-stretch gap-1">
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => void handleAdd()}
+        className={`${base} bg-[#3f4147] text-white hover:bg-[#4e5058] disabled:opacity-60 ${className}`}
+      >
+        <UserPlus className="h-4 w-4" strokeWidth={1.75} />
+        Add Friend
+      </button>
+      {actionError ? (
+        <span className="text-xs text-[#ed4245]">{actionError}</span>
+      ) : null}
+    </span>
   );
 }

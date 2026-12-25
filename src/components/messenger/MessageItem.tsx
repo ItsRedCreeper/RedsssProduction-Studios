@@ -33,6 +33,7 @@ import {
   X,
 } from "lucide-react";
 import { PollCard, type PollData } from "@/components/messenger/PollCard";
+import { resolveAttachmentUrl } from "@/components/messenger/data";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { HoverTip } from "@/components/ui/HoverTip";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
@@ -366,7 +367,14 @@ export function MessageItem({
     if (!value.trim()) {
       const media = attachmentsFromMessage(message);
       const hasSpoilerAttachment = media.some((item) => item.spoiler);
-      value = hasSpoilerAttachment ? "" : message.attachment_url || "";
+      if (!hasSpoilerAttachment) {
+        const first = media[0];
+        value = first?.url
+          ? await resolveAttachmentUrl(first.url)
+          : first?.name || "";
+      } else {
+        value = "";
+      }
     }
     try {
       await navigator.clipboard.writeText(value);

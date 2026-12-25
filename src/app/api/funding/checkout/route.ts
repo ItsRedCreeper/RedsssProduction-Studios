@@ -10,6 +10,7 @@ import { FUNDING_EXCLUDED_PAYMENT_METHOD_TYPES } from "@/lib/stripe-funding-meth
 import { publicRequestOrigin } from "@/lib/request-origin";
 import { createClient } from "@/lib/supabase/server";
 import { hasAdminClient } from "@/lib/supabase/admin";
+import { getStripeWebhookSecret } from "@/lib/funding-online";
 
 type Body = {
   amountUsd?: unknown;
@@ -21,7 +22,7 @@ const ONLINE_UNAVAILABLE = "Online payment not currently working yet.";
 /** Whether Stripe Checkout is ready and paid sessions can be recorded. */
 export async function GET() {
   return NextResponse.json({
-    available: !!getStripe() && hasAdminClient(),
+    available: !!getStripe() && hasAdminClient() && !!getStripeWebhookSecret(),
   });
 }
 
@@ -32,7 +33,7 @@ export async function GET() {
  */
 export async function POST(request: Request) {
   const stripe = getStripe();
-  if (!stripe || !hasAdminClient()) {
+  if (!stripe || !hasAdminClient() || !getStripeWebhookSecret()) {
     return NextResponse.json(
       { error: ONLINE_UNAVAILABLE, code: "stripe_unavailable" },
       { status: 503 },

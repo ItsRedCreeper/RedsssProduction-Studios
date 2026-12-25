@@ -50,6 +50,8 @@ type ChannelSidebarProps = {
   /** Discover preview: browse channels only. */
   previewMode?: boolean;
   connectedVoiceChannelId: string | null;
+  /** Hide voice unread only while that channel's chat pane is open. */
+  voiceChatOpen?: boolean;
   onSelectChannel: (channelId: string) => void;
   /** Omit to hide invite UI (no Create Invites permission). */
   onInvite?: () => void;
@@ -75,6 +77,7 @@ function ChannelButton({
   channel,
   categories,
   active,
+  viewingChat,
   unread,
   unreadCount = 0,
   onClick,
@@ -83,6 +86,7 @@ function ChannelButton({
   channel: Channel;
   categories: Category[];
   active: boolean;
+  viewingChat: boolean;
   unread: boolean;
   unreadCount?: number;
   onClick: () => void;
@@ -140,9 +144,9 @@ function ChannelButton({
             aria-label="Private"
           />
         ) : null}
-        {unreadCount > 0 && !active ? (
+        {unreadCount > 0 && !viewingChat ? (
           <UnreadBadge count={unreadCount} />
-        ) : unread && !active ? (
+        ) : unread && !viewingChat ? (
           <span
             className="h-2 w-2 shrink-0 rounded-full"
             style={{ backgroundColor: "#ed4245" }}
@@ -171,6 +175,7 @@ export function ChannelSidebar({
   manageableCategoryIds,
   previewMode = false,
   connectedVoiceChannelId,
+  voiceChatOpen = false,
   onSelectChannel,
   onInvite,
   onSettings,
@@ -287,6 +292,10 @@ export function ChannelSidebar({
           channel={channel}
           categories={categories}
           active={channel.id === activeChannelId || connectedHere}
+          viewingChat={
+            channel.id === activeChannelId &&
+            (channel.type !== "voice" || voiceChatOpen)
+          }
           unread={
             (channel.type === "text" || channel.type === "voice") &&
             ((unreadChannelCounts[channel.id] ?? 0) > 0 ||

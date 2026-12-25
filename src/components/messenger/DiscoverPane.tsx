@@ -105,7 +105,9 @@ export function DiscoverPane({
         setServers(publicRes.data ?? []);
       }
 
-      if (!membershipRes.error) {
+      if (membershipRes.error) {
+        setError(membershipRes.error.message);
+      } else {
         setMemberIds((membershipRes.data ?? []).map((row) => row.server_id));
       }
       await refreshStats();

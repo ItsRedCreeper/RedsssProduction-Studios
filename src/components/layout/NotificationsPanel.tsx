@@ -314,6 +314,11 @@ export function NotificationsPanel({
       openMessengerHref(messengerDmPath(entry.conversationId));
       return;
     }
+    const conversationId =
+      typeof entry.item.meta?.conversation_id === "string"
+        ? entry.item.meta.conversation_id
+        : null;
+    if (conversationId && !(await dmOpenAllowed(conversationId))) return;
     await unread?.markNotificationRead(entry.item.id, true);
     onClose();
     const friendsTab = friendsTabFromNotification(entry.item);
@@ -322,12 +327,7 @@ export function NotificationsPanel({
       return;
     }
     const href = notificationHref(entry.item);
-    const conversationId =
-      typeof entry.item.meta?.conversation_id === "string"
-        ? entry.item.meta.conversation_id
-        : null;
     if (conversationId) {
-      if (!(await dmOpenAllowed(conversationId))) return;
       await unhideDm(conversationId);
     }
     if (href) openMessengerHref(href);

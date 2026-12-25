@@ -1017,7 +1017,7 @@ export type Database = {
         Returns: boolean
       }
       list_forward_channels: {
-        Args: Record<string, never>
+        Args: { p_require_attach?: boolean }
         Returns: {
           id: string
           server_id: string
@@ -1100,6 +1100,15 @@ export type Database = {
         Args: {
           p_server_id: string;
           p_new_owner_id: string;
+        }
+        Returns: undefined
+      }
+      notify_dm_mentions: {
+        Args: {
+          p_message_id: string
+          p_conversation_id: string
+          p_author_id: string
+          p_content: string
         }
         Returns: undefined
       }

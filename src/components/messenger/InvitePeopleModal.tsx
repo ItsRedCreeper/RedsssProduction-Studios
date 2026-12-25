@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import {
   inviteUrl,
-  loadProfiles,
+  loadProfilesResult,
   makeInviteCode,
 } from "@/components/messenger/data";
 import { LiveStatusDot } from "@/components/presence/LiveStatusDot";
@@ -201,15 +201,18 @@ export function InvitePeopleModal({
           ...(inbound.data ?? []).map((row) => row.blocker_id),
           ...(Array.isArray(inboundIgnored.data) ? inboundIgnored.data : []),
         ]);
-        const profiles = await loadProfiles(
+        const loadedProfiles = await loadProfilesResult(
           otherIds.filter((id) => !hidden.has(id)),
         );
+        if (loadedProfiles.error) throw new Error(loadedProfiles.error);
+        const profiles = loadedProfiles.profiles;
 
-        const { data: sent } = await supabase
+        const { data: sent, error: sentError } = await supabase
           .from("server_friend_invites")
           .select("invitee_id, delivered_at")
           .eq("server_id", server.id)
           .eq("inviter_id", userId);
+        if (sentError) throw new Error(sentError.message);
 
         if (cancelled) return;
         const invited = new Set(
@@ -304,6 +307,30 @@ export function InvitePeopleModal({
       setSendingId(null);
       setError(insertError.message);
       return;
+    }
+
+    if (insertError && /duplicate|unique/i.test(insertError.message)) {
+      const { data: existing, error: existingError } = await supabase
+        .from("server_friend_invites")
+        .select("delivered_at")
+        .eq("server_id", server.id)
+        .eq("inviter_id", userId)
+        .eq("invitee_id", friend.id)
+        .maybeSingle();
+      if (existingError) {
+        setSendingId(null);
+        setError(existingError.message);
+        return;
+      }
+      if (existing?.delivered_at) {
+        setFriends((prev) =>
+          prev.map((row) =>
+            row.id === friend.id ? { ...row, alreadyInvited: true } : row,
+          ),
+        );
+        setSendingId(null);
+        return;
+      }
     }
 
     // Deliver the permanent invite link in a DM so the friend can open the preview.

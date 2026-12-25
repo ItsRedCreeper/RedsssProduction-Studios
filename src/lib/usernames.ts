@@ -8,10 +8,17 @@ const RESERVED_BROADCAST = new Set([
 ]);
 
 const HIDDEN_USERNAME_CHARS =
-  /[\u00A0\u1680\u2000-\u200F\u2028-\u202F\u205F\u2060\u3000\uFEFF]/;
+  /[\u00A0\u00AD\u034F\u061C\u115F\u1160\u1680\u17B4\u17B5\u180B-\u180F\u2000-\u200F\u2028-\u202F\u205F\u2060-\u206F\u3000\u3164\uFE00-\uFE0F\uFEFF\uFFA0]/;
+
+const DEFAULT_IGNORABLE =
+  /[\p{Cf}\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFF8]/gu;
 
 export function normalizeUsername(value: string) {
   return value.trim();
+}
+
+function reservedUsernameKey(value: string) {
+  return value.normalize("NFKC").replace(DEFAULT_IGNORABLE, "").toLowerCase();
 }
 
 export function usernameValidationError(
@@ -19,7 +26,7 @@ export function usernameValidationError(
   options?: { allowOwnerName?: boolean },
 ) {
   const trimmed = normalizeUsername(value);
-  if (HIDDEN_USERNAME_CHARS.test(trimmed)) {
+  if (HIDDEN_USERNAME_CHARS.test(trimmed) || HIDDEN_USERNAME_CHARS.test(trimmed.normalize("NFKC"))) {
     return "Username cannot include hidden spacing characters.";
   }
   if (trimmed.length < USERNAME_MIN) {
@@ -28,11 +35,11 @@ export function usernameValidationError(
   if (trimmed.length > USERNAME_MAX) {
     return `Username must be ${USERNAME_MAX} characters or fewer.`;
   }
-  const lowered = trimmed.toLowerCase();
-  if (RESERVED_BROADCAST.has(lowered)) {
+  const reservedKey = reservedUsernameKey(trimmed);
+  if (RESERVED_BROADCAST.has(reservedKey)) {
     return "That username is reserved.";
   }
-  if (!options?.allowOwnerName && lowered === "red creeper") {
+  if (!options?.allowOwnerName && reservedKey === "red creeper") {
     return "That username is reserved.";
   }
   return null;

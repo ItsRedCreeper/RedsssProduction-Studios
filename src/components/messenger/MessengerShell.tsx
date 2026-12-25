@@ -3527,6 +3527,10 @@ export function MessengerShell({
       const timeoutByUser = new Map(
         (timeoutRows ?? []).map((row) => [row.user_id, row.timed_out_until]),
       );
+      const timeoutAppliedAt = Date.now();
+      for (const row of timeoutRows ?? []) {
+        memberTimeoutAtRef.current.set(row.user_id, timeoutAppliedAt);
+      }
       const stubMembers = memberRows.map((row) => {
         // Real role grants live on member_roles only — never trust legacy role_id.
         const roleIds = [...new Set(rolesByUser.get(row.user_id) ?? [])];
@@ -3565,7 +3569,11 @@ export function MessengerShell({
             {
               ...row,
               nickname: keepLiveNick ? live.nickname : row.nickname,
-              joined_at: live?.joined_at ?? row.joined_at,
+              joined_at:
+                (memberJoinAtRef.current.get(row.user_id) ?? 0) >=
+                memberFetchStarted
+                  ? (live?.joined_at ?? row.joined_at)
+                  : row.joined_at,
               timed_out_until: keepLiveTimeout
                 ? (live.timed_out_until ?? null)
                 : (row.timed_out_until ?? null),
@@ -3615,7 +3623,8 @@ export function MessengerShell({
               ...row,
               nickname:
                 nickAt >= memberFetchStarted ? live.nickname : row.nickname,
-              joined_at: live.joined_at,
+              joined_at:
+                joinedAt >= memberFetchStarted ? live.joined_at : row.joined_at,
               timed_out_until:
                 timeoutAt >= memberFetchStarted
                   ? (live.timed_out_until ?? null)
@@ -4158,14 +4167,17 @@ export function MessengerShell({
                 );
                 setMembers((prev) =>
                   prev.map((member) => {
-                    memberTimeoutAtRef.current.set(member.user_id, Date.now());
+                    const nextUntil = timeoutByUser.has(member.user_id)
+                      ? (timeoutByUser.get(member.user_id) ?? null)
+                      : member.user_id === user.id
+                        ? (member.timed_out_until ?? null)
+                        : null;
+                    if ((member.timed_out_until ?? null) !== nextUntil) {
+                      memberTimeoutAtRef.current.set(member.user_id, Date.now());
+                    }
                     return {
                       ...member,
-                      timed_out_until: timeoutByUser.has(member.user_id)
-                        ? (timeoutByUser.get(member.user_id) ?? null)
-                        : member.user_id === user.id
-                          ? (member.timed_out_until ?? null)
-                          : null,
+                      timed_out_until: nextUntil,
                     };
                   }),
                 );
@@ -4389,6 +4401,7 @@ export function MessengerShell({
           const roleAt = memberRoleAtRef.current.get(member.user_id) ?? 0;
           if (roleAt >= roleFetchStarted) return member;
           const roleIds = [...new Set(rolesByUser.get(member.user_id) ?? [])];
+          memberRoleAtRef.current.set(member.user_id, Date.now());
           return { ...member, roleIds };
         }),
       );
@@ -4563,7 +4576,10 @@ export function MessengerShell({
     }
     let cancelled = false;
     const supabase = createClient();
-    void supabase.rpc("list_forward_channels").then(({ data, error }) => {
+    const requireAttach = attachmentsFromMessage(forwardMessage).length > 0;
+    void supabase.rpc("list_forward_channels", {
+      p_require_attach: requireAttach,
+    }).then(({ data, error }) => {
       if (cancelled || error || !data) return;
       const grouped: Record<string, Channel[]> = {};
       for (const row of data) {
@@ -7116,6 +7132,11 @@ export function MessengerShell({
   const viewAsRole = viewAsRoleId
     ? serverRoles.find((role) => role.id === viewAsRoleId) ?? null
     : null;
+  useEffect(() => {
+    if (!viewAsRoleId) return;
+    if (serverRoles.some((role) => role.id === viewAsRoleId)) return;
+    setViewAsRoleId(null);
+  }, [serverRoles, viewAsRoleId]);
   // Members always keep @everyone. A missing preview role must not inherit
   // the viewer's real history window.
   const viewAsRoleIds = viewAsRoleId
@@ -7228,6 +7249,7 @@ export function MessengerShell({
     let cancelled = false;
     async function refreshTimeouts() {
       const timeoutSeq = ++timeoutRefreshSeq.current;
+      const pollStarted = Date.now();
       const { data, error } = await supabase.rpc("get_server_member_timeouts", {
         p_server_id: serverId,
       });
@@ -7240,13 +7262,15 @@ export function MessengerShell({
       setMembers((prev) => {
         let changed = false;
         const next = prev.map((member) => {
+          const timeoutAt = memberTimeoutAtRef.current.get(member.user_id) ?? 0;
+          if (timeoutAt >= pollStarted) return member;
           const nextUntil = timeoutByUser.has(member.user_id)
             ? (timeoutByUser.get(member.user_id) ?? null)
             : member.user_id === selfId
               ? (member.timed_out_until ?? null)
               : null;
-          memberTimeoutAtRef.current.set(member.user_id, Date.now());
           if ((member.timed_out_until ?? null) === nextUntil) return member;
+          memberTimeoutAtRef.current.set(member.user_id, Date.now());
           changed = true;
           return { ...member, timed_out_until: nextUntil };
         });
@@ -8940,7 +8964,13 @@ export function MessengerShell({
       (!!activeServerId && loadedServerId === activeServerId);
     for (const channel of visibleChannels) {
       if (channel.type !== "text" && channel.type !== "voice") continue;
-      if (pane === "server" && channel.id === activeChannelId) continue;
+      if (
+        pane === "server" &&
+        channel.id === activeChannelId &&
+        (channel.type !== "voice" || voiceChatOpen)
+      ) {
+        continue;
+      }
       const last = lastMessageAt[channel.id];
       if (!last) continue;
       // Without READ_MESSAGE_HISTORY, rows older than a minute are not readable
@@ -8974,6 +9004,7 @@ export function MessengerShell({
     readAt,
     unreadDotTick,
     previewMode,
+    voiceChatOpen,
     activeServerId,
     loadedServerId,
     viewAsPerms,
@@ -11348,6 +11379,17 @@ export function MessengerShell({
 
     // DM unread aggregates come from user_dm_reads — no per-message inbox spam.
     playSound("message-send");
+    {
+      const { error: dmMentionError } = await supabase.rpc("notify_dm_mentions", {
+        p_message_id: data.id,
+        p_conversation_id: conversationId,
+        p_author_id: user.id,
+        p_content: text,
+      });
+      if (dmMentionError) {
+        console.warn("notify_dm_mentions", dmMentionError.message);
+      }
+    }
     if (replyPing && replySnapshot) {
       const { error: dmReplyNotifyError } = await supabase.rpc(
         "notify_message_reply",
@@ -11600,6 +11642,17 @@ export function MessengerShell({
       }
       setError(updateError?.message ?? "Could not edit that message.");
       return false;
+    }
+    if (user && activeConversationId) {
+      const { error: dmMentionError } = await supabase.rpc("notify_dm_mentions", {
+        p_message_id: messageId,
+        p_conversation_id: activeConversationId,
+        p_author_id: user.id,
+        p_content: nextContent,
+      });
+      if (dmMentionError) {
+        console.warn("notify_dm_mentions(edit)", dmMentionError.message);
+      }
     }
     return true;
   }
@@ -12081,13 +12134,13 @@ export function MessengerShell({
           user_id: user.id,
           content: notice,
           is_system: true,
-          message_kind: "text",
+          message_kind: "default",
           pinned: false,
         })
         .select("*")
         .single();
       if (noticeError) {
-        console.error("[pin] system notice", noticeError.message);
+        setError(noticeError.message);
       }
       if (systemRow && activeChannelRef.current === pinChannelId) {
         setMessages((prev) =>
@@ -12273,6 +12326,9 @@ export function MessengerShell({
       if (target.kind === "channel") {
         const { data: allowed, error: listError } = await supabase.rpc(
           "list_forward_channels",
+          {
+            p_require_attach: attachmentsFromMessage(forwardMessage).length > 0,
+          },
         );
         if (
           listError ||
@@ -13127,8 +13183,14 @@ export function MessengerShell({
             onCreateGroup={() => {
               if (!user) return;
               void (async () => {
-                if (!inboundReadyRef.current) return;
-                const { edges } = await loadFriendEdges(user.id);
+                if (!inboundReadyRef.current || !relationListsReadyRef.current) {
+                  return;
+                }
+                const { edges, error: edgesError } = await loadFriendEdges(user.id);
+                if (edgesError) {
+                  setError(edgesError);
+                  return;
+                }
                 const { friends } = splitFriendEdges(user.id, edges);
                 const hidden = new Set([
                   ...blockedIdsRef.current,
@@ -13174,6 +13236,7 @@ export function MessengerShell({
             connectedVoiceChannelId={
               previewMode ? null : connection?.channelId ?? null
             }
+            voiceChatOpen={voiceChatOpen}
             onSelectChannel={selectChannel}
             onInvite={
               manageUiAllowed && canCreateInvites && !isTimedOut
@@ -14707,7 +14770,27 @@ export function MessengerShell({
               return next;
             });
           }}
-          onMembersChanged={setMembers}
+          onMembersChanged={(next) => {
+            setMembers((prev) => {
+              const resolved = typeof next === "function" ? next(prev) : next;
+              const prevById = new Map(prev.map((member) => [member.user_id, member]));
+              const now = Date.now();
+              for (const member of resolved) {
+                const before = prevById.get(member.user_id);
+                if (!before) continue;
+                if (before.nickname !== member.nickname) {
+                  memberNickAtRef.current.set(member.user_id, now);
+                }
+                if ((before.timed_out_until ?? null) !== (member.timed_out_until ?? null)) {
+                  memberTimeoutAtRef.current.set(member.user_id, now);
+                }
+                if (before.roleIds.join(",") !== member.roleIds.join(",")) {
+                  memberRoleAtRef.current.set(member.user_id, now);
+                }
+              }
+              return resolved;
+            });
+          }}
           onRolesChanged={setServerRoles}
           onEmojisChanged={() => {
             const serverIds = servers.map((server) => server.id);

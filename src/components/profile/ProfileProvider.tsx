@@ -298,6 +298,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       for (const otherId of openIds) {
         const friendship = await loadFriendshipWith(otherId);
         if (cancelled) return;
+        if (friendship.error) continue;
         const since =
           friendship.status === "friends"
             ? await loadFriendsSince(otherId)
@@ -463,6 +464,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
             : Promise.resolve({ friendsSince: null as string | null }),
         ]);
       if (cancelled) return;
+      if (friendship.error) return;
       if (kind === "small") {
         setSmall((prev) => {
           if (!prev || prev.profile.id !== profileId) return prev;
@@ -833,11 +835,16 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           ? Promise.resolve(emptyServers)
           : loadMutualServers(userId),
         isSelf || restricted
-          ? Promise.resolve({ status: "none" as const, edgeId: null })
+          ? Promise.resolve({
+              status: "none" as const,
+              edgeId: null,
+              error: null as string | null,
+            })
           : loadFriendshipWith(userId),
       ]);
 
       if (reqId !== openReqRef.current) return;
+      if (friendship.error) return;
       const pos = clampCardPosition(anchorRect);
       setSmall({
         profile,
@@ -893,7 +900,11 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           ? Promise.resolve(emptyServers)
           : loadMutualServers(userId),
         isSelf || restricted
-          ? Promise.resolve({ status: "none" as const, edgeId: null })
+          ? Promise.resolve({
+              status: "none" as const,
+              edgeId: null,
+              error: null as string | null,
+            })
           : loadFriendshipWith(userId),
         isSelf || restricted
           ? Promise.resolve({ friendsSince: null as string | null })
@@ -901,6 +912,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       ]);
 
     if (reqId !== openReqRef.current) return;
+    if (friendship.error) return;
     setSmall(null);
     setBigFocus(focus);
     setBig({

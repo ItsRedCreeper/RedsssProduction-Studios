@@ -76,7 +76,14 @@ export function InviteLanding({ code }: InviteLandingProps) {
       });
 
       if (cancelled) return;
-      if (rpcError || data == null) {
+      if (rpcError) {
+        setError(rpcError.message || "Could not look up this invite.");
+        setMissing(false);
+        setPreview(null);
+        setLoading(false);
+        return;
+      }
+      if (data == null) {
         setMissing(true);
         setPreview(null);
         setLoading(false);
@@ -197,6 +204,18 @@ export function InviteLanding({ code }: InviteLandingProps) {
                 Sign in
               </Link>
             ) : null}
+          </div>
+        ) : error && !preview ? (
+          <div className="p-6">
+            <h1 className="text-xl font-bold text-white">Could not load invite</h1>
+            <p className="mt-2 text-sm text-[#b5bac1]">{error}</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-5 inline-flex rounded-md bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-hover"
+            >
+              Try again
+            </button>
           </div>
         ) : missing || !server || !invite ? (
           <div className="p-6">

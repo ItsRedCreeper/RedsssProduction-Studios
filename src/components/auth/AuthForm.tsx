@@ -344,24 +344,29 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
           setError("Enter your email or username.");
           return;
         }
-        const res = await fetch("/api/password-reset/request", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ identifier }),
-        });
-        const data = (await res.json()) as {
-          message?: string;
-          error?: string;
-        };
-        if (!res.ok) {
-          setError(data.error ?? "Could not send your request. Try again.");
+        try {
+          const res = await fetch("/api/password-reset/request", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ identifier }),
+          });
+          const data = (await res.json()) as {
+            message?: string;
+            error?: string;
+          };
+          if (!res.ok) {
+            setError(data.error ?? "Could not send your request. Try again.");
+            return;
+          }
+          setMessage(
+            data.message ??
+              "Your request was sent. The site owner will set a temporary password for you.",
+          );
+          return;
+        } catch {
+          setError("Could not send your request. Try again.");
           return;
         }
-        setMessage(
-          data.message ??
-            "Your request was sent. The site owner will set a temporary password for you.",
-        );
-        return;
       }
 
       if (mode === "signup") {

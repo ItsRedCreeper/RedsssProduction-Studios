@@ -154,6 +154,32 @@ export async function POST(request: Request) {
         "[password-reset/generate] edge",
         err instanceof Error ? err.message : err,
       );
+      if (hasAdminClient()) {
+        const admin = createAdminClient();
+        const { data: existing } = await admin
+          .from("password_reset_requests")
+          .select("id, status")
+          .eq("id", requestId)
+          .maybeSingle();
+        if (!existing || existing.status !== "open") {
+          return NextResponse.json(
+            {
+              error:
+                "The temporary password was set, but it could not be delivered. Ask the user to request a new reset.",
+              code: "already_handled",
+            },
+            { status: 409 },
+          );
+        }
+      } else {
+        return NextResponse.json(
+          {
+            error:
+              "The password service did not return a result. Check whether the request is still open before generating again.",
+          },
+          { status: 502 },
+        );
+      }
     }
   }
 

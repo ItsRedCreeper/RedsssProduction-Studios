@@ -488,10 +488,10 @@ export async function loadReportDetail(
   }
 
   const [
-    { data: voteRows },
-    { data: myVote },
-    { data: commentRows },
-    { data: attachmentRows },
+    { data: voteRows, error: voteError },
+    { data: myVote, error: myVoteError },
+    { data: commentRows, error: commentError },
+    { data: attachmentRows, error: attachmentError },
   ] = await Promise.all([
     supabase
       .from("report_votes")
@@ -517,6 +517,20 @@ export async function loadReportDetail(
       .order("sort_order", { ascending: true })
       .order("created_at", { ascending: true }),
   ]);
+  const detailError =
+    voteError?.message ||
+    myVoteError?.message ||
+    commentError?.message ||
+    attachmentError?.message ||
+    null;
+  if (detailError) {
+    return {
+      report: null,
+      comments: [],
+      attachments: [],
+      error: detailError,
+    };
+  }
 
   const commentAuthorIds = (commentRows ?? []).map((row) => row.user_id);
   const allAuthors = await loadAuthorsByIds([
@@ -722,12 +736,17 @@ export async function deleteReport(
     .eq("report_id", reportId);
 
   const paths = (attachments ?? []).map((row) => row.storage_path);
+  const { data: deleted, error } = await supabase
+    .from("reports")
+    .delete()
+    .eq("id", reportId)
+    .select("id");
+  if (error) return { error: error.message };
+  if (!deleted?.length) return { error: "Could not delete that report." };
   if (paths.length > 0) {
     await supabase.storage.from(REPORT_ATTACHMENT_BUCKET).remove(paths);
   }
-
-  const { error } = await supabase.from("reports").delete().eq("id", reportId);
-  return { error: error?.message ?? null };
+  return { error: null };
 }
 
 export async function setReportVote(

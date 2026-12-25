@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 Idle/DND heartbeats, pagehide, and Home DM dots)
+**Last updated:** 2026-12-25 (Pass 34 wave 2 remaining findings)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -235,6 +235,43 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-222** | High | Idle/DND could be overwritten by another session or a boot heartbeat | `heartbeat_presence` stores Idle/DND from `manual_status`, and the first heartbeat waits until that preference has loaded |
 | **P34-223** | Med | Last-tab `pagehide` wrote Offline when the page was only backgrounded | `pagehide` no longer writes Offline; Idle still comes from visibility, and a real close goes stale after two minutes |
 | **P34-224** | Low | Home DM dots never rechecked the two-minute stale window | The Home sidebar ticks every 30s and treats a live null `lastSeenAt` as authoritative |
+| **P34-225** | High | Mention/reply notification previews leaked hidden channel and role names | Previews expand a channel or role only when the recipient can see it |
+| **P34-226** | High | DM `@` mentions never created mention notifications | DM send and edit call `notify_dm_mentions` |
+| **P34-227** | High | Closed group DMs stayed hidden when the revealing sender was ignored | Group messages unhide remaining participants even when the sender is ignored |
+| **P34-228** | High | Group DM file forwards failed after inbound ignore | Group attachment forwards reject only a block or an outbound ignore of the uploader |
+| **P34-229** | High | Invite codes were client-chosen and guessable | Invite insert mints the code on the server |
+| **P34-230** | Med | Notification click deleted the row before the DM open check | Mention/reply clicks check `dmOpenAllowed` before mark-read |
+| **P34-231** | Med | Voice-channel unread badges hid while chat was closed | Voice unread stays visible until that channel's chat is open |
+| **P34-232** | Med | Pin notices never inserted because `message_kind` was `text` | Pin notices insert as `default` and surface insert failures |
+| **P34-233** | Med | Poll authors could freeze voting with `poll.closed`, and empty polls were accepted | Poll writes reject `closed` and unknown keys, and require non-empty unique question/options |
+| **P34-234** | Med | Forwarding a poll dropped the poll | Channel forwards copy `message_kind` and `poll` from the source |
+| **P34-235** | Med | Channel forwards of files ignored Attach Files | File forwards list only channels with `ATTACH_FILES` |
+| **P34-236** | Low | Copy Text on attachment-only messages copied a private URL | Attachment-only copies use a freshly signed URL |
+| **P34-237** | High | Timeout poll could wipe a newer timeout | Timeout polls ignore rows written after poll start and stamp only changed values |
+| **P34-238** | High | Chrome hydration could overwrite a newer role reload | Role reloads stamp `memberRoleAtRef` so chrome keeps the newer role set |
+| **P34-239** | Med | Server Settings member writes used a stale array and skipped mutation stamps | Settings patches members functionally, and the shell stamps nick/timeout/role writes |
+| **P34-240** | Med | Member reloads kept live `joined_at` instead of the snapshot | Snapshot `joined_at` applies unless a join landed after fetch start |
+| **P34-241** | Low | View-as stayed on after the previewed role was deleted | A missing preview role exits view-as |
+| **P34-242** | Med | Friendship lookup errors painted Add Friend | Friendship errors keep the previous status |
+| **P34-243** | Med | Invite People treated profile or invite-history failures as empty and could resend DMs | Those loads throw, and a delivered invite is not sent again |
+| **P34-244** | Med | Create Group DM could list hidden friends or open empty | Group create waits for relation lists and refuses a failed friend load |
+| **P34-245** | Low | Profile Add Friend / Accept failed with no message | The card shows the friend-request error |
+| **P34-246** | Low | Discover membership load failure showed Join for servers you already belong to | Membership errors keep the previous joined set |
+| **P34-247** | Low | Invite landing treated preview RPC errors as Invite not found | Lookup errors show a retryable failure |
+| **P34-248** | High | Report votes could be moved to another public report | Vote updates freeze `report_id`, `user_id`, and `created_at` |
+| **P34-249** | High | Reserved usernames still accepted invisible and NFKC lookalikes | Username checks NFKC-normalize and strip default-ignorables before reserved matching |
+| **P34-250** | Med | Report `created_at` was client-writable | Insert forces `created_at`, and updates cannot change it |
+| **P34-251** | Med | Max-length bug reports could exceed the 8000-byte `extra` cap | The extra cap is 12000 bytes |
+| **P34-252** | High | Checkout could start without a webhook recorder | Checkout stays unavailable unless the webhook secret is set |
+| **P34-253** | Low | Last funders disappeared after a later refresh error | A later list error keeps the previous funders |
+| **P34-254** | Low | Failed goal load looked like there was no goal | A first goal-load failure shows an error and later failures keep the last goal |
+| **P34-255** | Med | Report delete removed files before the row delete | The report row deletes first, then storage cleanup can still remove the author's files |
+| **P34-256** | Low | Report detail treated comment/vote/attachment query failures as empty | Those query errors fail the detail load |
+| **P34-257** | Low | `/api/server-asset` 500s on malformed `%` encodings | Bad encodings return 400 Invalid asset |
+| **P34-258** | High | Generate could set a temp password, then lose it | A lost Edge response does not fall through after the request is no longer open |
+| **P34-259** | Low | Forgot password could fail with no error | Network and parse failures show a retry message |
+| **P34-260** | Med | Granting Administrator by role edit or ownership transfer left the timeout in place | Those grants clear `timed_out_until` and carryover |
+| **P34-261** | Med | Empty category IDs leaked to ordinary members | Fully manageable category ids require Manage Channels |
 
 ## Pass 33
 

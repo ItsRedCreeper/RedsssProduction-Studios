@@ -154,7 +154,9 @@ type ServerSettingsModalProps = {
     channels: Channel[] | ((prev: Channel[]) => Channel[]),
     categories: Category[] | ((prev: Category[]) => Category[]),
   ) => void;
-  onMembersChanged: (members: MemberView[]) => void;
+  onMembersChanged: (
+    members: MemberView[] | ((prev: MemberView[]) => MemberView[]),
+  ) => void;
   onRolesChanged?: (roles: Role[]) => void;
   onEmojisChanged?: () => void;
   onAutomodChanged?: () => void;
@@ -962,8 +964,8 @@ export function ServerSettingsModal({
       setError(updateError?.message ?? "Could not save that nickname.");
       return;
     }
-    onMembersChanged(
-      members.map((member) =>
+    onMembersChanged((prev) =>
+      prev.map((member) =>
         member.user_id === memberId
           ? { ...member, nickname: trimmed || null }
           : member,
@@ -1016,8 +1018,8 @@ export function ServerSettingsModal({
       setError(updateError?.message ?? "Could not timeout that member.");
       return;
     }
-    onMembersChanged(
-      members.map((member) =>
+    onMembersChanged((prev) =>
+      prev.map((member) =>
         member.user_id === memberId
           ? { ...member, timed_out_until: until }
           : member,
@@ -1062,8 +1064,8 @@ export function ServerSettingsModal({
       setError(updateError?.message ?? "Could not remove that timeout.");
       return;
     }
-    onMembersChanged(
-      members.map((member) =>
+    onMembersChanged((prev) =>
+      prev.map((member) =>
         member.user_id === memberId
           ? { ...member, timed_out_until: null }
           : member,
@@ -1310,8 +1312,8 @@ export function ServerSettingsModal({
     bumpCatalog("roles");
     setRoles(next);
     onRolesChanged?.(next);
-    onMembersChanged(
-      members.map((member) => ({
+    onMembersChanged((prev) =>
+      prev.map((member) => ({
         ...member,
         roleIds: member.roleIds.filter((id) => id !== roleId),
       })),
@@ -1406,8 +1408,8 @@ export function ServerSettingsModal({
       .eq("server_id", server.id)
       .eq("user_id", memberId);
 
-    onMembersChanged(
-      members.map((item) =>
+    onMembersChanged((prev) =>
+      prev.map((item) =>
         item.user_id === memberId
           ? { ...item, roleIds: [...nextRoleIds] }
           : item,
@@ -1460,8 +1462,8 @@ export function ServerSettingsModal({
       .eq("server_id", server.id)
       .eq("user_id", memberId);
 
-    onMembersChanged(
-      members.map((item) =>
+    onMembersChanged((prev) =>
+      prev.map((item) =>
         item.user_id === memberId ? { ...item, roleIds: nextRoleIds } : item,
       ),
     );
@@ -1500,7 +1502,9 @@ export function ServerSettingsModal({
       .delete()
       .eq("server_id", server.id)
       .eq("user_id", memberId);
-    onMembersChanged(members.filter((member) => member.user_id !== memberId));
+    onMembersChanged((prev) =>
+      prev.filter((member) => member.user_id !== memberId),
+    );
   }
 
   async function banMember(memberId: string) {
@@ -1568,7 +1572,9 @@ export function ServerSettingsModal({
       .eq("server_id", server.id)
       .eq("user_id", memberId);
     setSaving(false);
-    onMembersChanged(members.filter((member) => member.user_id !== memberId));
+    onMembersChanged((prev) =>
+      prev.filter((member) => member.user_id !== memberId),
+    );
     bumpCatalog("bans");
     setBans((prev) => [
       {

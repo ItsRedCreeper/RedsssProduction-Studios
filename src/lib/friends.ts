@@ -205,6 +205,8 @@ export async function loadFriendshipWith(otherUserId: string) {
     };
   }
 
+  // Callers must keep the previous status when error is set.
+
   const row = (data ?? []).find(
     (edge) =>
       (edge.user_id === user.id && edge.friend_id === otherUserId) ||

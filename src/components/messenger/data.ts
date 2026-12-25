@@ -186,8 +186,16 @@ export function inviteUrl(code: string) {
 }
 
 export async function loadProfiles(ids: string[]): Promise<MiniProfile[]> {
+  const loaded = await loadProfilesResult(ids);
+  return loaded.profiles;
+}
+
+export async function loadProfilesResult(ids: string[]): Promise<{
+  profiles: MiniProfile[];
+  error: string | null;
+}> {
   const unique = [...new Set(ids.filter(Boolean))];
-  if (unique.length === 0) return [];
+  if (unique.length === 0) return { profiles: [], error: null };
   const supabase = createClient();
   const { data, error } = await supabase
     .from("profiles")
@@ -195,23 +203,28 @@ export async function loadProfiles(ids: string[]): Promise<MiniProfile[]> {
       "id, username, avatar_url, bio, banner_url, banner_color, profile_tags",
     )
     .in("id", unique);
-  if (error || !data) return [];
+  if (error || !data) {
+    return { profiles: [], error: error?.message ?? "Could not load profiles." };
+  }
   const presenceMap = await loadProfilePresence(unique);
-  return data.map((row) => {
-    const presence = presenceOrOffline(presenceMap, row.id);
-    return {
-    id: row.id,
-    username: row.username,
-    avatar_url: row.avatar_url,
-    status: presence.status,
-    status_text: presence.status_text,
-    last_seen_at: presence.last_seen_at,
-    bio: row.bio,
-    banner_url: row.banner_url,
-    banner_color: row.banner_color,
-    profile_tags: normalizeProfileTags(row.profile_tags),
-    };
-  });
+  return {
+    error: null,
+    profiles: data.map((row) => {
+      const presence = presenceOrOffline(presenceMap, row.id);
+      return {
+        id: row.id,
+        username: row.username,
+        avatar_url: row.avatar_url,
+        status: presence.status,
+        status_text: presence.status_text,
+        last_seen_at: presence.last_seen_at,
+        bio: row.bio,
+        banner_url: row.banner_url,
+        banner_color: row.banner_color,
+        profile_tags: normalizeProfileTags(row.profile_tags),
+      };
+    }),
+  };
 }
 
 export async function fillHiddenReplyAuthors(
