@@ -1063,14 +1063,41 @@ export async function saveChannelRead(
       .eq("channel_id", channelId)
       .lt("last_read_at", at)
       .select("user_id");
-    if (!advanced.error && (advanced.data?.length ?? 0) > 0) return null;
-    const { data: existing } = await supabase
+    if (advanced.error) return advanced.error.message;
+    if ((advanced.data?.length ?? 0) > 0) return null;
+    const existing = await supabase
       .from("user_channel_reads")
       .select("last_read_at")
       .eq("user_id", userId)
       .eq("channel_id", channelId)
       .maybeSingle();
-    if (existing) return null;
+    if (existing.error) return existing.error.message;
+    if (existing.data) {
+      if (Date.parse(existing.data.last_read_at) >= Date.parse(at)) return null;
+      const retried = await supabase
+        .from("user_channel_reads")
+        .update({ last_read_at: at })
+        .eq("user_id", userId)
+        .eq("channel_id", channelId)
+        .lt("last_read_at", at)
+        .select("user_id");
+      if (retried.error) return retried.error.message;
+      if ((retried.data?.length ?? 0) > 0) return null;
+      const again = await supabase
+        .from("user_channel_reads")
+        .select("last_read_at")
+        .eq("user_id", userId)
+        .eq("channel_id", channelId)
+        .maybeSingle();
+      if (again.error) return again.error.message;
+      if (
+        again.data &&
+        Date.parse(again.data.last_read_at) >= Date.parse(at)
+      ) {
+        return null;
+      }
+      return "Could not advance the channel read cursor.";
+    }
     const inserted = await supabase.from("user_channel_reads").insert(row);
     if (!inserted.error) return null;
     const retried = await supabase
@@ -1080,7 +1107,21 @@ export async function saveChannelRead(
       .eq("channel_id", channelId)
       .lt("last_read_at", at)
       .select("user_id");
-    if (!retried.error) return null;
+    if (retried.error) return retried.error.message;
+    if ((retried.data?.length ?? 0) > 0) return null;
+    const afterInsert = await supabase
+      .from("user_channel_reads")
+      .select("last_read_at")
+      .eq("user_id", userId)
+      .eq("channel_id", channelId)
+      .maybeSingle();
+    if (afterInsert.error) return afterInsert.error.message;
+    if (
+      afterInsert.data &&
+      Date.parse(afterInsert.data.last_read_at) >= Date.parse(at)
+    ) {
+      return null;
+    }
     return inserted.error.message;
   }
   const upserted = await supabase
@@ -1130,14 +1171,41 @@ export async function saveDmRead(
       .eq("conversation_id", conversationId)
       .lt("last_read_at", at)
       .select("user_id");
-    if (!advanced.error && (advanced.data?.length ?? 0) > 0) return null;
-    const { data: existing } = await supabase
+    if (advanced.error) return advanced.error.message;
+    if ((advanced.data?.length ?? 0) > 0) return null;
+    const existing = await supabase
       .from("user_dm_reads")
       .select("last_read_at")
       .eq("user_id", userId)
       .eq("conversation_id", conversationId)
       .maybeSingle();
-    if (existing) return null;
+    if (existing.error) return existing.error.message;
+    if (existing.data) {
+      if (Date.parse(existing.data.last_read_at) >= Date.parse(at)) return null;
+      const retried = await supabase
+        .from("user_dm_reads")
+        .update({ last_read_at: at })
+        .eq("user_id", userId)
+        .eq("conversation_id", conversationId)
+        .lt("last_read_at", at)
+        .select("user_id");
+      if (retried.error) return retried.error.message;
+      if ((retried.data?.length ?? 0) > 0) return null;
+      const again = await supabase
+        .from("user_dm_reads")
+        .select("last_read_at")
+        .eq("user_id", userId)
+        .eq("conversation_id", conversationId)
+        .maybeSingle();
+      if (again.error) return again.error.message;
+      if (
+        again.data &&
+        Date.parse(again.data.last_read_at) >= Date.parse(at)
+      ) {
+        return null;
+      }
+      return "Could not advance the DM read cursor.";
+    }
     const inserted = await supabase.from("user_dm_reads").insert(row);
     if (!inserted.error) return null;
     const retried = await supabase
@@ -1147,7 +1215,21 @@ export async function saveDmRead(
       .eq("conversation_id", conversationId)
       .lt("last_read_at", at)
       .select("user_id");
-    if (!retried.error) return null;
+    if (retried.error) return retried.error.message;
+    if ((retried.data?.length ?? 0) > 0) return null;
+    const afterInsert = await supabase
+      .from("user_dm_reads")
+      .select("last_read_at")
+      .eq("user_id", userId)
+      .eq("conversation_id", conversationId)
+      .maybeSingle();
+    if (afterInsert.error) return afterInsert.error.message;
+    if (
+      afterInsert.data &&
+      Date.parse(afterInsert.data.last_read_at) >= Date.parse(at)
+    ) {
+      return null;
+    }
     return inserted.error.message;
   }
   const upserted = await supabase

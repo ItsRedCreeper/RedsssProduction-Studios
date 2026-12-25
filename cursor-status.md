@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 password-reset session revoke and funding record gate)
+**Last updated:** 2026-12-25 (Pass 34 unread cursors, join floor, and presence fallback)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -93,6 +93,11 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-78** | Med | Thread-list reloads dropped an off-page starter | The thread loader keys on the open thread and keeps the current starter until the replacement load finishes |
 | **P34-79** | High | Live owner password reset left the target signed in because the deployed Edge Function skipped session revoke | Redeployed `generate-temp-password` so it revokes sessions, and generate refuses Edge success unless `sessionsRevoked` is true |
 | **P34-80** | High | Online funding Checkout could charge a donor while recording still needed a missing service-role key | Checkout stays unavailable until the server admin key is present, so a paid session cannot be created without a recorder |
+| **P34-81** | High | Moderator channel history could light unread from blocked or ignored authors | History last-message writes skip the same hidden-author set as the last-message map, even when moderation reveal keeps those rows on the timeline |
+| **P34-82** | High | Mark all and mark server read deleted mention notifications even when cursor writes failed | Those actions wait for every cursor write, delete notifications only after success, and drop pending watermarks on failure |
+| **P34-83** | Med | Non-rewind read saves treated any existing cursor as success | An older cursor retries the advance and returns an error if it did not move; update errors fail closed |
+| **P34-84** | Med | Sidebar unread and the unread divider ignored join time, and a failed cursor load left every channel unread | Unread and the divider floor at `max(readAt, joined_at)`, missing cursors use `joined_at`, and failed cursor loads retry |
+| **P34-85** | Med | Raw `profiles` realtime could overwrite redacted presence on members and 1:1 threads | Profile realtime still updates username, avatar, and tags; PresenceFeed owns status, custom status, and last seen |
 
 ## Pass 33
 

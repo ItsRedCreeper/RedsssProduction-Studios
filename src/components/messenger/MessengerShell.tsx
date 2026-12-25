@@ -2794,54 +2794,84 @@ export function MessengerShell({
     const supabase = createClient();
     readReloadStartedRef.current = Date.now();
     const readReloadSeq = ++readReloadSeqRef.current;
-    void supabase
-      .from("user_channel_reads")
-      .select("*")
-      .eq("user_id", user.id)
-      .then(({ data, error }) => {
-        if (error || readReloadSeq !== readReloadSeqRef.current) return;
-        const map: Record<string, string> = {};
-        for (const row of data ?? []) map[row.channel_id] = row.last_read_at;
-        setReadAt((prev) => {
-          if (reconnectTick === 0) return { ...map, ...prev };
-          const next = { ...map };
-          for (const [channelId, at] of Object.entries(prev)) {
-            const localWrite = readWriteAtRef.current[channelId] ?? 0;
-            const rewindInflight =
-              (channelReadRewindInflightRef.current[channelId] ?? 0) > 0;
-            if (rewindInflight || localWrite >= readReloadStartedRef.current) {
-              next[channelId] = at;
+    let cancelled = false;
+    const retryTimers: number[] = [];
+    const loadChannelReads = (attempt: number) => {
+      void supabase
+        .from("user_channel_reads")
+        .select("*")
+        .eq("user_id", user.id)
+        .then(({ data, error }) => {
+          if (cancelled || readReloadSeq !== readReloadSeqRef.current) return;
+          if (error) {
+            if (attempt < 3) {
+              retryTimers.push(
+                window.setTimeout(
+                  () => loadChannelReads(attempt + 1),
+                  400 * (attempt + 1),
+                ),
+              );
             }
+            return;
           }
-          return next;
-        });
-      });
-    void supabase
-      .from("user_dm_reads")
-      .select("*")
-      .eq("user_id", user.id)
-      .then(({ data, error }) => {
-        if (error || readReloadSeq !== readReloadSeqRef.current) return;
-        const map: Record<string, string> = {};
-        for (const row of (data as { conversation_id: string; last_read_at: string }[] | null) ?? []) {
-          map[row.conversation_id] = row.last_read_at;
-        }
-        setDmReadAt((prev) => {
-          if (reconnectTick === 0) return { ...map, ...prev };
-          const next = { ...map };
-          for (const [conversationId, at] of Object.entries(prev)) {
-            const localWrite = dmReadWriteAtRef.current[conversationId] ?? 0;
-            if (
-              localWrite >= readReloadStartedRef.current &&
-              (!next[conversationId] ||
-                Date.parse(at) >= Date.parse(next[conversationId]))
-            ) {
-              next[conversationId] = at;
+          const map: Record<string, string> = {};
+          for (const row of data ?? []) map[row.channel_id] = row.last_read_at;
+          setReadAt((prev) => {
+            if (reconnectTick === 0) return { ...map, ...prev };
+            const next = { ...map };
+            for (const [channelId, at] of Object.entries(prev)) {
+              const localWrite = readWriteAtRef.current[channelId] ?? 0;
+              const rewindInflight =
+                (channelReadRewindInflightRef.current[channelId] ?? 0) > 0;
+              if (rewindInflight || localWrite >= readReloadStartedRef.current) {
+                next[channelId] = at;
+              }
             }
-          }
-          return next;
+            return next;
+          });
         });
-      });
+    };
+    const loadDmReads = (attempt: number) => {
+      void supabase
+        .from("user_dm_reads")
+        .select("*")
+        .eq("user_id", user.id)
+        .then(({ data, error }) => {
+          if (cancelled || readReloadSeq !== readReloadSeqRef.current) return;
+          if (error) {
+            if (attempt < 3) {
+              retryTimers.push(
+                window.setTimeout(
+                  () => loadDmReads(attempt + 1),
+                  400 * (attempt + 1),
+                ),
+              );
+            }
+            return;
+          }
+          const map: Record<string, string> = {};
+          for (const row of (data as { conversation_id: string; last_read_at: string }[] | null) ?? []) {
+            map[row.conversation_id] = row.last_read_at;
+          }
+          setDmReadAt((prev) => {
+            if (reconnectTick === 0) return { ...map, ...prev };
+            const next = { ...map };
+            for (const [conversationId, at] of Object.entries(prev)) {
+              const localWrite = dmReadWriteAtRef.current[conversationId] ?? 0;
+              if (
+                localWrite >= readReloadStartedRef.current &&
+                (!next[conversationId] ||
+                  Date.parse(at) >= Date.parse(next[conversationId]))
+              ) {
+                next[conversationId] = at;
+              }
+            }
+            return next;
+          });
+        });
+    };
+    loadChannelReads(0);
+    loadDmReads(0);
 
     function applyChannelRead(
       channelId: string,
@@ -3001,6 +3031,8 @@ export function MessengerShell({
       });
 
     return () => {
+      cancelled = true;
+      for (const timer of retryTimers) window.clearTimeout(timer);
       window.removeEventListener(READ_SYNC_EVENT, onWindowSync);
       bc?.close();
       void supabase.removeChannel(channel);
@@ -3502,15 +3534,6 @@ export function MessengerShell({
           m.user_id === row.id
             ? {
                 ...m,
-                status: row.status ?? m.status,
-                status_text:
-                  row.status_text !== undefined
-                    ? row.status_text
-                    : m.status_text,
-                last_seen_at:
-                  row.last_seen_at !== undefined
-                    ? row.last_seen_at
-                    : m.last_seen_at,
                 avatar_url:
                   row.avatar_url !== undefined ? row.avatar_url : m.avatar_url,
                 username: row.username ?? m.username,
@@ -3527,18 +3550,10 @@ export function MessengerShell({
         const next = prev.map((thread) => {
           // Group threads store the first member in otherUserId and the group label in username.
           if (thread.isGroup || thread.otherUserId !== row.id) return thread;
-          const nextStatus = row.status ?? thread.status;
-          const nextLastSeen =
-            row.last_seen_at !== undefined ? row.last_seen_at : thread.last_seen_at;
-          const nextStatusText =
-            row.status_text !== undefined ? row.status_text : thread.status_text;
           const nextAvatar =
             row.avatar_url !== undefined ? row.avatar_url : thread.avatar_url;
           const nextUsername = row.username ?? thread.username;
           if (
-            nextStatus === thread.status &&
-            nextLastSeen === thread.last_seen_at &&
-            nextStatusText === thread.status_text &&
             nextAvatar === thread.avatar_url &&
             nextUsername === thread.username
           ) {
@@ -3547,9 +3562,6 @@ export function MessengerShell({
           changed = true;
           return {
             ...thread,
-            status: nextStatus,
-            last_seen_at: nextLastSeen,
-            status_text: nextStatusText,
             avatar_url: nextAvatar,
             username: nextUsername,
           };
@@ -4777,14 +4789,24 @@ export function MessengerShell({
         ),
       );
       setChannelHasMore(hasMore);
-      const newest = [...nextMessages]
-        .reverse()
-        .find(
-          (message) =>
-            !message.is_system &&
-            !message.thread_id &&
-            message.user_id !== user?.id,
-        )?.created_at;
+      const listsReady =
+        relationListsReadyRef.current && inboundReadyRef.current;
+      const hiddenUnreadAuthor = (userId: string | null | undefined) =>
+        !!userId &&
+        (blockedIdsRef.current.includes(userId) ||
+          ignoredIdsRef.current.includes(userId) ||
+          inboundBlockedIdsRef.current.includes(userId));
+      const newest = listsReady
+        ? [...nextMessages]
+            .reverse()
+            .find(
+              (message) =>
+                !message.is_system &&
+                !message.thread_id &&
+                message.user_id !== user?.id &&
+                !hiddenUnreadAuthor(message.user_id),
+            )?.created_at
+        : undefined;
       if (newest) {
         setLastMessageAt((prev) => {
           const cur = prev[channelId];
@@ -4799,12 +4821,13 @@ export function MessengerShell({
               !message.thread_id &&
               !message.is_system &&
               message.user_id !== user?.id &&
+              !hiddenUnreadAuthor(message.user_id) &&
               Date.parse(message.created_at) > Date.parse(newest),
           );
           if (liveOther) return prev;
           return { ...prev, [channelId]: newest };
         });
-      } else if (!hasMore) {
+      } else if (listsReady && !hasMore) {
         setLastMessageAt((prev) => {
           if (!(channelId in prev)) return prev;
           const liveOther = messagesRef.current.some(
@@ -4812,7 +4835,8 @@ export function MessengerShell({
               message.channel_id === channelId &&
               !message.thread_id &&
               !message.is_system &&
-              message.user_id !== user?.id,
+              message.user_id !== user?.id &&
+              !hiddenUnreadAuthor(message.user_id),
           );
           if (liveOther) return prev;
           const next = { ...prev };
@@ -5841,9 +5865,19 @@ export function MessengerShell({
       (activeChannel?.type === "text" ||
         (activeChannel?.type === "voice" && voiceChatOpen))
     ) {
+      const joinedAt =
+        members.find((member) => member.user_id === user?.id)?.joined_at ??
+        null;
+      const readCursor = readAt[activeChannelId] ?? null;
+      const floorAt =
+        readCursor && joinedAt
+          ? Date.parse(readCursor) >= Date.parse(joinedAt)
+            ? readCursor
+            : joinedAt
+          : (readCursor ?? joinedAt);
       setDividerFloor({
         key: `channel:${activeChannelId}`,
-        at: readAt[activeChannelId] ?? null,
+        at: floorAt,
       });
       setShowUnreadDivider(true);
       return;
@@ -5866,19 +5900,33 @@ export function MessengerShell({
   // the divider is still active (avoids treating an unread DM as fully unread).
   useEffect(() => {
     if (!dividerFloor || !showUnreadDivider) return;
-    if (dividerFloor.at != null) return;
     if (dividerFloor.key.startsWith("channel:")) {
       const channelId = dividerFloor.key.slice("channel:".length);
-      const at = readAt[channelId];
-      if (at) setDividerFloor({ key: dividerFloor.key, at });
+      const joinedAt =
+        members.find((member) => member.user_id === user?.id)?.joined_at ??
+        null;
+      const readCursor = readAt[channelId] ?? null;
+      const at =
+        readCursor && joinedAt
+          ? Date.parse(readCursor) >= Date.parse(joinedAt)
+            ? readCursor
+            : joinedAt
+          : (readCursor ?? joinedAt);
+      if (
+        at &&
+        (!dividerFloor.at || Date.parse(at) > Date.parse(dividerFloor.at))
+      ) {
+        setDividerFloor({ key: dividerFloor.key, at });
+      }
       return;
     }
+    if (dividerFloor.at != null) return;
     if (dividerFloor.key.startsWith("dm:")) {
       const conversationId = dividerFloor.key.slice("dm:".length);
       const at = dmReadAt[conversationId];
       if (at) setDividerFloor({ key: dividerFloor.key, at });
     }
-  }, [dividerFloor, showUnreadDivider, readAt, dmReadAt]);
+  }, [dividerFloor, showUnreadDivider, readAt, dmReadAt, members, user?.id]);
 
   const [previewPollTick, setPreviewPollTick] = useState(0);
   useEffect(() => {
@@ -8652,7 +8700,14 @@ export function MessengerShell({
         if (!canHistory && Date.now() - Date.parse(last) > 60_000) continue;
       }
       const read = readAt[channel.id];
-      if (!read || Date.parse(last) > Date.parse(read)) unread.add(channel.id);
+      const joinedAt = selfMember?.joined_at ?? null;
+      const floor =
+        read && joinedAt
+          ? Date.parse(read) >= Date.parse(joinedAt)
+            ? read
+            : joinedAt
+          : (read ?? joinedAt);
+      if (!floor || Date.parse(last) > Date.parse(floor)) unread.add(channel.id);
     }
     return unread;
   }, [
@@ -8673,6 +8728,7 @@ export function MessengerShell({
     viewAsRoleIds,
     myRoleIds,
     user?.id,
+    selfMember?.joined_at,
   ]);
 
   const unreadServerIds = useMemo(() => {

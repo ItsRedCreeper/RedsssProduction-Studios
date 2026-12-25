@@ -749,10 +749,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       pendingDmReadsRef.current.set(id, now);
       pendingDmNotifCutoffRef.current.set(id, now);
     }
-    publishReadSync({ type: "mark-all", at: now, channelIds, dmIds });
-    const supabase = createClient();
-    await supabase.from("notifications").delete().eq("user_id", user.id);
-    await Promise.all([
+    const saveErrors = await Promise.all([
       ...channelIds.map((id) => {
         const gen = channelReadGenRef.current.get(id) ?? 0;
         return enqueueChannelReadWrite(id, async () => {
@@ -764,6 +761,21 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         enqueueDmReadWrite(id, () => saveDmRead(user.id, id, now)),
       ),
     ]);
+    if (saveErrors.some((error) => !!error)) {
+      for (const id of channelIds) {
+        pendingChannelReadsRef.current.delete(id);
+        pendingChannelNotifCutoffRef.current.delete(id);
+      }
+      for (const id of dmIds) {
+        pendingDmReadsRef.current.delete(id);
+        pendingDmNotifCutoffRef.current.delete(id);
+      }
+      void refresh();
+      return;
+    }
+    publishReadSync({ type: "mark-all", at: now, channelIds, dmIds });
+    const supabase = createClient();
+    await supabase.from("notifications").delete().eq("user_id", user.id);
     void refresh();
   }, [user, channels, dms, refresh]);
 
@@ -962,10 +974,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
           );
         }),
       );
-      for (const id of ids) {
-        publishReadSync({ type: "channel", channelId: id, at: now });
-      }
-      await Promise.all(
+      const saveErrors = await Promise.all(
         ids.map((id) => {
           const gen = channelReadGenRef.current.get(id) ?? 0;
           return enqueueChannelReadWrite(id, async () => {
@@ -974,6 +983,17 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
           });
         }),
       );
+      if (saveErrors.some((error) => !!error)) {
+        for (const id of ids) {
+          pendingChannelReadsRef.current.delete(id);
+          pendingChannelNotifCutoffRef.current.delete(id);
+        }
+        void refresh();
+        return;
+      }
+      for (const id of ids) {
+        publishReadSync({ type: "channel", channelId: id, at: now });
+      }
       const supabase = createClient();
       const deletes: PromiseLike<unknown>[] = [
         supabase
