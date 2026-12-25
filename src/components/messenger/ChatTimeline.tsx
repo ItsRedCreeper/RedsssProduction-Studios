@@ -615,7 +615,10 @@ export function ChatTimeline({
                     }
                     pollVotes={pollVotesByMessage?.[message.id] ?? []}
                     onPollVote={
-                      readOnly || lockedMessageIds?.has(message.id)
+                      readOnly ||
+                      lockedMessageIds?.has(message.id) ||
+                      (message.message_kind === "poll" &&
+                        !(message.id in (pollVotesByMessage ?? {})))
                         ? undefined
                         : onPollVote
                     }

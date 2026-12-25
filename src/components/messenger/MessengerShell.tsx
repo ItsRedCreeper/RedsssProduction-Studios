@@ -41,7 +41,11 @@ import {
 } from "@/lib/messenger-routes";
 import dynamic from "next/dynamic";
 import { expandSlashCommand } from "@/lib/slash-commands";
-import { findAutomodHit, type AutomodRule } from "@/lib/automod";
+import {
+  findAutomodHit,
+  normalizeAutomodText,
+  type AutomodRule,
+} from "@/lib/automod";
 import { ServerRail } from "@/components/messenger/ServerRail";
 import { ChannelSidebar } from "@/components/messenger/ChannelSidebar";
 import { HomeSidebar } from "@/components/messenger/HomeSidebar";
@@ -6083,6 +6087,7 @@ export function MessengerShell({
             Date.now(),
           );
           setPollVotesByMessage((prev) => {
+            if (!(row.message_id! in prev)) return prev;
             const list = prev[row.message_id!] ?? [];
             const without = list.filter(
               (vote) =>
@@ -13371,6 +13376,20 @@ export function MessengerShell({
       setError("Poll text is too long after mentions are encoded.");
       return false;
     }
+    const encodedOptions: string[] = [];
+    const encodedSeen = new Set<string>();
+    for (const option of encodedPoll.options) {
+      const trimmed = option.trim();
+      const key = normalizeAutomodText(trimmed).trim();
+      if (!trimmed || !key || encodedSeen.has(key)) continue;
+      encodedSeen.add(key);
+      encodedOptions.push(trimmed);
+    }
+    if (!encodedPoll.question.trim() || encodedOptions.length < 2) {
+      setError("Add at least two different options.");
+      return false;
+    }
+    encodedPoll.options = encodedOptions;
     if (slowmode > 0 && !canBypassSlowmode) {
       lastChannelSendAt.current[channelId] = Date.now();
     }
@@ -13409,6 +13428,9 @@ export function MessengerShell({
               },
             ],
       );
+      setPollVotesByMessage((prev) =>
+        data.id in prev ? prev : { ...prev, [data.id]: [] },
+      );
     }
     const mentionBody = [
       encodedPoll.question,
@@ -13426,19 +13448,25 @@ export function MessengerShell({
   }
 
   async function votePoll(messageId: string, optionIndex: number) {
+    if (!(messageId in pollVotesByMessage)) return;
     if (user) {
       voteMutatedAtRef.current.set(`${messageId}:${user.id}`, Date.now());
     }
-    if (viewAsRoleId || previewMode) return;
+    if (viewAsRoleId || previewMode) {
+      if (user) voteMutatedAtRef.current.delete(`${messageId}:${user.id}`);
+      return;
+    }
     if (
       !dmMode &&
       (!canPostInActiveThread || archivedStarterIds.has(messageId))
     ) {
+      if (user) voteMutatedAtRef.current.delete(`${messageId}:${user.id}`);
       setError("This thread is archived.");
       return;
     }
     if (!user) return;
     if (pane === "server" && (isTimedOut || !canSendMessages)) {
+      voteMutatedAtRef.current.delete(`${messageId}:${user.id}`);
       setError(
         isTimedOut
           ? "You are timed out in this server."
@@ -13476,6 +13504,7 @@ export function MessengerShell({
           .eq("option_index", optionIndex)
           .select("option_index");
         if (deleteError || !deletedVotes?.length) {
+          voteMutatedAtRef.current.delete(`${messageId}:${user.id}`);
           setPollVotesByMessage((prev) => ({ ...prev, [messageId]: previous }));
           setError(deleteError?.message ?? "Could not update that vote.");
         }
@@ -13494,6 +13523,7 @@ export function MessengerShell({
         option_index: optionIndex,
       });
       if (insertError) {
+        voteMutatedAtRef.current.delete(`${messageId}:${user.id}`);
         setPollVotesByMessage((prev) => ({ ...prev, [messageId]: previous }));
         setError(insertError.message);
       }
@@ -13512,6 +13542,7 @@ export function MessengerShell({
         .eq("user_id", user.id)
         .select("option_index");
       if (deleteError || !deletedVotes?.length) {
+        voteMutatedAtRef.current.delete(`${messageId}:${user.id}`);
         setPollVotesByMessage((prev) => ({ ...prev, [messageId]: previous }));
         setError(deleteError?.message ?? "Could not update that vote.");
       }
@@ -13530,16 +13561,15 @@ export function MessengerShell({
         ],
       };
     });
-    const { error: upsertError } = await supabase.from("poll_votes").upsert(
-      {
-        message_id: messageId,
-        user_id: user.id,
-        option_index: optionIndex,
-      },
-      { onConflict: "message_id,user_id,option_index" },
-    );
+    const { error: insertError } = await supabase.from("poll_votes").insert({
+      message_id: messageId,
+      user_id: user.id,
+      option_index: optionIndex,
+    });
+    const alreadyVoted =
+      !!insertError && /duplicate|unique/i.test(insertError.message);
     // Single-choice: replace any other option the user had.
-    if (!upsertError) {
+    if (!insertError || alreadyVoted) {
       await supabase
         .from("poll_votes")
         .delete()
@@ -13547,9 +13577,10 @@ export function MessengerShell({
         .eq("user_id", user.id)
         .neq("option_index", optionIndex);
     }
-    if (upsertError) {
+    if (insertError && !alreadyVoted) {
+      voteMutatedAtRef.current.delete(`${messageId}:${user.id}`);
       setPollVotesByMessage((prev) => ({ ...prev, [messageId]: previous }));
-      setError(upsertError.message);
+      setError(insertError.message);
     }
   }
 
