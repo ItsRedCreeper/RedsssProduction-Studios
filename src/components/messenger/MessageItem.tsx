@@ -427,13 +427,13 @@ export function MessageItem({
     </>
   );
 
-  const missedCall = formatMissedCallLabel(message.content, {
-    currentUserId,
-    messageUserId: message.user_id,
-  });
-  // Always render missed-call payloads as system notices (even if is_system
-  // failed to persist), so the raw [[missed_call]]|… string never leaks.
-  if (message.is_system || missedCall || isMissedCallPayload(message.content)) {
+  const missedCall = message.is_system
+    ? formatMissedCallLabel(message.content, {
+        currentUserId,
+        messageUserId: message.user_id,
+      })
+    : null;
+  if (message.is_system) {
     const SystemIcon = missedCall
       ? missedCall.withVideo
         ? VideoOff
@@ -743,6 +743,20 @@ export function MessageItem({
                   currentUserId={currentUserId}
                   onVote={(index) => onPollVote?.(message.id, index)}
                   disabled={readOnly || !onPollVote}
+                  renderText={(text) =>
+                    formatMessageContent(text, {
+                      currentUserId,
+                      currentUsername,
+                      roleNames,
+                      channelNames,
+                      mentionMaps,
+                      emojiCatalog,
+                      customEmojis,
+                      preferredServerId,
+                      serverNamesById,
+                      showLinkEmbeds,
+                    })
+                  }
                 />
               );
             })()}

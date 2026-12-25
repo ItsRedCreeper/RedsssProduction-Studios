@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 
 export type PollData = {
   question: string;
@@ -14,6 +14,7 @@ type PollCardProps = {
   currentUserId: string | null;
   onVote: (optionIndex: number) => void;
   disabled?: boolean;
+  renderText?: (text: string) => ReactNode;
 };
 
 export function PollCard({
@@ -22,6 +23,7 @@ export function PollCard({
   currentUserId,
   onVote,
   disabled = false,
+  renderText,
 }: PollCardProps) {
   const counts = useMemo(() => {
     const map = new Map<number, number>();
@@ -44,7 +46,7 @@ export function PollCard({
   return (
     <div className="mt-2 max-w-md space-y-2 rounded-2xl border border-white/[0.06] bg-[var(--ms-sidebar)] p-3 ring-1 ring-accent/10">
       <p className="text-sm font-semibold tracking-tight text-white">
-        {poll.question}
+        {renderText ? renderText(poll.question) : poll.question}
       </p>
       <ul className="space-y-1.5">
         {poll.options.map((option, index) => {
@@ -70,7 +72,7 @@ export function PollCard({
                   style={{ width: `${pct}%` }}
                 />
                 <span className="relative flex items-center justify-between gap-2">
-                  <span>{option}</span>
+                  <span>{renderText ? renderText(option) : option}</span>
                   <span className="text-xs text-[var(--ms-text-muted)]">
                     {count} · {pct}%
                   </span>

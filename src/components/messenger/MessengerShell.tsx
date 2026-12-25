@@ -2082,7 +2082,12 @@ export function MessengerShell({
       // Single RPC instead of N last-message REST calls.
       const lastByConvo = new Map<
         string,
-        { content: string | null; created_at: string; user_id: string } | null
+        {
+          content: string | null;
+          created_at: string;
+          user_id: string;
+          is_system: boolean;
+        } | null
       >();
       const { data: lastRows, error: lastError } = await supabase.rpc(
         "get_dm_last_messages",
@@ -2099,6 +2104,7 @@ export function MessengerShell({
           content: row.content,
           created_at: row.created_at,
           user_id: row.user_id,
+          is_system: !!row.is_system,
         });
       }
       for (const conversationId of ids) {
@@ -2138,6 +2144,7 @@ export function MessengerShell({
               : previewMissedCallContent(last?.content, {
                   currentUserId: user.id,
                   messageUserId: last?.user_id,
+                  isSystem: last?.is_system,
                 }),
             previewAt:
               last?.user_id &&
@@ -2175,6 +2182,7 @@ export function MessengerShell({
             : previewMissedCallContent(last?.content, {
                 currentUserId: user.id,
                 messageUserId: last?.user_id,
+                isSystem: last?.is_system,
               }),
           previewAt: hidePeerPreview ? null : (last?.created_at ?? null),
           isGroup: false,
@@ -2290,6 +2298,7 @@ export function MessengerShell({
       content?: string | null;
       created_at?: string | null;
       user_id?: string | null;
+      is_system?: boolean | null;
     }) {
       const conversationId = row.conversation_id;
       if (!conversationId) return;
@@ -2300,6 +2309,7 @@ export function MessengerShell({
         const nextPreview = previewMissedCallContent(row.content, {
           currentUserId: uid,
           messageUserId: row.user_id,
+          isSystem: row.is_system,
         });
         const nextAt = row.created_at ?? null;
         // Skip only when this exact activity is already reflected AND the thread
@@ -2360,7 +2370,10 @@ export function MessengerShell({
                   inboundIgnoredIdsRef.current.includes(row.user_id))));
           // Still refresh inbox for new threads; skip preview/unread for hidden senders.
           if (!hiddenSender) {
-            patchThreadPreview(row);
+            patchThreadPreview({
+              ...row,
+              is_system: row.is_system,
+            });
           } else if (
             row.conversation_id &&
             !threadsRef.current.some((t) => t.id === row.conversation_id)
@@ -9247,17 +9260,21 @@ export function MessengerShell({
       ? profileUi?.nicknameFor(message.user_id)
       : serverNickByUserId[message.user_id];
     const name = nick || message.profiles?.username || "";
-    const shown = displayUserFacingText(message.content, mentionMaps);
+    const shown = redactSpoilers(
+      displayUserFacingText(message.content, mentionMaps),
+    );
     const poll =
       message.poll && typeof message.poll === "object" && !Array.isArray(message.poll)
         ? (message.poll as { question?: unknown; options?: unknown })
         : null;
     const pollText = poll
-      ? `${typeof poll.question === "string" ? poll.question : ""} ${
-          Array.isArray(poll.options)
-            ? poll.options.filter((option) => typeof option === "string").join(" ")
-            : ""
-        }`
+      ? redactSpoilers(
+          `${typeof poll.question === "string" ? poll.question : ""} ${
+            Array.isArray(poll.options)
+              ? poll.options.filter((option) => typeof option === "string").join(" ")
+              : ""
+          }`,
+        )
       : "";
     return `${shown} ${name} ${pollText}`.toLowerCase().includes(needle);
   }
@@ -10815,7 +10832,13 @@ export function MessengerShell({
           thread.id === conversationId
             ? {
                 ...thread,
-                preview: displayUserFacingText(text, mentionMaps).slice(0, 120),
+                preview: (
+                  previewMissedCallContent(text, {
+                    currentUserId: user.id,
+                    messageUserId: user.id,
+                    isSystem: false,
+                  }) ?? ""
+                ).slice(0, 120),
                 previewAt: data.created_at,
               }
             : thread,
@@ -11551,17 +11574,21 @@ export function MessengerShell({
     if (next && pane === "server" && activeChannelId && user) {
       const notice = `${profile?.username ?? "Someone"} pinned a message to this channel.`;
       const pinChannelId = activeChannelId;
-      const { data: systemRow } = await supabase
+      const { data: systemRow, error: noticeError } = await supabase
         .from("messages")
         .insert({
           channel_id: pinChannelId,
           user_id: user.id,
           content: notice,
           is_system: true,
+          message_kind: "text",
           pinned: false,
         })
         .select("*")
         .single();
+      if (noticeError) {
+        console.error("[pin] system notice", noticeError.message);
+      }
       if (systemRow && activeChannelRef.current === pinChannelId) {
         setMessages((prev) =>
           prev.some((m) => m.id === systemRow.id)

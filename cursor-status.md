@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 unread cursors, join floor, and presence fallback)
+**Last updated:** 2026-12-25 (Pass 34 missed-call chrome, spoilers, pins, and mention chips)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -98,6 +98,12 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-83** | Med | Non-rewind read saves treated any existing cursor as success | An older cursor retries the advance and returns an error if it did not move; update errors fail closed |
 | **P34-84** | Med | Sidebar unread and the unread divider ignored join time, and a failed cursor load left every channel unread | Unread and the divider floor at `max(readAt, joined_at)`, missing cursors use `joined_at`, and failed cursor loads retry |
 | **P34-85** | Med | Raw `profiles` realtime could overwrite redacted presence on members and 1:1 threads | Profile realtime still updates username, avatar, and tags; PresenceFeed owns status, custom status, and last seen |
+| **P34-86** | High | Ordinary messages could forge missed-call system notices | System chrome and missed-call previews require `is_system`, and non-system inserts or edits cannot store missed-call payloads |
+| **P34-87** | High | Search matched unrevealed spoiler text | Search matches redacted message and poll text, so a hit cannot reveal `\|\|...\|\|` contents |
+| **P34-88** | Med | Poll cards printed spoiler markdown in the clear | Poll questions and options use the same spoiler and markdown renderer as normal messages |
+| **P34-89** | Med | Pin notices failed the system-message check and never appeared | Pin notices insert with `message_kind: 'text'`, the trigger also accepts `'default'`, and insert failures are logged |
+| **P34-90** | Med | Mention chips still matched mid-word `@` and `#` | Named mention chips require a start or non-word boundary, matching encode |
+| **P34-91** | Low | DM send wrote an unredacted inbox preview | Successful DM sends set the preview through the same spoiler-redacting helper as inbox loads |
 
 ## Pass 33
 

@@ -179,12 +179,12 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
 
   const namedPatterns: NamedPattern[] = [
     {
-      re: /@everyone(?=$|[\s.,!?;:])/i,
+      re: /(?<![A-Za-z0-9_])@everyone(?=$|[\s.,!?;:])/i,
       kind: "everyone",
       label: "everyone",
     },
     {
-      re: /@here(?=$|[\s.,!?;:])/i,
+      re: /(?<![A-Za-z0-9_])@here(?=$|[\s.,!?;:])/i,
       kind: "everyone",
       label: "here",
     },
@@ -196,7 +196,10 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
     if (!user.username) continue;
     if (/^(everyone|here)$/i.test(user.username)) continue;
     namedPatterns.push({
-      re: new RegExp(`@${escapeRegExp(user.username)}(?=$|[\\s.,!?;:])`, "i"),
+      re: new RegExp(
+        `(?<![A-Za-z0-9_])@${escapeRegExp(user.username)}(?=$|[\\s.,!?;:])`,
+        "i",
+      ),
       kind: "user",
       id: user.id,
       label: user.username,
@@ -205,7 +208,10 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
   for (const role of [...roles].sort((a, b) => b.name.length - a.name.length)) {
     if (!role.name || /^(everyone|here)$/i.test(role.name)) continue;
     namedPatterns.push({
-      re: new RegExp(`@${escapeRegExp(role.name)}(?=$|[\\s.,!?;:])`, "i"),
+      re: new RegExp(
+        `(?<![A-Za-z0-9_])@${escapeRegExp(role.name)}(?=$|[\\s.,!?;:])`,
+        "i",
+      ),
       kind: "role",
       id: role.id,
       label: role.name,
@@ -216,7 +222,10 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
   )) {
     if (!channel.name) continue;
     namedPatterns.push({
-      re: new RegExp(`#${escapeRegExp(channel.name)}(?=$|[\\s.,!?;:])`, "i"),
+      re: new RegExp(
+        `(?<![A-Za-z0-9_])#${escapeRegExp(channel.name)}(?=$|[\\s.,!?;:])`,
+        "i",
+      ),
       kind: "channel",
       id: channel.id,
       label: channel.name,
@@ -226,7 +235,10 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
   if (namedPatterns.length === 0) {
     for (const name of [...roleNameList].sort((a, b) => b.length - a.length)) {
       namedPatterns.push({
-        re: new RegExp(`@${escapeRegExp(name)}(?=$|[\\s.,!?;:])`, "i"),
+        re: new RegExp(
+          `(?<![A-Za-z0-9_])@${escapeRegExp(name)}(?=$|[\\s.,!?;:])`,
+          "i",
+        ),
         kind: "role",
         label: name,
       });
@@ -235,7 +247,10 @@ function buildNamedPatterns(opts: FormatOpts): NamedPattern[] {
       (a, b) => b.length - a.length,
     )) {
       namedPatterns.push({
-        re: new RegExp(`#${escapeRegExp(name)}(?=$|[\\s.,!?;:])`, "i"),
+        re: new RegExp(
+          `(?<![A-Za-z0-9_])#${escapeRegExp(name)}(?=$|[\\s.,!?;:])`,
+          "i",
+        ),
         kind: "channel",
         label: name,
       });
@@ -375,16 +390,20 @@ function parseInline(
       label: string;
       id?: string;
     } | null = null;
-    for (const pattern of namedPatterns) {
-      const m = slice.match(pattern.re);
-      if (m && m.index === 0) {
-        if (!namedHit || m[0].length > namedHit.length) {
-          namedHit = {
-            length: m[0].length,
-            kind: pattern.kind,
-            label: pattern.label,
-            id: pattern.id,
-          };
+    const prevChar = i > 0 ? content[i - 1]! : "";
+    const mentionBoundaryOk = i === 0 || !/[A-Za-z0-9_]/.test(prevChar);
+    if (mentionBoundaryOk) {
+      for (const pattern of namedPatterns) {
+        const m = slice.match(pattern.re);
+        if (m && m.index === 0) {
+          if (!namedHit || m[0].length > namedHit.length) {
+            namedHit = {
+              length: m[0].length,
+              kind: pattern.kind,
+              label: pattern.label,
+              id: pattern.id,
+            };
+          }
         }
       }
     }

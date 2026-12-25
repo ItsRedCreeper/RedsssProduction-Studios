@@ -58,12 +58,15 @@ export function previewMissedCallContent(
   opts: {
     currentUserId?: string | null;
     messageUserId?: string | null;
+    isSystem?: boolean | null;
   } = {},
 ): string | null {
   if (!content) return null;
-  const missed = formatMissedCallLabel(content, opts);
-  if (missed?.text) return missed.text;
-  if (isMissedCallPayload(content)) return "Missed call";
+  if (opts.isSystem) {
+    const missed = formatMissedCallLabel(content, opts);
+    if (missed?.text) return missed.text;
+    if (isMissedCallPayload(content)) return "Missed call";
+  }
   return redactSpoilers(toColonEmojiText(content));
 }
 
