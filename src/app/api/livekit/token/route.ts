@@ -143,7 +143,18 @@ export async function POST(request: Request) {
       !seat ||
       !seatStampIsFresh(seat.updated_at, VOICE_STALE_AFTER_MS)
     ) {
-      await dropLiveKitParticipant(voiceRoomName(channel.id), user.id);
+      const { data: latestSeat } = await supabase
+        .from("voice_states")
+        .select("user_id, updated_at")
+        .eq("user_id", user.id)
+        .eq("channel_id", channel.id)
+        .maybeSingle();
+      if (
+        !latestSeat ||
+        !seatStampIsFresh(latestSeat.updated_at, VOICE_STALE_AFTER_MS)
+      ) {
+        await dropLiveKitParticipant(voiceRoomName(channel.id), user.id);
+      }
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
     canPublish = canSpeak === true;

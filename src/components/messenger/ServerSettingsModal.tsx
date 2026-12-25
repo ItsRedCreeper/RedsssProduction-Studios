@@ -1986,9 +1986,15 @@ export function ServerSettingsModal({
         channelCategoryId,
         server.id,
       );
-      if (liveCategory.data) {
-        categoryOverrides = liveCategory.data.permission_overrides ?? {};
+      if (!liveCategory.data) {
+        setSaving(false);
+        setError(
+          liveCategory.error?.message ??
+            "Could not read this category’s access settings.",
+        );
+        return;
       }
+      categoryOverrides = liveCategory.data.permission_overrides ?? {};
     }
     if (newChannelPrivate && !canManageRoles && !isOwner) {
       setSaving(false);
@@ -2162,12 +2168,15 @@ export function ServerSettingsModal({
         liveChannel.category_id,
         server.id,
       );
-      if (categoryRow) {
-        liveCategory = categoryRow;
-        liveCategories = categories.map((item) =>
-          item.id === categoryRow.id ? categoryRow : item,
-        );
+      if (!categoryRow) {
+        setSaving(false);
+        setError("Could not read this category’s access settings.");
+        return;
       }
+      liveCategory = categoryRow;
+      liveCategories = categories.map((item) =>
+        item.id === categoryRow.id ? categoryRow : item,
+      );
     }
     const started = asChannelOverrides(
       effectiveChannelOverrides(channel, categories),
@@ -2267,6 +2276,14 @@ export function ServerSettingsModal({
   async function deleteChannel(channelId: string) {
     if (writesLocked) {
       setError("You are timed out in this server.");
+      return;
+    }
+    const channel = channels.find((row) => row.id === channelId);
+    if (
+      !channel ||
+      !canManageChannelPerm(channel, PERMISSIONS.MANAGE_CHANNELS)
+    ) {
+      setError("You don't have permission to delete that channel.");
       return;
     }
     setError(null);

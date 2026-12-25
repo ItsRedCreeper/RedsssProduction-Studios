@@ -48,6 +48,21 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-33** | Low | Poll option uniqueness ignored default-ignorables | Options compare after NFKC and default-ignorable strip on client and server |
 | **P35-34** | Med | Forwarding a non-poll channel message could inject a client poll | Forwards copy source poll fields only when the source is a poll, otherwise clear `poll` |
 | **P35-35** | Med | Channel reaction INSERT/DELETE ignored the history window | Reaction writes require `READ_MESSAGE_HISTORY` or the 1-minute window |
+| **P35-36** | High | Channel DELETE ignored a channel-level Manage Channel deny | DELETE requires channel-level `MANAGE_CHANNELS`, and Settings refuses the same deny |
+| **P35-37** | Med | Empty private category names leaked to Manage Channels | Empty-category SELECT also requires the category map view check |
+| **P35-38** | High | Catalog reloads could leave the role catalog empty or abort role applies | Role catalog applies on its own generation, and local catalog writes bump the apply sequence |
+| **P35-39** | High | Edit Channel overview could move a channel from a stale category | Overview save re-reads the live channel and aborts on drift |
+| **P35-40** | Med | Live category re-reads failed open on create, duplicate, and permission save | A failed live category read now fails the save or create |
+| **P35-41** | High | Voice Speak/CONNECT/VIEW wakes listened on missing `server_member_roles` | Voice permission wakes subscribe to `member_roles` |
+| **P35-42** | High | Leave lost to a join waiting on restore, and late LiveKit disconnects could kick a rejoin | Joins take a generation before waits, disconnect is awaited, and kick paths skip a fresh seat |
+| **P35-43** | High | Reverse Start after a ghost 1:1 seat did not ring, Decline blocked later Starts, and hangup during Accept skipped inbox notify | Ghost retry force-reclaims, Decline only blocks a live session, and hangup copies joining peers before clearing them |
+| **P35-44** | High | Thread inbox marked read while the thread was hidden, and mark-read rewrote the inbox in a loop | Thread mark-read waits for a visible focused timeline, and unchanged inbox arrays stay put |
+| **P35-45** | High | Other tabs kept a stale Idle/DND/Invisible preference and Offline heartbeats overwrote Online | Profile updates sync across tabs, status-load uses the tab aggregate, and only an explicit leave writes Offline |
+| **P35-46** | High | Ownership transfer failed when the new owner was timed out, and Create Poll stayed writable after timeout | Transfer clears timeout while the actor is still owner, and timeout closes Create Poll |
+| **P35-47** | High | Pending Google-link lock could be dropped by unlinking email, and Disconnect Google could skip the session-revoke retry flag | Pending lock rejects every identity delete, and Disconnect stores the revoke flag immediately after unlink |
+| **P35-48** | High | Invite People could copy another server’s invite link | Opening or switching servers clears the previous invite code and friends list |
+| **P35-49** | Med | Minimized mini burned `?msg=` while hidden, `?thread=` did not open voice chat, and failed thread loads stalled jumps | Highlight requires a visible node, `?thread=` opens voice chat, and thread load errors stop paging |
+| **P35-50** | Med | Failed presence polls left watched users Online, and stale fully-manageable category ids could linger | Poll errors fail closed to Offline, and manageable-category loads ignore stale results |
 
 ## Pass 34
 

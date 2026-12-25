@@ -170,17 +170,11 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
       if (presenceLoad.error || profilesError) {
         for (const id of unique) {
           if (id === viewerIdRef.current) continue;
-          if (
-            blockedIdsRef.current.includes(id) ||
-            !inboundReadyRef.current ||
-            inboundBlockedIdsRef.current.includes(id)
-          ) {
-            upsert(id, {
-              status: "offline",
-              statusText: null,
-              lastSeenAt: null,
-            });
-          }
+          upsert(id, {
+            status: "offline",
+            statusText: null,
+            lastSeenAt: null,
+          });
         }
         return;
       }

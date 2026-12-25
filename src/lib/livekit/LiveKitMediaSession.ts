@@ -1626,14 +1626,16 @@ export class LiveKitMediaSession {
   }
 }
 
-export function disconnectLiveKitRoom(roomName: string) {
-  void fetch("/api/livekit/disconnect", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ roomName }),
-  }).catch(() => {
+export async function disconnectLiveKitRoom(roomName: string) {
+  try {
+    await fetch("/api/livekit/disconnect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ roomName }),
+    });
+  } catch {
     /* leave already dropped the local session */
-  });
+  }
 }
 
 export async function fetchLiveKitToken(roomName: string): Promise<{

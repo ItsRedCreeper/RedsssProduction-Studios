@@ -126,9 +126,15 @@ export function CreateChannelModal({
         nextCategoryId,
         serverId,
       );
-      if (liveCategory.data) {
-        categoryOverrides = liveCategory.data.permission_overrides ?? {};
+      if (!liveCategory.data) {
+        setSaving(false);
+        setError(
+          liveCategory.error?.message ??
+            "Could not read this category’s access settings.",
+        );
+        return;
       }
+      categoryOverrides = liveCategory.data.permission_overrides ?? {};
     }
     if (isPrivate && !canManagePermissions && !creatorIsAdmin) {
       setSaving(false);

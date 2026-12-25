@@ -1008,6 +1008,7 @@ export function MessengerShell({
   const rolesReloadRequest = useRef(0);
   const channelApplySeqRef = useRef(0);
   const catalogApplySeqRef = useRef(0);
+  const manageableCategorySeqRef = useRef(0);
   const chromeSnapshotRef = useRef<{
     serverId: string;
     channels: Channel[];
@@ -1215,6 +1216,9 @@ export function MessengerShell({
   useEffect(() => {
     if (!voiceMode) setVoiceChatOpen(false);
   }, [voiceMode, activeChannelId]);
+  useEffect(() => {
+    if (voiceMode && !voiceChatOpen) setActiveThreadId(null);
+  }, [voiceMode, voiceChatOpen]);
   const homeEmpty = pane === "home" && !activeConversationId;
   const discoverMode = discover || pane === "discover";
   const needsSignIn = !user && (!authLoading || authTimedOut);
@@ -3476,8 +3480,12 @@ export function MessengerShell({
       return;
     }
     let cancelled = false;
+    const requestId = ++manageableCategorySeqRef.current;
+    setManageableCategoryIds(new Set());
     void loadFullyManageableCategoryIds(activeServerId).then((ids) => {
-      if (!cancelled) setManageableCategoryIds(ids);
+      if (!cancelled && requestId === manageableCategorySeqRef.current) {
+        setManageableCategoryIds(ids);
+      }
     });
     return () => {
       cancelled = true;
@@ -3702,7 +3710,7 @@ export function MessengerShell({
       }
       if (rolesTable.error) {
         if (!sameServer) setServerRoles([]);
-      } else if (channelsAreCurrent) {
+      } else {
         setServerRoles((rolesTable.data as Role[] | null) ?? []);
       }
       // Apply member roleIds in the same batch as channels so role-gated private
@@ -4591,12 +4599,6 @@ export function MessengerShell({
         }
         return;
       }
-      if (
-        channelApplyId !== channelApplySeqRef.current ||
-        catalogApplyId !== catalogApplySeqRef.current
-      ) {
-        return;
-      }
       const nextRoles = rolesTable.data as Role[];
       setServerRoles(nextRoles);
       if (
@@ -5062,8 +5064,9 @@ export function MessengerShell({
                 .eq("user_id", leftUserId)
                 .eq("server_id", serverId)
                 .maybeSingle()
-                .then(({ data }) => {
+                .then(({ data, error: seatError }) => {
                   if (cancelled) return;
+                  if (seatError) return;
                   if (data) {
                     upsertLocal(data as VoiceState);
                     return;
@@ -7515,6 +7518,7 @@ export function MessengerShell({
     setCreateChannelOpen(false);
     setCreateCategoryOpen(false);
     setEditChannelId(null);
+    setPollOpen(false);
   }, [isTimedOut]);
 
   // Poll timeouts — timed_out_until is excluded from realtime publication.
@@ -8851,8 +8855,27 @@ export function MessengerShell({
   }, [activeThreadId, previewMode]);
   useEffect(() => {
     if (!activeThreadId || previewMode) return;
-    void unreadFeedRef.current?.markThreadRead(activeThreadId);
-  }, [activeThreadId, previewMode, unreadFeed?.notifications]);
+    if (voiceMode && !voiceChatOpen) return;
+    if (typeof document !== "undefined") {
+      if (document.visibilityState !== "visible") return;
+      if (typeof document.hasFocus === "function" && !document.hasFocus()) {
+        return;
+      }
+    }
+    const threadId = activeThreadId;
+    const hasThreadInbox = (unreadFeed?.notifications ?? []).some(
+      (item) => item.meta?.thread_id === threadId,
+    );
+    if (!hasThreadInbox && !unreadFeed) return;
+    void unreadFeedRef.current?.markThreadRead(threadId);
+  }, [
+    activeThreadId,
+    previewMode,
+    unreadFeed,
+    unreadFeed?.notifications,
+    voiceChatOpen,
+    voiceMode,
+  ]);
 
   // Channel pages omit thread replies, so load the open thread on its own.
   useEffect(() => {
@@ -8889,6 +8912,7 @@ export function MessengerShell({
         const result = await loadThreadMessages(channelId, threadId, { before });
         if (!stillThread()) return;
         if (result.error) {
+          setThreadHasMore(false);
           setThreadMessagesLoadedFor(threadId);
           return;
         }
@@ -10288,9 +10312,7 @@ export function MessengerShell({
       `[data-message-id="${CSS.escape(messageId)}"]`,
     );
     const element =
-      [...nodes].find((node) => node.getClientRects().length > 0) ??
-      nodes[0] ??
-      null;
+      [...nodes].find((node) => node.getClientRects().length > 0) ?? null;
     if (!element) return false;
     element.scrollIntoView({ behavior: "auto", block: "center" });
     element.classList.add("bg-accent/15");
@@ -10459,8 +10481,8 @@ export function MessengerShell({
     if (msgId) setShowUnreadDivider(false);
     // Voice chat starts closed, so a copied ?msg= link has no timeline to highlight.
     // After that jump is handled, leave chat under the user's control even if ?msg= stays.
-    if (msgId && voiceMode && !voiceChatOpen) {
-      const pendingKey = `${activeChannelId ?? activeConversationId ?? ""}:${msgId}:${threadId ?? ""}`;
+    if ((msgId || threadId) && voiceMode && !voiceChatOpen) {
+      const pendingKey = `${activeChannelId ?? activeConversationId ?? ""}:${msgId ?? ""}:${threadId ?? ""}`;
       if (deepLinkHandledRef.current === pendingKey) return;
       setDeepLinkJumpPending(true);
       setVoiceChatOpen(true);
@@ -15076,7 +15098,7 @@ export function MessengerShell({
       )}
 
       <CreatePollModal
-        open={pollOpen}
+        open={pollOpen && !isTimedOut}
         onClose={() => setPollOpen(false)}
         onCreate={(poll) => postPoll(poll)}
       />
@@ -15120,6 +15142,8 @@ export function MessengerShell({
             navigate(messengerHomePath());
           }}
           onChannelsChanged={(nextChannels, nextCategories) => {
+            channelApplySeqRef.current += 1;
+            catalogApplySeqRef.current += 1;
             const resolvedChannels =
               typeof nextChannels === "function"
                 ? nextChannels(channelsCatalogRef.current)

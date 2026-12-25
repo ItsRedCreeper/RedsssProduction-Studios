@@ -9,10 +9,18 @@ import { loadProfilePresenceResult } from "@/lib/profile-presence";
 export type CurrentProfile = Tables<"profiles">;
 
 export const PROFILE_UPDATED_EVENT = "redsss-profile-updated";
+const PROFILE_UPDATED_CHANNEL = "redsss-profile-updated";
 
 export function notifyProfileUpdated() {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new Event(PROFILE_UPDATED_EVENT));
+  try {
+    const channel = new BroadcastChannel(PROFILE_UPDATED_CHANNEL);
+    channel.postMessage("updated");
+    channel.close();
+  } catch {
+    /* BroadcastChannel can be unavailable in some embeds. */
+  }
 }
 
 type Snapshot = {
@@ -157,6 +165,13 @@ function ensureStarted() {
   }
 
   window.addEventListener(PROFILE_UPDATED_EVENT, onUpdated);
+  window.addEventListener("focus", onUpdated);
+  try {
+    const channel = new BroadcastChannel(PROFILE_UPDATED_CHANNEL);
+    channel.addEventListener("message", onUpdated);
+  } catch {
+    /* ignore */
+  }
 }
 
 function subscribe(onStoreChange: () => void) {

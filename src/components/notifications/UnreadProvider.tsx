@@ -878,9 +878,10 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       const ids = notificationsRef.current
         .filter((item) => item.meta?.thread_id === threadId)
         .map((item) => item.id);
-      setNotifications((prev) =>
-        prev.filter((item) => item.meta?.thread_id !== threadId),
-      );
+      setNotifications((prev) => {
+        if (!prev.some((item) => item.meta?.thread_id === threadId)) return prev;
+        return prev.filter((item) => item.meta?.thread_id !== threadId);
+      });
       const supabase = createClient();
       const deletes: PromiseLike<unknown>[] = [
         supabase

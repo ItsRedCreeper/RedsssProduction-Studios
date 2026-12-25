@@ -336,7 +336,7 @@ export function closePresenceWrites() {
 export async function writeOfflineAndClosePresence() {
   closePresenceWrites();
   try {
-    await heartbeatPresence({ status: "offline" });
+    await heartbeatPresence({ status: "offline", leave: true });
   } catch {
     /* still sign out even if the Offline write fails */
   }
@@ -345,6 +345,7 @@ export async function writeOfflineAndClosePresence() {
 export async function heartbeatPresence(opts: {
   status: PresenceStatus;
   manualStatus?: ManualStatus | null;
+  leave?: boolean;
 }) {
   const run = presenceWriteChain.then(async () => {
     if (
@@ -357,6 +358,7 @@ export async function heartbeatPresence(opts: {
     const { error } = await supabase.rpc("heartbeat_presence", {
       p_status: opts.status,
       p_manual_status: opts.manualStatus ?? null,
+      p_leave: opts.leave === true,
     });
     if (error) return { error: error.message };
     return { error: null as string | null };

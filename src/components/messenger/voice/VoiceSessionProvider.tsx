@@ -510,7 +510,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             setLocalSpeaking(false);
             setMicLevel(0);
             if (left && !isDuplicate) {
-              disconnectLiveKitRoom(voiceRoomName(left.channelId));
+              await disconnectLiveKitRoom(voiceRoomName(left.channelId));
             }
             await stopSession();
             // stopSession bumps sessionGenRef — do not treat that as a newer join.
@@ -603,7 +603,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         ) {
           const left = connectionRef.current;
           const uid = userIdRef.current;
-          if (left) disconnectLiveKitRoom(voiceRoomName(left.channelId));
+          if (left) await disconnectLiveKitRoom(voiceRoomName(left.channelId));
           setConnection(null);
           connectionRef.current = null;
           detachBroadcast();
@@ -818,7 +818,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       }
     }
     if (left) {
-      disconnectLiveKitRoom(voiceRoomName(left.channelId));
+      await disconnectLiveKitRoom(voiceRoomName(left.channelId));
     }
     if (left && userId) {
       void publishVoiceRoster(left.serverId, {
@@ -841,22 +841,28 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const joinVoice = useCallback(
     async (args: JoinVoiceArgs) => {
       cancelPendingLeave();
-      const pendingLeave = leaveInflightRef.current;
-      if (pendingLeave) await pendingLeave;
-      const pendingRestore = restoreInflightRef.current;
-      if (pendingRestore) await pendingRestore;
-      const userId = userIdRef.current;
-      if (!userId) return;
-      if (!(await waitForHideLists())) {
-        setMicError("Could not load block and ignore lists. Try again.");
-        return;
-      }
       const already =
         connectionRef.current?.channelId === args.channelId &&
         connectionRef.current?.serverId === args.serverId;
       // A second click on the same channel must not bump the in-flight join.
       if (already) return;
       const op = ++voiceOpRef.current;
+      const pendingLeave = leaveInflightRef.current;
+      if (pendingLeave) await pendingLeave;
+      if (op !== voiceOpRef.current) return;
+      const pendingRestore = restoreInflightRef.current;
+      if (pendingRestore) await pendingRestore;
+      if (op !== voiceOpRef.current) return;
+      const leaveAfterRestore = leaveInflightRef.current;
+      if (leaveAfterRestore) await leaveAfterRestore;
+      if (op !== voiceOpRef.current) return;
+      const userId = userIdRef.current;
+      if (!userId) return;
+      if (!(await waitForHideLists())) {
+        setMicError("Could not load block and ignore lists. Try again.");
+        return;
+      }
+      if (op !== voiceOpRef.current) return;
       await leaveDmCallForVoice();
       if (op !== voiceOpRef.current) return;
       skipAutoJoinRef.current.delete(args.channelId);
@@ -897,7 +903,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         (previous.channelId !== args.channelId ||
           previous.serverId !== args.serverId)
       ) {
-        disconnectLiveKitRoom(voiceRoomName(previous.channelId));
+        await disconnectLiveKitRoom(voiceRoomName(previous.channelId));
         await stopSession();
         if (op !== voiceOpRef.current) return;
         void publishVoiceRoster(previous.serverId, {
@@ -1938,7 +1944,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         {
           event: "*",
           schema: "public",
-          table: "server_member_roles",
+          table: "member_roles",
           filter: `server_id=eq.${serverId}`,
         },
         () => {

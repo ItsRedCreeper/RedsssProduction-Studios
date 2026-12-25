@@ -153,6 +153,8 @@ export function InvitePeopleModal({
       setError(null);
       setCopied(false);
       setQuery("");
+      setInviteCode(null);
+      setFriends([]);
       try {
         if (server.invites_paused) {
           setFriends([]);

@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { dropLiveKitParticipant } from "@/lib/livekit/roomService";
 import { canonicalRoomName, parseRoomName } from "@/lib/livekit/rooms";
+import {
+  CALL_SEAT_STALE_AFTER_MS,
+  VOICE_STALE_AFTER_MS,
+  seatStampIsFresh,
+} from "@/lib/livekit/seatFreshness";
 
 /**
  * Drop the caller's LiveKit participant after they leave. An already-issued
@@ -35,6 +40,32 @@ export async function POST(request: Request) {
   const apiSecret = process.env.LIVEKIT_API_SECRET;
   if (!url || !apiKey || !apiSecret) {
     return NextResponse.json({ error: "LiveKit is not configured" }, { status: 500 });
+  }
+
+  const parsed = parseRoomName(canonical);
+  if (parsed?.kind === "voice") {
+    const { data: seat } = await supabase
+      .from("voice_states")
+      .select("user_id, updated_at")
+      .eq("user_id", user.id)
+      .eq("channel_id", parsed.id)
+      .maybeSingle();
+    if (seat && seatStampIsFresh(seat.updated_at, VOICE_STALE_AFTER_MS)) {
+      return NextResponse.json({ ok: true, skipped: true });
+    }
+  } else if (parsed?.kind === "call") {
+    const { data: seat } = await supabase
+      .from("dm_call_participants")
+      .select("user_id, updated_at, joined_at")
+      .eq("user_id", user.id)
+      .eq("conversation_id", parsed.id)
+      .maybeSingle();
+    if (
+      seat &&
+      seatStampIsFresh(seat.updated_at || seat.joined_at, CALL_SEAT_STALE_AFTER_MS)
+    ) {
+      return NextResponse.json({ ok: true, skipped: true });
+    }
   }
 
   await dropLiveKitParticipant(canonical, user.id);

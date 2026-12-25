@@ -236,6 +236,27 @@ export function EditChannelModal({
     setSaving(true);
     setError(null);
     const supabase = createClient();
+    const { data: liveChannel, error: liveError } = await supabase
+      .from("channels")
+      .select("id, name, topic, slowmode_seconds, nsfw, category_id")
+      .eq("id", channel.id)
+      .maybeSingle();
+    if (liveError || !liveChannel) {
+      setSaving(false);
+      setError(liveError?.message ?? "Could not save channel.");
+      return;
+    }
+    if (
+      liveChannel.name !== channel.name ||
+      (liveChannel.topic ?? "") !== (channel.topic ?? "") ||
+      (liveChannel.slowmode_seconds ?? 0) !== (channel.slowmode_seconds ?? 0) ||
+      Boolean(liveChannel.nsfw) !== Boolean(channel.nsfw) ||
+      (liveChannel.category_id ?? null) !== (channel.category_id ?? null)
+    ) {
+      setSaving(false);
+      setError("This channel changed. Reload and try again.");
+      return;
+    }
     const { data, error: updateError } = await supabase
       .from("channels")
       .update({
@@ -294,11 +315,14 @@ export function EditChannelModal({
         liveChannel.category_id,
         channel.server_id,
       );
-      if (liveCategory) {
-        liveCategoryOverrides = categories.map((item) =>
-          item.id === liveCategory.id ? liveCategory : item,
-        );
+      if (!liveCategory) {
+        setSaving(false);
+        setError("Could not read this category’s access settings.");
+        return;
       }
+      liveCategoryOverrides = categories.map((item) =>
+        item.id === liveCategory.id ? liveCategory : item,
+      );
     }
     const started = liveOverrides(channel);
     const current = asChannelOverrides(
@@ -407,11 +431,14 @@ export function EditChannelModal({
         categoryFilter,
         channel.server_id,
       );
-      if (liveCategory) {
-        inheritedOverrides = asChannelOverrides(
-          liveCategory.permission_overrides,
-        );
+      if (!liveCategory) {
+        setSaving(false);
+        setError("Could not read this category’s access settings.");
+        return;
       }
+      inheritedOverrides = asChannelOverrides(
+        liveCategory.permission_overrides,
+      );
     }
     const { data, error: insertError } = await supabase
       .from("channels")

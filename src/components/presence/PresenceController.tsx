@@ -47,6 +47,7 @@ export function PresenceController() {
   const manualRef = useRef<ManualStatus>("online");
   const profileReadyRef = useRef(false);
   const bcRef = useRef<BroadcastChannel | null>(null);
+  const desiredStatusRef = useRef<(now: number) => PresenceStatus>(() => "online");
 
   useEffect(() => {
     profileReadyRef.current = Boolean(profile);
@@ -60,7 +61,7 @@ export function PresenceController() {
     if (!user) return;
     if (isAccountSignOutInProgress()) {
       closePresenceWrites();
-      void heartbeatPresence({ status: "offline" });
+      void heartbeatPresence({ status: "offline", leave: true });
       return;
     }
     openPresenceWrites();
@@ -135,12 +136,13 @@ export function PresenceController() {
         inputIdle,
       });
     }
+    desiredStatusRef.current = desiredStatus;
 
     async function writeStatus(force = false) {
       if (cancelled) return;
       if (isAccountSignOutInProgress()) {
         closePresenceWrites();
-        await heartbeatPresence({ status: "offline" });
+        await heartbeatPresence({ status: "offline", leave: true });
         return;
       }
       if (!profileReadyRef.current) return;
@@ -206,7 +208,7 @@ export function PresenceController() {
     function onStorage(event: StorageEvent) {
       if (event.key !== "redsss-signout" || !event.newValue) return;
       closePresenceWrites();
-      void heartbeatPresence({ status: "offline" });
+      void heartbeatPresence({ status: "offline", leave: true });
     }
     window.addEventListener("storage", onStorage);
 
@@ -264,7 +266,7 @@ export function PresenceController() {
       tabsRef.current.delete(tabId);
       pruneTabs(Date.now());
       if (tabsRef.current.size === 0) {
-        void heartbeatPresence({ status: "offline" });
+        void heartbeatPresence({ status: "offline", leave: true });
       }
     };
   }, [user?.id]);
@@ -279,17 +281,11 @@ export function PresenceController() {
     lastManualApplied.current = raw;
     const manual = readManual(raw);
     manualRef.current = manual;
-    const focused = typeof document !== "undefined" && !document.hidden;
-    const inputIdle = Date.now() - lastInputRef.current >= IDLE_AFTER_MS;
-    const next = computeAutoEffectiveStatus({
-      manual,
-      tabFocused: focused,
-      inputIdle,
-    });
+    const next = desiredStatusRef.current(Date.now());
     lastWrittenRef.current = next;
     if (isAccountSignOutInProgress()) {
       closePresenceWrites();
-      void heartbeatPresence({ status: "offline" });
+      void heartbeatPresence({ status: "offline", leave: true });
       return;
     }
     void heartbeatPresence({ status: next });

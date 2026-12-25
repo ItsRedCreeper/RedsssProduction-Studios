@@ -495,6 +495,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         cameraOn: boolean;
         screenOn: boolean;
         createSession?: boolean;
+        forceReclaim?: boolean;
       },
     ) => {
       if (!user) return;
@@ -506,6 +507,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           {
             p_conversation_id: conversationId,
             p_with_video: opts.withVideo,
+            p_force_reclaim: opts.forceReclaim === true,
           },
         );
         if (sessionError) throw new Error(sessionError.message);
@@ -569,6 +571,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     const conn = connectionRef.current;
     const outgoingRing = outgoingRef.current;
     const joiningId = joiningConversationIdRef.current;
+    const joiningPeers = [...joiningPeerIdsRef.current];
     const conversationId =
       conn?.conversationId ??
       outgoingRing?.conversationId ??
@@ -610,7 +613,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     }
     if (conversationId && uid) {
       if (leaveGen === sessionGenRef.current) {
-        disconnectLiveKitRoom(callRoomName(conversationId));
+        await disconnectLiveKitRoom(callRoomName(conversationId));
       }
       // Remove seat BEFORE broadcasting so peer verification sees the seat gone.
       if (leaveGen === sessionGenRef.current) {
@@ -641,7 +644,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           ...new Set([
             ...(conn?.peerUserIds ?? []),
             ...(outgoingPeer ? [outgoingPeer] : []),
-            ...joiningPeerIdsRef.current,
+            ...joiningPeers,
           ]),
         ].filter((id) => id !== uid);
         for (const peerId of peers) {
@@ -973,7 +976,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           cameraOn: cameraOnRef.current,
           screenOn: false,
           createSession: args.createSession,
+          forceReclaim: ghostJoinIdsRef.current.has(args.conversationId),
         });
+        if (ghostJoinIdsRef.current.has(args.conversationId)) {
+          ghostJoinIdsRef.current.delete(args.conversationId);
+        }
         if (gen !== sessionGenRef.current) {
           // Only keep the seat if a newer join is targeting this exact same conversation.
           if (!joinStillOwns()) {
@@ -1150,7 +1157,13 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       const withVideo = !!args.withVideo;
       const isGroup = !!args.isGroup;
       if (!isGroup && isRingDeclined(args.conversationId)) {
-        return false;
+        const { data: liveSession } = await createClient()
+          .from("dm_call_sessions")
+          .select("conversation_id")
+          .eq("conversation_id", args.conversationId)
+          .maybeSingle();
+        if (liveSession) return false;
+        clearDeclinedRing(args.conversationId);
       }
       // 1:1 defense: never ring someone you've blocked/ignored (UI should hide,
       // but FriendsPanel / hotkeys can still call through).
@@ -1435,6 +1448,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       user,
       waitForCallLists,
       isRingDeclined,
+      clearDeclinedRing,
     ],
   );
 

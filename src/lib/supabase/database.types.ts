@@ -989,6 +989,7 @@ export type Database = {
         Args: {
           p_conversation_id: string
           p_with_video?: boolean
+          p_force_reclaim?: boolean
         }
         Returns: undefined
       }
@@ -1230,6 +1231,7 @@ export type Database = {
         Args: {
           p_status: string
           p_manual_status?: string | null
+          p_leave?: boolean
         }
         Returns: undefined
       }

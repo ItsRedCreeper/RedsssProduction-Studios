@@ -290,6 +290,10 @@ export function AccountSettingsModal({
         return;
       }
 
+      const userId = accountUser?.id ?? user?.id;
+      writePendingOtherSessionRevoke(userId, "google-disconnect");
+      setGoogleDisconnectPendingRevoke(true);
+
       // Refresh the JWT/session so identities stay gone after reload.
       // Unlink already succeeded, so other-session revoke still has to run
       // even when refresh fails.
@@ -317,9 +321,6 @@ export function AccountSettingsModal({
           : live.flags,
       );
 
-      const userId = accountUser?.id ?? user?.id;
-      writePendingOtherSessionRevoke(userId, "google-disconnect");
-      setGoogleDisconnectPendingRevoke(true);
       const revoked = await revokeOtherAuthSessions();
       if (!revoked) {
         setDisconnectConfirmOpen(false);
