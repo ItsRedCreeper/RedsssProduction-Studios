@@ -116,6 +116,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
 
   const voiceOpRef = useRef(0);
   const leaveInflightRef = useRef<Promise<void> | null>(null);
+  const restoreInflightRef = useRef<Promise<void> | null>(null);
   const sessionGenRef = useRef(0);
   /** True after saveVoiceState succeeds for the current connection channel. */
   const seatReadyRef = useRef(false);
@@ -147,10 +148,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     ((camera: boolean, screen: boolean) => Promise<void>) | null
   >(null);
   const muteWriteRef = useRef(Promise.resolve());
+  const devicesRef = useRef(devices);
 
   connectionRef.current = connection;
   mutedRef.current = muted;
   deafenedRef.current = deafened;
+  devicesRef.current = devices;
   muteLinkedRef.current = muteLinked;
   blockedIdsRef.current = blockedIds;
   ignoredIdsRef.current = ignoredIds;
@@ -539,8 +542,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       });
       session.setMuted(mutedRef.current);
       session.setDeafened(deafenedRef.current);
-      session.setOutputDeviceId(devices.outputDeviceId);
-      session.setOutputVolume(devices.outputVolume);
+      session.setOutputDeviceId(devicesRef.current.outputDeviceId);
+      session.setOutputVolume(devicesRef.current.outputVolume);
       session.setMediaQualityPrefs(mediaQualityRef.current);
       session.setPublishLocked(speakLockedRef.current);
       sessionRef.current = session;
@@ -568,10 +571,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           return false;
         }
         peersLive = true;
-        if (devices.inputDeviceId) {
-          void session.setInputDeviceId(devices.inputDeviceId);
+        if (devicesRef.current.inputDeviceId) {
+          void session.setInputDeviceId(devicesRef.current.inputDeviceId);
         }
-        session.setInputVolume(devices.inputVolume);
+        session.setInputVolume(devicesRef.current.inputVolume);
+        session.setOutputDeviceId(devicesRef.current.outputDeviceId);
+        session.setOutputVolume(devicesRef.current.outputVolume);
         if (session.canPublishNow()) {
           speakLockedRef.current = false;
           setSpeakLocked(false);
@@ -625,10 +630,6 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       applyRemoteMedia,
       checkPeerBlock,
       detachBroadcast,
-      devices.inputDeviceId,
-      devices.inputVolume,
-      devices.outputDeviceId,
-      devices.outputVolume,
       setLocalSpeaking,
       stopSession,
       waitForHideLists,
@@ -816,6 +817,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       cancelPendingLeave();
       const pendingLeave = leaveInflightRef.current;
       if (pendingLeave) await pendingLeave;
+      const pendingRestore = restoreInflightRef.current;
+      if (pendingRestore) await pendingRestore;
       const userId = userIdRef.current;
       if (!userId) return;
       if (!(await waitForHideLists())) {
@@ -1315,7 +1318,15 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     const supabase = createClient();
 
     let restoreAttempts = 0;
+    function trackRestore() {
+      const run = restore().finally(() => {
+        if (restoreInflightRef.current === run) restoreInflightRef.current = null;
+      });
+      restoreInflightRef.current = run;
+      return run;
+    }
     async function restore() {
+      const restoreOp = voiceOpRef.current;
       syncSkipFromStorage();
       const { data, error } = await supabase
         .from("voice_states")
@@ -1327,7 +1338,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         if (restoreAttempts < 5) {
           restoreAttempts += 1;
           window.setTimeout(() => {
-            if (!cancelled && !connectionRef.current) void restore();
+            if (!cancelled && !connectionRef.current) void trackRestore();
           }, 2_000);
         }
         return;
@@ -1365,7 +1376,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         if (restoreAttempts < 5) {
           restoreAttempts += 1;
           window.setTimeout(() => {
-            if (!cancelled && !connectionRef.current) void restore();
+            if (!cancelled && !connectionRef.current) void trackRestore();
           }, 2_000);
         }
         return;
@@ -1396,7 +1407,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         if (restoreAttempts < 5) {
           restoreAttempts += 1;
           window.setTimeout(() => {
-            if (!cancelled && !connectionRef.current) void restore();
+            if (!cancelled && !connectionRef.current) void trackRestore();
           }, 2_000);
         }
         return;
@@ -1418,7 +1429,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         if (restoreAttempts < 5) {
           restoreAttempts += 1;
           window.setTimeout(() => {
-            if (!cancelled && !connectionRef.current) void restore();
+            if (!cancelled && !connectionRef.current) void trackRestore();
           }, 2_000);
         }
         return;
@@ -1457,7 +1468,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       };
       // Refresh seat row and arm heartbeat so restored voice stays visible.
       // Clear a leftover speaking flag from the previous session.
-      const { data: refreshedSeat } = await supabase
+      const { data: refreshedSeat, error: refreshError } = await supabase
         .from("voice_states")
         .update({
           speaking: false,
@@ -1469,8 +1480,20 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         .eq("channel_id", data.channel_id)
         .select("channel_id")
         .maybeSingle();
-      if (cancelled || connectionRef.current || !refreshedSeat) return;
+      if (cancelled || connectionRef.current) return;
+      if (refreshError) {
+        if (restoreAttempts < 5) {
+          restoreAttempts += 1;
+          window.setTimeout(() => {
+            if (!cancelled && !connectionRef.current) void trackRestore();
+          }, 2_000);
+        }
+        return;
+      }
+      if (!refreshedSeat) return;
+      if (restoreOp !== voiceOpRef.current) return;
 
+      const op = ++voiceOpRef.current;
       seatReadyRef.current = true;
       speakLockedRef.current = true;
       setSpeakLocked(true);
@@ -1478,14 +1501,18 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       setConnection(next);
       connectionRef.current = next;
       attachBroadcast(data.channel_id);
-      const restored = await startSession(data.channel_id);
-      if (!restored && connectionRef.current?.channelId === data.channel_id) {
+      const restored = await startSession(data.channel_id, op);
+      if (
+        op === voiceOpRef.current &&
+        !restored &&
+        connectionRef.current?.channelId === data.channel_id
+      ) {
         void leaveVoice();
       }
     }
 
     const defer = window.setTimeout(() => {
-      void restore();
+      void trackRestore();
     }, 2_000);
     return () => {
       cancelled = true;
@@ -1733,8 +1760,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           speakLockedRef.current = false;
           setSpeakLocked(false);
           session.setPublishLocked(false);
-          if (devices.inputDeviceId) {
-            void session.setInputDeviceId(devices.inputDeviceId);
+          if (devicesRef.current.inputDeviceId) {
+            void session.setInputDeviceId(devicesRef.current.inputDeviceId);
           }
           return;
         }
@@ -1759,11 +1786,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           }
           session.setMuted(mutedRef.current);
           session.setDeafened(deafenedRef.current);
-          session.setOutputDeviceId(devices.outputDeviceId);
-          session.setOutputVolume(devices.outputVolume);
-          session.setInputVolume(devices.inputVolume);
-          if (devices.inputDeviceId) {
-            void session.setInputDeviceId(devices.inputDeviceId);
+          session.setOutputDeviceId(devicesRef.current.outputDeviceId);
+          session.setOutputVolume(devicesRef.current.outputVolume);
+          session.setInputVolume(devicesRef.current.inputVolume);
+          if (devicesRef.current.inputDeviceId) {
+            void session.setInputDeviceId(devicesRef.current.inputDeviceId);
           }
           applyEffectiveVoiceMutes();
         } catch {

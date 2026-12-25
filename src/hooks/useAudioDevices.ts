@@ -109,19 +109,22 @@ export function useAudioDevices() {
       setOutputs(nextOutputs);
 
       setInputDeviceIdState((current) => {
-        const stored = current || readStored(INPUT_KEY);
-        const next = resolveSelection(stored, nextInputs, "input");
-        if (next && next !== readStored(INPUT_KEY)) writeStored(INPUT_KEY, next);
-        return next;
+        const stored = readStored(INPUT_KEY) || current;
+        if (stored && nextInputs.some((device) => device.deviceId === stored)) {
+          return stored;
+        }
+        const next = resolveSelection("", nextInputs, "input");
+        if (!stored && next) writeStored(INPUT_KEY, next);
+        return next || stored;
       });
       setOutputDeviceIdState((current) => {
-        const next = resolveSelection(
-          current || readStored(OUTPUT_KEY),
-          nextOutputs,
-          "output",
-        );
-        if (next && next !== readStored(OUTPUT_KEY)) writeStored(OUTPUT_KEY, next);
-        return next;
+        const stored = readStored(OUTPUT_KEY) || current;
+        if (stored && nextOutputs.some((device) => device.deviceId === stored)) {
+          return stored;
+        }
+        const next = resolveSelection("", nextOutputs, "output");
+        if (!stored && next) writeStored(OUTPUT_KEY, next);
+        return next || stored;
       });
       setReady(true);
     } catch {

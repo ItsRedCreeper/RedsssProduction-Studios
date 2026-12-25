@@ -381,7 +381,7 @@ export class LiveKitMediaSession {
 
     // Mic is best-effort — stay in the room listen-only if permission is denied.
     try {
-      if (!this.muted) {
+      if (!this.muted && !this.publishLocked && this.canPublishNow()) {
         await room.localParticipant.setMicrophoneEnabled(true);
         if (this.closed || this.room !== room) {
           try {
@@ -405,11 +405,12 @@ export class LiveKitMediaSession {
       }
     } catch (error) {
       console.warn("[livekit] mic enable failed", error);
-      this.opts.onError?.(
-        error instanceof Error
-          ? error.message
-          : "Mic unavailable — you can still listen.",
-      );
+      const message = error instanceof Error ? error.message : "";
+      if (!/insufficient permissions|failed to publish/i.test(message)) {
+        this.opts.onError?.(
+          message || "Mic unavailable — you can still listen.",
+        );
+      }
     }
 
     this.startMicLevelMeter();
@@ -499,6 +500,10 @@ export class LiveKitMediaSession {
           return;
         }
         if (this.muted) {
+          await room.localParticipant.setMicrophoneEnabled(false);
+          return;
+        }
+        if (this.publishLocked || !this.canPublishNow()) {
           await room.localParticipant.setMicrophoneEnabled(false);
           return;
         }

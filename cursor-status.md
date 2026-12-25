@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 send locks, DM mentions, edit tokens, and everyone boundaries)
+**Last updated:** 2026-12-25 (Pass 34 voice restore, listen-only join, and saved devices)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -170,6 +170,11 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-157** | High | Editing a message could drop or rebind mentions after display names collided | Edit drafts keep raw tokens unless the label is unique and encode can bind it again |
 | **P34-158** | Med | `@everyone` and `@here` still needed a leading space to notify or strip | Notify, server strip, and client strip use the same start or non-word boundary as the chips |
 | **P34-159** | Med | The mention picker ignored caret moves and could splice at a stale `@` | Mention and emoji queries follow the live caret |
+| **P34-160** | High | Voice restore could tear down a newer join and leave the UI connected with no room | Restore takes a join generation, `joinVoice` waits for in-flight restore, and a superseded restore cannot dispose the new session |
+| **P34-161** | Med | A Speak-denied join tried to publish the mic and showed a LiveKit permission error | Mic publish waits until Speak is allowed, and insufficient-permission publish failures stay listen-only |
+| **P34-162** | Med | Restore and Speak remint reapplied stale microphone, speaker, and volume prefs | Device prefs live in refs and are reapplied after connect and remint |
+| **P34-163** | Med | Restore treated a failed seat refresh as a missing seat and stopped | Restore retries a refresh transport error and stops only after a successful empty update |
+| **P34-164** | Low | Unplugging a saved mic or speaker overwrote the stored device pick | A missing saved device stays stored, and a fallback is written only when nothing was saved |
 
 ## Pass 33
 
