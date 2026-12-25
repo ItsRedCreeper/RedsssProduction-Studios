@@ -139,6 +139,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const inboundBlockedRef = useRef(inboundBlockedIds);
   const speakLockedRef = useRef(false);
   const speakRemintInflightRef = useRef(false);
+  const sessionConnectInflightRef = useRef(false);
   const listsReadyRef = useRef(false);
   const speakingLocalRef = useRef(false);
   const persistMediaFlagsRef = useRef<
@@ -385,11 +386,15 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             applyEffectiveVoiceMutes();
           }
           void checkPeerBlock(peerId);
-          if (peersLive) playSound("voice-user-join");
+          if (peersLive && !speakRemintInflightRef.current) {
+            playSound("voice-user-join");
+          }
         },
         onPeerLeft: () => {
           if (gen !== sessionGenRef.current) return;
-          if (peersLive) playSound("voice-user-leave");
+          if (peersLive && !speakRemintInflightRef.current) {
+            playSound("voice-user-leave");
+          }
         },
         onLocalStreams: ({ camera, screen }) => {
           if (gen !== sessionGenRef.current) return;
@@ -539,6 +544,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       session.setPublishLocked(speakLockedRef.current);
       sessionRef.current = session;
       applyEffectiveVoiceMutes();
+      sessionConnectInflightRef.current = true;
 
       try {
         setMicError(null);
@@ -607,8 +613,11 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           }
         }
         return false;
+      } finally {
+        if (gen === sessionGenRef.current) {
+          sessionConnectInflightRef.current = false;
+        }
       }
-      return false;
     },
     [
       applyEffectiveVoiceMutes,
@@ -1307,12 +1316,22 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     let restoreAttempts = 0;
     async function restore() {
       syncSkipFromStorage();
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("voice_states")
         .select("*")
         .eq("user_id", uid)
         .maybeSingle();
-      if (cancelled || !data) return;
+      if (cancelled) return;
+      if (error) {
+        if (restoreAttempts < 5) {
+          restoreAttempts += 1;
+          window.setTimeout(() => {
+            if (!cancelled && !connectionRef.current) void restore();
+          }, 2_000);
+        }
+        return;
+      }
+      if (!data) return;
       if (connectionRef.current) return;
 
       if (skipAutoJoinRef.current.has(data.channel_id)) {
@@ -1700,6 +1719,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         const session = sessionRef.current;
         const liveChannelId = connectionRef.current?.channelId;
         if (!session || !liveChannelId) {
+          window.setTimeout(() => void enforcePermissions(), 250);
+          return;
+        }
+        // Join and restore publish the session before LiveKit is connected.
+        // Reminting then would disconnect the in-flight first connect.
+        if (!session.connected || sessionConnectInflightRef.current) {
           window.setTimeout(() => void enforcePermissions(), 250);
           return;
         }

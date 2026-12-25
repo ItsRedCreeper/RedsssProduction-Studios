@@ -160,12 +160,18 @@ export async function POST(request: Request) {
     }
     // 1:1: refuse tokens when either side has blocked the other.
     // Group calls stay joinable; blocked peers are muted client-side.
-    const { data: convo } = await supabase
+    const { data: convo, error: convoError } = await supabase
       .from("dm_conversations")
       .select("is_group")
       .eq("id", parsed.id)
       .maybeSingle();
-    if (!convo?.is_group) {
+    if (convoError || !convo) {
+      return NextResponse.json(
+        { error: "Could not verify conversation" },
+        { status: 503 },
+      );
+    }
+    if (convo.is_group !== true) {
       // Peer rows are hidden across a block — do not rely on SELECT peers.
       const peerBlockedRes = await supabase.rpc(
         "dm_conversation_peer_blocked_or_ignored",

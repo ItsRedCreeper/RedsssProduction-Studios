@@ -1,9 +1,9 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 mention decode, jump, search, and notify)
+**Last updated:** 2026-12-25 (Pass 34 voice join, restore, and call token)
 
 ## Localhost health
-**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
+**Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
 
 ## Pass 34
 
@@ -152,6 +152,10 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-139** | Med | Search stopped paging older history after the first loaded match | Search keeps paging until history ends or the 20-page cap |
 | **P34-140** | Med | Mentions added by edit after 2 minutes never notified | Mention notify also allows a recent `edited_at`, and existing per-message rows still dedupe |
 | **P34-141** | Low | Mention and reply notification previews deleted `@` and `#` labels | Previews expand user, role, and channel tokens before leftover markup is stripped |
+| **P34-142** | High | Speak remint could start while the first LiveKit connect was still in flight and tear the join down | Remint waits until the session is connected and the join/restore connect is finished |
+| **P34-143** | Med | Voice restore treated a failed seat fetch as “no seat” and stopped | Restore retries a transport error and treats only a successful empty result as no seat |
+| **P34-144** | Med | Group-call token mint could apply 1:1 block/ignore rules after a conversation lookup miss | Lookup errors fail closed with 503, and 1:1 block/ignore checks run only after a successful non-group read |
+| **P34-145** | Low | Speak remint replayed voice-join sounds for people already in the room | Peer join and leave sounds stay muted while a Speak remint reconnect is in flight |
 
 ## Pass 33
 
