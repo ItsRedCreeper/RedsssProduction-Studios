@@ -1547,6 +1547,33 @@ export async function fetchCategoryWithOverrides(
   };
 }
 
+/** Category maps are required for synced children. Unsynced children keep their own maps. */
+export async function fetchCategoryOverridesForChannelSave(
+  channel: {
+    category_id?: string | null;
+    permissions_synced?: boolean | null;
+  },
+  serverId: string,
+) {
+  if (!channel.category_id) {
+    return { data: null, error: null, required: false };
+  }
+  const result = await fetchCategoryWithOverrides(channel.category_id, serverId);
+  if (result.data) {
+    return { data: result.data, error: null, required: true };
+  }
+  if (!channel.permissions_synced) {
+    return { data: null, error: null, required: false };
+  }
+  return {
+    data: null,
+    error: result.error ?? {
+      message: "Could not read this category’s access settings.",
+    },
+    required: true,
+  };
+}
+
 export async function fetchLastMessageMap(
   channelIds: string[],
   excludeUserIds?: Iterable<string>,

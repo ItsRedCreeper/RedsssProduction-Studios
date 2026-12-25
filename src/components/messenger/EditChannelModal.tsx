@@ -27,6 +27,7 @@ import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import {
   CHANNEL_PUBLIC_SELECT,
+  fetchCategoryOverridesForChannelSave,
   fetchCategoryWithOverrides,
   fetchChannelWithOverrides,
 } from "@/components/messenger/data";
@@ -320,18 +321,24 @@ export function EditChannelModal({
     }
     let liveCategoryOverrides = categories;
     if (liveChannel.category_id) {
-      const { data: liveCategory } = await fetchCategoryWithOverrides(
-        liveChannel.category_id,
+      const categoryResult = await fetchCategoryOverridesForChannelSave(
+        liveChannel,
         channel.server_id,
       );
-      if (!liveCategory) {
+      if (categoryResult.required && !categoryResult.data) {
         setSaving(false);
-        setError("Could not read this category’s access settings.");
+        setError(
+          categoryResult.error?.message ??
+            "Could not read this category’s access settings.",
+        );
         return;
       }
-      liveCategoryOverrides = categories.map((item) =>
-        item.id === liveCategory.id ? liveCategory : item,
-      );
+      if (categoryResult.data) {
+        const liveCategory = categoryResult.data;
+        liveCategoryOverrides = categories.map((item) =>
+          item.id === liveCategory.id ? liveCategory : item,
+        );
+      }
     }
     const started = liveOverrides(channel);
     const current = asChannelOverrides(

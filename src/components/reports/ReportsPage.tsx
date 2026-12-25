@@ -335,8 +335,15 @@ function ImagePicker({
   maxCount?: number;
 }) {
   function handleFiles(event: ChangeEvent<HTMLInputElement>) {
+    const allowed = new Set([
+      "image/png",
+      "image/jpeg",
+      "image/jpg",
+      "image/webp",
+      "image/gif",
+    ]);
     const picked = Array.from(event.target.files ?? []).filter((f) =>
-      f.type.startsWith("image/"),
+      allowed.has((f.type || "").toLowerCase()),
     );
     event.target.value = "";
     if (picked.length === 0) return;

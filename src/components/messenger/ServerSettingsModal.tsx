@@ -31,6 +31,7 @@ import {
   byPosition,
   CHANNEL_CATEGORY_PUBLIC_SELECT,
   CHANNEL_PUBLIC_SELECT,
+  fetchCategoryOverridesForChannelSave,
   fetchCategoryWithOverrides,
   fetchChannelWithOverrides,
   fetchServerCategoriesWithOverrides,
@@ -2217,19 +2218,25 @@ export function ServerSettingsModal({
     let liveCategories = categories;
     let liveCategory: Category | null = null;
     if (liveChannel.category_id) {
-      const { data: categoryRow } = await fetchCategoryWithOverrides(
-        liveChannel.category_id,
+      const categoryResult = await fetchCategoryOverridesForChannelSave(
+        liveChannel,
         server.id,
       );
-      if (!categoryRow) {
+      if (categoryResult.required && !categoryResult.data) {
         setSaving(false);
-        setError("Could not read this category’s access settings.");
+        setError(
+          categoryResult.error?.message ??
+            "Could not read this category’s access settings.",
+        );
         return;
       }
-      liveCategory = categoryRow;
-      liveCategories = categories.map((item) =>
-        item.id === categoryRow.id ? categoryRow : item,
-      );
+      if (categoryResult.data) {
+        const nextCategory = categoryResult.data;
+        liveCategory = nextCategory;
+        liveCategories = categories.map((item) =>
+          item.id === nextCategory.id ? nextCategory : item,
+        );
+      }
     }
     const started = asChannelOverrides(
       effectiveChannelOverrides(channel, categories),
