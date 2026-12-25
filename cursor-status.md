@@ -69,6 +69,9 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-54** | Med | Desktop mini voice chat ignored Escape | Mini voice chat registers sheet Escape even on a desktop viewport |
 | **P35-55** | Med | Small profile card had no focus trap | The card traps focus and marks itself as a modal dialog |
 | **P35-56** | Med | Phone channel sheet did not inert the page behind it | The phone sheet uses the shared focus trap and keeps the dismiss backdrop tappable |
+| **P35-57** | High | DM `@` mentions were dropped if send finished after a chat switch | The abort-after-insert path now calls `notify_dm_mentions` with the saved message |
+| **P35-58** | High | Inbound ignore hid channel and group-DM mention/reply pings while those messages stayed visible | Channel and group pings hide only outbound ignore and either-side block; 1:1 still uses either-side ignore |
+| **P35-59** | High | An open thread cleared mention/reply inbox rows while the tab was unfocused | Thread mark-read waits for a visible focused tab and retries on the attention wake |
 
 ## Pass 34
 

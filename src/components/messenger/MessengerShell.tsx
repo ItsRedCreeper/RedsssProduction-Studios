@@ -8875,6 +8875,7 @@ export function MessengerShell({
     unreadFeed?.notifications,
     voiceChatOpen,
     voiceMode,
+    attentionTick,
   ]);
 
   // Channel pages omit thread replies, so load the open thread on its own.
@@ -11642,6 +11643,14 @@ export function MessengerShell({
           }
           return [...withoutTemp, withReply];
         });
+        if (text.includes("<@") || content.includes("@")) {
+          void supabase.rpc("notify_dm_mentions", {
+            p_message_id: (data as { id: string }).id,
+            p_conversation_id: conversationId,
+            p_author_id: user.id,
+            p_content: text,
+          });
+        }
         if (replyPing && replySnapshot) {
           void supabase.rpc("notify_message_reply", {
             p_message_id: (data as { id: string }).id,

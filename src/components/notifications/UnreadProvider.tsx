@@ -268,20 +268,47 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       ...blocked.ids,
       ...ignored.ids,
       ...((inbound.data ?? []).map((row) => row.blocker_id)),
-      ...inboundIgnoredIds,
     ]);
-    const nextNotifs = ((notifs.data as AppNotification[] | null) ?? []).filter(
-      (item) => {
-        const actor =
-          (typeof item.meta?.actor_id === "string" && item.meta.actor_id) ||
-          (typeof item.meta?.from_user_id === "string" &&
-            item.meta.from_user_id) ||
-          (typeof item.meta?.author_id === "string" && item.meta.author_id) ||
-          null;
-        if (!actor) return true;
-        return !hideActors.has(actor);
-      },
-    );
+    const rawNotifs = (notifs.data as AppNotification[] | null) ?? [];
+    const dmConversationIds = [
+      ...new Set(
+        rawNotifs
+          .map((item) =>
+            typeof item.meta?.conversation_id === "string"
+              ? item.meta.conversation_id
+              : null,
+          )
+          .filter((id): id is string => !!id),
+      ),
+    ];
+    const groupConversationIds = new Set<string>();
+    if (dmConversationIds.length > 0) {
+      const { data: convoRows } = await createClient()
+        .from("dm_conversations")
+        .select("id, is_group")
+        .in("id", dmConversationIds);
+      for (const row of convoRows ?? []) {
+        if (row.is_group) groupConversationIds.add(row.id);
+      }
+    }
+    const nextNotifs = rawNotifs.filter((item) => {
+      const actor =
+        (typeof item.meta?.actor_id === "string" && item.meta.actor_id) ||
+        (typeof item.meta?.from_user_id === "string" &&
+          item.meta.from_user_id) ||
+        (typeof item.meta?.author_id === "string" && item.meta.author_id) ||
+        null;
+      if (!actor) return true;
+      if (hideActors.has(actor)) return false;
+      if (!inboundIgnoredIds.has(actor)) return true;
+      if (item.type !== "mention" && item.type !== "reply") return false;
+      const conversationId =
+        typeof item.meta?.conversation_id === "string"
+          ? item.meta.conversation_id
+          : null;
+      if (!conversationId) return true;
+      return groupConversationIds.has(conversationId);
+    });
     if (!notifs.error) {
       const filteredNotifs = nextNotifs.filter((item) => {
         const meta = item.meta ?? {};
@@ -560,10 +587,26 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
                 if (
                   blocked.ids.includes(actor) ||
                   ignored.ids.includes(actor) ||
-                  (inbound.data ?? []).some((row) => row.blocker_id === actor) ||
-                  inboundIgnoredIds.includes(actor)
+                  (inbound.data ?? []).some((row) => row.blocker_id === actor)
                 ) {
                   return;
+                }
+                if (inboundIgnoredIds.includes(actor)) {
+                  if (row.type !== "mention" && row.type !== "reply") return;
+                  const conversationId =
+                    typeof row.meta?.conversation_id === "string"
+                      ? row.meta.conversation_id
+                      : null;
+                  if (!conversationId) {
+                    /* channel mention/reply stays audible */
+                  } else {
+                    const { data: convo } = await createClient()
+                      .from("dm_conversations")
+                      .select("is_group")
+                      .eq("id", conversationId)
+                      .maybeSingle();
+                    if (!convo?.is_group) return;
+                  }
                 }
               }
               if (row.type === "mention" || row.type === "reply") {
