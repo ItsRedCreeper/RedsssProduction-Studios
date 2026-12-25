@@ -445,7 +445,11 @@ export function BigProfileModal({
     notifyFavoritesChanged();
   }
 
-  const contained = !!portalRoot && portalRoot !== document.body;
+  const liveRoot =
+    portalRoot && portalRoot !== document.body && portalRoot.isConnected
+      ? portalRoot
+      : null;
+  const contained = !!liveRoot;
   const modal = (
     <div
       ref={dialogRef}
@@ -1143,5 +1147,5 @@ export function BigProfileModal({
     </div>
   );
 
-  return contained && portalRoot ? createPortal(modal, portalRoot) : modal;
+  return contained && liveRoot ? createPortal(modal, liveRoot) : modal;
 }

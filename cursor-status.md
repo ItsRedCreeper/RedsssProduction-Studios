@@ -110,6 +110,11 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-95** | High | In-flight channel and DM history loads could overwrite recover | Recover bumps the history request generation and ignores a first-page apply that lost it |
 | **P35-96** | High | Chrome and live role reloads could restore a stale role catalog | Role catalog applies share one generation across chrome, live reload, and local saves |
 | **P35-97** | Med | PresenceFeed privacy never remounted or gap-filled after a realtime drop | The privacy channel remounts on error/timeout and refreshes on online and visible |
+| **P35-98** | High | Mini profile portal roots stayed stale after mini close | Profile opens resolve a connected mini root, and closing mini clears those overlays |
+| **P35-99** | High | Mini cache notifications overwrote live drafts and replies | Live mini cache listeners apply only in-flight send state and newly arrived files |
+| **P35-100** | High | Minimized mini still treated the hidden timeline as viewed | Minimized mini skips auto-mark-read and counts live inserts as unread until restore |
+| **P35-101** | Med | Minimized mini still burned `?msg=` and in-progress jumps | Jump handling pauses while mini is minimized and retries on restore |
+| **P35-102** | Med | Minimize could leave a late messenger activity write in place | Activity writes are sequenced, and a stale completion republishes the latest activity |
 
 ## Pass 34
 

@@ -726,6 +726,8 @@ export function MessengerShell({
   const isMini = variant === "mini";
   const miniMessenger = useOptionalMiniMessenger();
   const miniMinimized = isMini && !!miniMessenger?.minimized;
+  const miniMinimizedRef = useRef(miniMinimized);
+  miniMinimizedRef.current = miniMinimized;
   useEffect(() => markMessengerShellMounted(), []);
 
   const controlled = controlledPath ?? messengerHomePath();
@@ -1528,9 +1530,6 @@ export function MessengerShell({
     function onCache() {
       const cached = miniComposerCache.get(userId);
       if (!cached) return;
-      draftsByScopeRef.current = new Map(cached.drafts);
-      filesByScopeRef.current = new Map(cached.files);
-      repliesByScopeRef.current = new Map(cached.replies);
       const currentScope = scopeRef.current;
       const inflight = miniInflightSends.get(userId);
       if (inflight) {
@@ -1551,20 +1550,11 @@ export function MessengerShell({
         }
         return;
       }
-      const nextDraft = cached.drafts.get(currentScope) ?? "";
       const nextFiles = cached.files.get(currentScope) ?? [];
-      const nextReply = cached.replies.get(currentScope) ?? null;
-      if (!composerDraftHasContent(draftRef.current) && nextDraft) {
-        setDraft(nextDraft);
-        expandedDraftRef.current = nextDraft;
-      }
       if (pendingFilesRef.current.length === 0 && nextFiles.length > 0) {
         pendingFilesRef.current = nextFiles;
         setPendingFiles(nextFiles);
-      }
-      if (nextReply?.replyTo) {
-        setReplyTo((cur) => cur ?? nextReply.replyTo);
-        setReplyPing(nextReply.replyPing);
+        filesByScopeRef.current.set(currentScope, nextFiles);
       }
     }
     miniComposerListeners.add(onCache);
@@ -2816,7 +2806,8 @@ export function MessengerShell({
             row.created_at &&
             row.user_id &&
             row.user_id !== uid &&
-            row.conversation_id !== conversationRef.current
+            (row.conversation_id !== conversationRef.current ||
+              miniMinimizedRef.current)
           ) {
             const thread = threadsRef.current.find(
               (t) => t.id === row.conversation_id,
@@ -4303,6 +4294,7 @@ export function MessengerShell({
           // Skip the channel currently being viewed — mark-read handles it.
           // Voice chat closed is not viewing the channel timeline.
           const viewingActiveChannel =
+            !miniMinimizedRef.current &&
             paneRef.current === "server" &&
             row.channel_id === activeChannelRef.current &&
             (channelsRef.current.find((channel) => channel.id === row.channel_id)
@@ -6841,7 +6833,8 @@ export function MessengerShell({
       (activeChannel?.type !== "text" &&
         !(activeChannel?.type === "voice" && voiceChatOpen)) ||
       !activeLast ||
-      activeThreadId
+      activeThreadId ||
+      miniMinimized
     ) {
       return;
     }
@@ -6852,6 +6845,7 @@ export function MessengerShell({
     }
     const timer = window.setTimeout(() => {
       if (suppressAutoMarkRef.current[channelId]) return;
+      if (miniMinimizedRef.current) return;
       // Do not auto-mark read (and delete mention notifications) while tab is hidden or unfocused.
       if (document.visibilityState !== "visible" || !document.hasFocus()) return;
       const currentRead = readAtRef.current[channelId];
@@ -6900,6 +6894,7 @@ export function MessengerShell({
     attentionTick,
     previewMode,
     voiceChatOpen,
+    miniMinimized,
     unreadFeed?.notifications,
     unreadFeed?.channels,
   ]);
@@ -8993,6 +8988,7 @@ export function MessengerShell({
   }, [activeThreadId, previewMode]);
   useEffect(() => {
     if (!activeThreadId || previewMode) return;
+    if (miniMinimized) return;
     if (voiceMode && !voiceChatOpen) return;
     if (typeof document !== "undefined") {
       if (document.visibilityState !== "visible") return;
@@ -9013,6 +9009,7 @@ export function MessengerShell({
     voiceChatOpen,
     voiceMode,
     attentionTick,
+    miniMinimized,
   ]);
 
   // Channel pages omit thread replies, so load the open thread on its own.
@@ -9635,10 +9632,11 @@ export function MessengerShell({
     if (!user || pane !== "home" || !activeConversationId || !activeDmLatestAt) {
       return;
     }
-    if (dmConversationUnavailable || dmRelationPending) return;
+    if (dmConversationUnavailable || dmRelationPending || miniMinimized) return;
     const conversationId = activeConversationId;
     const at = activeDmLatestAt;
     const timer = window.setTimeout(() => {
+      if (miniMinimizedRef.current) return;
       if (document.visibilityState !== "visible" || !document.hasFocus()) return;
       setDmReadAt((prev) => {
         const current = prev[conversationId];
@@ -9657,6 +9655,7 @@ export function MessengerShell({
     attentionTick,
     dmConversationUnavailable,
     dmRelationPending,
+    miniMinimized,
     unreadFeed?.notifications,
     unreadFeed?.dms,
   ]);
@@ -10561,6 +10560,7 @@ export function MessengerShell({
   // State-driven paging for jumpToMessage so every page sees fresh hasMore/cursor state.
   useEffect(() => {
     if (!jumpTarget) return;
+    if (miniMinimized) return;
     if (searchOpen) return;
     if (voiceMode && !voiceChatOpen) {
       setVoiceChatOpen(true);
@@ -10598,7 +10598,7 @@ export function MessengerShell({
     if (dmMode) void loadOlderDm();
     else void loadOlderChannel();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally drives one page per fresh render
-  }, [jumpTarget, loadingOlderMessages, loadingChannelMessages, loadingDmMessages, dmMode, dmHasMore, activeThreadId, threadHasMore, channelHasMore, messages.length, dmMessages.length, threadMessagesLoadedFor, searchOpen, voiceMode, voiceChatOpen, relationListsReady, inboundReady, dmRelationPending, dmConversationUnavailable, unblockedDmMessages, unblockedMessages]);
+  }, [jumpTarget, loadingOlderMessages, loadingChannelMessages, loadingDmMessages, dmMode, dmHasMore, activeThreadId, threadHasMore, channelHasMore, messages.length, dmMessages.length, threadMessagesLoadedFor, searchOpen, voiceMode, voiceChatOpen, relationListsReady, inboundReady, dmRelationPending, dmConversationUnavailable, unblockedDmMessages, unblockedMessages, miniMinimized]);
 
   // Deep-link ?msg= / ?thread= from copied message links.
   // Thread-only (?thread= without ?msg=) must still open the thread pane —
@@ -10618,6 +10618,7 @@ export function MessengerShell({
     const msgId = searchParams.get("msg");
     const threadId = searchParams.get("thread");
     if (!threadId && !msgId) return;
+    if (miniMinimized) return;
     // Search filters the timeline, so a same-channel ?msg= cannot highlight
     // until the unfiltered list is back on screen.
     if (msgId && searchOpen) {
@@ -10879,6 +10880,7 @@ export function MessengerShell({
     previewMode,
     messages,
     dmMessages,
+    miniMinimized,
   ]);
 
   async function sendChannel(contentOverride?: string) {

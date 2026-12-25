@@ -238,6 +238,9 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     miniRoot?: HTMLElement | null;
   } | null>(null);
   const overlayMiniRootRef = useRef<HTMLElement | null>(null);
+  function liveMiniRoot(root: HTMLElement | null | undefined) {
+    return root && root !== document.body && root.isConnected ? root : null;
+  }
   const [bigFocus, setBigFocus] = useState<MutualFocus | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [blockTarget, setBlockTarget] = useState<{
@@ -976,7 +979,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
 
     if (reqId !== openReqRef.current) return;
     if (friendship.error) return;
-    const miniRoot = small?.miniRoot ?? overlayMiniRootRef.current;
+    const miniRoot = liveMiniRoot(small?.miniRoot);
     overlayMiniRootRef.current = miniRoot;
     setSmall(null);
     setBigFocus(focus);
@@ -993,7 +996,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       ignoredByThem: ignoreResult.ignored,
       miniRoot,
     });
-  }, [user]);
+  }, [user, small?.miniRoot]);
 
   const openEditProfile = useCallback(async () => {
     if (!user) return;
@@ -1155,6 +1158,20 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       ? profileNameColorForMember(serverMemberRoles.roles, bigRoleIds)
       : null;
 
+  useEffect(() => {
+    if (mini?.open) return;
+    overlayMiniRootRef.current = null;
+    if (small?.miniRoot || big?.miniRoot) {
+      openReqRef.current += 1;
+      setSmall(null);
+      setBig(null);
+      setEditOpen(false);
+      setBlockTarget(null);
+      setIgnoreTarget(null);
+      setMessageNotice(null);
+    }
+  }, [mini?.open, small?.miniRoot, big?.miniRoot]);
+
   // Small card Escape — skip when big profile is on top (it registers its own).
   useEscapeToClose(!!small && !big && !editOpen, () => {
     openReqRef.current += 1;
@@ -1166,7 +1183,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       {children}
 
       {small && (() => {
-        const miniRoot = small.miniRoot ?? null;
+        const miniRoot = liveMiniRoot(small.miniRoot);
         const cardPos = miniRoot
           ? containFixedStyle({ top: small.top, left: small.left }, miniRoot)
           : { top: small.top, left: small.left };
@@ -1273,7 +1290,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           onIgnore={() => requestIgnore(big.profile.id, big.profile.username)}
           onUnignore={() => void unignoreUserFn(big.profile.id)}
           onSaveNickname={(nickname) => setNickname(big.profile.id, nickname)}
-          portalRoot={big.miniRoot ?? null}
+          portalRoot={liveMiniRoot(big.miniRoot)}
         />
       )}
 
@@ -1294,7 +1311,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
                 : prev,
             );
           }}
-          portalRoot={big.miniRoot ?? null}
+          portalRoot={liveMiniRoot(big.miniRoot)}
         />
       )}
 
@@ -1306,7 +1323,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         cancelLabel="Cancel"
         danger
         busy={blocking}
-        portalRoot={big?.miniRoot ?? small?.miniRoot ?? overlayMiniRootRef.current}
+        portalRoot={liveMiniRoot(big?.miniRoot ?? small?.miniRoot)}
         onCancel={() => {
           if (!blocking) setBlockTarget(null);
         }}
@@ -1322,7 +1339,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         confirmLabel="Ignore"
         cancelLabel="Cancel"
         busy={ignoring}
-        portalRoot={big?.miniRoot ?? small?.miniRoot ?? overlayMiniRootRef.current}
+        portalRoot={liveMiniRoot(big?.miniRoot ?? small?.miniRoot)}
         onCancel={() => {
           if (!ignoring) setIgnoreTarget(null);
         }}
@@ -1335,7 +1352,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         description={messageNotice ?? ""}
         confirmLabel="OK"
         cancelLabel="Close"
-        portalRoot={big?.miniRoot ?? small?.miniRoot ?? overlayMiniRootRef.current}
+        portalRoot={liveMiniRoot(big?.miniRoot ?? small?.miniRoot)}
         onCancel={() => setMessageNotice(null)}
         onConfirm={() => setMessageNotice(null)}
       />

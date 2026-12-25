@@ -46,6 +46,15 @@ export function onActivityRepublish(handler: () => void) {
   return () => window.removeEventListener(ACTIVITY_REPUBLISH, handler);
 }
 
+let activityWriteSeq = 0;
+let latestActivityWrite: {
+  type: ActivityType | string;
+  contextId?: string | null;
+  contextName?: string | null;
+  contextExtra?: string | null;
+  isPublic?: boolean;
+} | null = null;
+
 export async function setUserActivity(opts: {
   type: ActivityType | string;
   contextId?: string | null;
@@ -53,6 +62,8 @@ export async function setUserActivity(opts: {
   contextExtra?: string | null;
   isPublic?: boolean;
 }) {
+  const seq = ++activityWriteSeq;
+  latestActivityWrite = opts;
   const supabase = createClient();
   const { error } = await supabase.rpc("set_user_activity", {
     p_activity_type: opts.type,
@@ -61,6 +72,9 @@ export async function setUserActivity(opts: {
     p_context_extra: opts.contextExtra ?? null,
     p_is_public: opts.isPublic ?? true,
   });
+  if (seq !== activityWriteSeq && latestActivityWrite) {
+    return setUserActivity(latestActivityWrite);
+  }
   if (!error) notifyActivityChanged();
   return { error: error?.message ?? null };
 }

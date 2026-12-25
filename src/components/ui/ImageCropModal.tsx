@@ -235,7 +235,11 @@ export function ImageCropModal({
 
   if (!open || !file) return null;
 
-  const contained = !!portalRoot && portalRoot !== document.body;
+  const liveRoot =
+    portalRoot && portalRoot !== document.body && portalRoot.isConnected
+      ? portalRoot
+      : null;
+  const contained = !!liveRoot;
   const modal = (
     <div
       className={`${contained ? "absolute" : "fixed"} inset-0 z-[120] flex items-center justify-center p-4`}
@@ -357,5 +361,5 @@ export function ImageCropModal({
     </div>
   );
 
-  return contained && portalRoot ? createPortal(modal, portalRoot) : modal;
+  return contained && liveRoot ? createPortal(modal, liveRoot) : modal;
 }

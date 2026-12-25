@@ -38,7 +38,11 @@ export function ConfirmModal({
 
   if (!open) return null;
 
-  const contained = !!portalRoot && portalRoot !== document.body;
+  const liveRoot =
+    portalRoot && portalRoot !== document.body && portalRoot.isConnected
+      ? portalRoot
+      : null;
+  const contained = !!liveRoot;
   const modal = (
     <div className={`${contained ? "absolute" : "fixed"} inset-0 z-[110] flex items-center justify-center p-4`} role="dialog" aria-modal="true">
       <button
@@ -82,5 +86,5 @@ export function ConfirmModal({
     </div>
   );
 
-  return contained && portalRoot ? createPortal(modal, portalRoot) : modal;
+  return contained && liveRoot ? createPortal(modal, liveRoot) : modal;
 }
