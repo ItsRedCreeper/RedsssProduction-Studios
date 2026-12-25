@@ -54,12 +54,15 @@ type UnreadContextValue = {
   bellCount: number;
   refresh: () => Promise<void>;
   markNotificationRead: (id: string, read?: boolean) => Promise<void>;
-  markAllNotificationsRead: () => Promise<void>;
+  markAllNotificationsRead: (extraChannelIds?: string[]) => Promise<void>;
   markChannelRead: (channelId: string, at?: string) => Promise<void>;
   markThreadRead: (threadId: string) => Promise<void>;
   releaseThreadRead: (threadId: string) => void;
   markDmRead: (conversationId: string, at?: string) => Promise<void>;
-  markServerRead: (serverId: string) => Promise<void>;
+  markServerRead: (serverId: string, extraChannelIds?: string[]) => Promise<void>;
+  setLocalUnreadChannels: (
+    rows: { channelId: string; serverId: string }[],
+  ) => void;
   deleteNotification: (id: string) => Promise<void>;
   deleteAllReadNotifications: () => Promise<void>;
   /** Abort an in-flight mark-read so mark-unread can keep the older cursor. */
@@ -207,6 +210,9 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   const pendingDmNotifCutoffRef = useRef(new Map<string, string>());
   const pendingThreadReadsRef = useRef(new Set<string>());
   const pendingThreadNotifCutoffRef = useRef(new Map<string, string>());
+  const localUnreadChannelsRef = useRef<
+    { channelId: string; serverId: string }[]
+  >([]);
 
   useEffect(() => {
     pendingChannelReadsRef.current.clear();
@@ -790,7 +796,14 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const markAllNotificationsRead = useCallback(async () => {
+  const setLocalUnreadChannels = useCallback(
+    (rows: { channelId: string; serverId: string }[]) => {
+      localUnreadChannelsRef.current = rows;
+    },
+    [],
+  );
+
+  const markAllNotificationsRead = useCallback(async (extraChannelIds?: string[]) => {
     if (!user) return;
     setNotifications([]);
     // Also clear message unread by advancing reads to max(now, latest_at) for all unread channels/dms
@@ -801,7 +814,13 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     for (const d of dms) {
       if (d.latest_at && d.latest_at > now) now = d.latest_at;
     }
-    const channelIds = [...new Set(channels.map((c) => c.channel_id))];
+    const channelIds = [
+      ...new Set([
+        ...channels.map((c) => c.channel_id),
+        ...localUnreadChannelsRef.current.map((row) => row.channelId),
+        ...(extraChannelIds ?? []),
+      ]),
+    ];
     const dmIds = [...new Set(dms.map((d) => d.conversation_id))];
     setChannels([]);
     setDms([]);
@@ -1027,7 +1046,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   );
 
   const markServerRead = useCallback(
-    async (serverId: string) => {
+    async (serverId: string, extraChannelIds?: string[]) => {
       if (!user) return;
       const nowIso = new Date().toISOString();
       const serverChannels = channels.filter((c) => c.server_id === serverId);
@@ -1035,7 +1054,15 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       for (const c of serverChannels) {
         if (c.latest_at && c.latest_at > now) now = c.latest_at;
       }
-      const ids = serverChannels.map((c) => c.channel_id);
+      const ids = [
+        ...new Set([
+          ...serverChannels.map((c) => c.channel_id),
+          ...localUnreadChannelsRef.current
+            .filter((row) => row.serverId === serverId)
+            .map((row) => row.channelId),
+          ...(extraChannelIds ?? []),
+        ]),
+      ];
       const matchingNotifIds = notificationsRef.current
         .filter((item) => {
           const meta = item.meta ?? {};
@@ -1237,6 +1264,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       cancelChannelRead,
       markDmRead,
       markServerRead,
+      setLocalUnreadChannels,
       deleteNotification,
       deleteAllReadNotifications,
       noteChannelActivity,
@@ -1261,6 +1289,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       cancelChannelRead,
       markDmRead,
       markServerRead,
+      setLocalUnreadChannels,
       deleteNotification,
       deleteAllReadNotifications,
       noteChannelActivity,

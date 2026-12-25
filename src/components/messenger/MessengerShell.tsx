@@ -995,6 +995,7 @@ export function MessengerShell({
   const paneRef = useRef(pane);
   const routeServerRef = useRef(routeServerId);
   const activeChannelRef = useRef(activeChannelId);
+  const voiceChatOpenRef = useRef(voiceChatOpen);
   const activeThreadIdRef = useRef<string | null>(null);
   const messagesRef = useRef(messages);
   const openThreadStarterRef = useRef(openThreadStarter);
@@ -1091,6 +1092,7 @@ export function MessengerShell({
   paneRef.current = pane;
   routeServerRef.current = routeServerId;
   activeChannelRef.current = activeChannelId;
+  voiceChatOpenRef.current = voiceChatOpen;
   activeThreadIdRef.current = activeThreadId;
   messagesRef.current = messages;
   openThreadStarterRef.current = openThreadStarter;
@@ -4277,13 +4279,14 @@ export function MessengerShell({
             );
           }
           // Skip the channel currently being viewed — mark-read handles it.
-          if (
-            row.user_id !== user.id &&
-            !(
-              paneRef.current === "server" &&
-              row.channel_id === activeChannelRef.current
-            )
-          ) {
+          // Voice chat closed is not viewing the channel timeline.
+          const viewingActiveChannel =
+            paneRef.current === "server" &&
+            row.channel_id === activeChannelRef.current &&
+            (channelsRef.current.find((channel) => channel.id === row.channel_id)
+              ?.type !== "voice" ||
+              voiceChatOpenRef.current);
+          if (row.user_id !== user.id && !viewingActiveChannel) {
             if (
               !relationListsReadyRef.current ||
               !inboundReadyRef.current ||
@@ -9477,6 +9480,16 @@ export function MessengerShell({
     activeServerId,
     unreadChannelIds,
   ]);
+
+  useEffect(() => {
+    unreadFeedRef.current?.setLocalUnreadChannels(
+      [...unreadChannelIds].map((channelId) => ({
+        channelId,
+        serverId:
+          channelServerMapRef.current[channelId] ?? activeServerId ?? "",
+      })),
+    );
+  }, [unreadChannelIds, activeServerId, unreadFeed]);
 
   // Match RLS live window when READ_MESSAGE_HISTORY is denied — realtime
   // would otherwise accumulate a full session of messages past 60s.
