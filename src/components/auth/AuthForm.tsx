@@ -2,7 +2,6 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import type { UserIdentity } from "@supabase/supabase-js";
 import { PasswordInput } from "@/components/ui/PasswordInput";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
@@ -288,39 +287,19 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
         setError("Couldn't verify Google linking. Try again.");
         return;
       }
-      const { data: identityData, error: identityError } =
-        await supabase.auth.getUserIdentities();
-      if (identityError) {
-        setError("Could not cancel Google linking.");
-        return;
-      }
-      const googleIdentity = (identityData?.identities ?? []).find(
-        (identity: UserIdentity) => identity.provider === "google",
+      // Release the seat while this session is still valid. The cancel RPC
+      // then unlinks Google and revokes every remaining session server-side.
+      markAccountSignOut();
+      await writeOfflineAndClosePresence();
+      await releaseAndClearAccountSession();
+      const { error: cancelError } = await supabase.rpc(
+        "cancel_pending_google_link",
       );
-      if (!googleIdentity) {
-        setError("Could not cancel Google linking.");
-        return;
-      }
-      // Drop Google-era sessions before unlink so the identity timestamp is
-      // still readable. Keep this browser's session for unlink + local sign-out.
-      const { error: revokeError } = await supabase.rpc(
-        "revoke_pending_google_link_sessions",
-      );
-      if (revokeError) {
-        setError("Could not cancel Google linking.");
-        return;
-      }
-      const { error: unlinkError } =
-        await supabase.auth.unlinkIdentity(googleIdentity);
-      if (unlinkError) {
+      if (cancelError) {
         setError("Could not cancel Google linking.");
         return;
       }
       clearPendingGoogleLinkCookie();
-      markAccountSignOut();
-      await writeOfflineAndClosePresence();
-      await releaseAndClearAccountSession();
-      // Local-only sign-out so canceling doesn't revoke active sessions on other devices.
       const { error: signOutError } = await supabase.auth.signOut({
         scope: "local",
       });

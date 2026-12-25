@@ -291,26 +291,19 @@ export function AccountSettingsModal({
       }
 
       // Refresh the JWT/session so identities stay gone after reload.
+      // Unlink already succeeded, so other-session revoke still has to run
+      // even when refresh fails.
       const { data: refreshed, error: refreshError } =
         await supabase.auth.refreshSession();
       if (refreshError) {
-        setIdentityFlags({
-          hasGoogle: false,
-          hasEmail: true,
-          hasPassword: true,
-          googleIdentity: null,
-        });
         const {
           data: { user: nextUser },
         } = await supabase.auth.getUser();
         if (nextUser) setAccountUser(nextUser);
-        setDisconnectConfirmOpen(false);
-        setSuccess("Google disconnected. You can connect it again anytime.");
-        return;
+      } else {
+        const nextUser = refreshed.session?.user ?? refreshed.user ?? null;
+        if (nextUser) setAccountUser(nextUser);
       }
-
-      const nextUser = refreshed.session?.user ?? refreshed.user ?? null;
-      if (nextUser) setAccountUser(nextUser);
 
       const live = await loadLiveAuthFlags();
       setIdentityFlags(
@@ -323,13 +316,6 @@ export function AccountSettingsModal({
             }
           : live.flags,
       );
-
-      if (live.flags.hasGoogle) {
-        setError(
-          "Google was disconnected on the server, but your session still shows it. Sign out and back in.",
-        );
-        return;
-      }
 
       const userId = accountUser?.id ?? user?.id;
       writePendingOtherSessionRevoke(userId, "google-disconnect");
@@ -344,6 +330,14 @@ export function AccountSettingsModal({
       }
       writePendingOtherSessionRevoke(userId, false);
       setGoogleDisconnectPendingRevoke(false);
+
+      if (live.flags.hasGoogle) {
+        setDisconnectConfirmOpen(false);
+        setError(
+          "Google was disconnected on the server, but your session still shows it. Sign out and back in.",
+        );
+        return;
+      }
 
       setDisconnectConfirmOpen(false);
       setSuccess("Google disconnected. You can connect it again anytime.");

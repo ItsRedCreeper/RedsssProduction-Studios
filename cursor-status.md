@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 overlay backdrops, rename Escape, and phone sheets)
+**Last updated:** 2026-12-25 (Pass 34 pending Google cancel and disconnect revoke)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -191,6 +191,8 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-178** | Med | Escape on phone category rename closed the sheet and could save the rename | Rename sits on the overlay Escape stack, cancels without committing, and ignores the following blur |
 | **P34-179** | Med | The phone channel sheet and site menu could stay open together, so Escape closed the hidden layer | Opening either layer closes the other, including member and voice-chat sheets |
 | **P34-180** | Low | Escape during a busy crop closed the big profile and tore down edit | Crop stays on the Escape stack while exporting and ignores cancel until it finishes |
+| **P34-181** | High | Unlinking a pending Google identity dropped the confirm lock and left the session alive | Cancel unlinks and revokes every session in one RPC, and raw Google unlinks stay blocked while the link is pending |
+| **P34-182** | High | Disconnect Google skipped other-session revoke when session refresh failed | After unlink, other sessions are always revoked, including when refresh fails |
 
 ## Pass 33
 

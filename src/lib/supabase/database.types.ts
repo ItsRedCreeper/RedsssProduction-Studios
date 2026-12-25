@@ -910,6 +910,10 @@ export type Database = {
         Args: Record<string, never>
         Returns: number
       }
+      cancel_pending_google_link: {
+        Args: Record<string, never>
+        Returns: undefined
+      }
       confirm_google_email_link: {
         Args: Record<string, never>
         Returns: boolean
