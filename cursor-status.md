@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 voice restore, listen-only join, and saved devices)
+**Last updated:** 2026-12-25 (Pass 34 camera, screen quality, and Speak remint media)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -175,6 +175,10 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-162** | Med | Restore and Speak remint reapplied stale microphone, speaker, and volume prefs | Device prefs live in refs and are reapplied after connect and remint |
 | **P34-163** | Med | Restore treated a failed seat refresh as a missing seat and stopped | Restore retries a refresh transport error and stops only after a successful empty update |
 | **P34-164** | Low | Unplugging a saved mic or speaker overwrote the stored device pick | A missing saved device stays stored, and a fallback is written only when nothing was saved |
+| **P34-165** | Med | A screen-quality restart could write `screen_on` onto a newer voice or call session | Quality restarts persist flags only when the same session is still current |
+| **P34-166** | Med | A camera-quality restart could leave roster `camera_on` false while video was live | Heartbeats keep `camera_on` during the restart, and a successful restart writes the flag back on |
+| **P34-167** | Low | Speak remint left a leftover listen-only mic error on screen | A successful Speak remint clears the mic error and re-enables the mic when the user is unmuted |
+| **P34-168** | Low | Camera toggles were not locked while start, stop, or quality restart was in flight | Voice and call camera toggles ignore a second click until the current camera operation finishes |
 
 ## Pass 33
 

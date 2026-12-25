@@ -1780,27 +1780,35 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       .eq("user_id", userId);
   }
 
+  const cameraStartPendingRef = useRef(false);
+
   const toggleCamera = useCallback(async () => {
     if (!sessionRef.current) return;
-    if (cameraOnRef.current) {
-      await sessionRef.current.setCameraEnabled(false);
-      await persistMediaFlags(false, screenSharingRef.current);
-      return;
+    if (cameraStartPendingRef.current || cameraQualityPendingRef.current) return;
+    cameraStartPendingRef.current = true;
+    try {
+      if (cameraOnRef.current) {
+        await sessionRef.current.setCameraEnabled(false);
+        await persistMediaFlags(false, screenSharingRef.current);
+        return;
+      }
+      const activeSession = sessionRef.current;
+      const stream = await activeSession.setCameraEnabled(true, {
+        quality: mediaQualityRef.current.cameraQuality,
+      });
+      if (!stream) {
+        setMicError("Camera failed to start.");
+        return;
+      }
+      if (sessionRef.current !== activeSession || !connectionRef.current) {
+        await activeSession.setCameraEnabled(false);
+        return;
+      }
+      setMicError(null);
+      await persistMediaFlags(true, screenSharingRef.current);
+    } finally {
+      cameraStartPendingRef.current = false;
     }
-    const activeSession = sessionRef.current;
-    const stream = await activeSession.setCameraEnabled(true, {
-      quality: mediaQualityRef.current.cameraQuality,
-    });
-    if (!stream) {
-      setMicError("Camera failed to start.");
-      return;
-    }
-    if (sessionRef.current !== activeSession || !connectionRef.current) {
-      await activeSession.setCameraEnabled(false);
-      return;
-    }
-    setMicError(null);
-    await persistMediaFlags(true, screenSharingRef.current);
   }, [persistMediaFlags]);
 
   const screenSharePendingRef = useRef(false);
@@ -1848,6 +1856,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           return;
         }
         if (!stream) setMicError("Couldn't apply camera quality.");
+        else await persistMediaFlagsRef.current?.(true, screenSharingRef.current);
       } finally {
         cameraQualityPendingRef.current = false;
         if (!cameraOnRef.current) {
@@ -1866,6 +1875,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       session.setMediaQualityPrefs({ screenQuality: quality });
       if (!screenSharingRef.current) return;
       const stream = await session.applyScreenShareSettings({ quality });
+      if (sessionRef.current !== session || !connectionRef.current) return;
       if (stream) {
         playSound("screenshare-start");
         setMicError(null);
