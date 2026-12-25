@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { pushOverlayEscape } from "@/lib/overlay-escape";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 
 type ResizableSidebarProps = {
   width: number;
@@ -41,7 +42,6 @@ export function ResizableSidebar({
 }: ResizableSidebarProps) {
   const handleSide = side === "left" ? "right" : "left";
   const sheetRef = useRef<HTMLDivElement | null>(null);
-  const previouslyFocused = useRef<HTMLElement | null>(null);
   const onMobileCloseRef = useRef(onMobileClose);
   onMobileCloseRef.current = onMobileClose;
   const [phoneSheet, setPhoneSheet] = useState(
@@ -57,52 +57,15 @@ export function ResizableSidebar({
     return () => mq.removeEventListener("change", sync);
   }, []);
 
+  const trapPhoneSheet = mobileOpen && phoneSheet && !!onMobileClose;
+  useFocusTrap(trapPhoneSheet, sheetRef);
+
   useEffect(() => {
-    if (!mobileOpen || !phoneSheet || !onMobileCloseRef.current) return;
-    previouslyFocused.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-
-    const sheet = sheetRef.current;
-    const focusable = () =>
-      sheet
-        ? [
-            ...sheet.querySelectorAll<HTMLElement>(
-              'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-            ),
-          ]
-        : [];
-
-    const nodes = focusable();
-    nodes[0]?.focus();
-
-    const unregisterEscape = pushOverlayEscape(() => {
+    if (!trapPhoneSheet) return;
+    return pushOverlayEscape(() => {
       onMobileCloseRef.current?.();
     });
-
-    function onKey(event: KeyboardEvent) {
-      if (event.key !== "Tab" || !sheet) return;
-      const list = focusable();
-      if (list.length === 0) return;
-      const first = list[0];
-      const last = list[list.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
-
-    window.addEventListener("keydown", onKey);
-    return () => {
-      unregisterEscape();
-      window.removeEventListener("keydown", onKey);
-      previouslyFocused.current?.focus();
-    };
-  }, [mobileOpen, phoneSheet]);
+  }, [trapPhoneSheet]);
 
   return (
     <>

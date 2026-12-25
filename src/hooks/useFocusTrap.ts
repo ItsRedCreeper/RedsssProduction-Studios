@@ -5,6 +5,15 @@ import { useEffect, type RefObject } from "react";
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+type TrapController = {
+  id: number;
+  activate: () => void;
+  deactivate: () => void;
+};
+
+const trapStack: TrapController[] = [];
+let trapSeq = 0;
+
 function listFocusable(root: HTMLElement) {
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
     (el) =>
@@ -59,6 +68,10 @@ function setBackgroundInert(dialog: HTMLElement) {
   };
 }
 
+function isTopTrap(id: number) {
+  return trapStack[trapStack.length - 1]?.id === id;
+}
+
 /** Keep Tab inside an open dialog, restore focus on close, and inert the page behind it. */
 export function useFocusTrap(
   active: boolean,
@@ -69,13 +82,20 @@ export function useFocusTrap(
     let cancelled = false;
     let restoreInert: (() => void) | undefined;
     let tries = 0;
+    let attached = false;
     const previouslyFocused =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
+    const id = ++trapSeq;
+
+    const deactivate = () => {
+      restoreInert?.();
+      restoreInert = undefined;
+    };
 
     const attach = () => {
-      if (cancelled) return;
+      if (cancelled || !isTopTrap(id)) return;
       const container = containerRef.current;
       if (!container) {
         if (tries++ < 8) requestAnimationFrame(attach);
@@ -83,13 +103,26 @@ export function useFocusTrap(
       }
       if (!container.hasAttribute("tabindex")) container.tabIndex = -1;
       restoreInert = setBackgroundInert(container);
-      const nodes = listFocusable(container);
-      (nodes[0] ?? container).focus();
+      if (!attached) {
+        const nodes = listFocusable(container);
+        (nodes[0] ?? container).focus();
+        attached = true;
+      }
     };
+
+    const controller: TrapController = {
+      id,
+      activate: attach,
+      deactivate,
+    };
+    const previous = trapStack[trapStack.length - 1];
+    previous?.deactivate();
+    trapStack.push(controller);
     attach();
 
     function onKey(event: KeyboardEvent) {
       if (event.key !== "Tab") return;
+      if (!isTopTrap(id)) return;
       const container = containerRef.current;
       if (!container) return;
       const list = listFocusable(container);
@@ -119,7 +152,10 @@ export function useFocusTrap(
     return () => {
       cancelled = true;
       document.removeEventListener("keydown", onKey);
-      restoreInert?.();
+      deactivate();
+      const index = trapStack.lastIndexOf(controller);
+      if (index >= 0) trapStack.splice(index, 1);
+      trapStack[trapStack.length - 1]?.activate();
       previouslyFocused?.focus();
     };
   }, [active, containerRef]);

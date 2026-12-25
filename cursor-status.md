@@ -65,6 +65,10 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-50** | Med | Failed presence polls left watched users Online, and stale fully-manageable category ids could linger | Poll errors fail closed to Offline, and manageable-category loads ignore stale results |
 | **P35-51** | Med | Timed-out members could still copy invite links from Server Settings | Invite reads, URLs, and Copy stay closed while timed out |
 | **P35-52** | Med | Lower mods could unban after the original banner left | Bans store the banner rank, and unban still requires outranking that stored banner |
+| **P35-53** | High | Stacked focus traps fought each other for Tab | Only the top trap handles Tab and inert; lower traps pause until the top overlay closes |
+| **P35-54** | Med | Desktop mini voice chat ignored Escape | Mini voice chat registers sheet Escape even on a desktop viewport |
+| **P35-55** | Med | Small profile card had no focus trap | The card traps focus and marks itself as a modal dialog |
+| **P35-56** | Med | Phone channel sheet did not inert the page behind it | The phone sheet uses the shared focus trap and keeps the dismiss backdrop tappable |
 
 ## Pass 34
 

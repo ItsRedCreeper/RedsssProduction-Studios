@@ -7215,13 +7215,13 @@ export function MessengerShell({
 
   useEffect(() => {
     if (!membersOpen && !voiceChatOpen) return;
-    // Only intercept Escape on the mobile sheets (desktop lists are persistent).
-    if (desktopLists) return;
+    // Desktop lists stay persistent. Mini voice chat is still an overlay.
+    if (desktopLists && !isMini) return;
     return pushOverlayEscape(() => {
       if (membersOpen) setMembersOpen(false);
       if (voiceChatOpen) setVoiceChatOpen(false);
     });
-  }, [membersOpen, voiceChatOpen, desktopLists]);
+  }, [membersOpen, voiceChatOpen, desktopLists, isMini]);
 
   useEffect(() => {
     if (!pinsOpen) return;
