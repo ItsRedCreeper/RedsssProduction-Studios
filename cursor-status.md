@@ -169,6 +169,12 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-154** | High | Mention strip could persist empty poll fields | Poll shape is re-checked after unauthorized mention strip |
 | **P35-155** | High | Unicode mention boundaries, URL `@everyone`, and default-ignorables disagreed between client and SQL | Notify holds URLs, keeps ignorables, and uses the same word-character rule as strip |
 | **P35-156** | Med | Custom status save forced auto-idle users Online | Saving custom text while manual status is Online keeps Idle until the next heartbeat |
+| **P35-157** | High | A successful mini send could restore the just-sent files from a stale cache | Success writes the cleared mini cache before clearing the in-flight send |
+| **P35-158** | Med | Late GIF/sticker picks rewrote mini cache from a stale close snapshot | Late picks snapshot the live draft and file maps |
+| **P35-159** | High | Closing mini during an unsent send abort dropped the draft, files, and reply | Unsent aborts restore the in-flight snapshot into the mini cache and live composer |
+| **P35-160** | High | Closing mini while send waited on a GIF or sticker could omit that file | Unmounted sends snapshot files from the mini cache, and success keeps a late pick that missed the snapshot |
+| **P35-161** | High | Switching chats after insert started left mini stuck on Sending | Abort-after-success clears the mini in-flight send and writes the cache like a normal success |
+| **P35-162** | High | History merge could drop a new optimistic send that matched an earlier message | Temp replacement requires attachment identity, an unused closest saved row, and ignores saved rows already on the timeline before the temp |
 
 ## Pass 34
 

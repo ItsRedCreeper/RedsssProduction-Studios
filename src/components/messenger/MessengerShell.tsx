@@ -317,6 +317,29 @@ function writeMiniComposerCache(userId: string, snapshot: MiniComposerSnapshot) 
   notifyMiniComposerCache();
 }
 
+function finishSuccessfulMiniSend(
+  userId: string | null,
+  sendScope: string,
+  sentFiles: PendingAttachment[],
+  drafts: Map<string, string>,
+  files: Map<string, PendingAttachment[]>,
+  replies: Map<string, MiniComposerReply>,
+) {
+  const leftover = (files.get(sendScope) ?? []).filter(
+    (item) => !sentFiles.some((sent) => sent.id === item.id),
+  );
+  drafts.set(sendScope, "");
+  files.set(sendScope, leftover);
+  if (leftover.length === 0) replies.delete(sendScope);
+  if (!userId) return;
+  writeMiniComposerCache(userId, {
+    drafts: new Map(drafts),
+    files: new Map(files),
+    replies: new Map(replies),
+  });
+  miniInflightSends.delete(userId);
+}
+
 function optimisticAttachmentsFromPending(files: PendingAttachment[]): {
   attachments: MessageAttachment[];
   extraUrls: string[];
@@ -343,6 +366,12 @@ function revokeObjectUrls(urls: string[]) {
   for (const url of urls) URL.revokeObjectURL(url);
 }
 
+function optimisticAttachmentKey(message: ChatMessage) {
+  return attachmentsFromMessage(message)
+    .map((item) => `${item.name}|${item.size}|${item.type}`)
+    .join(";");
+}
+
 function sameOptimisticSend(temp: ChatMessage, saved: ChatMessage) {
   if (!temp.id.startsWith("temp-") || saved.id.startsWith("temp-")) return false;
   if (temp.user_id !== saved.user_id) return false;
@@ -351,17 +380,49 @@ function sameOptimisticSend(temp: ChatMessage, saved: ChatMessage) {
   const tempReply = temp.reply_to_id ?? temp.reply_to?.id ?? null;
   const savedReply = saved.reply_to_id ?? saved.reply_to?.id ?? null;
   if (tempReply !== savedReply) return false;
+  if (optimisticAttachmentKey(temp) !== optimisticAttachmentKey(saved)) return false;
   const tempTs = Date.parse(temp.created_at);
   const savedTs = Date.parse(saved.created_at);
   if (Number.isNaN(tempTs) || Number.isNaN(savedTs)) return true;
   return savedTs >= tempTs - 15_000;
 }
 
-function dropReplacedOptimisticTemps(rows: ChatMessage[]) {
+function dropReplacedOptimisticTemps(
+  rows: ChatMessage[],
+  priorRows: ChatMessage[] = [],
+) {
   const saved = rows.filter((row) => !row.id.startsWith("temp-"));
+  const used = new Set<string>();
+  const priorSaved = priorRows.filter((row) => !row.id.startsWith("temp-"));
   return rows.filter((row) => {
     if (!row.id.startsWith("temp-")) return true;
-    return !saved.some((item) => sameOptimisticSend(row, item));
+    const tempTs = Date.parse(row.created_at);
+    const priorBeforeTemp = new Set(
+      priorSaved
+        .filter((item) => {
+          const savedTs = Date.parse(item.created_at);
+          return (
+            !Number.isNaN(tempTs) &&
+            !Number.isNaN(savedTs) &&
+            savedTs < tempTs - 1000
+          );
+        })
+        .map((item) => item.id),
+    );
+    const candidates = saved.filter(
+      (item) =>
+        !used.has(item.id) &&
+        !priorBeforeTemp.has(item.id) &&
+        sameOptimisticSend(row, item),
+    );
+    if (candidates.length === 0) return true;
+    candidates.sort((a, b) => {
+      const aDelta = Math.abs(Date.parse(a.created_at) - tempTs);
+      const bDelta = Math.abs(Date.parse(b.created_at) - tempTs);
+      return aDelta - bDelta;
+    });
+    used.add(candidates[0].id);
+    return false;
   });
 }
 
@@ -394,6 +455,7 @@ function mergeLiveTimelineRows(
     [...map.values()].sort(
       (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
     ),
+    latest,
   );
 }
 
@@ -11002,17 +11064,18 @@ export function MessengerShell({
     const draftSnapshot = contentOverride ?? draft;
     const replyAtLock = replyToRef.current;
     const pingAtLock = replyPingRef.current;
+    const sendScope = scopeRef.current;
     const lockId = ++sendLock.current;
     sendingRef.current = true;
     setSending(true);
     miniInflightRef.current = {
-      scope: scopeRef.current,
+      scope: sendScope,
       draft: draftSnapshot,
       files: pendingFilesRef.current,
     };
     if (isMini && user?.id) {
       miniInflightSends.set(user.id, {
-        scope: scopeRef.current,
+        scope: sendScope,
         draft: draftSnapshot,
         files: pendingFilesRef.current,
         replyTo: replyAtLock,
@@ -11020,11 +11083,40 @@ export function MessengerShell({
       });
       notifyMiniComposerCache();
     }
-    const clearChannelMiniInflight = () => {
+    const restoreUnsentChannelSend = () => {
+      const inflightFiles =
+        miniInflightSends.get(user.id)?.files ??
+        miniInflightRef.current?.files ??
+        pendingFilesRef.current;
       miniInflightRef.current = null;
+      draftsByScopeRef.current.set(sendScope, draftSnapshot);
+      filesByScopeRef.current.set(sendScope, inflightFiles);
+      if (replyAtLock) {
+        repliesByScopeRef.current.set(sendScope, {
+          replyTo: replyAtLock,
+          replyPing: pingAtLock,
+        });
+      }
       if (isMini && userIdRef.current) {
         miniInflightSends.delete(userIdRef.current);
-        notifyMiniComposerCache();
+        writeMiniComposerCache(userIdRef.current, {
+          drafts: new Map(draftsByScopeRef.current),
+          files: new Map(filesByScopeRef.current),
+          replies: new Map(repliesByScopeRef.current),
+        });
+      }
+      if (!shellMountedRef.current || scopeRef.current !== sendScope) return;
+      if (!composerDraftHasContent(draftRef.current)) {
+        setDraft(draftSnapshot);
+        expandedDraftRef.current = draftSnapshot;
+      }
+      if (pendingFilesRef.current.length === 0 && inflightFiles.length > 0) {
+        pendingFilesRef.current = inflightFiles;
+        setPendingFiles(inflightFiles);
+      }
+      if (replyAtLock && !replyToRef.current) {
+        setReplyTo(replyAtLock);
+        setReplyPing(pingAtLock);
       }
     };
     const releaseChannelSendLock = () => {
@@ -11033,15 +11125,24 @@ export function MessengerShell({
       setSending(false);
     };
     if (!canPostInActiveThread) {
-      clearChannelMiniInflight();
+      restoreUnsentChannelSend();
       releaseChannelSendLock();
       setError("This thread is archived.");
       return;
     }
     await pendingPickRef.current;
     await chooseFilesChainRef.current;
-    if (sendLock.current !== lockId || scopeRef.current !== scope) {
-      clearChannelMiniInflight();
+    if (!shellMountedRef.current && isMini && user.id) {
+      const cachedFiles =
+        miniComposerCache.get(user.id)?.files.get(sendScope) ??
+        filesByScopeRef.current.get(sendScope) ??
+        [];
+      if (cachedFiles.length > pendingFilesRef.current.length) {
+        pendingFilesRef.current = cachedFiles;
+      }
+    }
+    if (sendLock.current !== lockId || scopeRef.current !== sendScope) {
+      restoreUnsentChannelSend();
       releaseChannelSendLock();
       return;
     }
@@ -11050,7 +11151,7 @@ export function MessengerShell({
       const last = lastChannelSendAt.current[activeChannelId] ?? 0;
       const waitMs = slowmode * 1000 - (Date.now() - last);
       if (waitMs > 0) {
-        clearChannelMiniInflight();
+        restoreUnsentChannelSend();
         releaseChannelSendLock();
         setError(
           `Slowmode is on — wait ${Math.ceil(waitMs / 1000)}s before sending again.`,
@@ -11061,7 +11162,7 @@ export function MessengerShell({
     const channelId = activeChannelId;
     let content = draftSnapshot.trim();
     if (/^\/poll$/i.test(content)) {
-      clearChannelMiniInflight();
+      restoreUnsentChannelSend();
       releaseChannelSendLock();
       setPollOpen(true);
       return;
@@ -11085,12 +11186,12 @@ export function MessengerShell({
       notifyMiniComposerCache();
     }
     if (!content && filesSnapshot.length === 0) {
-      clearChannelMiniInflight();
+      restoreUnsentChannelSend();
       releaseChannelSendLock();
       return;
     }
     if (filesSnapshot.length > 0 && !canAttachFiles) {
-      clearChannelMiniInflight();
+      restoreUnsentChannelSend();
       releaseChannelSendLock();
       setError("You don't have permission to attach files.");
       return;
@@ -11104,13 +11205,13 @@ export function MessengerShell({
       automodRules,
     );
     if (automodHit && !isServerOwner && !myPerms.ADMINISTRATOR) {
-      clearChannelMiniInflight();
+      restoreUnsentChannelSend();
       releaseChannelSendLock();
       setError(`Message blocked by AutoMod (matched “${automodHit}”).`);
       return;
     }
     if (filesSnapshot.some((item) => item.file.size > MAX_ATTACHMENT_BYTES)) {
-      clearChannelMiniInflight();
+      restoreUnsentChannelSend();
       releaseChannelSendLock();
       setError("One or more files are too large.");
       return;
@@ -11147,7 +11248,7 @@ export function MessengerShell({
       ? encoded
       : stripUnauthorizedEveryoneMentions(encoded);
     if (text.length > MESSAGE_MAX) {
-      clearChannelMiniInflight();
+      restoreUnsentChannelSend();
       releaseChannelSendLock();
       setError(MESSAGE_MAX_REACHED);
       return;
@@ -11162,7 +11263,13 @@ export function MessengerShell({
       replyAtLock && !isMessageHidden(replyAtLock.user_id) ? replyAtLock : null;
     if (replyAtLock && !replySnapshot) setReplyTo(null);
     const pingReply = pingAtLock;
-    const sendScope = scopeRef.current;
+    const clearChannelMiniInflight = () => {
+      miniInflightRef.current = null;
+      if (isMini && userIdRef.current) {
+        miniInflightSends.delete(userIdRef.current);
+        notifyMiniComposerCache();
+      }
+    };
     const restoreComposer = () => {
       clearChannelMiniInflight();
       const liveSameScope =
@@ -11406,6 +11513,15 @@ export function MessengerShell({
             p_conversation_id: null,
           });
         }
+        finishSuccessfulMiniSend(
+          isMini ? userIdRef.current : null,
+          sendScope,
+          filesSnapshot,
+          draftsByScopeRef.current,
+          filesByScopeRef.current,
+          repliesByScopeRef.current,
+        );
+        miniInflightRef.current = null;
       } else {
         setMessages((prev) => prev.filter((message) => message.id !== tempId));
         if (content) draftsByScopeRef.current.set(sendScope, content);
@@ -11443,20 +11559,14 @@ export function MessengerShell({
     revokeObjectUrls(optimisticMedia.extraUrls);
     miniInflightRef.current = null;
     failedComposerByScopeRef.current.delete(sendScope);
-    if (isMini && userIdRef.current) {
-      miniInflightSends.delete(userIdRef.current);
-      notifyMiniComposerCache();
-    }
-    draftsByScopeRef.current.set(sendScope, "");
-    filesByScopeRef.current.set(sendScope, []);
-    repliesByScopeRef.current.delete(sendScope);
-    if (isMini && userIdRef.current) {
-      writeMiniComposerCache(userIdRef.current, {
-        drafts: new Map(draftsByScopeRef.current),
-        files: new Map(filesByScopeRef.current),
-        replies: new Map(repliesByScopeRef.current),
-      });
-    }
+    finishSuccessfulMiniSend(
+      isMini ? userIdRef.current : null,
+      sendScope,
+      filesSnapshot,
+      draftsByScopeRef.current,
+      filesByScopeRef.current,
+      repliesByScopeRef.current,
+    );
 
     const saved: ChatMessage = {
       ...data,
@@ -11572,6 +11682,42 @@ export function MessengerShell({
       });
       notifyMiniComposerCache();
     }
+    const restoreUnsentDmSend = () => {
+      const inflightFiles =
+        miniInflightSends.get(user.id)?.files ??
+        miniInflightRef.current?.files ??
+        pendingFilesRef.current;
+      miniInflightRef.current = null;
+      draftsByScopeRef.current.set(sendScope, draftSnapshot);
+      filesByScopeRef.current.set(sendScope, inflightFiles);
+      if (replyAtLock) {
+        repliesByScopeRef.current.set(sendScope, {
+          replyTo: replyAtLock,
+          replyPing: pingAtLock,
+        });
+      }
+      if (isMini && userIdRef.current) {
+        miniInflightSends.delete(userIdRef.current);
+        writeMiniComposerCache(userIdRef.current, {
+          drafts: new Map(draftsByScopeRef.current),
+          files: new Map(filesByScopeRef.current),
+          replies: new Map(repliesByScopeRef.current),
+        });
+      }
+      if (!shellMountedRef.current || scopeRef.current !== sendScope) return;
+      if (!composerDraftHasContent(draftRef.current)) {
+        setDraft(draftSnapshot);
+        expandedDraftRef.current = draftSnapshot;
+      }
+      if (pendingFilesRef.current.length === 0 && inflightFiles.length > 0) {
+        pendingFilesRef.current = inflightFiles;
+        setPendingFiles(inflightFiles);
+      }
+      if (replyAtLock && !replyToRef.current) {
+        setReplyTo(replyAtLock);
+        setReplyPing(pingAtLock);
+      }
+    };
     const clearDmMiniInflight = () => {
       miniInflightRef.current = null;
       if (isMini && userIdRef.current) {
@@ -11591,12 +11737,12 @@ export function MessengerShell({
         conversationRef.current !== conversationId ||
         scopeRef.current !== sendScope
       ) {
-        clearDmMiniInflight();
+        restoreUnsentDmSend();
         releaseSendLock();
         return;
       }
       if (blockedByThem) {
-        clearDmMiniInflight();
+        restoreUnsentDmSend();
         releaseSendLock();
         setDmBlockedByThem(true);
         setError("This user has blocked you.");
@@ -11612,12 +11758,12 @@ export function MessengerShell({
         conversationRef.current !== conversationId ||
         scopeRef.current !== sendScope
       ) {
-        clearDmMiniInflight();
+        restoreUnsentDmSend();
         releaseSendLock();
         return;
       }
       if (ignoreError || ignoredEither) {
-        clearDmMiniInflight();
+        restoreUnsentDmSend();
         releaseSendLock();
         setDmIgnoredByThem(true);
         setError("This conversation isn't accepting messages.");
@@ -11626,13 +11772,22 @@ export function MessengerShell({
     }
     await pendingPickRef.current;
     await chooseFilesChainRef.current;
+    if (!shellMountedRef.current && isMini && user.id) {
+      const cachedFiles =
+        miniComposerCache.get(user.id)?.files.get(sendScope) ??
+        filesByScopeRef.current.get(sendScope) ??
+        [];
+      if (cachedFiles.length > pendingFilesRef.current.length) {
+        pendingFilesRef.current = cachedFiles;
+      }
+    }
     if (
       sendLock.current !== lockId ||
       conversationRef.current !== conversationId ||
       scopeRef.current !== sendScope ||
       (sendingRef.current && !lockId)
     ) {
-      clearDmMiniInflight();
+      restoreUnsentDmSend();
       releaseSendLock();
       return;
     }
@@ -11656,12 +11811,12 @@ export function MessengerShell({
       notifyMiniComposerCache();
     }
     if (!content && filesSnapshot.length === 0) {
-      clearDmMiniInflight();
+      restoreUnsentDmSend();
       releaseSendLock();
       return;
     }
     if (filesSnapshot.some((item) => item.file.size > MAX_ATTACHMENT_BYTES)) {
-      clearDmMiniInflight();
+      restoreUnsentDmSend();
       releaseSendLock();
       setError("One or more files are too large.");
       return;
@@ -11670,7 +11825,7 @@ export function MessengerShell({
       conversationRef.current !== conversationId ||
       scopeRef.current !== sendScope
     ) {
-      clearDmMiniInflight();
+      restoreUnsentDmSend();
       releaseSendLock();
       return;
     }
@@ -11700,7 +11855,7 @@ export function MessengerShell({
         })
       : "";
     if (text.length > MESSAGE_MAX) {
-      clearDmMiniInflight();
+      restoreUnsentDmSend();
       releaseSendLock();
       setError(MESSAGE_MAX_REACHED);
       return;
@@ -11945,6 +12100,15 @@ export function MessengerShell({
             p_conversation_id: conversationId,
           });
         }
+        finishSuccessfulMiniSend(
+          isMini ? userIdRef.current : null,
+          sendScope,
+          filesSnapshot,
+          draftsByScopeRef.current,
+          filesByScopeRef.current,
+          repliesByScopeRef.current,
+        );
+        miniInflightRef.current = null;
       } else {
         setDmMessages((prev) => prev.filter((m) => m.id !== tempId));
         if (content && scopeRef.current !== sendScope) {
@@ -11986,20 +12150,14 @@ export function MessengerShell({
     revokeObjectUrls(optimisticMedia.extraUrls);
     miniInflightRef.current = null;
     failedComposerByScopeRef.current.delete(sendScope);
-    if (isMini && userIdRef.current) {
-      miniInflightSends.delete(userIdRef.current);
-      notifyMiniComposerCache();
-    }
-    draftsByScopeRef.current.set(sendScope, "");
-    filesByScopeRef.current.set(sendScope, []);
-    repliesByScopeRef.current.delete(sendScope);
-    if (isMini && userIdRef.current) {
-      writeMiniComposerCache(userIdRef.current, {
-        drafts: new Map(draftsByScopeRef.current),
-        files: new Map(filesByScopeRef.current),
-        replies: new Map(repliesByScopeRef.current),
-      });
-    }
+    finishSuccessfulMiniSend(
+      isMini ? userIdRef.current : null,
+      sendScope,
+      filesSnapshot,
+      draftsByScopeRef.current,
+      filesByScopeRef.current,
+      repliesByScopeRef.current,
+    );
 
     const [saved] = hydrateMessages(
       dmRowsToMessages([data]),
@@ -13501,22 +13659,21 @@ export function MessengerShell({
         if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
       }
       if (isMini && userIdRef.current) {
-        const cached = miniComposerCache.get(userIdRef.current);
-        const cachedFiles = cached?.files.get(startScope) ?? stored;
-        const cachedRoom = MAX_ATTACHMENTS_PER_MESSAGE - cachedFiles.length;
-        const cachedKeep = next.slice(0, Math.max(0, cachedRoom));
-        for (const item of next.slice(cachedKeep.length)) {
+        const liveFiles = filesByScopeRef.current.get(startScope) ?? stored;
+        const liveRoom = MAX_ATTACHMENTS_PER_MESSAGE - liveFiles.length;
+        const liveKeep = next.slice(0, Math.max(0, liveRoom));
+        for (const item of next.slice(liveKeep.length)) {
           if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
         }
-        const nextFiles = new Map(cached?.files ?? filesByScopeRef.current);
-        if (cachedKeep.length > 0) {
-          nextFiles.set(startScope, [...cachedFiles, ...cachedKeep]);
+        const nextFiles = new Map(filesByScopeRef.current);
+        if (liveKeep.length > 0) {
+          nextFiles.set(startScope, [...liveFiles, ...liveKeep]);
         }
         filesByScopeRef.current = nextFiles;
         writeMiniComposerCache(userIdRef.current, {
-          drafts: new Map(cached?.drafts ?? draftsByScopeRef.current),
+          drafts: new Map(draftsByScopeRef.current),
           files: nextFiles,
-          replies: new Map(cached?.replies ?? repliesByScopeRef.current),
+          replies: new Map(repliesByScopeRef.current),
         });
       } else if (keep.length > 0) {
         filesByScopeRef.current.set(startScope, [...stored, ...keep]);
