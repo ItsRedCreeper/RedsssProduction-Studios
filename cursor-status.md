@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 Server Settings timeout, catalog, and overview locks)
+**Last updated:** 2026-12-25 (Pass 34 source-timeout forwards, friend invites, and admin voice)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -134,6 +134,10 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-121** | Med | Create Channel defaulted to No category for non-owners before manageable categories loaded | The default waits for roles and fully manageable category ids, then picks the first category the actor can fully manage |
 | **P34-122** | Med | Overview could save stale server name, description, and discoverable flag after a live update | A clean form rebases from the live server row, and save re-reads that row and refuses if it moved under a dirty draft |
 | **P34-123** | Med | Opening settings while timed out still tried to mint the permanent invite | Permanent invite mint skips while writes are locked and retries after the timeout ends |
+| **P34-124** | High | A timed-out member could still forward a server message into DMs or another server | `enforce_forwarded_from` rejects channel-source forwards while the sender is timed out on that source server |
+| **P34-125** | Med | Timed-out inviters could still mark friend invites delivered or delete them | Friend-invite UPDATE and DELETE require `NOT member_is_timed_out` |
+| **P34-126** | Med | A leftover timeout still blocked Administrators from voice join, restore, heartbeat, and LiveKit tokens | Voice and token checks use `current_user_is_timed_out`, and granting ADMINISTRATOR clears the leftover timeout |
+| **P34-127** | Med | Invite People could stay open after a timeout started | Timeout closes Invite People and keeps the modal from rendering while timed out |
 
 ## Pass 33
 

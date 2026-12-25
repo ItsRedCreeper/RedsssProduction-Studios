@@ -7078,6 +7078,10 @@ export function MessengerShell({
     selfMember?.timed_out_until,
   ]);
 
+  useEffect(() => {
+    if (isTimedOut) setInviteOpen(false);
+  }, [isTimedOut]);
+
   // Poll timeouts — timed_out_until is excluded from realtime publication.
   useEffect(() => {
     if (!user || !activeServerId || previewMode || pane !== "server") return;
@@ -14134,7 +14138,7 @@ export function MessengerShell({
 
       {user && activeServer && (
         <InvitePeopleModal
-          open={inviteOpen}
+          open={inviteOpen && !isTimedOut}
           server={activeServer}
           userId={user.id}
           memberUserIds={memberUserIds}

@@ -1008,6 +1008,10 @@ export type Database = {
         Args: { max_age?: string }
         Returns: number
       }
+      current_user_is_timed_out: {
+        Args: { p_server_id: string }
+        Returns: boolean
+      }
       list_forward_channels: {
         Args: Record<string, never>
         Returns: {

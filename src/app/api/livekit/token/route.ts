@@ -84,21 +84,15 @@ export async function POST(request: Request) {
     if (memberError || !membership) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
-    const { data: timeouts, error: timeoutError } = await supabase.rpc(
-      "get_server_member_timeouts",
+    const { data: timedOut, error: timeoutError } = await supabase.rpc(
+      "current_user_is_timed_out",
       { p_server_id: channel.server_id },
     );
     // Fail closed — a transport error must not mint a publish token.
     if (timeoutError) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
-    const ownTimeout = (timeouts ?? []).find(
-      (row) => row.user_id === user.id,
-    )?.timed_out_until;
-    if (
-      ownTimeout &&
-      Date.parse(ownTimeout) > Date.now()
-    ) {
+    if (timedOut === true) {
       return NextResponse.json({ error: "Timed out" }, { status: 403 });
     }
     const [viewRes, connectRes, speakRes] = await Promise.all([

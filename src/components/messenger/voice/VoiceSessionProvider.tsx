@@ -825,8 +825,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       const previous = connectionRef.current;
 
       const supabase = createClient();
-      const { data: timeouts, error: timeoutError } = await supabase.rpc(
-        "get_server_member_timeouts",
+      const { data: timedOut, error: timeoutError } = await supabase.rpc(
+        "current_user_is_timed_out",
         { p_server_id: args.serverId },
       );
       if (timeoutError) {
@@ -834,13 +834,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (op !== voiceOpRef.current) return;
-      const ownTimeout = (timeouts ?? []).find(
-        (row) => row.user_id === userId,
-      )?.timed_out_until;
-      if (
-        ownTimeout &&
-        Date.parse(ownTimeout) > Date.now()
-      ) {
+      if (timedOut === true) {
         setMicError("You are timed out in this server.");
         return;
       }
@@ -1396,8 +1390,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const { data: timeouts, error: timeoutError } = await supabase.rpc(
-        "get_server_member_timeouts",
+      const { data: timedOut, error: timeoutError } = await supabase.rpc(
+        "current_user_is_timed_out",
         { p_server_id: data.server_id },
       );
       if (timeoutError) {
@@ -1409,13 +1403,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         }
         return;
       }
-      const ownTimeout = (timeouts ?? []).find(
-        (row) => row.user_id === uid,
-      )?.timed_out_until;
-      if (
-        ownTimeout &&
-        Date.parse(ownTimeout) > Date.now()
-      ) {
+      if (timedOut === true) {
         await supabase
           .from("voice_states")
           .delete()
@@ -1597,18 +1585,15 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           void leaveVoice();
           return;
         }
-        const { data: timeouts, error: membershipError } = await supabase.rpc(
-          "get_server_member_timeouts",
+        const { data: timedOut, error: membershipError } = await supabase.rpc(
+          "current_user_is_timed_out",
           { p_server_id: connectionRef.current.serverId },
         );
         if (membershipError) {
           void leaveVoice();
           return;
         }
-        const ownTimeout = (timeouts ?? []).find(
-          (row) => row.user_id === userId,
-        )?.timed_out_until;
-        if (ownTimeout && Date.parse(ownTimeout) > Date.now()) {
+        if (timedOut === true) {
           void leaveVoice();
           return;
         }
@@ -1674,8 +1659,8 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         .maybeSingle();
       if (channelError) return;
       if (channelRow?.server_id) {
-        const { data: timeouts, error: membershipError } = await supabase.rpc(
-          "get_server_member_timeouts",
+        const { data: timedOut, error: membershipError } = await supabase.rpc(
+          "current_user_is_timed_out",
           { p_server_id: channelRow.server_id },
         );
         // Fail closed — match LiveKit token route.
@@ -1683,13 +1668,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           void leaveVoice();
           return;
         }
-        const ownTimeout = (timeouts ?? []).find(
-          (row) => row.user_id === userId,
-        )?.timed_out_until;
-        if (
-          ownTimeout &&
-          Date.parse(ownTimeout) > Date.now()
-        ) {
+        if (timedOut === true) {
           void leaveVoice();
           return;
         }
