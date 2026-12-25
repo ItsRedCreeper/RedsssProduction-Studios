@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 phone friends, mini bounds, and mobile menus)
+**Last updated:** 2026-12-25 (Pass 34 decline, ghost seats, and 1:1 hangup)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -184,6 +184,9 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-171** | Med | Phone category Rename and Create stayed invisible but tappable | Those category buttons stay visible on touch devices |
 | **P34-172** | Low | The site mobile menu could stay open after the viewport grew past the desktop breakpoint | Crossing 1024px closes the site menu |
 | **P34-173** | Low | The phone voice footer ignored the home-indicator safe area | The footer uses the same safe-area padding as the composer |
+| **P34-174** | High | Decline did not stop Join or Start from answering the same 1:1 ring | Join, Start, and open-call banners honor a declined ring until that session ends |
+| **P34-175** | High | A 50–90s ghost 1:1 seat blocked re-ring and starter reclaim | A join that never sees the peer in LiveKit is marked ghost, so the next Start rings and can reclaim |
+| **P34-176** | Med | A leftover group-join flag could make a 1:1 hangup send `left` and skip the callee inbox | Hangup uses the active 1:1 ring or join target, resets the group flag, and inbox-notifies the peer |
 
 ## Pass 33
 

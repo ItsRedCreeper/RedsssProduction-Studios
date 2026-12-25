@@ -282,6 +282,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const outgoingRef = useRef(outgoing);
   const joiningConversationIdRef = useRef<string | null>(null);
   const joiningIsGroupRef = useRef(false);
+  const joiningPeerIdsRef = useRef<string[]>([]);
+  const ghostJoinIdsRef = useRef<Set<string>>(new Set());
   const declinedRingsRef = useRef<Map<string, number>>(new Map());
   const callOpBusyRef = useRef(false);
   const leaveInflightRef = useRef<Promise<void> | null>(null);
@@ -569,7 +571,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       conn?.conversationId ??
       outgoingRing?.conversationId ??
       joiningId;
-    const isGroup = conn ? conn.isGroup : joiningIsGroupRef.current;
+    const isGroup = conn
+      ? conn.isGroup
+      : outgoingRing
+        ? false
+        : joiningIsGroupRef.current;
     const leaveGen = ++sessionGenRef.current;
     const sessionToDispose = sessionRef.current;
     sessionRef.current = null;
@@ -586,6 +592,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       if (joiningConversationIdRef.current === conversationId) {
         joiningConversationIdRef.current = null;
       }
+      joiningIsGroupRef.current = false;
+      joiningPeerIdsRef.current = [];
       if (incomingRef.current?.conversationId === conversationId) {
         incomingRef.current = null;
       }
@@ -631,6 +639,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           ...new Set([
             ...(conn?.peerUserIds ?? []),
             ...(outgoingPeer ? [outgoingPeer] : []),
+            ...joiningPeerIdsRef.current,
           ]),
         ].filter((id) => id !== uid);
         for (const peerId of peers) {
@@ -781,6 +790,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       const gen = ++sessionGenRef.current;
       joiningConversationIdRef.current = args.conversationId;
       joiningIsGroupRef.current = args.isGroup;
+      joiningPeerIdsRef.current = args.peerUserIds;
       callJoinedPeersRef.current = new Set();
       const joinStillOwns = () =>
         connectionRef.current?.conversationId === args.conversationId ||
@@ -1133,6 +1143,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       const opGen = sessionGenRef.current;
       const withVideo = !!args.withVideo;
       const isGroup = !!args.isGroup;
+      if (!isGroup && isRingDeclined(args.conversationId)) {
+        return false;
+      }
       // 1:1 defense: never ring someone you've blocked/ignored (UI should hide,
       // but FriendsPanel / hotkeys can still call through).
       if (!isGroup) {
@@ -1198,8 +1211,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           return !Number.isNaN(stamped) && stamped >= freshAfter;
         });
         // A leftover 1:1 session with nobody else seated is not an answered call.
-        // Joining it silently skips the ring.
-        if (isGroup || otherSeated) {
+        // Joining it silently skips the ring. A ghost seat that never appeared
+        // in LiveKit must not keep Start on the join path.
+        if (
+          (isGroup || otherSeated) &&
+          !ghostJoinIdsRef.current.has(args.conversationId)
+        ) {
           const joined = await joinMesh({
             conversationId: args.conversationId,
             label: args.label,
@@ -1221,6 +1238,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
                 connectionRef.current?.conversationId === args.conversationId &&
                 !callJoinedPeersRef.current.has(peerUserId)
               ) {
+                ghostJoinIdsRef.current.add(args.conversationId);
                 void leaveCall();
               }
             }, 8_000);
@@ -1410,6 +1428,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       removeSelfPresence,
       user,
       waitForCallLists,
+      isRingDeclined,
     ],
   );
 
@@ -1431,6 +1450,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
       const opGen = sessionGenRef.current;
       const isGroup = !!args.isGroup;
+      if (!isGroup && isRingDeclined(args.conversationId)) {
+        return;
+      }
       // Match startCall — never join a 1:1 with a blocked/ignored peer.
       if (!isGroup) {
         const peerId = args.peerUserIds[0];
@@ -1523,6 +1545,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             connectionRef.current?.conversationId === args.conversationId &&
             !callJoinedPeersRef.current.has(peerUserId)
           ) {
+            ghostJoinIdsRef.current.add(args.conversationId);
             void leaveCall();
           }
         }, 8_000);
@@ -1531,7 +1554,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         callOpBusyRef.current = false;
       }
     },
-    [joinMesh, mini, waitForCallLists],
+    [isRingDeclined, joinMesh, mini, waitForCallLists],
   );
 
   const cancelOutgoing = useCallback(async () => {
@@ -1924,6 +1947,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     for (const session of sessions ?? []) {
       const participantCount = counts.get(session.conversation_id) ?? 0;
       if (participantCount === 0) continue;
+      if (isRingDeclined(session.conversation_id)) continue;
       next[session.conversation_id] = {
         conversationId: session.conversation_id,
         withVideo: session.with_video,
@@ -1932,7 +1956,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       };
     }
     setOpenCalls(next);
-  }, []);
+  }, [isRingDeclined]);
 
   const handleCtrlMessage = useCallback(
     (msg: CtrlPayload) => {
