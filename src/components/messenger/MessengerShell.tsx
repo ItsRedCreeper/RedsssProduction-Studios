@@ -1871,6 +1871,13 @@ export function MessengerShell({
             !canViewActiveChannelRef.current
           ) {
             recoverError = "channel changed";
+            if (
+              !cancelled &&
+              activeChannelRef.current === channelId &&
+              channelRequestAtRecover === messagesRequest.current
+            ) {
+              setLoadingChannelMessages(false);
+            }
           } else {
             setMessages((prev) => {
             const recovered = mergeLiveTimelineRows(
@@ -2013,6 +2020,12 @@ export function MessengerShell({
           conversationRef.current !== conversationId ||
           dmConversationUnavailableRef.current
         ) {
+          if (
+            conversationRef.current === conversationId &&
+            dmRequestAtRecover === dmMessagesRequest.current
+          ) {
+            setLoadingDmMessages(false);
+          }
           return;
         }
         const fetchedDmIds = new Set(hydrated.map((row) => row.id));
@@ -2063,6 +2076,12 @@ export function MessengerShell({
             ),
           );
           setDmHasMore(hasMore);
+          setLoadingDmMessages(false);
+        } else if (
+          !cancelled &&
+          conversationRef.current === conversationId &&
+          dmRequestAtRecover === dmMessagesRequest.current
+        ) {
           setLoadingDmMessages(false);
         }
         const ids = [
@@ -7402,7 +7421,7 @@ export function MessengerShell({
     return () => {
       cancelled = true;
     };
-  }, [pinsOpen, activeChannelId, activeChannel?.type, reconnectTick]);
+  }, [pinsOpen, activeChannelId, activeChannel?.type, reconnectTick, viewAccessTick]);
 
   useEffect(() => {
     if (
@@ -9373,6 +9392,7 @@ export function MessengerShell({
     channelThreads.find((thread) => thread.id === activeThreadId)
       ?.starter_message_id,
     channelThreads.find((thread) => thread.id === activeThreadId)?.archived,
+    viewAccessTick,
   ]);
 
   const loadOlderDm = useCallback(async () => {

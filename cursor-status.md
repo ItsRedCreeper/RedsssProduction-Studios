@@ -196,6 +196,8 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-181** | High | Search Reply on a thread hit posted as a main-channel reply and failed | Reply on a thread hit opens that thread and sends with the target `thread_id` |
 | **P35-182** | Med | Voice chat could open a thread with no thread Close control | Voice chat reuses the thread header and Close button, and the timeline scroll key includes the thread |
 | **P35-183** | Med | Switching between a channel and its thread dropped the reply target | Reply targets are saved and restored per composer scope with the draft |
+| **P35-184** | High | Recover could leave the timeline loading after a late abort | Channel and DM recover clear loading on every same-chat exit, including after parent hydration |
+| **P35-185** | Med | Granting `READ_MESSAGE_HISTORY` reloaded the channel but not the open thread or pins | Thread and pin loads rerun when history access is granted |
 
 ## Pass 34
 
