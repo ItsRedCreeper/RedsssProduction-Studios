@@ -27,6 +27,7 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-12** | Med | Closing mini dropped the reply target | Mini caches `replyTo` / `replyPing` with the draft and restores them |
 | **P35-13** | Med | Mini profile overlays still covered the host page | Big profile, edit, crop, Block, and Ignore portal into the mini root |
 | **P35-14** | Med | Minimized mini could keep publishing messenger activity | Messenger activity pauses while mini is minimized |
+| **P35-15** | Critical | PostgREST pre-request hook was not executable by `anon` or `authenticated` | Restored `EXECUTE` on `private.enforce_confirmed_google_link()` for those roles |
 
 ## Pass 34
 
