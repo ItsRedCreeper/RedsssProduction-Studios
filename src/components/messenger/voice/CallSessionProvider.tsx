@@ -284,6 +284,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const joiningIsGroupRef = useRef(false);
   const declinedRingsRef = useRef<Map<string, number>>(new Map());
   const callOpBusyRef = useRef(false);
+  const leaveInflightRef = useRef<Promise<void> | null>(null);
+  const lastCallSignalResubAtRef = useRef(0);
   const mutedRef = useRef(muted);
   /** True when deafen forced mute so undeafen can restore prior mute. */
   const muteLinkedRef = useRef(false);
@@ -540,6 +542,16 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const leaveCall = useCallback(async () => {
+    if (leaveInflightRef.current) {
+      await leaveInflightRef.current;
+      return;
+    }
+    let finishLeave: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      finishLeave = resolve;
+    });
+    leaveInflightRef.current = gate;
+    try {
     // Sound before ringtone teardown / presence cleanup.
     if (
       connectionRef.current ||
@@ -587,9 +599,13 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       }
     }
     if (conversationId && uid) {
-      disconnectLiveKitRoom(callRoomName(conversationId));
+      if (leaveGen === sessionGenRef.current) {
+        disconnectLiveKitRoom(callRoomName(conversationId));
+      }
       // Remove seat BEFORE broadcasting so peer verification sees the seat gone.
-      await removeSelfPresence(conversationId);
+      if (leaveGen === sessionGenRef.current) {
+        await removeSelfPresence(conversationId);
+      }
       // Group: announce self-left only. 1:1: cancel while still connecting/ringing,
       // otherwise end tears down the call for both.
       const leavePayload: CtrlPayload = isGroup
@@ -641,15 +657,17 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         });
       }
     }
-    cleanupMedia();
-    if (
-      !conversationId ||
-      joiningConversationIdRef.current === conversationId
-    ) {
-      joiningConversationIdRef.current = null;
+    if (leaveGen === sessionGenRef.current) {
+      cleanupMedia();
+      if (
+        !conversationId ||
+        joiningConversationIdRef.current === conversationId
+      ) {
+        joiningConversationIdRef.current = null;
+      }
+      inboundBlockedRef.current = [];
+      tempMutedPeerIdsRef.current.clear();
     }
-    inboundBlockedRef.current = [];
-    tempMutedPeerIdsRef.current.clear();
     if (leaveGen !== sessionGenRef.current) return;
     if (
       !conversationId ||
@@ -663,6 +681,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     setDeafened(false);
     setMicError(null);
     setStageExpanded(true);
+    } finally {
+      finishLeave();
+      if (leaveInflightRef.current === gate) leaveInflightRef.current = null;
+    }
   }, [cleanupMedia, clearRingTimer, removeSelfPresence, stopIncomingAlerts]);
 
   const ensureLeftOtherSessions = useCallback(async () => {
@@ -670,6 +692,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     // connection object was lost, leaveVoice still clears voice_states.
     if (voice?.leaveVoice) {
       await voice.leaveVoice();
+    }
+    if (leaveInflightRef.current) {
+      await leaveInflightRef.current;
     }
     if (
       connectionRef.current ||
@@ -1097,14 +1122,15 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       withVideo?: boolean;
     }) => {
       if (!user || callOpBusyRef.current) return false;
+      callOpBusyRef.current = true;
+      let started = false;
+      try {
+      if (leaveInflightRef.current) await leaveInflightRef.current;
       if (!(await waitForCallLists())) {
         setMicError("Could not load block and ignore lists. Try again.");
         return false;
       }
-      callOpBusyRef.current = true;
       const opGen = sessionGenRef.current;
-      let started = false;
-      try {
       const withVideo = !!args.withVideo;
       const isGroup = !!args.isGroup;
       // 1:1 defense: never ring someone you've blocked/ignored (UI should hide,
@@ -1165,7 +1191,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         }
         // A crashed peer can leave a seat until the 90s sweep. Only a recently
         // heartbeating seat means the call was actually answered.
-        const freshAfter = Date.now() - 50_000;
+        const freshAfter = Date.now() - CALL_LIVE_SEAT_FRESH_MS;
         const otherSeated = (seated ?? []).some((row) => {
           if (row.user_id === user.id) return false;
           const stamped = Date.parse(row.updated_at || row.joined_at || "");
@@ -1396,13 +1422,14 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       isGroup?: boolean;
     }) => {
       if (callOpBusyRef.current) return;
+      callOpBusyRef.current = true;
+      try {
+      if (leaveInflightRef.current) await leaveInflightRef.current;
       if (!(await waitForCallLists())) {
         setMicError("Could not load block and ignore lists. Try again.");
         return;
       }
-      callOpBusyRef.current = true;
       const opGen = sessionGenRef.current;
-      try {
       const isGroup = !!args.isGroup;
       // Match startCall — never join a 1:1 with a blocked/ignored peer.
       if (!isGroup) {
@@ -1462,7 +1489,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           .select("user_id, updated_at, joined_at")
           .eq("conversation_id", args.conversationId);
         if (opGen !== sessionGenRef.current) return;
-        const freshAfter = Date.now() - 50_000;
+        const freshAfter = Date.now() - CALL_LIVE_SEAT_FRESH_MS;
         const peerFresh = (seated ?? []).some((row) => {
           if (row.user_id === userIdRef.current) return false;
           const stamped = Date.parse(row.updated_at || row.joined_at || "");
@@ -1527,13 +1554,14 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const acceptCall = useCallback(async () => {
     const invite = incomingRef.current ?? incoming;
     if (!invite || !user || callOpBusyRef.current) return;
+    callOpBusyRef.current = true;
+    try {
+    if (leaveInflightRef.current) await leaveInflightRef.current;
     if (!(await waitForCallLists())) {
       setMicError("Could not load block and ignore lists. Try again.");
       return;
     }
     if (isRingDeclined(invite.conversationId)) return;
-    callOpBusyRef.current = true;
-    try {
     const declineHidden = () => {
       stopIncomingAlerts();
       markRingDeclined(invite.conversationId);
@@ -1668,7 +1696,8 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   }, [clearDeclinedRing, clearRingTimer, incoming, isRingDeclined, joinMesh, markRingDeclined, mini, stopIncomingAlerts, user, waitForCallLists]);
 
   const declineCall = useCallback(() => {
-    const invite = incomingRef.current ?? incoming;
+    if (callOpBusyRef.current || joiningConversationIdRef.current) return;
+    const invite = incomingRef.current;
     stopIncomingAlerts();
     if (!invite || !user) {
       incomingRef.current = null;
@@ -1684,7 +1713,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     void broadcastCtrl(invite.conversationId, declinePayload);
     void broadcastInbox(invite.fromUserId, declinePayload);
     setIncoming(null);
-  }, [incoming, markRingDeclined, stopIncomingAlerts, user]);
+  }, [markRingDeclined, stopIncomingAlerts, user]);
 
   const toggleMute = useCallback(() => {
     setMuted((prev) => {
@@ -1874,7 +1903,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       .select("conversation_id, updated_at, joined_at")
       .in("conversation_id", conversationIds);
     if (requestId !== openCallsRequestRef.current) return;
-    const freshAfter = Date.now() - 50_000;
+    const freshAfter = Date.now() - CALL_LIVE_SEAT_FRESH_MS;
     const counts = new Map<string, number>();
     for (const row of parts ?? []) {
       const stamped = Date.parse(row.updated_at || row.joined_at || "");
@@ -2674,7 +2703,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         );
         if (cancelled || gen !== scanGen) return;
         tempMutedPeerIdsRef.current.delete(peerId);
-        if (blockedByThem || ignoreError || ignoredEither) inbound.push(peerId);
+        if (ignoreError) {
+          tempMutedPeerIdsRef.current.add(peerId);
+          continue;
+        }
+        if (blockedByThem || ignoredEither) inbound.push(peerId);
       }
       if (cancelled || gen !== scanGen) return;
       inboundBlockedRef.current = inbound;
@@ -3056,7 +3089,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       })
       .subscribe((status) => {
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          setCallSignalEpoch((n) => n + 1);
+          const now = Date.now();
+          if (now - lastCallSignalResubAtRef.current >= 5_000) {
+            lastCallSignalResubAtRef.current = now;
+            setCallSignalEpoch((n) => n + 1);
+          }
           void recoverMissedInvites();
         }
       });
@@ -3077,7 +3114,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       })
       .subscribe((status) => {
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          setCallSignalEpoch((n) => n + 1);
+          const now = Date.now();
+          if (now - lastCallSignalResubAtRef.current >= 5_000) {
+            lastCallSignalResubAtRef.current = now;
+            setCallSignalEpoch((n) => n + 1);
+          }
           void recoverMissedInvites();
         }
       });

@@ -1126,6 +1126,8 @@ export function MessengerShell({
   ]);
 
   const refreshOpenCalls = call.refreshOpenCalls;
+  const [callOpenEpoch, setCallOpenEpoch] = useState(0);
+  const lastCallOpenResubAtRef = useRef(0);
   useEffect(() => {
     const ids = threads.map((thread) => thread.id);
     if (ids.length === 0) return;
@@ -1151,7 +1153,16 @@ export function MessengerShell({
           void refreshOpenCalls(ids);
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          void refreshOpenCalls(ids);
+          const now = Date.now();
+          if (now - lastCallOpenResubAtRef.current >= 5_000) {
+            lastCallOpenResubAtRef.current = now;
+            setCallOpenEpoch((n) => n + 1);
+          }
+        }
+      });
 
     function onVisible() {
       if (document.visibilityState === "hidden") return;
@@ -1164,7 +1175,7 @@ export function MessengerShell({
       document.removeEventListener("visibilitychange", onVisible);
       void supabase.removeChannel(channel);
     };
-  }, [threads, refreshOpenCalls, user?.id]);
+  }, [threads, refreshOpenCalls, user?.id, callOpenEpoch]);
   const { width: sidebarWidthRaw, beginResize } = useMessengerSidebarWidth();
   const sidebarWidth = isMini
     ? Math.min(sidebarWidthRaw, 180)

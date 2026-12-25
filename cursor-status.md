@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 group DM landing, call recover, ignore rings, and block replies)
+**Last updated:** 2026-12-25 (Pass 34 call hangup, join lock, live seats, and ignore rescan)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. Login page renders. `npx tsc --noEmit` passes.
@@ -122,6 +122,12 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-108** | Med | Missed-call recover could ring a group call as a 1:1 when the conversation lookup failed | Recover skips the pass on lookup error and rings only when the conversation row exists and is not a group |
 | **P34-110** | Med | Incoming 1:1 rings showed before inbound ignore was checked | Live invites and recover decline and skip the modal when either side is ignored or the ignore check fails |
 | **P34-111** | Med | Block hid 1:1 reply notifications, then unblock made them visible again | Block cleanup deletes those 1:1 mention and reply rows, matching ignore |
+| **P34-112** | High | Hangup teardown could wipe a newer call that started while leave was still running | Call leave keeps an inflight promise, Start/Join/Accept wait for it, and teardown skips media and seat cleanup after a newer generation |
+| **P34-113** | High | Start, Join, and Accept could overlap while hide lists were still loading | Those actions take the busy lock before waiting for lists and clear it on every early return |
+| **P34-114** | High | Accept could still send Decline and drop the caller | Decline is a no-op while a call op or join is in flight, and it reads only `incomingRef` |
+| **P34-115** | Med | Live Join and open-call banners still used the 50s seat window | Live join and banners use the 90s answered-call window; ring, recover, and Accept keep 50s |
+| **P34-116** | Med | Open-call realtime had no `CHANNEL_ERROR` recovery | `dm-call-open` remounts after channel errors with a 5s debounce, and inbox/ctrl remounts use the same backoff |
+| **P34-117** | Med | A transient ignore RPC error hung up live 1:1 calls | Ignore RPC errors temp-mute and keep the call; hangup only happens when the check succeeds and returns ignored |
 
 ## Pass 33
 
