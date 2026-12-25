@@ -1085,7 +1085,9 @@ export function FriendsPanel({
                 {!searching && results.map((person) => {
                   const blocked = profileUi?.isBlocked(person.id) ?? false;
                   const ignored = profileUi?.isIgnored(person.id) ?? false;
-                  const ignoredByThem = searchIgnoredIds.has(person.id);
+                  const ignoredByThem =
+                    searchIgnoredIds.has(person.id) ||
+                    inboundIgnoredIds.includes(person.id);
                   const blockedByThem =
                     inboundListsReady &&
                     inboundBlockedIds.includes(person.id);

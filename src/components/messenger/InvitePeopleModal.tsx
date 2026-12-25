@@ -309,40 +309,14 @@ export function InvitePeopleModal({
     // Deliver the permanent invite link in a DM so the friend can open the preview.
     // A saved invite row is not delivery. Retry the DM if the row already exists.
     try {
-      const { data: mine, error: mineError } = await supabase
-        .from("dm_participants")
-        .select("conversation_id")
-        .eq("user_id", userId);
-      if (mineError) throw new Error(mineError.message);
-      const mineIds = new Set((mine ?? []).map((row) => row.conversation_id));
-      const { data: theirs, error: theirsError } = await supabase
-        .from("dm_participants")
-        .select("conversation_id")
-        .eq("user_id", friend.id);
-      if (theirsError) throw new Error(theirsError.message);
-      // Prefer a true 1:1 — never drop a server invite into a shared group DM.
-      let conversationId: string | null = null;
-      const sharedIds = (theirs ?? [])
-        .map((row) => row.conversation_id)
-        .filter((id) => mineIds.has(id));
-      if (sharedIds.length > 0) {
-        const { data: convos, error: convoError } = await supabase
-          .from("dm_conversations")
-          .select("id, is_group")
-          .in("id", sharedIds);
-        if (convoError) throw new Error(convoError.message);
-        conversationId =
-          (convos ?? []).find((row) => !row.is_group)?.id ?? null;
-      }
-
-      if (!conversationId) {
-        const { data: ensured, error: ensureError } = await supabase.rpc(
-          "ensure_dm_conversation",
-          { other_user_id: friend.id },
-        );
-        if (ensureError) throw new Error(ensureError.message);
-        conversationId = (ensured as string | null) ?? null;
-      }
+      // Always go through ensure so a closed 1:1 is unhidden before insert.
+      // dm_messages INSERT rejects a sender whose own participant row is hidden.
+      const { data: ensured, error: ensureError } = await supabase.rpc(
+        "ensure_dm_conversation",
+        { other_user_id: friend.id },
+      );
+      if (ensureError) throw new Error(ensureError.message);
+      const conversationId = (ensured as string | null) ?? null;
 
       if (!conversationId) {
         throw new Error("Could not open a direct message for this invite.");

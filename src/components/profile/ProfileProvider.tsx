@@ -17,6 +17,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import { useBlockedUsers } from "@/hooks/useBlockedUsers";
 import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
+import { useInboundIgnoredUsers } from "@/hooks/useInboundIgnoredUsers";
 import { useIgnoredUsers } from "@/hooks/useIgnoredUsers";
 import { useFriendNicknames } from "@/hooks/useFriendNicknames";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
@@ -215,6 +216,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   } = useFriendNicknames();
   const { inboundBlockedIds, inboundReady, hidesPresence } =
     useInboundBlockedUsers();
+  const { inboundIgnoredIds, inboundIgnoreReady } = useInboundIgnoredUsers();
   const [friendsOpen, setFriendsOpen] = useState(false);
   const [friendsTab, setFriendsTab] = useState<FriendsTab>("friends");
   const [small, setSmall] = useState<{
@@ -518,6 +520,42 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     isBlocked,
     blockedIds,
     inboundReady,
+  ]);
+
+  // If they ignore or unignore you while the card is open, hide contact actions.
+  useEffect(() => {
+    if (!user || !inboundIgnoreReady) return;
+    const syncIgnore = (
+      profileId: string,
+      currentlyIgnored: boolean,
+      kind: "small" | "big",
+    ) => {
+      const ignored = inboundIgnoredIds.includes(profileId);
+      if (ignored === currentlyIgnored) return;
+      if (kind === "small") {
+        setSmall((prev) => {
+          if (!prev || prev.profile.id !== profileId) return prev;
+          return { ...prev, ignoredByThem: ignored };
+        });
+        return;
+      }
+      setBig((prev) => {
+        if (!prev || prev.profile.id !== profileId) return prev;
+        return { ...prev, ignoredByThem: ignored };
+      });
+    };
+    if (small && small.profile.id !== user.id) {
+      syncIgnore(small.profile.id, !!small.ignoredByThem, "small");
+    }
+    if (big && big.profile.id !== user.id) {
+      syncIgnore(big.profile.id, !!big.ignoredByThem, "big");
+    }
+  }, [
+    user,
+    small,
+    big,
+    inboundIgnoredIds,
+    inboundIgnoreReady,
   ]);
 
   // Refresh open profile cards when that user edits avatar/banner/bio/username.

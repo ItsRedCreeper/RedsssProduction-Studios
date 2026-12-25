@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 thread inbox and reply quotes)
+**Last updated:** 2026-12-25 (Pass 34 closed DM invites and live inbound ignore)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -205,6 +205,9 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-192** | High | Channel mark-read refresh hid thread mention and reply inbox rows | Refresh keeps thread notifications after the parent channel is marked read |
 | **P34-193** | Med | Opening a thread did not keep that thread’s inbox cleared when notifications loaded or arrived later | Open threads re-clear their inbox rows, and refresh ignores those thread ids until the thread closes |
 | **P34-194** | Med | The 60s history window rewrote live off-page and thread-starter reply quotes as deleted | Quotes stay jumpable unless the parent is actually older than the live window |
+| **P34-195** | Med | Invite People could not deliver into a closed 1:1 | Invite delivery unhides the sender through `ensure_dm_conversation` before inserting the DM |
+| **P34-196** | Med | Friends Add search kept a one-shot inbound-ignore check | Search results also follow the live inbound-ignore list |
+| **P34-197** | Med | Open profile cards did not refresh inbound ignore | Open cards hide Message, Friend, and Favorite when the live inbound-ignore list changes |
 
 ## Pass 33
 
