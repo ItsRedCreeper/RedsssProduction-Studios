@@ -221,7 +221,22 @@ export function extractEmbeddableUrlInfos(text: string): EmbeddableUrl[] {
   for (const match of withoutCode.matchAll(
     /\[([^\]]+)\]\((https?:\/\/[^\s)|]+)\)/gi,
   )) {
-    push(match[2], match.index ?? 0);
+    const label = match[1] ?? "";
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    const spoilered =
+      inSpoiler(start) ||
+      label.includes("||") ||
+      spoilerRanges.some((range) => start < range.end && end > range.start);
+    const cleaned = cleanMatchedUrl(match[2]);
+    if (!cleaned || suppressed.has(cleaned) || seen.has(cleaned)) continue;
+    try {
+      new URL(cleaned);
+    } catch {
+      continue;
+    }
+    seen.add(cleaned);
+    found.push({ url: cleaned, spoiler: spoilered });
   }
 
   return found;

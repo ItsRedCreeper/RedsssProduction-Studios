@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 34 AutoMod fillers, category sync, and timeout modals)
+**Last updated:** 2026-12-25 (Pass 34 spoilers, markdown, and notification previews)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, and `POST /api/livekit/token` return 401. `/api/server-asset` without `src` returns 400. Login page renders. `npx tsc --noEmit` passes.
@@ -218,6 +218,14 @@ Fresh full-site hunt after Pass 33 (`30c1c22`). Parallel audits use the default 
 | **P34-205** | High | AutoMod still missed several default-ignorable filler characters | Client and database normalizers strip the full default-ignorable set |
 | **P34-206** | High | Category permission save could re-sync channels from a stale catalog | After save, settings re-read live channels and leave unsynced custom maps alone |
 | **P34-207** | Med | Create and Edit channel/category modals stayed writable after a timeout started | Timeout closes those modals and refuses new opens while the timeout is active |
+| **P34-208** | High | A multiline spoiler leaked when the same line already had a closed spoiler | Lines join while they still have an unclosed spoiler opener |
+| **P34-209** | High | Spoilered markdown link labels still navigated and unfurled | Masked spoiler links stay covered until reveal, and their embeds stay spoilered |
+| **P34-210** | Med | Revealed spoiler state survived a content edit | Spoilers remount when their inner text changes |
+| **P34-211** | Med | Spoiler redaction rewrote visible code | Copy, search, and quote previews leave fenced and inline code intact |
+| **P34-212** | Med | A multiline fence failed when the line already had a closed fence | Lines join while they still have an unclosed fence opener |
+| **P34-213** | Low | `>>>` quotes only worked at the start of the whole message | A `>>>` line quotes that remainder and every following line |
+| **P34-214** | Low | Reply quotes used blocked/ignored copy while lists were still loading | Pending lists show a neutral original-message stub |
+| **P34-215** | Low | Mention notification previews dropped `<https://…>` URLs | Previews keep the bare URL before leftover markup is stripped |
 
 ## Pass 33
 

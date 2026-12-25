@@ -49,38 +49,36 @@ export function formatMessageContent(
     : MESSAGE_EMOJI_INLINE_PX;
   const namedPatterns = buildNamedPatterns(opts);
 
-  // Multiline quote (>>> ) consumes the rest of the message.
-  const multiQuote = content.match(/^>>> ?([\s\S]*)$/);
-  if (multiQuote) {
-    return [
-      <blockquote
-        key={nextKey()}
-        className="my-0.5 border-l-4 border-[#4e5058] pl-3 text-[var(--ms-text)]"
-      >
-        {parseInline(multiQuote[1], opts, namedPatterns, emojiSize, nextKey)}
-      </blockquote>,
-    ];
-  }
-
   const lines = content.split("\n");
   const parts: ReactNode[] = [];
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
     let line = lines[lineIndex]!;
-    const spoilerStart = line.indexOf("||");
-    if (spoilerStart >= 0 && line.indexOf("||", spoilerStart + 2) < 0) {
-      while (
-        lineIndex + 1 < lines.length &&
-        line.indexOf("||", line.indexOf("||") + 2) < 0
-      ) {
+    const multiQuote = line.match(/^>>> ?(.*)$/);
+    if (multiQuote) {
+      const rest = [multiQuote[1] ?? "", ...lines.slice(lineIndex + 1)].join(
+        "\n",
+      );
+      parts.push(
+        <blockquote
+          key={nextKey()}
+          className="my-0.5 border-l-4 border-[#4e5058] pl-3 text-[var(--ms-text)]"
+        >
+          {parseInline(rest, opts, namedPatterns, emojiSize, nextKey)}
+        </blockquote>,
+      );
+      break;
+    }
+    if (countMarkers(line, "||") % 2 === 1) {
+      while (lineIndex + 1 < lines.length && countMarkers(line, "||") % 2 === 1) {
         lineIndex += 1;
         line += `\n${lines[lineIndex]!}`;
       }
     }
-    if (line.includes("```") && line.indexOf("```", line.indexOf("```") + 3) < 0) {
+    if (countMarkers(line, "```") % 2 === 1) {
       while (
         lineIndex + 1 < lines.length &&
-        line.indexOf("```", line.indexOf("```") + 3) < 0
+        countMarkers(line, "```") % 2 === 1
       ) {
         lineIndex += 1;
         line += `\n${lines[lineIndex]!}`;
@@ -373,11 +371,16 @@ function parseInline(
     // Masked link [label](url)
     const masked = slice.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/i);
     if (masked) {
+      const link = linkNode(
+        nextKey(),
+        parseInline(masked[1], opts, namedPatterns, emojiSize, nextKey),
+        masked[2],
+      );
       parts.push(
-        linkNode(
-          nextKey(),
-          parseInline(masked[1], opts, namedPatterns, emojiSize, nextKey),
-          masked[2],
+        masked[1].includes("||") ? (
+          <SpoilerText key={`${nextKey()}:${masked[0]}`}>{link}</SpoilerText>
+        ) : (
+          link
         ),
       );
       i += masked[0].length;
@@ -441,7 +444,7 @@ function parseInline(
             ? []
             : extractEmbeddableUrlInfos(inner).map((item) => item.url);
         parts.push(
-          <SpoilerText key={nextKey()} embedUrls={urlsInBlock}>
+          <SpoilerText key={`${nextKey()}:${inner}`} embedUrls={urlsInBlock}>
             {parseInline(inner, opts, namedPatterns, emojiSize, nextKey)}
           </SpoilerText>,
         );
@@ -646,6 +649,18 @@ function linkNode(key: number, label: ReactNode, href: string) {
       {label}
     </a>
   );
+}
+
+function countMarkers(value: string, marker: string) {
+  let count = 0;
+  let index = 0;
+  while (index < value.length) {
+    const found = value.indexOf(marker, index);
+    if (found < 0) break;
+    count += 1;
+    index = found + marker.length;
+  }
+  return count;
 }
 
 function escapeRegExp(value: string) {

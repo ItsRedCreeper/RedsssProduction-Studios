@@ -1,6 +1,11 @@
 "use client";
 
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { LinkPreviewCard } from "@/components/messenger/LinkEmbeds";
 import { HoverTip } from "@/components/ui/HoverTip";
 
@@ -21,9 +26,16 @@ export function SpoilerText({ children, embedUrls = [] }: SpoilerTextProps) {
     setRevealed(true);
   }
 
+  function onClick(event: MouseEvent<HTMLSpanElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    reveal();
+  }
+
   function onKeyDown(event: KeyboardEvent<HTMLSpanElement>) {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
+      event.stopPropagation();
       reveal();
     }
   }
@@ -48,7 +60,7 @@ export function SpoilerText({ children, embedUrls = [] }: SpoilerTextProps) {
       <span
         role="button"
         tabIndex={0}
-        onClick={reveal}
+        onClick={onClick}
         onKeyDown={onKeyDown}
         className="relative inline cursor-pointer rounded bg-[var(--ms-border)] px-0.5 text-transparent transition hover:bg-[var(--ms-sidebar)]"
         aria-label="Reveal spoiler"

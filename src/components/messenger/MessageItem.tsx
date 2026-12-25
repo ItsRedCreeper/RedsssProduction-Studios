@@ -522,9 +522,11 @@ export function MessageItem({
                 aria-hidden
               />
               <span className="min-w-0 truncate text-xs italic text-[var(--ms-text-muted)]">
-                {replyBlocked || replyInboundBlocked
-                  ? "Original message was sent by a blocked user."
-                  : "Original message was sent by an ignored user."}
+                {replyListsPending || !inboundReady
+                  ? "Original message"
+                  : replyBlocked || replyInboundBlocked
+                    ? "Original message was sent by a blocked user."
+                    : "Original message was sent by an ignored user."}
               </span>
             </div>
           ) : reply.content === "Original message was deleted." ? (

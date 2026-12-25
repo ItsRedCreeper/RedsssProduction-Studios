@@ -242,7 +242,9 @@ export function displayMentionText(content: string, maps?: MentionMaps | null): 
  * custom emoji as `:name:` (never raw `<:name:uuid>` storage tokens).
  */
 export function redactSpoilers(content: string): string {
-  return content.replace(/\|\|[\s\S]*?\|\|/g, "Spoiler");
+  return withProtectedMarkup(content, (masked) =>
+    masked.replace(/\|\|[\s\S]*?\|\|/g, "Spoiler"),
+  );
 }
 
 export function displayUserFacingText(
