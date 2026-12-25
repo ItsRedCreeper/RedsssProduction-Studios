@@ -1010,6 +1010,8 @@ export function MessengerShell({
   const channelApplySeqRef = useRef(0);
   const catalogApplySeqRef = useRef(0);
   const manageableCategorySeqRef = useRef(0);
+  const previewChromeSeqRef = useRef(0);
+  const previewHistorySeqRef = useRef(0);
   const chromeSnapshotRef = useRef<{
     serverId: string;
     channels: Channel[];
@@ -3551,12 +3553,27 @@ export function MessengerShell({
     }
 
     async function loadPreview() {
+      const chromeSeq = ++previewChromeSeqRef.current;
       setError(null);
       setPreviewUnavailable(false);
       const { preview, error: previewError } =
         await loadPublicServerPreview(serverId);
-      if (cancelled || routeServerRef.current !== serverId) return;
+      if (
+        cancelled ||
+        routeServerRef.current !== serverId ||
+        chromeSeq !== previewChromeSeqRef.current
+      ) {
+        return;
+      }
       if (previewError || !preview) {
+        const definitive =
+          previewError === "This server is not available for preview." ||
+          (!previewError && !preview);
+        if (!definitive && loadedServerId === serverId) {
+          // Keep the last good chrome on a transient first-load miss.
+          setLoadingChannels(false);
+          return;
+        }
         setError(previewError ?? "This server is not available for preview.");
         setPreviewServer(null);
         setPreviewUnavailable(true);
@@ -3597,7 +3614,13 @@ export function MessengerShell({
       const tagProfiles = await loadProfiles(
         preview.members.map((row) => row.user_id),
       );
-      if (cancelled || routeServerRef.current !== serverId) return;
+      if (
+        cancelled ||
+        routeServerRef.current !== serverId ||
+        chromeSeq !== previewChromeSeqRef.current
+      ) {
+        return;
+      }
       if (tagProfiles.length > 0) {
         const tagsById = new Map(
           tagProfiles.map((profile) => [profile.id, profile.profile_tags]),
@@ -5307,8 +5330,9 @@ export function MessengerShell({
     }
 
     async function loadPreviewMessages() {
+      const historySeq = ++previewHistorySeqRef.current;
       const result = await loadPublicChannelMessages(channelId);
-      if (!stillCurrent()) return;
+      if (!stillCurrent() || historySeq !== previewHistorySeqRef.current) return;
       if (result.error) {
         setError(result.error);
         if (
@@ -5332,7 +5356,12 @@ export function MessengerShell({
       const reactionRows = await loadPublicMessageReactions(
         result.messages.map((message) => message.id),
       );
-      if (!stillCurrent()) return;
+      if (!stillCurrent() || historySeq !== previewHistorySeqRef.current) return;
+      if (!reactionRows && messagesRef.current.length > 0) {
+        // Keep the last good preview history when reactions fail on reload.
+        setLoadingChannelMessages(false);
+        return;
+      }
       await applyMessages(
         result.messages,
         reactionRows,
@@ -5345,7 +5374,13 @@ export function MessengerShell({
         .map((message) => message.id);
       if (pollIds.length > 0) {
         const votes = await loadPublicPollVotes(pollIds);
-        if (!stillCurrent() || !votes) return;
+        if (
+          !stillCurrent() ||
+          historySeq !== previewHistorySeqRef.current ||
+          !votes
+        ) {
+          return;
+        }
         setPollVotesByMessage((prev) =>
           mergePollVoteSnapshot(
             prev,
@@ -6438,13 +6473,26 @@ export function MessengerShell({
     if (reconnectTick === 0 && previewPollTick === 0) return;
     const serverId = activeServerId;
     let cancelled = false;
+    const chromeSeq = ++previewChromeSeqRef.current;
     void (async () => {
       let { preview, error: previewError } =
         await loadPublicServerPreview(serverId);
-      if (cancelled || routeServerRef.current !== serverId) return;
+      if (
+        cancelled ||
+        routeServerRef.current !== serverId ||
+        chromeSeq !== previewChromeSeqRef.current
+      ) {
+        return;
+      }
       if (previewError || !preview) {
         const retry = await loadPublicServerPreview(serverId);
-        if (cancelled || routeServerRef.current !== serverId) return;
+        if (
+          cancelled ||
+          routeServerRef.current !== serverId ||
+          chromeSeq !== previewChromeSeqRef.current
+        ) {
+          return;
+        }
         if (retry.preview) {
           preview = retry.preview;
           previewError = null;
@@ -6467,6 +6515,7 @@ export function MessengerShell({
         }
       }
       if (!preview) return;
+      if (chromeSeq !== previewChromeSeqRef.current) return;
       setPreviewUnavailable(false);
       setError(null);
       setPreviewServer(preview.server);
@@ -6495,7 +6544,13 @@ export function MessengerShell({
       const tagProfiles = await loadProfiles(
         preview.members.map((row) => row.user_id),
       );
-      if (cancelled || routeServerRef.current !== serverId) return;
+      if (
+        cancelled ||
+        routeServerRef.current !== serverId ||
+        chromeSeq !== previewChromeSeqRef.current
+      ) {
+        return;
+      }
       if (tagProfiles.length > 0) {
         const freshTags = new Map(
           tagProfiles.map((profile) => [profile.id, profile.profile_tags]),
@@ -6551,6 +6606,7 @@ export function MessengerShell({
     if (!previewMode || !activeChannelId) return;
     if (reconnectTick === 0 && previewPollTick === 0) return;
     let cancelled = false;
+    const historySeq = ++previewHistorySeqRef.current;
     void (async () => {
       const channelId = activeChannelId;
       const fetchStartedAt = Date.now();
@@ -6566,12 +6622,18 @@ export function MessengerShell({
       const fetched: ChatMessage[] = [];
       let before: string | null = null;
       let hasMore = false;
-      for (let page = 0; page < 20; page += 1) {
+      for (let page = 0; ; page += 1) {
         const result = await loadPublicChannelMessages(channelId, {
           limit: pageSize,
           before,
         });
-        if (cancelled || result.error) return;
+        if (
+          cancelled ||
+          result.error ||
+          historySeq !== previewHistorySeqRef.current
+        ) {
+          return;
+        }
         if (activeChannelRef.current !== channelId) return;
         const seen = new Set(fetched.map((row) => row.id));
         fetched.unshift(
@@ -6586,13 +6648,20 @@ export function MessengerShell({
         ) {
           break;
         }
-        before = oldestPage?.created_at ?? null;
-        if (!before) break;
+        const nextBefore = oldestPage?.created_at ?? null;
+        if (!nextBefore || nextBefore === before) break;
+        before = nextBefore;
       }
       const reactionRows = await loadPublicMessageReactions(
         fetched.map((message) => message.id),
       );
-      if (cancelled || activeChannelRef.current !== channelId) return;
+      if (
+        cancelled ||
+        activeChannelRef.current !== channelId ||
+        historySeq !== previewHistorySeqRef.current
+      ) {
+        return;
+      }
       if (!reactionRows) return;
       const fetchedIds = new Set(fetched.map((row) => row.id));
       const coversAll = !hasMore;
@@ -6651,7 +6720,11 @@ export function MessengerShell({
       if (pollIds.length > 0) {
         const votes = await loadPublicPollVotes(pollIds);
         if (!votes) return;
-        if (!cancelled && activeChannelRef.current === channelId) {
+        if (
+          !cancelled &&
+          activeChannelRef.current === channelId &&
+          historySeq === previewHistorySeqRef.current
+        ) {
           setPollVotesByMessage((prev) =>
             mergePollVoteSnapshot(
               prev,

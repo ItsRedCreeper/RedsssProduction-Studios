@@ -50,6 +50,7 @@ export function DiscoverPane({
   const [servers, setServers] = useState<Tables<"servers">[]>([]);
   const [statsById, setStatsById] = useState<Record<string, ServerStats>>({});
   const [memberIds, setMemberIds] = useState<string[]>([]);
+  const [membershipReady, setMembershipReady] = useState(false);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<(typeof CATEGORIES)[number]["id"]>("featured");
   const [loading, setLoading] = useState(true);
@@ -63,11 +64,14 @@ export function DiscoverPane({
     const supabase = createClient();
     let cancelled = false;
     let loadRequest = 0;
+    let statsRequest = 0;
     let statsTimer: number | null = null;
+    setMembershipReady(false);
 
     async function refreshStats() {
+      const requestId = ++statsRequest;
       const statsRes = await supabase.rpc("discover_server_stats");
-      if (cancelled) return;
+      if (cancelled || requestId !== statsRequest) return;
       if (statsRes.error) {
         setError(statsRes.error.message);
         return;
@@ -114,6 +118,7 @@ export function DiscoverPane({
         setError(membershipRes.error.message);
       } else {
         setMemberIds((membershipRes.data ?? []).map((row) => row.server_id));
+        setMembershipReady(true);
       }
       await refreshStats();
       if (!cancelled && requestId === loadRequest) setLoading(false);
@@ -447,33 +452,45 @@ export function DiscoverPane({
                         </span>
                       </div>
                       <div className="mt-4 flex gap-2">
-                        {!joined && (
+                        {!membershipReady ? (
                           <button
                             type="button"
-                            onClick={() => onPreviewServer(server.id)}
-                            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#4e5058] px-3 py-2 text-sm font-semibold text-white hover:bg-[#5c5e66]"
+                            disabled
+                            className="inline-flex flex-1 items-center justify-center rounded-lg bg-[#4e5058] px-3 py-2 text-sm font-semibold text-white opacity-60"
                           >
-                            <Eye className="h-4 w-4" strokeWidth={1.75} />
-                            Preview
-                          </button>
-                        )}
-                        {joined ? (
-                          <button
-                            type="button"
-                            onClick={() => onOpenServer(server.id)}
-                            className="inline-flex flex-1 items-center justify-center rounded-lg bg-[#4e5058] px-3 py-2 text-sm font-semibold text-white hover:bg-[#5c5e66]"
-                          >
-                            Open
+                            Checking membership…
                           </button>
                         ) : (
-                          <button
-                            type="button"
-                            disabled={joiningId === server.id}
-                            onClick={() => void joinServer(server.id)}
-                            className="inline-flex flex-1 items-center justify-center rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-60"
-                          >
-                            {joiningId === server.id ? "Joining…" : "Join Server"}
-                          </button>
+                          <>
+                            {!joined && (
+                              <button
+                                type="button"
+                                onClick={() => onPreviewServer(server.id)}
+                                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#4e5058] px-3 py-2 text-sm font-semibold text-white hover:bg-[#5c5e66]"
+                              >
+                                <Eye className="h-4 w-4" strokeWidth={1.75} />
+                                Preview
+                              </button>
+                            )}
+                            {joined ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenServer(server.id)}
+                                className="inline-flex flex-1 items-center justify-center rounded-lg bg-[#4e5058] px-3 py-2 text-sm font-semibold text-white hover:bg-[#5c5e66]"
+                              >
+                                Open
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={joiningId === server.id}
+                                onClick={() => void joinServer(server.id)}
+                                className="inline-flex flex-1 items-center justify-center rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-60"
+                              >
+                                {joiningId === server.id ? "Joining…" : "Join Server"}
+                              </button>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>

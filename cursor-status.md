@@ -78,6 +78,8 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-63** | High | Synced child channels still exposed private category overwrite maps | Channel maps load through a scoped RPC; ordinary viewers get redacted View rules, and SELECT/realtime no longer publish the column |
 | **P35-64** | High | Local channel create, save, and duplicate writes could be clobbered by an in-flight catalog reload | Those writes bump the catalog apply generation before the local catalog update |
 | **P35-65** | Low | Server settings could apply a stale fully-manageable category id set | Settings sequences those loads, clears the old set while a reload is in flight, and ignores stale results |
+| **P35-66** | Med | Preview first loads could clobber a successful poll, and reaction reload failures could drop last-good history | Preview chrome and history share a generation with the poll, transient first-load misses keep the last good preview, and a failed reaction reload leaves the current snapshot |
+| **P35-67** | Low | Discover stats could apply a stale snapshot, a first membership error still showed Join, and preview poll stopped after 20 pages | Stats applies only the latest request, Join/Open stay hidden until membership loads, and the poll pages until the oldest loaded row is covered |
 
 ## Pass 34
 
