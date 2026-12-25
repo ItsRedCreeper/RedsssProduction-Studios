@@ -106,6 +106,10 @@ Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default 
 | **P35-91** | Low | Friend-invite delivery treated a 0-row delivered_at update as success | Delivery requires the updated invite row to come back |
 | **P35-92** | High | Guessable leftover invite codes still joined a private server | Preview and join accept only current minted codes, and leftover client-chosen codes were removed |
 | **P35-93** | High | Paid Checkout could be unrecordable for long donor names | Donor names may be up to 150 characters, matching Stripe Checkout |
+| **P35-94** | High | SUBSCRIBED recover remounted reconnect subscriptions in a loop | Remounts stay on `realtimeEpoch`, and SUBSCRIBED recover runs once per resubscribe wave |
+| **P35-95** | High | In-flight channel and DM history loads could overwrite recover | Recover bumps the history request generation and ignores a first-page apply that lost it |
+| **P35-96** | High | Chrome and live role reloads could restore a stale role catalog | Role catalog applies share one generation across chrome, live reload, and local saves |
+| **P35-97** | Med | PresenceFeed privacy never remounted or gap-filled after a realtime drop | The privacy channel remounts on error/timeout and refreshes on online and visible |
 
 ## Pass 34
 

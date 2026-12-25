@@ -241,8 +241,9 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
     serverIdsRef.current.clear();
     bump();
     if (!user) return;
+    const viewerId = user.id;
     let cancelled = false;
-    watchedRef.current.add(user.id);
+    watchedRef.current.add(viewerId);
 
     async function refreshPrivacy() {
       const { loadMyServerIds } = await import("@/lib/messenger/membership");
@@ -282,10 +283,13 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
 
     const supabase = createClient();
     let privacyChannel: ReturnType<typeof supabase.channel> | null = null;
-    const subTimer = window.setTimeout(() => {
+    let remountTimer: number | null = null;
+    let lastResubscribeAt = 0;
+    function subscribePrivacy() {
       if (cancelled) return;
+      if (privacyChannel) void supabase.removeChannel(privacyChannel);
       privacyChannel = supabase
-        .channel(`presence-privacy:${user.id}`)
+        .channel(`presence-privacy:${viewerId}`)
         .on(
           "postgres_changes",
           { event: "*", schema: "public", table: "friends" },
@@ -316,7 +320,7 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
               blocked_id?: string;
             } | null;
             const otherId =
-              row?.blocker_id === user!.id ? row.blocked_id : row?.blocker_id;
+              row?.blocker_id === viewerId ? row.blocked_id : row?.blocker_id;
             if (otherId && watchedRef.current.has(otherId)) {
               upsert(otherId, {
                 status: "offline",
@@ -328,13 +332,47 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
             if (ids.length) void fetchUsers(ids);
           },
         )
-        .subscribe();
+        .subscribe((status) => {
+          if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+            remountPrivacy();
+          }
+        });
+    }
+    function remountPrivacy() {
+      if (cancelled) return;
+      void refreshPrivacy();
+      const now = Date.now();
+      if (now - lastResubscribeAt < 5_000) {
+        if (remountTimer == null) {
+          remountTimer = window.setTimeout(() => {
+            remountTimer = null;
+            remountPrivacy();
+          }, 5_000 - (now - lastResubscribeAt));
+        }
+        return;
+      }
+      lastResubscribeAt = now;
+      subscribePrivacy();
+    }
+    function onWake() {
+      if (document.visibilityState === "hidden" || !navigator.onLine) return;
+      remountPrivacy();
+    }
+    const subTimer = window.setTimeout(() => {
+      if (cancelled) return;
+      lastResubscribeAt = Date.now();
+      subscribePrivacy();
     }, 900);
+    window.addEventListener("online", onWake);
+    document.addEventListener("visibilitychange", onWake);
 
     return () => {
       cancelled = true;
       window.clearTimeout(bootTimer);
       window.clearTimeout(subTimer);
+      if (remountTimer != null) window.clearTimeout(remountTimer);
+      window.removeEventListener("online", onWake);
+      document.removeEventListener("visibilitychange", onWake);
       if (privacyChannel) void supabase.removeChannel(privacyChannel);
     };
   }, [user?.id, upsert, fetchUsers]);

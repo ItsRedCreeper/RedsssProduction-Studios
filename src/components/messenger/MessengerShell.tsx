@@ -1032,6 +1032,7 @@ export function MessengerShell({
   const olderChannelSeqRef = useRef(0);
   const olderDmSeqRef = useRef(0);
   const rolesReloadRequest = useRef(0);
+  const rolesApplySeqRef = useRef(0);
   const channelApplySeqRef = useRef(0);
   const catalogApplySeqRef = useRef(0);
   const manageableCategorySeqRef = useRef(0);
@@ -1624,6 +1625,11 @@ export function MessengerShell({
       return;
     }
     if (status === "SUBSCRIBED" && awaitSubscribeRecoverRef.current) {
+      awaitSubscribeRecoverRef.current = false;
+      if (subscribeRecoverTimerRef.current != null) {
+        window.clearTimeout(subscribeRecoverTimerRef.current);
+        subscribeRecoverTimerRef.current = null;
+      }
       bumpReconnectRef.current();
     }
   };
@@ -1690,6 +1696,12 @@ export function MessengerShell({
     let cancelled = false;
     async function recover() {
       const threadSeqAtRecover = threadReloadSeqRef.current;
+      const channelRequestAtRecover = activeChannelId
+        ? ++messagesRequest.current
+        : messagesRequest.current;
+      const dmRequestAtRecover = activeConversationId
+        ? ++dmMessagesRequest.current
+        : dmMessagesRequest.current;
       if (activeChannelId && !previewMode && canViewActiveChannelRef.current) {
         const channelId = activeChannelId;
         const fetchStartedAt = Date.now();
@@ -1752,7 +1764,8 @@ export function MessengerShell({
           }
         } else if (
           activeChannelRef.current === channelId &&
-          canViewActiveChannelRef.current
+          canViewActiveChannelRef.current &&
+          channelRequestAtRecover === messagesRequest.current
         ) {
           const fetchedIds = new Set(fetched.map((row) => row.id));
           const coversAll = !hasMore;
@@ -1819,6 +1832,7 @@ export function MessengerShell({
             return recovered;
           });
           setChannelHasMore(hasMore);
+          setLoadingChannelMessages(false);
           const reactionIds = [
             ...new Set([
               ...fetched.map((row) => row.id),
@@ -1965,7 +1979,8 @@ export function MessengerShell({
         if (
           !cancelled &&
           conversationRef.current === conversationId &&
-          !dmConversationUnavailableRef.current
+          !dmConversationUnavailableRef.current &&
+          dmRequestAtRecover === dmMessagesRequest.current
         ) {
           setDmMessages(
             mergeLiveTimelineRows(
@@ -1977,6 +1992,7 @@ export function MessengerShell({
             ),
           );
           setDmHasMore(hasMore);
+          setLoadingDmMessages(false);
         }
         const ids = [
           ...new Set([
@@ -2853,7 +2869,7 @@ export function MessengerShell({
       unsubLocal();
       void supabase.removeChannel(channel);
     };
-  }, [user, refreshThreads, unreadFeed, reconnectTick, realtimeEpoch]);
+  }, [user, refreshThreads, unreadFeed, realtimeEpoch]);
 
   const waitForRelationLists = useCallback(async () => {
     if (relationListsReadyRef.current && inboundReadyRef.current) return true;
@@ -3483,7 +3499,7 @@ export function MessengerShell({
       bc?.close();
       void supabase.removeChannel(channel);
     };
-  }, [user, reconnectTick, realtimeEpoch]);
+  }, [user, realtimeEpoch]);
 
   // Members who open a preview URL get upgraded to the live server view.
   useEffect(() => {
@@ -3684,6 +3700,7 @@ export function MessengerShell({
       const memberFetchStarted = Date.now();
       const channelApplyId = ++channelApplySeqRef.current;
       const catalogApplyId = ++catalogApplySeqRef.current;
+      const rolesApplyId = ++rolesApplySeqRef.current;
       const { onceInflight } = await import("@/lib/supabase/inflight");
         const chrome = await onceInflight(
           `server-chrome:${serverId}:${reconnectTick}`,
@@ -3768,10 +3785,12 @@ export function MessengerShell({
           };
         }
       }
-      if (rolesTable.error) {
-        if (!sameServer) setServerRoles([]);
-      } else {
-        setServerRoles((rolesTable.data as Role[] | null) ?? []);
+      if (rolesApplyId === rolesApplySeqRef.current) {
+        if (rolesTable.error) {
+          if (!sameServer) setServerRoles([]);
+        } else {
+          setServerRoles((rolesTable.data as Role[] | null) ?? []);
+        }
       }
       // Apply member roleIds in the same batch as channels so role-gated private
       // channels don't open blank or bounce while get_server_member_timeouts is in flight.
@@ -4628,6 +4647,7 @@ export function MessengerShell({
 
     async function reloadRoles() {
       const requestId = ++rolesReloadRequest.current;
+      const rolesApplyId = ++rolesApplySeqRef.current;
       const roleFetchStarted = Date.now();
       const channelApplyId = ++channelApplySeqRef.current;
       const catalogApplyId = ++catalogApplySeqRef.current;
@@ -4640,6 +4660,7 @@ export function MessengerShell({
           fetchServerCategoriesWithOverrides(serverId),
         ]);
       if (cancelled || requestId !== rolesReloadRequest.current) return;
+      if (rolesApplyId !== rolesApplySeqRef.current) return;
       if (routeServerRef.current !== serverId) return;
       // A failed refresh must not wipe roles and drop private voice access.
       if (roleResult.error || rolesTable.error || !rolesTable.data || !roleResult.data) {
@@ -4765,7 +4786,7 @@ export function MessengerShell({
       cancelled = true;
       void supabase.removeChannel(channel);
     };
-  }, [activeServerId, previewMode, realtimeEpoch, reconnectTick]);
+  }, [activeServerId, previewMode, realtimeEpoch]);
 
   // Live channel / category rows (permission overrides → VIEW_CHANNEL visibility).
   useEffect(() => {
@@ -4880,7 +4901,7 @@ export function MessengerShell({
       }
       void supabase.removeChannel(channel);
     };
-  }, [activeServerId, previewMode, realtimeEpoch, reconnectTick]);
+  }, [activeServerId, previewMode, realtimeEpoch]);
 
   useEffect(() => {
     if (!forwardMessage || !user || viewAsRoleId) {
@@ -4956,7 +4977,7 @@ export function MessengerShell({
       cancelled = true;
       void supabase.removeChannel(channel);
     };
-  }, [activeServerId, previewMode, realtimeEpoch, reconnectTick, viewAccessTick, blockedIds, ignoredIds]);
+  }, [activeServerId, previewMode, realtimeEpoch, viewAccessTick, blockedIds, ignoredIds]);
 
   // Keep profile cards aware of the active server's roles.
   const setServerMemberRoles = profileUi?.setServerMemberRoles;
@@ -7063,7 +7084,6 @@ export function MessengerShell({
     activeChannel?.type,
     user,
     realtimeEpoch,
-    reconnectTick,
     relationListsReady,
     inboundReady,
   ]);
@@ -7217,7 +7237,6 @@ export function MessengerShell({
     dmThreadWatchKey,
     activeConversationId,
     realtimeEpoch,
-    reconnectTick,
     relationListsReady,
     inboundReady,
   ]);
@@ -15475,7 +15494,10 @@ export function MessengerShell({
               return resolved;
             });
           }}
-          onRolesChanged={setServerRoles}
+          onRolesChanged={(next) => {
+            rolesApplySeqRef.current += 1;
+            setServerRoles(next);
+          }}
           onEmojisChanged={() => {
             const serverIds = servers.map((server) => server.id);
             if (serverIds.length > 0) {
