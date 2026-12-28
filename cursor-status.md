@@ -88,6 +88,8 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-73** | Med | Duplicate Channel shifted sibling positions before the copy existed and did not roll back | Duplicate restores sibling positions if the copy is not created |
 | **P36-74** | Med | Duplicate Channel used a stale channel snapshot | Duplicate re-reads the live channel and aborts on category, sync, or overwrite drift |
 | **P36-75** | Med | Settings Create Channel reported failure after a successful insert | A successful insert stays successful even if the override re-read fails |
+| **P36-76** | High | Other-tab logout could be undone because session recovery cleared the shared sign-out flag | The flag stays until a real new login, and session recovery or `SIGNED_OUT` no longer clears it |
+| **P36-77** | High | Google sign-in after logout could leave presence stuck Offline | OAuth landing clears the leftover logout flag, and presence restarts when that flag is removed |
 
 ## Pass 35
 

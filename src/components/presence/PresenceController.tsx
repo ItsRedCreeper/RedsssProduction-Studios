@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 import {
   HEARTBEAT_INTERVAL_MS,
@@ -13,7 +13,11 @@ import {
   openPresenceWrites,
   type ManualStatus,
 } from "@/lib/presence";
-import { isAccountSignOutInProgress } from "@/lib/account-session";
+import {
+  ACCOUNT_SIGNOUT_EVENT,
+  consumeOAuthFreshLogin,
+  isAccountSignOutInProgress,
+} from "@/lib/account-session";
 import type { PresenceStatus } from "@/components/messenger/data";
 import { notifyProfileUpdated } from "@/hooks/useCurrentProfile";
 
@@ -48,6 +52,7 @@ export function PresenceController() {
   const profileReadyRef = useRef(false);
   const bcRef = useRef<BroadcastChannel | null>(null);
   const desiredStatusRef = useRef<(now: number) => PresenceStatus>(() => "online");
+  const [presenceEpoch, setPresenceEpoch] = useState(0);
 
   useEffect(() => {
     profileReadyRef.current = Boolean(profile);
@@ -58,7 +63,24 @@ export function PresenceController() {
   }, [profile]);
 
   useEffect(() => {
+    function bump() {
+      setPresenceEpoch((value) => value + 1);
+    }
+    function onStorage(event: StorageEvent) {
+      if (event.key !== "redsss-signout") return;
+      bump();
+    }
+    window.addEventListener("storage", onStorage);
+    window.addEventListener(ACCOUNT_SIGNOUT_EVENT, bump);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(ACCOUNT_SIGNOUT_EVENT, bump);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!user) return;
+    consumeOAuthFreshLogin();
     if (isAccountSignOutInProgress()) {
       closePresenceWrites();
       void heartbeatPresence({ status: "offline", leave: true });
@@ -269,7 +291,7 @@ export function PresenceController() {
         void heartbeatPresence({ status: "offline", leave: true });
       }
     };
-  }, [user?.id]);
+  }, [user?.id, presenceEpoch]);
 
   // Sync manual preference from profile (StatusPicker) without looping on status.
   const lastManualApplied = useRef<string | null>(null);

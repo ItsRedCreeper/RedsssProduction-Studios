@@ -5,6 +5,19 @@ export const ACCOUNT_ALREADY_IN_USE =
 
 const SESSION_KEY_STORAGE = "redsss-account-session-key";
 const SIGNOUT_FLAG = "redsss-signout";
+export const ACCOUNT_SIGNOUT_EVENT = "redsss-signout-changed";
+export const OAUTH_FRESH_LOGIN_COOKIE = "redsss-oauth-fresh-login";
+
+function notifyAccountSignOutChanged() {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event(ACCOUNT_SIGNOUT_EVENT));
+}
+
+function clientCookieSecureSuffix() {
+  return typeof window !== "undefined" && window.location.protocol === "https:"
+    ? "; Secure"
+    : "";
+}
 
 export function markAccountSignOut() {
   try {
@@ -17,6 +30,7 @@ export function markAccountSignOut() {
   } catch {
     /* ignore */
   }
+  notifyAccountSignOutChanged();
 }
 
 export function isAccountSignOutInProgress() {
@@ -33,7 +47,7 @@ export function isAccountSignOutInProgress() {
   return false;
 }
 
-export function clearAccountSignOutFlag() {
+export function clearAccountSignOutFlag(opts?: { silent?: boolean }) {
   try {
     localStorage.removeItem(SIGNOUT_FLAG);
   } catch {
@@ -44,6 +58,19 @@ export function clearAccountSignOutFlag() {
   } catch {
     /* ignore */
   }
+  if (!opts?.silent) notifyAccountSignOutChanged();
+}
+
+/** Google/OAuth landing sets this cookie so leftover logout flags can clear. */
+export function consumeOAuthFreshLogin() {
+  if (typeof document === "undefined") return false;
+  const match = document.cookie.match(
+    /(?:^|;\s*)redsss-oauth-fresh-login=([^;]*)/,
+  );
+  if (!match?.[1]) return false;
+  document.cookie = `${OAUTH_FRESH_LOGIN_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${clientCookieSecureSuffix()}`;
+  clearAccountSignOutFlag({ silent: true });
+  return true;
 }
 
 /** Survives localStorage/cookie failures so claim + heartbeat share one key. */

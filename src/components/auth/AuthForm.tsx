@@ -15,6 +15,7 @@ import {
   ACCOUNT_ALREADY_IN_USE,
   adoptAccountSessionKeyFromCookie,
   claimOrRejectAccountSession,
+  clearAccountSignOutFlag,
   getOrCreateAccountSessionKey,
   markAccountSignOut,
   releaseAndClearAccountSession,
@@ -137,12 +138,7 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
 
   function goAfterAuth() {
     adoptAccountSessionKeyFromCookie();
-    try {
-      localStorage.removeItem("redsss-signout");
-      sessionStorage.removeItem("redsss-signout");
-    } catch {
-      /* ignore */
-    }
+    clearAccountSignOutFlag();
     const target = nextPath.startsWith("/") ? nextPath : "/";
     // Full navigation so the proxy reliably reads the new session cookies.
     window.location.assign(target);

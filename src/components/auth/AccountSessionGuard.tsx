@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
-  clearAccountSignOutFlag,
+  consumeOAuthFreshLogin,
   getOrCreateAccountSessionKey,
   heartbeatAccountSession,
   isAccountSignOutInProgress,
@@ -28,6 +28,7 @@ export function AccountSessionGuard() {
   useEffect(() => {
     let cancelled = false;
     const supabase = createClient();
+    consumeOAuthFreshLogin();
 
     async function kickToLogin() {
       markAccountSignOut();
@@ -73,9 +74,6 @@ export function AccountSessionGuard() {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
-      if ((event === "SIGNED_IN" || event === "INITIAL_SESSION") && session) {
-        clearAccountSignOutFlag();
-      }
       if (event === "INITIAL_SESSION" && !session) {
         if (!isAccountSignOutInProgress()) {
           const next = `${window.location.pathname}${window.location.search}`;

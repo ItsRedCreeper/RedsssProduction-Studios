@@ -295,6 +295,16 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  pendingCookies.push({
+    name: "redsss-oauth-fresh-login",
+    value: "1",
+    options: {
+      path: "/",
+      sameSite: "lax",
+      maxAge: 120,
+    },
+  });
+
   return applyCookies(
     NextResponse.redirect(successUrl),
     pendingCookies,

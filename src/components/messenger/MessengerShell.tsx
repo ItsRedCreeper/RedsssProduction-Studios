@@ -1832,12 +1832,6 @@ export function MessengerShell({
     } = supabase.auth.onAuthStateChange((event) => {
       if (event !== "SIGNED_OUT") return;
       void releaseAndClearAccountSession();
-      try {
-        localStorage.removeItem("redsss-signout");
-        sessionStorage.removeItem("redsss-signout");
-      } catch {
-        /* ignore */
-      }
       setError(SESSION_EXPIRED_MESSAGE);
       setToast("Session expired — sign in again");
       void voice.leaveVoice();
