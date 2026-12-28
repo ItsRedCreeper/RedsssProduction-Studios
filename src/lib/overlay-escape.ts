@@ -4,17 +4,37 @@
  */
 
 type EscapeHandler = () => void;
+type EscapeEntry = {
+  handler: EscapeHandler;
+  miniRoot: HTMLElement | null;
+};
 
-const stack: EscapeHandler[] = [];
+const stack: EscapeEntry[] = [];
 let listening = false;
+
+function miniRootFromActive(): HTMLElement | null {
+  const active = document.activeElement;
+  if (!(active instanceof Element)) return null;
+  const root = active.closest("[data-mini-messenger-root]");
+  return root instanceof HTMLElement ? root : null;
+}
+
+function entryIsPaused(entry: EscapeEntry) {
+  const root = entry.miniRoot;
+  if (!root || !root.isConnected) return false;
+  return root.hasAttribute("hidden") || root.getAttribute("aria-hidden") === "true";
+}
 
 function onKeyDown(event: KeyboardEvent) {
   if (event.key !== "Escape") return;
-  const top = stack[stack.length - 1];
-  if (!top) return;
-  event.preventDefault();
-  event.stopImmediatePropagation();
-  top();
+  for (let index = stack.length - 1; index >= 0; index -= 1) {
+    const entry = stack[index];
+    if (!entry || entryIsPaused(entry)) continue;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    entry.handler();
+    return;
+  }
 }
 
 function ensureListener() {
@@ -30,9 +50,13 @@ export const CLOSE_PHONE_SHEET_EVENT = "redsss-close-phone-sheet";
 /** Register a close handler while an overlay is open. Returns unregister. */
 export function pushOverlayEscape(handler: EscapeHandler) {
   ensureListener();
-  stack.push(handler);
+  const entry: EscapeEntry = {
+    handler,
+    miniRoot: miniRootFromActive(),
+  };
+  stack.push(entry);
   return () => {
-    const index = stack.lastIndexOf(handler);
+    const index = stack.lastIndexOf(entry);
     if (index >= 0) stack.splice(index, 1);
   };
 }

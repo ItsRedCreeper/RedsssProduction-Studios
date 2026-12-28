@@ -50,6 +50,7 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-35** | Med | Reply on a main-channel thread hit leaked onto the main composer | Opening a thread for reply stashes the target on the thread scope and applies it after that composer is active |
 | **P36-36** | Med | Mini cache notify relocked Sending on the wrong chat | Sending stays locked only while the open composer matches the in-flight scope |
 | **P36-37** | Low | DM Reply did not reset the ping toggle | Starting a DM reply turns ping back on, matching channel reply |
+| **P36-38** | High | Minimized mini kept overlay traps and Escape handlers alive | Focus traps drop Tab and inert while their tree is hidden, and Escape skips handlers registered from a hidden mini root |
 
 ## Pass 35
 

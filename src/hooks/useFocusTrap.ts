@@ -88,6 +88,12 @@ function isTopTrap(id: number) {
   return trapStack[trapStack.length - 1]?.id === id;
 }
 
+function hiddenWatchRoot(container: HTMLElement | null) {
+  if (!container) return null;
+  const miniRoot = container.closest("[data-mini-messenger-root]");
+  return miniRoot instanceof HTMLElement ? miniRoot : container;
+}
+
 /** Keep Tab inside an open dialog, restore focus on close, and inert the page behind it. */
 export function useFocusTrap(
   active: boolean,
@@ -95,7 +101,6 @@ export function useFocusTrap(
 ) {
   useEffect(() => {
     if (!active) return;
-    if (containerRef.current && isHiddenTree(containerRef.current)) return;
     let cancelled = false;
     let restoreInert: (() => void) | undefined;
     let tries = 0;
@@ -118,9 +123,15 @@ export function useFocusTrap(
         if (tries++ < 8) requestAnimationFrame(attach);
         return;
       }
-      if (isHiddenTree(container)) return;
+      if (isHiddenTree(container)) {
+        deactivate();
+        if (container.contains(document.activeElement)) {
+          (document.activeElement as HTMLElement).blur();
+        }
+        return;
+      }
       if (!container.hasAttribute("tabindex")) container.tabIndex = -1;
-      restoreInert = setBackgroundInert(container);
+      if (!restoreInert) restoreInert = setBackgroundInert(container);
       if (!attached) {
         const nodes = listFocusable(container);
         (nodes[0] ?? container).focus();
@@ -138,11 +149,29 @@ export function useFocusTrap(
     trapStack.push(controller);
     attach();
 
+    const observer = new MutationObserver(() => {
+      if (cancelled || !isTopTrap(id)) return;
+      attach();
+    });
+    let watchTries = 0;
+    const watch = () => {
+      const root = hiddenWatchRoot(containerRef.current);
+      if (!root) {
+        if (watchTries++ < 8) requestAnimationFrame(watch);
+        return;
+      }
+      observer.observe(root, {
+        attributes: true,
+        attributeFilter: ["hidden", "aria-hidden"],
+      });
+    };
+    watch();
+
     function onKey(event: KeyboardEvent) {
       if (event.key !== "Tab") return;
       if (!isTopTrap(id)) return;
       const container = containerRef.current;
-      if (!container) return;
+      if (!container || isHiddenTree(container)) return;
       const list = listFocusable(container);
       if (list.length === 0) {
         event.preventDefault();
@@ -169,6 +198,7 @@ export function useFocusTrap(
     document.addEventListener("keydown", onKey);
     return () => {
       cancelled = true;
+      observer.disconnect();
       document.removeEventListener("keydown", onKey);
       deactivate();
       const index = trapStack.lastIndexOf(controller);

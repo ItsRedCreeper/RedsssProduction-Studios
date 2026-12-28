@@ -1082,7 +1082,7 @@ export function MessengerShell({
   const [inviteOpen, setInviteOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);
-  useEscapeToClose(leaveOpen, () => setLeaveOpen(false));
+  useEscapeToClose(leaveOpen && !miniMinimized, () => setLeaveOpen(false));
   const [loadingServers, setLoadingServers] = useState(true);
   const [loadingChannels, setLoadingChannels] = useState(false);
   const [loadedServerId, setLoadedServerId] = useState<string | null>(null);
@@ -7630,7 +7630,7 @@ export function MessengerShell({
   }, [membersOpen, voiceChatOpen, desktopLists, isMini, miniMinimized]);
 
   useEffect(() => {
-    if (!pinsOpen) return;
+    if (!pinsOpen || miniMinimized) return;
     const unregisterEscape = pushOverlayEscape(() => {
       setPinsOpen(false);
       pinsButtonRef.current?.focus();
@@ -7667,7 +7667,7 @@ export function MessengerShell({
       document.removeEventListener("keydown", onKey);
       document.removeEventListener("mousedown", onPointer);
     };
-  }, [pinsOpen]);
+  }, [pinsOpen, miniMinimized]);
 
   const membersById = useMemo(
     () => new Map(members.map((member) => [member.user_id, member])),
@@ -8237,7 +8237,7 @@ export function MessengerShell({
     visibleChannels,
   ]);
 
-  useFocusTrap(leaveOpen && !!activeServer, leaveDialogRef);
+  useFocusTrap(leaveOpen && !!activeServer && !miniMinimized, leaveDialogRef);
   useFocusTrap(
     !desktopLists && textMode && membersOpen && !isMini,
     membersSheetRef,
