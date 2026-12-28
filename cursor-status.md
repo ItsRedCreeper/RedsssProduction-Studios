@@ -1,13 +1,22 @@
 # Cursor Status
 
-**Last updated:** 2026-12-25 (Pass 35 in progress)
+**Last updated:** 2026-12-28 (Pass 36 in progress)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, `POST /api/livekit/token`, and `POST /api/livekit/disconnect` return 401. `/api/server-asset` and `/api/profile-asset` without `src` return 400. Login page renders. `npx tsc --noEmit` passes.
 
+## Pass 36
+
+Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default model only. Hunt is in progress.
+
+### Issues found and fixed
+
+| ID | Severity | Issue | Fix |
+|---|---|---|---|
+
 ## Pass 35
 
-Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits use the default model only. Hunt is in progress.
+Pass 35 closed at `daf0884` with 191 fixes, 40 commits, and 15 migrations. Fresh full-site hunt after Pass 34 (`b4320b2`). Parallel audits used the default model only.
 
 ### Issues found and fixed
 
