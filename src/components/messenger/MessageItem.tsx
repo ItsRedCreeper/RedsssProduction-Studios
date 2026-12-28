@@ -852,7 +852,7 @@ export function MessageItem({
                   key={emoji}
                   type="button"
                   onClick={() => react(emoji)}
-                  className="px-1.5 py-1 text-sm transition-colors hover:bg-[var(--ms-sidebar)]"
+                  className="hidden px-1.5 py-1 text-sm transition-colors hover:bg-[var(--ms-sidebar)] sm:inline-flex"
                   aria-label={`React with ${emoji}`}
                 >
                   {emoji}

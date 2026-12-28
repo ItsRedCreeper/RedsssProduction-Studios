@@ -299,7 +299,7 @@ export function Navbar() {
               delayMs={40}
               className="min-w-0 max-w-[11rem] sm:max-w-[14rem] md:max-w-[18rem] lg:max-w-none"
             >
-              <span className="block truncate text-sm font-semibold tracking-tight text-foreground">
+              <span className="hidden truncate text-sm font-semibold tracking-tight text-foreground min-[360px]:block">
                 RedsssProduction Studios
               </span>
             </HoverTip>

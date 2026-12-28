@@ -58,6 +58,10 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-43** | Med | Covering dialogs still skipped site-navbar `inert` | Header skip uses the covering overlay shell, so full-viewport dialogs inert the navbar |
 | **P36-44** | Med | Mini profile cards clamped in viewport coordinates | Contained cards clamp and cap height against the mini panel |
 | **P36-45** | Med | Big profile, edit profile, and media lightbox focused the dismiss backdrop first | Focus traps skip inset-0 dismiss buttons when choosing the first Tab stop |
+| **P36-46** | High | Server Settings stayed two-column on phones | Phones get a full-width section list, then the section with Back; Roles stack and channel fields go full width |
+| **P36-47** | High | The message action bar overflowed the phone chat column | Quick reactions hide below `sm`; Add Reaction stays available |
+| **P36-48** | Med | A saved max-width channel sidebar could crush tablet chat | Sidebar display width clamps to the viewport minus the rail and a minimum chat column |
+| **P36-49** | Low | The signed-in Home navbar overflowed around 320px | The site title hides on the narrowest phones so Sign out stays reachable |
 
 ## Pass 35
 

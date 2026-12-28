@@ -6,6 +6,7 @@ import { useFocusTrap } from "@/hooks/useFocusTrap";
 import {
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronUp,
   Copy,
   Hash,
@@ -197,6 +198,8 @@ export function ServerSettingsModal({
   onAutomodChanged,
 }: ServerSettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [phoneSettings, setPhoneSettings] = useState(false);
+  const [phoneShowContent, setPhoneShowContent] = useState(false);
   const [presenceTick, setPresenceTick] = useState(0);
   const [rolesLiveEpoch, setRolesLiveEpoch] = useState(0);
   const lastRolesResubAtRef = useRef(0);
@@ -379,6 +382,7 @@ export function ServerSettingsModal({
       ? initialTab
       : visibleTabs[0]?.id ?? initialTab;
     setTab(allowed);
+    setPhoneShowContent(false);
     setName(server.name);
     setDescription(server.description ?? "");
     setIsPublic(server.is_public);
@@ -792,6 +796,14 @@ export function ServerSettingsModal({
       return defaultRole?.id ?? roles[0]?.id ?? null;
     });
   }, [open, roles]);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 639px)");
+    const sync = () => setPhoneSettings(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
 
   if (!open) return null;
 
@@ -2743,7 +2755,13 @@ export function ServerSettingsModal({
         className="messenger-shell relative z-10 flex h-[min(90dvh,52rem)] max-h-[min(90dvh,52rem)] min-h-0 w-full max-w-4xl overflow-hidden rounded-2xl border border-white/[0.08] bg-[var(--ms-chat)] shadow-2xl shadow-black/50 ring-1 ring-accent/15"
         style={{ height: "min(90dvh, 52rem)", maxHeight: "min(90dvh, 52rem)" }}
       >
-        <aside className="flex h-full w-40 shrink-0 flex-col overflow-y-auto border-r border-[var(--ms-border)] bg-[var(--ms-sidebar)] p-3 sm:w-52">
+        <aside
+          className={`${
+            phoneSettings && phoneShowContent ? "hidden" : "flex"
+          } h-full shrink-0 flex-col overflow-y-auto border-r border-[var(--ms-border)] bg-[var(--ms-sidebar)] p-3 ${
+            phoneSettings ? "w-full" : "w-40 sm:w-52"
+          }`}
+        >
           <p
             id="server-settings-title"
             className="mb-3 truncate px-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--ms-text-muted)]"
@@ -2758,7 +2776,10 @@ export function ServerSettingsModal({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setTab(item.id)}
+                  onClick={() => {
+                    setTab(item.id);
+                    if (phoneSettings) setPhoneShowContent(true);
+                  }}
                   className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm ${
                     active
                       ? "bg-[var(--ms-active)] text-white shadow-[inset_2px_0_0_0_var(--accent)]"
@@ -2773,12 +2794,28 @@ export function ServerSettingsModal({
           </nav>
         </aside>
 
-        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div
+          className={`${
+            phoneSettings && !phoneShowContent ? "hidden" : "flex"
+          } h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden`}
+        >
           <div className="messenger-header flex shrink-0 items-center justify-between bg-[var(--ms-chat)] px-5 py-3">
-            <h2 className="text-base font-semibold tracking-tight text-white">
-              {visibleTabs.find((item) => item.id === tab)?.label ??
-                TABS.find((item) => item.id === tab)?.label}
-            </h2>
+            <div className="flex min-w-0 items-center gap-2">
+              {phoneSettings ? (
+                <button
+                  type="button"
+                  onClick={() => setPhoneShowContent(false)}
+                  className="rounded-lg p-1.5 text-[var(--ms-text-muted)] hover:bg-white/10 hover:text-white"
+                  aria-label="Back to settings sections"
+                >
+                  <ChevronLeft className="h-4 w-4" strokeWidth={2} />
+                </button>
+              ) : null}
+              <h2 className="truncate text-base font-semibold tracking-tight text-white">
+                {visibleTabs.find((item) => item.id === tab)?.label ??
+                  TABS.find((item) => item.id === tab)?.label}
+              </h2>
+            </div>
             <button
               type="button"
               onClick={requestClose}
@@ -3112,10 +3149,10 @@ export function ServerSettingsModal({
             )}
 
             {tab === "roles" && (canManageRoles || isOwner) && (
-              <div className="flex gap-3">
+              <div className="flex flex-col gap-3 sm:flex-row">
                 <form
                   onSubmit={createRole}
-                  className="flex w-40 shrink-0 flex-col self-start rounded-md border border-[#3f4147] bg-[var(--ms-sidebar)]"
+                  className="flex w-full shrink-0 flex-col self-start rounded-md border border-[#3f4147] bg-[var(--ms-sidebar)] sm:w-40"
                 >
                   <div className="max-h-64 overflow-y-auto p-2">
                     {roles.length === 0 ? (
@@ -3876,7 +3913,7 @@ export function ServerSettingsModal({
                       onChange={(event) => setCategoryName(event.target.value)}
                       placeholder="Category name"
                       maxLength={ROLE_NAME_MAX}
-                      className="block w-52 rounded-md border border-[#3f4147] bg-[var(--ms-border)] px-3 py-2 text-sm outline-none focus:border-accent/60"
+                      className="block w-full max-w-full rounded-md border border-[#3f4147] bg-[var(--ms-border)] px-3 py-2 text-sm outline-none focus:border-accent/60 sm:w-52"
                     />
                   </label>
                   <button
@@ -4049,7 +4086,7 @@ export function ServerSettingsModal({
                         onChange={(event) => setChannelName(event.target.value)}
                         placeholder="channel-name"
                         maxLength={ROLE_NAME_MAX}
-                        className="block w-52 rounded-md border border-[#3f4147] bg-[var(--ms-border)] px-3 py-2 text-sm outline-none focus:border-accent/60"
+                        className="block w-full max-w-full rounded-md border border-[#3f4147] bg-[var(--ms-border)] px-3 py-2 text-sm outline-none focus:border-accent/60 sm:w-52"
                       />
                     </label>
                     <label className="space-y-1">
