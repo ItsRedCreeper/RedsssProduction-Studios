@@ -111,19 +111,26 @@ export function SmallProfileCard({
     const clampToViewport = () => {
       const height = el.offsetHeight;
       const width = el.offsetWidth;
+      const miniRoot = contained
+        ? el.closest("[data-mini-messenger-root]")
+        : null;
+      const bounds =
+        miniRoot instanceof HTMLElement
+          ? { width: miniRoot.clientWidth, height: miniRoot.clientHeight }
+          : { width: window.innerWidth, height: window.innerHeight };
       setPos(() => {
         let nextTop = top;
         let nextLeft = left;
-        if (nextTop + height > window.innerHeight - VIEWPORT_MARGIN) {
+        if (nextTop + height > bounds.height - VIEWPORT_MARGIN) {
           nextTop = Math.max(
             VIEWPORT_MARGIN,
-            window.innerHeight - height - VIEWPORT_MARGIN,
+            bounds.height - height - VIEWPORT_MARGIN,
           );
         }
-        if (nextLeft + width > window.innerWidth - VIEWPORT_MARGIN) {
+        if (nextLeft + width > bounds.width - VIEWPORT_MARGIN) {
           nextLeft = Math.max(
             VIEWPORT_MARGIN,
-            window.innerWidth - width - VIEWPORT_MARGIN,
+            bounds.width - width - VIEWPORT_MARGIN,
           );
         }
         if (nextTop < VIEWPORT_MARGIN) nextTop = VIEWPORT_MARGIN;
@@ -141,7 +148,7 @@ export function SmallProfileCard({
       observer.disconnect();
       window.removeEventListener("resize", clampToViewport);
     };
-  }, [top, left, profile.id, isBlocked, isSelf, bio, restricted, mutualFriends.length, mutualServers.length]);
+  }, [top, left, profile.id, isBlocked, isSelf, bio, restricted, mutualFriends.length, mutualServers.length, contained]);
 
   const previewFriends = mutualFriends.slice(0, 3);
   const previewServers = mutualServers.slice(0, 3);
@@ -153,7 +160,7 @@ export function SmallProfileCard({
       role="dialog"
       aria-modal="true"
       aria-label={shownName}
-      className={`${contained ? "absolute" : "fixed"} z-[95] max-h-[calc(100dvh-16px)] w-[300px] overflow-y-auto overflow-x-hidden rounded-2xl border border-white/[0.08] bg-[#111214] shadow-2xl shadow-black/60 ring-1 ring-accent/15`}
+      className={`${contained ? "absolute max-h-[calc(100%-16px)]" : "fixed max-h-[calc(100dvh-16px)]"} z-[95] w-[300px] overflow-y-auto overflow-x-hidden rounded-2xl border border-white/[0.08] bg-[#111214] shadow-2xl shadow-black/60 ring-1 ring-accent/15`}
       style={{
         top: pos.top,
         left: pos.left,

@@ -17,7 +17,9 @@ let trapSeq = 0;
 function listFocusable(root: HTMLElement) {
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
     (el) =>
-      !el.hasAttribute("disabled") && el.getAttribute("aria-hidden") !== "true",
+      !el.hasAttribute("disabled") &&
+      el.getAttribute("aria-hidden") !== "true" &&
+      !isDismissBackdrop(el),
   );
 }
 
@@ -44,9 +46,25 @@ function isMiniControls(el: HTMLElement) {
   return el.hasAttribute("data-mini-messenger-controls");
 }
 
+function classNameOf(el: HTMLElement) {
+  return typeof el.className === "string"
+    ? el.className
+    : (el.getAttribute("class") ?? "");
+}
+
+function overlayCover(dialog: HTMLElement) {
+  let cover = dialog;
+  let node: HTMLElement | null = dialog;
+  while (node && node !== document.body) {
+    if (/\binset-0\b/.test(classNameOf(node))) cover = node;
+    node = node.parentElement;
+  }
+  return cover;
+}
+
 function overlaySitsBelowHeader(dialog: HTMLElement, header: HTMLElement) {
   const headerBox = header.getBoundingClientRect();
-  const dialogBox = dialog.getBoundingClientRect();
+  const dialogBox = overlayCover(dialog).getBoundingClientRect();
   return dialogBox.top >= headerBox.bottom - 1;
 }
 

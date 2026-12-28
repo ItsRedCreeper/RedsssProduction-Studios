@@ -53,6 +53,11 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-38** | High | Minimized mini kept overlay traps and Escape handlers alive | Focus traps drop Tab and inert while their tree is hidden, and Escape skips handlers registered from a hidden mini root |
 | **P36-39** | High | Failed presence reads rewrote your profile as Invisible | Profile cards, Edit Profile, and open-card refreshes keep the last good presence when `get_profile_presence` fails |
 | **P36-40** | Med | Big profile save copied auto-idle into manual status | Status saves pass `manualStatus` through, and the picker stores that instead of effective Idle |
+| **P36-41** | High | Portaled status and device menus sat outside the active focus trap | Those menus take a nested trap, so Tab stays in the open popover |
+| **P36-42** | Med | StatusPicker always portaled to `document.body` | The picker portals into the same mini root as its profile and uses contained coordinates |
+| **P36-43** | Med | Covering dialogs still skipped site-navbar `inert` | Header skip uses the covering overlay shell, so full-viewport dialogs inert the navbar |
+| **P36-44** | Med | Mini profile cards clamped in viewport coordinates | Contained cards clamp and cap height against the mini panel |
+| **P36-45** | Med | Big profile, edit profile, and media lightbox focused the dismiss backdrop first | Focus traps skip inset-0 dismiss buttons when choosing the first Tab stop |
 
 ## Pass 35
 

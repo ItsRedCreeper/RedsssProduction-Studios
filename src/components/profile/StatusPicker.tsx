@@ -3,6 +3,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
+import {
+  containFixedStyle,
+  messengerPortalRoot,
+} from "@/lib/messenger-portal";
 import { statusDotClass, statusLabel } from "@/components/messenger/data";
 import {
   CUSTOM_STATUS_CLEAR_AFTER_DEFAULT,
@@ -78,6 +83,7 @@ export function StatusPicker({
 }: StatusPickerProps) {
   const anchorRef = useRef<HTMLSpanElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(open, rootRef);
   const [pos, setPos] = useState<PanelPos | null>(null);
   const [draftStatus, setDraftStatus] = useState<ManualStatus>("online");
   const [draftText, setDraftText] = useState("");
@@ -119,10 +125,20 @@ export function StatusPicker({
       const anchor = anchorRef.current;
       if (!anchor) return;
       const rect = anchor.getBoundingClientRect();
+      const root = messengerPortalRoot(anchor);
+      const bounds =
+        root === document.body
+          ? {
+              top: 0,
+              left: 0,
+              width: window.innerWidth,
+              height: window.innerHeight,
+            }
+          : root.getBoundingClientRect();
       const gap = 8;
       const left = Math.min(
-        Math.max(8, rect.right - PANEL_WIDTH),
-        window.innerWidth - PANEL_WIDTH - 8,
+        Math.max(bounds.left + 8, rect.right - PANEL_WIDTH),
+        bounds.left + bounds.width - PANEL_WIDTH - 8,
       );
       let top =
         placement === "above" ? rect.top - gap : rect.bottom + gap;
@@ -130,11 +146,15 @@ export function StatusPicker({
       const panelH = rootRef.current?.offsetHeight ?? 280;
       if (placement === "above") {
         top = rect.top - gap - panelH;
-        if (top < 8) top = rect.bottom + gap;
-      } else if (top + panelH > window.innerHeight - 8) {
-        top = Math.max(8, rect.top - gap - panelH);
+        if (top < bounds.top + 8) top = rect.bottom + gap;
+      } else if (top + panelH > bounds.top + bounds.height - 8) {
+        top = Math.max(bounds.top + 8, rect.top - gap - panelH);
       }
-      setPos({ top, left });
+      const contained = containFixedStyle({ top, left }, root);
+      setPos({
+        top: typeof contained.top === "number" ? contained.top : top,
+        left: typeof contained.left === "number" ? contained.left : left,
+      });
     }
     place();
     // Re-measure once panel mounts (height known for above placement).
@@ -507,7 +527,10 @@ export function StatusPicker({
                 mode === "presence" ? "Set online status" : "Set custom status"
               }
               style={{
-                position: "fixed",
+                position:
+                  messengerPortalRoot(anchorRef.current) === document.body
+                    ? "fixed"
+                    : "absolute",
                 top: pos?.top ?? -9999,
                 left: pos?.left ?? -9999,
                 width: PANEL_WIDTH,
@@ -517,7 +540,7 @@ export function StatusPicker({
             >
               {panelBody}
             </div>,
-            document.body,
+            messengerPortalRoot(anchorRef.current),
           )
         : null}
     </>

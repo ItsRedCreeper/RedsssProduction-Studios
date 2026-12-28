@@ -25,6 +25,7 @@ import {
 } from "@/lib/messenger-portal";
 import { useEffect, useId, useRef } from "react";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import { useFocusTrap } from "@/hooks/useFocusTrap";
 import type { VoiceConnectionQuality } from "@/hooks/useVoiceConnectionQuality";
 import {
   useVoiceMenu,
@@ -172,7 +173,9 @@ function DevicePickerPanel({
   onSelect: (deviceId: string) => void;
   onClose: () => void;
 }) {
+  const menuRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(open, onClose);
+  useFocusTrap(open, menuRef);
   useEffect(() => {
     if (!open) return;
     function onPointer(event: MouseEvent) {
@@ -193,6 +196,7 @@ function DevicePickerPanel({
 
   return createPortal(
     <div
+      ref={menuRef}
       data-voice-device-menu
       role="menu"
       aria-label={label}
@@ -255,7 +259,9 @@ function SettingsPanel({
   onVolumeChange: (value: number) => void;
   onClose: () => void;
 }) {
+  const menuRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(open, onClose);
+  useFocusTrap(open, menuRef);
   useEffect(() => {
     if (!open) return;
     function onPointer(event: MouseEvent) {
@@ -278,6 +284,7 @@ function SettingsPanel({
 
   return createPortal(
     <div
+      ref={menuRef}
       data-voice-device-menu
       role="menu"
       aria-label={kind === "input" ? "Input settings" : "Output settings"}
@@ -350,7 +357,9 @@ function CameraSettingsPanel({
   onCameraQualityChange: (quality: CameraQualityId) => void;
   onClose: () => void;
 }) {
+  const menuRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(open, onClose);
+  useFocusTrap(open, menuRef);
   useEffect(() => {
     if (!open) return;
     function onPointer(event: MouseEvent) {
@@ -371,6 +380,7 @@ function CameraSettingsPanel({
 
   return createPortal(
     <div
+      ref={menuRef}
       data-voice-device-menu
       role="menu"
       aria-label="Camera quality"
@@ -409,7 +419,9 @@ function ScreenSettingsPanel({
   onScreenQualityChange: (quality: ScreenQualityId) => void;
   onClose: () => void;
 }) {
+  const menuRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(open, onClose);
+  useFocusTrap(open, menuRef);
   useEffect(() => {
     if (!open) return;
     function onPointer(event: MouseEvent) {
@@ -430,6 +442,7 @@ function ScreenSettingsPanel({
 
   return createPortal(
     <div
+      ref={menuRef}
       data-voice-device-menu
       role="menu"
       aria-label="Screen quality"
