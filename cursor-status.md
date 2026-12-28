@@ -83,6 +83,11 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-68** | High | Join and restore could leave an unmuted speaker with no published mic | After Speak unlock, join and restore reapply the current mute state so an unmuted mic actually publishes |
 | **P36-69** | High | Voice token mint returned 403 even when the re-read seat was fresh | A fresh re-read seat continues to mint; drop and 403 stay only for a missing or stale seat |
 | **P36-70** | Med | Speak, CONNECT, and VIEW wakes died after a realtime channel error | The permission wake channel remounts on `CHANNEL_ERROR` / `TIMED_OUT` and immediately rechecks permissions |
+| **P36-71** | High | Synced channel moves could rewrite overwrites without Manage Permissions | Inherit rewrite is allowed only when the new map equals the old category map |
+| **P36-72** | High | Match/Reset could be done with a direct channel update using only Manage Channel | Same-category sync still needs Manage Permissions; Manage Channel-only inherit copies require a category change |
+| **P36-73** | Med | Duplicate Channel shifted sibling positions before the copy existed and did not roll back | Duplicate restores sibling positions if the copy is not created |
+| **P36-74** | Med | Duplicate Channel used a stale channel snapshot | Duplicate re-reads the live channel and aborts on category, sync, or overwrite drift |
+| **P36-75** | Med | Settings Create Channel reported failure after a successful insert | A successful insert stays successful even if the override re-read fails |
 
 ## Pass 35
 

@@ -395,9 +395,41 @@ export function EditChannelModal({
     setSaving(true);
     setError(null);
     const supabase = createClient();
+    if (!canDuplicate) {
+      setSaving(false);
+      setError("You cannot duplicate a channel in a category you cannot fully view.");
+      return;
+    }
+    const liveResult = await fetchChannelWithOverrides(
+      channel.id,
+      channel.server_id,
+    );
+    if (!liveResult.data) {
+      setSaving(false);
+      setError(
+        liveResult.error?.message ?? "Could not read this channel’s access settings.",
+      );
+      return;
+    }
+    const liveChannel = liveResult.data as Channel;
+    if (
+      liveChannel.name !== channel.name ||
+      liveChannel.type !== channel.type ||
+      liveChannel.position !== channel.position ||
+      (liveChannel.category_id ?? null) !== (channel.category_id ?? null) ||
+      Boolean(liveChannel.permissions_synced) !==
+        Boolean(channel.permissions_synced) ||
+      JSON.stringify(liveChannel.permission_overrides ?? {}) !==
+        JSON.stringify(channel.permission_overrides ?? {})
+    ) {
+      onSaved(liveChannel);
+      setSaving(false);
+      setError("This channel changed. Review it and duplicate again.");
+      return;
+    }
     // Place the copy immediately after the original in the same category.
-    const insertPosition = channel.position + 1;
-    const categoryFilter = categoryId || null;
+    const insertPosition = liveChannel.position + 1;
+    const categoryFilter = liveChannel.category_id ?? null;
     const siblingsQuery = supabase
       .from("channels")
       .select("id, position")
@@ -412,21 +444,32 @@ export function EditChannelModal({
       setError(siblingsError.message ?? "Could not duplicate channel.");
       return;
     }
+    const shifted: { id: string; position: number }[] = [];
+    async function restoreSiblingPositions() {
+      for (const sibling of [...shifted].sort((a, b) => a.position - b.position)) {
+        await supabase
+          .from("channels")
+          .update({ position: sibling.position })
+          .eq("id", sibling.id);
+      }
+    }
     for (const sibling of [...(siblings ?? [])].sort(
       (a, b) => b.position - a.position,
     )) {
-      const { data: shifted, error: shiftError } = await supabase
+      const { data: moved, error: shiftError } = await supabase
         .from("channels")
         .update({ position: sibling.position + 1 })
         .eq("id", sibling.id)
         .select("id");
-      if (shiftError || !shifted?.length) {
+      if (shiftError || !moved?.length) {
+        await restoreSiblingPositions();
         setSaving(false);
         setError(shiftError?.message ?? "Could not duplicate channel.");
         return;
       }
+      shifted.push({ id: sibling.id, position: sibling.position });
     }
-    const baseName = `${channel.name}-copy`;
+    const baseName = `${liveChannel.name}-copy`;
     let copyName = baseName.slice(0, CHANNEL_NAME_MAX);
     let suffix = 2;
     while (
@@ -438,12 +481,7 @@ export function EditChannelModal({
       copyName = `${baseName.slice(0, CHANNEL_NAME_MAX - tail.length)}${tail}`;
       suffix += 1;
     }
-    if (!canDuplicate) {
-      setSaving(false);
-      setError("You cannot duplicate a channel in a category you cannot fully view.");
-      return;
-    }
-    const keepSynced = Boolean(channel.permissions_synced && categoryFilter);
+    const keepSynced = Boolean(liveChannel.permissions_synced && categoryFilter);
     let inheritedOverrides = categoryFilter
       ? asChannelOverrides(
           categories.find((item) => item.id === categoryFilter)
@@ -456,6 +494,7 @@ export function EditChannelModal({
         channel.server_id,
       );
       if (!liveCategory) {
+        await restoreSiblingPositions();
         setSaving(false);
         setError("Could not read this category’s access settings.");
         return;
@@ -469,9 +508,9 @@ export function EditChannelModal({
       .insert({
         server_id: channel.server_id,
         name: copyName,
-        type: channel.type,
+        type: liveChannel.type,
         category_id: categoryFilter,
-        topic: topic.trim() || channel.topic,
+        topic: topic.trim() || liveChannel.topic,
         position: insertPosition,
         // Synced sources stay inherited. Unsynced copies keep their overwrite map.
         permission_overrides:
@@ -482,8 +521,9 @@ export function EditChannelModal({
       })
       .select(CHANNEL_PUBLIC_SELECT)
       .single();
-    setSaving(false);
     if (insertError || !data) {
+      await restoreSiblingPositions();
+      setSaving(false);
       setError(
         /already exists|duplicate key|channels_server_type_lower_name_uidx/i.test(
           insertError?.message ?? "",
@@ -495,18 +535,18 @@ export function EditChannelModal({
       );
       return;
     }
+    setSaving(false);
     const duplicated = await fetchChannelWithOverrides(
       data.id,
       channel.server_id,
     );
-    if (!duplicated.data) {
-      setError(
-        duplicated.error?.message ??
-          "Channel duplicated, but its access settings could not be read.",
-      );
-      return;
-    }
-    onDuplicated(duplicated.data as Channel);
+    onDuplicated(
+      (duplicated.data ?? {
+        ...data,
+        permission_overrides:
+          keepSynced || !canEditPermissions ? inheritedOverrides : overrides,
+      }) as Channel,
+    );
     onClose();
   }
 

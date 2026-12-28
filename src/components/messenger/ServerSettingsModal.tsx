@@ -2145,11 +2145,8 @@ export function ServerSettingsModal({
       })
       .select(CHANNEL_PUBLIC_SELECT)
       .single();
-    const createdChannel = data
-      ? await fetchChannelWithOverrides(data.id, server.id)
-      : { data: null, error: insertError };
     setSaving(false);
-    if (insertError || !createdChannel.data) {
+    if (insertError || !data) {
       setError(
         /already exists|duplicate key|channels_server_type_lower_name_uidx/i.test(
           insertError?.message ?? "",
@@ -2163,8 +2160,13 @@ export function ServerSettingsModal({
       );
       return;
     }
+    const createdChannel = await fetchChannelWithOverrides(data.id, server.id);
+    const nextChannel = (createdChannel.data ?? {
+      ...data,
+      permission_overrides: overrides ?? {},
+    }) as Channel;
     onChannelsChanged(
-      (prev) => [...prev, createdChannel.data as Channel].sort(byPosition),
+      (prev) => [...prev, nextChannel].sort(byPosition),
       (prev) => prev,
     );
     setChannelName("");
