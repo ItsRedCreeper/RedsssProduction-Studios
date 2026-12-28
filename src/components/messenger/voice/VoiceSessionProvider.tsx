@@ -335,6 +335,10 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
     setScreenSharing(false);
     cameraOnRef.current = false;
     screenSharingRef.current = false;
+    cameraStartPendingRef.current = false;
+    cameraQualityPendingRef.current = false;
+    screenSharePendingRef.current = false;
+    screenQualityPendingRef.current = false;
   }, []);
 
   const detachBroadcast = useCallback(() => {
@@ -413,21 +417,21 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           const wasScreen = screenSharingRef.current;
           setLocalVideoStream(camera);
           setLocalScreenStream(screen);
-          setCameraOn(!!camera);
-          setScreenSharing(!!screen);
-          cameraOnRef.current = !!camera;
-          screenSharingRef.current = !!screen;
+          const keepCamera =
+            !!camera || cameraQualityPendingRef.current;
+          const keepScreen =
+            !!screen || screenQualityPendingRef.current;
+          setCameraOn(keepCamera);
+          setScreenSharing(keepScreen);
+          cameraOnRef.current = keepCamera;
+          screenSharingRef.current = keepScreen;
           if (connectionRef.current?.channelId !== channelId) return;
           // Browser stop / dead camera bypasses our toggle — persist flags off.
           if (
             (wasScreen && !screen && !screenQualityPendingRef.current) ||
             (wasCamera && !camera && !cameraQualityPendingRef.current)
           ) {
-            void persistMediaFlagsRef.current?.(!!camera, !!screen);
-          }
-          if (!screen && screenQualityPendingRef.current) {
-            screenSharingRef.current = true;
-            setScreenSharing(true);
+            void persistMediaFlagsRef.current?.(keepCamera, keepScreen);
           }
         },
         onMicLevel: (level) => {
@@ -1023,8 +1027,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             server_id: live.serverId,
             muted: mutedRef.current,
             deafened: deafenedRef.current,
-            camera_on: cameraOnRef.current,
-            screen_on: screenSharingRef.current,
+            camera_on:
+              !speakLockedRef.current &&
+              (cameraOnRef.current || cameraQualityPendingRef.current),
+            screen_on:
+              !speakLockedRef.current &&
+              (screenSharingRef.current || screenQualityPendingRef.current),
             speaking: speakingLocalRef.current,
             updated_at: new Date().toISOString(),
           });
@@ -1822,9 +1830,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           server_id: connectionRef.current.serverId,
           muted: mutedRef.current,
           deafened: deafenedRef.current,
-          camera_on: cameraOnRef.current,
+          camera_on:
+            !speakLockedRef.current &&
+            (cameraOnRef.current || cameraQualityPendingRef.current),
           screen_on:
-            screenSharingRef.current || screenQualityPendingRef.current,
+            !speakLockedRef.current &&
+            (screenSharingRef.current || screenQualityPendingRef.current),
           speaking: speakingLocalRef.current,
           updated_at: new Date().toISOString(),
         });

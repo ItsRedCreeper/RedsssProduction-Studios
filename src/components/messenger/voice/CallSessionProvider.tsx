@@ -455,6 +455,10 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     setScreenSharing(false);
     cameraOnRef.current = false;
     screenSharingRef.current = false;
+    cameraStartPendingRef.current = false;
+    cameraQualityPendingRef.current = false;
+    screenSharePendingRef.current = false;
+    screenQualityPendingRef.current = false;
     setRemoteMedia({});
     setSpeakingPeerIds(new Set());
     setMicLevel(0);
@@ -927,16 +931,20 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           const wasScreen = screenSharingRef.current;
           setLocalVideoStream(camera);
           setLocalScreenStream(screen);
-          setCameraOn(!!camera);
-          setScreenSharing(!!screen);
-          cameraOnRef.current = !!camera;
-          screenSharingRef.current = !!screen;
+          const keepCamera =
+            !!camera || cameraQualityPendingRef.current;
+          const keepScreen =
+            !!screen || screenQualityPendingRef.current;
+          setCameraOn(keepCamera);
+          setScreenSharing(keepScreen);
+          cameraOnRef.current = keepCamera;
+          screenSharingRef.current = keepScreen;
           if (!connectionRef.current) return;
           if (
-            (wasScreen && !screen) ||
+            (wasScreen && !screen && !screenQualityPendingRef.current) ||
             (wasCamera && !camera && !cameraQualityPendingRef.current)
           ) {
-            void persistMediaFlagsRef.current?.(!!camera, !!screen);
+            void persistMediaFlagsRef.current?.(keepCamera, keepScreen);
           }
         },
         onMicLevel: (level) => {
@@ -1053,7 +1061,13 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         }
         session.setInputVolume(devices.inputVolume);
         if (args.withVideo) {
-          await session.setCameraEnabled(true);
+          const cameraStream = await session.setCameraEnabled(true, {
+            quality: mediaQualityRef.current.cameraQuality,
+          });
+          if (cameraStream) {
+            cameraOnRef.current = true;
+            setCameraOn(true);
+          }
         }
         if (gen !== sessionGenRef.current) {
           // Only keep the seat if a newer join is targeting this exact same conversation.
@@ -1129,6 +1143,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       // startCall / accept read this ref before React re-renders.
       connectionRef.current = nextConnection;
       setConnection(nextConnection);
+      if (args.withVideo && cameraOnRef.current) {
+        void persistMediaFlagsRef.current?.(true, screenSharingRef.current);
+      }
       setStageExpanded(true);
       openCallsRequestRef.current += 1;
       setOpenCalls((prev) => ({
@@ -1839,6 +1856,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           setMicError(null);
           mutedRef.current = false;
           setMuted(false);
+          deafenedRef.current = false;
+          setDeafened(false);
+          sessionRef.current?.setDeafened(false);
           playSound("unmute");
         }, 250);
         return true;
@@ -1847,6 +1867,11 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       mutedRef.current = next;
       muteLinkedRef.current = false;
       sessionRef.current?.setMuted(next);
+      if (!next && deafenedRef.current) {
+        deafenedRef.current = false;
+        setDeafened(false);
+        sessionRef.current?.setDeafened(false);
+      }
       playSound(next ? "mute" : "unmute");
       return next;
     });
@@ -1897,9 +1922,35 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         }
         let nextCamera = camera;
         let nextScreen = screen;
-        if (nextCamera && !cameraOnRef.current) nextCamera = false;
-        if (nextScreen && !screenSharingRef.current) nextScreen = false;
+        if (
+          nextCamera &&
+          !cameraOnRef.current &&
+          !cameraQualityPendingRef.current
+        ) {
+          nextCamera = false;
+        }
+        if (
+          nextScreen &&
+          !screenSharingRef.current &&
+          !screenQualityPendingRef.current
+        ) {
+          nextScreen = false;
+        }
         await supabaseFlags(conn.conversationId, user.id, nextCamera, nextScreen);
+        if (
+          startedGen !== sessionGenRef.current ||
+          connectionRef.current?.conversationId !== conn.conversationId
+        ) {
+          const live = connectionRef.current;
+          if (live && live.conversationId === conn.conversationId) {
+            await supabaseFlags(
+              live.conversationId,
+              user.id,
+              cameraOnRef.current || cameraQualityPendingRef.current,
+              screenSharingRef.current || screenQualityPendingRef.current,
+            );
+          }
+        }
       });
       mediaFlagWriteRef.current = write.then(
         () => undefined,

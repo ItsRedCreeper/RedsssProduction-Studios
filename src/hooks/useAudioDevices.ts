@@ -194,16 +194,19 @@ export function useAudioDevices() {
       setOutputs(nextOutputs);
 
       const currentInput = getAudioPrefsSnapshot().inputDeviceId;
-      const storedInput = readStored(INPUT_KEY) || currentInput;
+      const storedInput = readStored(INPUT_KEY);
       if (storedInput && nextInputs.some((device) => device.deviceId === storedInput)) {
         if (storedInput !== currentInput) writeAudioPrefs({ inputDeviceId: storedInput });
+      } else if (storedInput) {
+        const next = resolveSelection("", nextInputs, "input");
+        writeAudioPrefs({ inputDeviceId: next || storedInput });
       } else {
         const next = resolveSelection("", nextInputs, "input");
         if (next) writeStored(INPUT_KEY, next);
-        writeAudioPrefs({ inputDeviceId: next || storedInput });
+        writeAudioPrefs({ inputDeviceId: next || currentInput });
       }
       const currentOutput = getAudioPrefsSnapshot().outputDeviceId;
-      const storedOutput = readStored(OUTPUT_KEY) || currentOutput;
+      const storedOutput = readStored(OUTPUT_KEY);
       if (
         storedOutput &&
         nextOutputs.some((device) => device.deviceId === storedOutput)
@@ -211,10 +214,13 @@ export function useAudioDevices() {
         if (storedOutput !== currentOutput) {
           writeAudioPrefs({ outputDeviceId: storedOutput });
         }
+      } else if (storedOutput) {
+        const next = resolveSelection("", nextOutputs, "output");
+        writeAudioPrefs({ outputDeviceId: next || storedOutput });
       } else {
         const next = resolveSelection("", nextOutputs, "output");
         if (next) writeStored(OUTPUT_KEY, next);
-        writeAudioPrefs({ outputDeviceId: next || storedOutput });
+        writeAudioPrefs({ outputDeviceId: next || currentOutput });
       }
       setReady(true);
     } catch {

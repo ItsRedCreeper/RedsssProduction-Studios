@@ -13,6 +13,15 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 
 | ID | Severity | Issue | Fix |
 |---|---|---|---|
+| **P36-1** | High | Quality-restart pending flags survived leave and rejoin | Leave and teardown clear camera/screen start and quality pending flags |
+| **P36-2** | Med | Call screen-quality restart dropped sharing state and `screen_on` | Calls keep share state and `screen_on` while a screen-quality restart is pending |
+| **P36-3** | Med | Camera-quality restart dropped `cameraOn`, so later media writes cleared `camera_on` | Camera stays on while a camera-quality restart is pending |
+| **P36-4** | Med | Voice screen-quality restart could persist `screen_on: false` from a null stream | Sharing state is restored before persist, and `screen_on` follows the live share or pending restart |
+| **P36-5** | Med | Video-call join started the camera and never persisted `camera_on` | A successful video join writes `camera_on` after the call connection is current |
+| **P36-6** | Med | Call media-flag writes could still land on a newer session | A stale call flag write rewrites `camera_on` / `screen_on` from the live session |
+| **P36-7** | Med | Missing-seat heartbeat rewrite ignored camera-quality pending and Speak lock | The rewrite uses the same camera/screen expressions as the normal heartbeat |
+| **P36-8** | Low | Unplugging a saved mic or speaker overwrote the stored device pick | A missing saved device stays stored, and a fallback is written only when nothing was saved |
+| **P36-9** | Low | Call unmute while deafened left deafen on | Call unmute also clears deafen, matching voice |
 
 ## Pass 35
 
