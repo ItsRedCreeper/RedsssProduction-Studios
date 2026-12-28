@@ -14608,9 +14608,20 @@ export function MessengerShell({
             totalDmUnread={unreadFeed?.totalDmUnread ?? 0}
             openCallIds={
               new Set(
-                Object.keys(call.openCalls).filter(
-                  (id) => call.connection?.conversationId !== id,
-                ),
+                Object.entries(call.openCalls)
+                  .filter(([id, info]) => {
+                    if (call.connection?.conversationId === id) return false;
+                    const thread = threads.find((item) => item.id === id);
+                    if (
+                      thread &&
+                      !thread.isGroup &&
+                      info.participantCount < 2
+                    ) {
+                      return false;
+                    }
+                    return true;
+                  })
+                  .map(([id]) => id),
               )
             }
             onSelectThread={selectThread}
@@ -14970,6 +14981,9 @@ export function MessengerShell({
                 isIgnored(activeThread.otherUserId)
               ) &&
               !!call.openCalls[activeConversationId] &&
+              (activeThread?.isGroup ||
+                (call.openCalls[activeConversationId]?.participantCount ?? 0) >=
+                  2) &&
               call.connection?.conversationId !== activeConversationId
             }
             pinCount={pinList.length}

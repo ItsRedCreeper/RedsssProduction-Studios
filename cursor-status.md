@@ -111,6 +111,9 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-96** | High | Channel auto-mark could clear unread after a failed timeline load | Auto-mark waits until that channel's messages load successfully |
 | **P36-97** | Med | Members could read `user_channel_reads` rows for channels they cannot view | Own read-cursor SELECT, update, and delete now require View Channel |
 | **P36-98** | High | Mention and reply notification reads failed with permission denied | `authenticated` can execute `recipient_ignores_author`, which inbox visibility still calls |
+| **P36-99** | High | Client `force_reclaim` could kick a live 1:1 peer | Session ensure only reclaims stale seats; ghost seats drop only after LiveKit shows the peer is gone |
+| **P36-100** | High | DM Join never reverse-rang a ghost 1:1 seat | Join uses the same leave, LiveKit reclaim, and ring retry as Start, and a one-seat 1:1 keeps Start |
+| **P36-101** | High | Declining a recovered ghost ring blocked reverse Start | Decline reclaims a 1:1 seat that is gone from LiveKit so Start can ring again |
 
 ## Pass 35
 

@@ -65,6 +65,19 @@ const CALL_LIVE_SEAT_FRESH_MS = 90_000;
 /** Keep a local decline sticky through resends and recover for the callee timeout window. */
 const DECLINED_RING_TTL_MS = 45_000 + 8_000;
 
+async function reclaimGhostCall(conversationId: string) {
+  try {
+    await fetch("/api/livekit/reclaim-call-ghost", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversationId }),
+    });
+  } catch {
+    /* Best-effort: stale cleanup still runs on the next Start/Join. */
+  }
+}
+
 function callSeatIsFresh(
   row:
     | { updated_at?: string | null; joined_at?: string | null }
@@ -1312,6 +1325,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
                 ghostJoinIdsRef.current.add(args.conversationId);
                 void (async () => {
                   await leaveCall();
+                  await reclaimGhostCall(args.conversationId);
                   await startCallRef.current?.(args);
                 })();
               }
@@ -1635,7 +1649,18 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             !callJoinedPeersRef.current.has(peerUserId)
           ) {
             ghostJoinIdsRef.current.add(args.conversationId);
-            void leaveCall();
+            void (async () => {
+              await leaveCall();
+              await reclaimGhostCall(args.conversationId);
+              await startCallRef.current?.({
+                conversationId: args.conversationId,
+                label: args.label,
+                peerUserIds: args.peerUserIds,
+                peerNames: args.peerNames,
+                isGroup: false,
+                withVideo: !!existing?.with_video,
+              });
+            })();
           }
         }, 8_000);
       }
@@ -1837,6 +1862,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     };
     void broadcastCtrl(invite.conversationId, declinePayload);
     void broadcastInbox(invite.fromUserId, declinePayload);
+    void reclaimGhostCall(invite.conversationId);
     setIncoming(null);
   }, [markRingDeclined, stopIncomingAlerts, user]);
 
