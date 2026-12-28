@@ -252,6 +252,7 @@ export function ServerSettingsModal({
   const [error, setError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [confirmRoleId, setConfirmRoleId] = useState<string | null>(null);
+  const [roleEditorReset, setRoleEditorReset] = useState(0);
   const [confirmChannelId, setConfirmChannelId] = useState<string | null>(null);
   const [editingChannelId, setEditingChannelId] = useState<string | null>(null);
   const [editChannelName, setEditChannelName] = useState("");
@@ -1244,20 +1245,6 @@ export function ServerSettingsModal({
             }
             return acc;
           }, {});
-    const existingPerms =
-      role.permissions && typeof role.permissions === "object" && !Array.isArray(role.permissions)
-        ? (role.permissions as PermissionMap)
-        : {};
-    const sanitized: PermissionMap = { ...nextPermissions };
-    if (actorPerms && !actorPerms.ADMINISTRATOR) {
-      for (const key of Object.values(PERMISSIONS)) {
-        if (!actorPerms[key]) {
-          // Preserve existing permission values the editor does not hold.
-          if (existingPerms[key] !== undefined) sanitized[key] = existingPerms[key];
-          else if (sanitized[key]) sanitized[key] = false;
-        }
-      }
-    }
     setError(null);
     const supabase = createClient();
     const { data: liveRole, error: liveError } = await supabase
@@ -1269,6 +1256,8 @@ export function ServerSettingsModal({
       setError(liveError?.message ?? "Could not update role.");
       return;
     }
+    // Compare against the snapshot the dirty editor started from, not the
+    // catalog row after a live reload of someone else's save.
     if (
       liveRole.position !== role.position ||
       liveRole.name !== role.name ||
@@ -1288,8 +1277,25 @@ export function ServerSettingsModal({
         });
         bumpCatalog("roles");
       }
+      setRoleEditorReset((value) => value + 1);
       setError("This role changed. Review it and save again.");
       return;
+    }
+    const existingPerms =
+      liveRole.permissions &&
+      typeof liveRole.permissions === "object" &&
+      !Array.isArray(liveRole.permissions)
+        ? (liveRole.permissions as PermissionMap)
+        : {};
+    const sanitized: PermissionMap = { ...nextPermissions };
+    if (actorPerms && !actorPerms.ADMINISTRATOR) {
+      for (const key of Object.values(PERMISSIONS)) {
+        if (!actorPerms[key]) {
+          // Preserve existing permission values the editor does not hold.
+          if (existingPerms[key] !== undefined) sanitized[key] = existingPerms[key];
+          else if (sanitized[key]) sanitized[key] = false;
+        }
+      }
     }
     const { data, error: updateError } = await supabase
       .from("roles")
@@ -1317,6 +1323,7 @@ export function ServerSettingsModal({
       });
       bumpCatalog("roles");
     }
+    setRoleEditorReset((value) => value + 1);
   }
 
   async function moveRole(roleId: string, direction: -1 | 1) {
@@ -3301,6 +3308,7 @@ export function ServerSettingsModal({
                           onMoveUp={() => void moveRole(role.id, -1)}
                           onMoveDown={() => void moveRole(role.id, 1)}
                           onSave={saveRole}
+                          resetKey={roleEditorReset}
                           onAskDelete={() => setConfirmRoleId(role.id)}
                           onCancelDelete={() => setConfirmRoleId(null)}
                           onDelete={() => void deleteRole(role.id)}
@@ -4826,6 +4834,7 @@ function RoleRow({
   onAskDelete,
   onCancelDelete,
   onDelete,
+  resetKey = 0,
 }: {
   role: Role;
   confirm: boolean;
@@ -4847,6 +4856,7 @@ function RoleRow({
   onAskDelete: () => void;
   onCancelDelete: () => void;
   onDelete: () => void;
+  resetKey?: number;
 }) {
   const roleLabel = role.is_default ? "@everyone" : role.name;
   const [name, setName] = useState(roleLabel);
@@ -4858,27 +4868,39 @@ function RoleRow({
       ? (raw as Record<string, boolean>)
       : {};
   });
+  const baselineRef = useRef(role);
+  const resetKeyRef = useRef(resetKey);
   const baselinePerms =
+    baselineRef.current.permissions &&
+    typeof baselineRef.current.permissions === "object" &&
+    !Array.isArray(baselineRef.current.permissions)
+      ? (baselineRef.current.permissions as Record<string, boolean>)
+      : {};
+  const livePerms =
     role.permissions &&
     typeof role.permissions === "object" &&
     !Array.isArray(role.permissions)
       ? (role.permissions as Record<string, boolean>)
       : {};
-  const permissionsKey = JSON.stringify(baselinePerms);
+  const permissionsKey = JSON.stringify(livePerms);
   const dirty =
-    (!role.is_default && name.trim() !== role.name) ||
+    (!role.is_default && name.trim() !== baselineRef.current.name) ||
     (!role.is_default &&
       (color || "#dc2626").toLowerCase() !==
-        (role.color || "#dc2626").toLowerCase()) ||
-    (!role.is_default && hoist !== Boolean(role.hoist)) ||
+        (baselineRef.current.color || "#dc2626").toLowerCase()) ||
+    (!role.is_default && hoist !== Boolean(baselineRef.current.hoist)) ||
     ROLE_PERMISSION_OPTIONS.some(
-      (option) => Boolean(perms[option.key]) !== Boolean(baselinePerms[option.key]),
+      (option) =>
+        Boolean(perms[option.key]) !== Boolean(baselinePerms[option.key]),
     );
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
 
   useEffect(() => {
-    if (dirtyRef.current) return;
+    const resetChanged = resetKeyRef.current !== resetKey;
+    resetKeyRef.current = resetKey;
+    if (dirtyRef.current && !resetChanged) return;
+    baselineRef.current = role;
     setName(role.is_default ? "@everyone" : role.name);
     setColor(role.color || "#dc2626");
     setHoist(Boolean(role.hoist));
@@ -4888,7 +4910,15 @@ function RoleRow({
         ? (raw as Record<string, boolean>)
         : {},
     );
-  }, [role.name, role.color, role.hoist, permissionsKey, role.is_default]);
+  }, [
+    role,
+    role.name,
+    role.color,
+    role.hoist,
+    permissionsKey,
+    role.is_default,
+    resetKey,
+  ]);
 
   return (
     <div className="space-y-3 rounded-md bg-[var(--ms-sidebar)] px-3 py-3">
@@ -4962,7 +4992,7 @@ function RoleRow({
             dirty={dirty}
             disabled={!name.trim()}
             label="Save Changes"
-            onClick={() => onSave(role, name, color, perms, hoist)}
+            onClick={() => onSave(baselineRef.current, name, color, perms, hoist)}
           />
         )}
       </div>

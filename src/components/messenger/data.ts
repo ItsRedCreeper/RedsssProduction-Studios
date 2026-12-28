@@ -1413,6 +1413,19 @@ export function withChannelOverrides(
   }));
 }
 
+export async function loadChannelViewerIds(channelId: string) {
+  const supabase = createClient();
+  const { data, error } = await supabase.rpc("list_channel_viewers", {
+    p_channel_id: channelId,
+  });
+  const ids = new Set<string>();
+  if (error) return { ids, error: error.message };
+  for (const row of data ?? []) {
+    if (row?.user_id) ids.add(row.user_id);
+  }
+  return { ids, error: null as string | null };
+}
+
 export async function loadReadableChannelOverrideMap(serverId: string) {
   const supabase = createClient();
   const { data, error } = await supabase.rpc(

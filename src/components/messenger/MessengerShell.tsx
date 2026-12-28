@@ -182,6 +182,7 @@ import {
   CHANNEL_CATEGORY_PUBLIC_SELECT,
   fetchServerCategoriesWithOverrides,
   fetchServerChannelsWithOverrides,
+  loadChannelViewerIds,
   withCategoryOverrides,
   loadSingleMessage,
   loadSingleDmMessage,
@@ -954,6 +955,12 @@ export function MessengerShell({
   );
   const [serverRoles, setServerRoles] = useState<Role[]>([]);
   const [members, setMembers] = useState<MemberView[]>([]);
+  const [channelViewerIds, setChannelViewerIds] = useState<Set<string> | null>(
+    null,
+  );
+  const [channelViewersFor, setChannelViewersFor] = useState<string | null>(
+    null,
+  );
   const [typingUsers, setTypingUsers] = useState<
     Record<string, { until: number; username: string; avatarUrl: string | null }>
   >({});
@@ -1155,6 +1162,7 @@ export function MessengerShell({
   const memberNickAtRef = useRef(new Map<string, number>());
   const memberTimeoutAtRef = useRef(new Map<string, number>());
   const memberRoleAtRef = useRef(new Map<string, number>());
+  const channelViewerSeq = useRef(0);
   const messageDeletedAtRef = useRef(new Map<string, number>());
   const voteMutatedAtRef = useRef(new Map<string, number>());
   const reactionMutatedAtRef = useRef(new Map<string, number>());
@@ -4793,13 +4801,51 @@ export function MessengerShell({
                 (r) => r.role_id as string,
               );
               memberRoleAtRef.current.set(row.user_id!, Date.now());
+              const timeoutSeq = ++timeoutRefreshSeq.current;
+              const timeoutStarted = Date.now();
+              const { data: timeoutRows } = await supabaseJoin.rpc(
+                "get_server_member_timeouts",
+                { p_server_id: serverId },
+              );
+              if (routeServerRef.current !== serverId) return;
+              const timeoutByUser = new Map(
+                (timeoutRows ?? []).map((item) => [
+                  item.user_id,
+                  item.timed_out_until,
+                ]),
+              );
+              const joinedTimeout = timeoutByUser.has(row.user_id!)
+                ? (timeoutByUser.get(row.user_id!) ?? null)
+                : null;
+              const applyJoinedTimeout =
+                timeoutSeq === timeoutRefreshSeq.current && !!timeoutRows;
               setMembers((prev) => {
                 if (prev.some((member) => member.user_id === row.user_id)) {
-                  return prev.map((member) =>
-                    member.user_id === row.user_id && member.roleIds.length === 0
-                      ? { ...member, roleIds }
-                      : member,
-                  );
+                  return prev.map((member) => {
+                    if (member.user_id !== row.user_id) return member;
+                    const timeoutAt =
+                      memberTimeoutAtRef.current.get(member.user_id) ?? 0;
+                    const nextTimeout =
+                      applyJoinedTimeout && timeoutAt < timeoutStarted
+                        ? joinedTimeout
+                        : (member.timed_out_until ?? null);
+                    if (
+                      applyJoinedTimeout &&
+                      timeoutAt < timeoutStarted &&
+                      (member.timed_out_until ?? null) !== nextTimeout
+                    ) {
+                      memberTimeoutAtRef.current.set(member.user_id, Date.now());
+                    }
+                    return {
+                      ...member,
+                      roleIds:
+                        member.roleIds.length === 0 ? roleIds : member.roleIds,
+                      timed_out_until: nextTimeout,
+                    };
+                  });
+                }
+                if (applyJoinedTimeout) {
+                  memberTimeoutAtRef.current.set(row.user_id!, Date.now());
                 }
                 return [
                   ...prev,
@@ -4807,7 +4853,7 @@ export function MessengerShell({
                     user_id: row.user_id!,
                     nickname: row.nickname ?? null,
                     joined_at: row.joined_at ?? new Date().toISOString(),
-                    timed_out_until: null,
+                    timed_out_until: applyJoinedTimeout ? joinedTimeout : null,
                     username: profile?.username ?? "Unknown",
                     avatar_url: profile?.avatar_url ?? null,
                     status: profile?.status ?? "offline",
@@ -8587,27 +8633,67 @@ export function MessengerShell({
     return map;
   }, [members, threads, user?.id, profile?.username, profileUi, dmUsernamesById]);
 
+  const memberRosterKey = members
+    .map(
+      (member) =>
+        `${member.user_id}:${[...(member.roleIds ?? [])].sort().join(".")}`,
+    )
+    .join("|");
+  const channelOverrideKey = `${JSON.stringify(activeChannel?.permission_overrides ?? {})}:${categories
+    .map(
+      (category) =>
+        `${category.id}:${JSON.stringify(category.permission_overrides ?? {})}`,
+    )
+    .join("|")}`;
+
+  useEffect(() => {
+    if (
+      previewMode ||
+      pane !== "server" ||
+      !activeChannel?.id ||
+      !activeServerId
+    ) {
+      setChannelViewerIds(null);
+      setChannelViewersFor(null);
+      return;
+    }
+    const channelId = activeChannel.id;
+    const serverId = activeServerId;
+    const seq = ++channelViewerSeq.current;
+    setChannelViewersFor((prev) => (prev === channelId ? prev : null));
+    void loadChannelViewerIds(channelId).then(({ ids, error }) => {
+      if (seq !== channelViewerSeq.current) return;
+      if (routeServerRef.current !== serverId) return;
+      if (error) {
+        setChannelViewerIds(new Set());
+        setChannelViewersFor(channelId);
+        return;
+      }
+      setChannelViewerIds(ids);
+      setChannelViewersFor(channelId);
+    });
+  }, [
+    previewMode,
+    pane,
+    activeChannel?.id,
+    activeServerId,
+    memberRosterKey,
+    serverRoles,
+    channelOverrideKey,
+  ]);
+
   const visibleMembers = useMemo(() => {
     if (!relationListsReady) return [];
     const unblocked = members.filter((member) => !isBlocked(member.user_id));
     if (previewMode || pane !== "server" || !activeChannel) return unblocked;
-    const overrides = effectiveChannelOverrides(activeChannel, categories);
-    return unblocked.filter((member) => {
-      if (activeServer?.owner_id === member.user_id) return true;
-      const roleIds = member.roleIds ?? [];
-      const base = mergeRolePermissions(
-        serverRoles
-          .filter((role) => roleIds.includes(role.id) || role.is_default)
-          .map((role) => role.permissions),
+    if (channelViewersFor !== activeChannel.id || !channelViewerIds) {
+      return unblocked.filter(
+        (member) =>
+          member.user_id === activeServer?.owner_id ||
+          member.user_id === user?.id,
       );
-      return can(base, PERMISSIONS.VIEW_CHANNEL, {
-        isOwner: false,
-        overrides,
-        roleIds,
-        userId: member.user_id,
-        everyoneRoleId,
-      });
-    });
+    }
+    return unblocked.filter((member) => channelViewerIds.has(member.user_id));
   }, [
     members,
     isBlocked,
@@ -8615,10 +8701,10 @@ export function MessengerShell({
     previewMode,
     pane,
     activeChannel,
-    categories,
     activeServer?.owner_id,
-    serverRoles,
-    everyoneRoleId,
+    channelViewerIds,
+    channelViewersFor,
+    user?.id,
   ]);
 
   const mentionableRoles = useMemo(() => {

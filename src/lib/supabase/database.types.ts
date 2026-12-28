@@ -1049,6 +1049,12 @@ export type Database = {
           permission_overrides: Json
         }[]
       }
+      list_channel_viewers: {
+        Args: { p_channel_id: string }
+        Returns: {
+          user_id: string
+        }[]
+      }
       sync_channel_to_category: {
         Args: { p_channel_id: string }
         Returns: Tables<"channels">

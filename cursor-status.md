@@ -72,6 +72,9 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-57** | High | Spoilered markdown links still unfurled the hidden destination | Masked-link destinations are not treated as a second visible bare URL, and labels may contain `]` |
 | **P36-58** | High | Spoiler labels that contain `]` leaked the destination in copy, search, and previews | Client and SQL redaction parse masked links the same way as the renderer |
 | **P36-59** | Low | Spoilered Wikipedia links left a stray `)` in notification previews | Preview SQL consumes balanced destination parentheses |
+| **P36-60** | High | Dirty role saves could overwrite a concurrent edit after a live reload | Saves compare the live role to the snapshot the editor started from, and a conflict rebases the draft |
+| **P36-61** | High | Channel member lists inferred View from redacted overwrite maps | The roster loads `list_channel_viewers`, which uses live View permission checks |
+| **P36-62** | Med | Member-join realtime cleared an active timeout until the next poll | Join handling refreshes timeouts through `get_server_member_timeouts` |
 
 ## Pass 35
 
