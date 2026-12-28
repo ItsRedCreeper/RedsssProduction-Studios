@@ -69,6 +69,9 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-54** | Med | The 60-second timeout option lasted 1 minute | The first timeout option is labeled 1 minute, matching the minute-based duration |
 | **P36-55** | Med | Failed AutoMod reloads wiped the live rule catalog | AutoMod reads keep the previous rules when the query fails |
 | **P36-56** | Med | Sticker and AutoMod reloads could apply after a server switch | Settings reloads apply only for the server and request that started them |
+| **P36-57** | High | Spoilered markdown links still unfurled the hidden destination | Masked-link destinations are not treated as a second visible bare URL, and labels may contain `]` |
+| **P36-58** | High | Spoiler labels that contain `]` leaked the destination in copy, search, and previews | Client and SQL redaction parse masked links the same way as the renderer |
+| **P36-59** | Low | Spoilered Wikipedia links left a stray `)` in notification previews | Preview SQL consumes balanced destination parentheses |
 
 ## Pass 35
 

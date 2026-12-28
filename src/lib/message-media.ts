@@ -1,3 +1,5 @@
+import { findMaskedMarkdownLinks } from "./masked-links";
+
 export type MessageAttachment = {
   url: string;
   type: string;
@@ -225,23 +227,32 @@ export function extractEmbeddableUrlInfos(text: string): EmbeddableUrl[] {
     found.push({ url: cleaned, spoiler: spoilered });
   }
 
+  // Destinations of [label](url) are the same occurrence as the masked link,
+  // not a second visible bare URL. Labels may contain `]`.
+  const maskedLinks = findMaskedMarkdownLinks(withoutCode);
+  function inMaskedDestination(index: number) {
+    return maskedLinks.some(
+      (link) => index >= link.destStart && index < link.destEnd,
+    );
+  }
+
   // Bare URLs — stop at | and ] so spoilers and markdown labels stay off the href.
   for (const match of withoutCode.matchAll(/https?:\/\/[^\s<>"'|\]]+/gi)) {
-    push(match[0], match.index ?? 0);
+    const start = match.index ?? 0;
+    if (inMaskedDestination(start)) continue;
+    push(match[0], start);
   }
 
   // Masked links [label](url) — Discord still unfurls these.
-  for (const match of withoutCode.matchAll(
-    /\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^()\s]*\))+)\)/gi,
-  )) {
-    const label = match[1] ?? "";
-    const start = match.index ?? 0;
-    const end = start + match[0].length;
+  for (const link of maskedLinks) {
+    const end = link.start + link.raw.length;
     const spoilered =
-      inSpoiler(start) ||
-      label.includes("||") ||
-      spoilerRanges.some((range) => start < range.end && end > range.start);
-    push(match[2], start, spoilered);
+      inSpoiler(link.start) ||
+      link.label.includes("||") ||
+      spoilerRanges.some(
+        (range) => link.start < range.end && end > range.start,
+      );
+    push(link.url, link.start, spoilered);
   }
 
   return found;

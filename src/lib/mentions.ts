@@ -1,3 +1,5 @@
+import { hideMaskedMarkdownDestinations } from "./masked-links";
+
 /**
  * Discord-style mentions: store IDs in message text, show display names in the UI.
  * Tokens:
@@ -401,14 +403,12 @@ function withProtectedCode(
  */
 export function redactSpoilers(content: string): string {
   return withProtectedCode(content, (masked) => {
-    const withHiddenLabels = masked.replace(
-      /\[([^\]]*\|\|[^\]]*)\]\((https?:\/\/(?:[^\s()]|\([^()\s]*\))+)\)/gi,
-      "[$1](Spoiler)",
+    const withHiddenLabels = hideMaskedMarkdownDestinations(masked, (label) =>
+      label.includes("||"),
     );
     const redacted = withHiddenLabels.replace(/\|\|[\s\S]*?\|\|/g, "Spoiler");
-    return redacted.replace(
-      /\[([^\]]*Spoiler[^\]]*)\]\((https?:\/\/(?:[^\s()]|\([^()\s]*\))+)\)/gi,
-      "[$1](Spoiler)",
+    return hideMaskedMarkdownDestinations(redacted, (label) =>
+      label.includes("Spoiler"),
     );
   });
 }

@@ -9,6 +9,7 @@ import {
   MESSAGE_EMOJI_JUMBO_PX,
   type ServerEmoji,
 } from "@/lib/emoji";
+import { parseMaskedMarkdownLink } from "@/lib/masked-links";
 import {
   cleanMatchedUrl,
   extractEmbeddableUrlInfos,
@@ -415,7 +416,7 @@ function parseInline(
     }
 
     // Masked link [label](url)
-    const masked = noAutolink ? null : readMaskedLink(slice);
+    const masked = noAutolink ? null : parseMaskedMarkdownLink(slice);
     if (masked) {
       const link = linkNode(
         nextKey(),
@@ -782,33 +783,6 @@ function findSpoilerClose(slice: string) {
     index += 1;
   }
   return -1;
-}
-
-function readMaskedLink(slice: string) {
-  if (!slice.startsWith("[")) return null;
-  const mid = slice.indexOf("](");
-  if (mid < 1) return null;
-  const label = slice.slice(1, mid);
-  const dest = slice.slice(mid + 2);
-  if (!/^https?:\/\//i.test(dest)) return null;
-  let index = 0;
-  let depth = 0;
-  while (index < dest.length) {
-    const ch = dest[index]!;
-    if (/\s/.test(ch)) return null;
-    if (ch === "(") depth += 1;
-    else if (ch === ")") {
-      if (depth === 0) break;
-      depth -= 1;
-    }
-    index += 1;
-  }
-  if (dest[index] !== ")" || index === 0) return null;
-  return {
-    label,
-    url: dest.slice(0, index),
-    raw: slice.slice(0, mid + 2 + index + 1),
-  };
 }
 
 function escapeRegExp(value: string) {
