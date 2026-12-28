@@ -62,6 +62,8 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-47** | High | The message action bar overflowed the phone chat column | Quick reactions hide below `sm`; Add Reaction stays available |
 | **P36-48** | Med | A saved max-width channel sidebar could crush tablet chat | Sidebar display width clamps to the viewport minus the rail and a minimum chat column |
 | **P36-49** | Low | The signed-in Home navbar overflowed around 320px | The site title hides on the narrowest phones so Sign out stays reachable |
+| **P36-50** | High | `@everyone` / `@here` after `|` or `]` in a URL survived strip and rendered as chips | Client and SQL URL holding stop at the same `|` / `]` ends as the renderer |
+| **P36-51** | High | SQL mention boundaries ignored combining marks the client treats as word characters | `mention_char_is_word` now treats the full Unicode mark set as word characters |
 
 ## Pass 35
 
