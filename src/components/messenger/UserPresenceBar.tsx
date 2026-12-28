@@ -147,7 +147,7 @@ export function UserPresenceBar({
           onClose={() => setPickerOpen(false)}
           onSaved={(next) => {
             setManualExpiresAt(
-              next.status === "online"
+              (next.manualStatus ?? next.status) === "online"
                 ? null
                 : (next.manualStatusExpiresAt ?? null),
             );

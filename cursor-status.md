@@ -51,6 +51,8 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-36** | Med | Mini cache notify relocked Sending on the wrong chat | Sending stays locked only while the open composer matches the in-flight scope |
 | **P36-37** | Low | DM Reply did not reset the ping toggle | Starting a DM reply turns ping back on, matching channel reply |
 | **P36-38** | High | Minimized mini kept overlay traps and Escape handlers alive | Focus traps drop Tab and inert while their tree is hidden, and Escape skips handlers registered from a hidden mini root |
+| **P36-39** | High | Failed presence reads rewrote your profile as Invisible | Profile cards, Edit Profile, and open-card refreshes keep the last good presence when `get_profile_presence` fails |
+| **P36-40** | Med | Big profile save copied auto-idle into manual status | Status saves pass `manualStatus` through, and the picker stores that instead of effective Idle |
 
 ## Pass 35
 

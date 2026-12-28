@@ -37,6 +37,7 @@ type StatusPickerBase = {
   onSaved?: (next: {
     status: string;
     statusText: string | null;
+    manualStatus?: string | null;
     manualStatusExpiresAt?: string | null;
     statusTextExpiresAt?: string | null;
   }) => void;
@@ -214,6 +215,7 @@ export function StatusPicker({
         saved.statusText !== undefined
           ? saved.statusText
           : statusText?.trim() || null,
+      manualStatus: saved.manualStatus ?? nextStatus,
       manualStatusExpiresAt:
         saved.manualStatusExpiresAt !== undefined
           ? saved.manualStatusExpiresAt
@@ -277,6 +279,7 @@ export function StatusPicker({
       status: (saved.status as ManualStatus) ?? presence,
       statusText:
         saved.statusText !== undefined ? saved.statusText : cleaned,
+      manualStatus: saved.manualStatus ?? presence,
       manualStatusExpiresAt:
         saved.manualStatusExpiresAt !== undefined
           ? saved.manualStatusExpiresAt

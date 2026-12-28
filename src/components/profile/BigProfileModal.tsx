@@ -535,12 +535,13 @@ export function BigProfileModal({
                     placement="below"
                     onClose={() => setPresenceOpen(false)}
                     onSaved={(next) => {
+                      const nextManual = next.manualStatus ?? next.status;
                       setLiveStatus(next.status);
-                      setLiveManual(next.status);
+                      setLiveManual(nextManual);
                       setLiveStatusText(next.statusText);
                       setLiveLastSeen(new Date().toISOString());
                       setLiveManualExpiresAt(
-                        next.status === "online"
+                        nextManual === "online"
                           ? null
                           : (next.manualStatusExpiresAt ?? null),
                       );
@@ -587,13 +588,14 @@ export function BigProfileModal({
                     placement="below"
                     onClose={() => setCustomOpen(false)}
                     onSaved={(next) => {
+                      const nextManual = next.manualStatus ?? next.status;
                       setLiveStatus(next.status);
-                      setLiveManual(next.status);
+                      setLiveManual(nextManual);
                       setLiveStatusText(next.statusText);
                       setLiveLastSeen(new Date().toISOString());
                       if (next.manualStatusExpiresAt !== undefined) {
                         setLiveManualExpiresAt(
-                          next.status === "online"
+                          nextManual === "online"
                             ? null
                             : next.manualStatusExpiresAt,
                         );

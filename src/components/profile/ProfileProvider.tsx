@@ -42,8 +42,9 @@ import {
   messengerPortalRoot,
 } from "@/lib/messenger-portal";
 import {
-  loadProfilePresence,
+  loadProfilePresenceResult,
   presenceOrOffline,
+  type ProfilePresence,
 } from "@/lib/profile-presence";
 import dynamic from "next/dynamic";
 import type {
@@ -160,7 +161,33 @@ async function loadProfileBlockedBy(userId: string) {
   return result;
 }
 
-async function fetchProfile(userId: string): Promise<FriendProfile | null> {
+type PresenceFallback = Pick<
+  FriendProfile,
+  | "status"
+  | "status_text"
+  | "last_seen_at"
+  | "manual_status"
+  | "manual_status_expires_at"
+  | "status_text_expires_at"
+>;
+
+function presenceFromFallback(
+  fallback: PresenceFallback,
+): Omit<ProfilePresence, "id"> {
+  return {
+    status: fallback.status,
+    status_text: fallback.status_text,
+    last_seen_at: fallback.last_seen_at ?? null,
+    manual_status: fallback.manual_status ?? null,
+    manual_status_expires_at: fallback.manual_status_expires_at ?? null,
+    status_text_expires_at: fallback.status_text_expires_at ?? null,
+  };
+}
+
+async function fetchProfile(
+  userId: string,
+  fallback?: PresenceFallback | null,
+): Promise<FriendProfile | null> {
   const supabase = createClient();
   const { data } = await supabase
     .from("profiles")
@@ -170,7 +197,12 @@ async function fetchProfile(userId: string): Promise<FriendProfile | null> {
     .eq("id", userId)
     .maybeSingle();
   if (!data) return null;
-  const presence = presenceOrOffline(await loadProfilePresence([userId]), userId);
+  const loaded = await loadProfilePresenceResult([userId]);
+  // A failed presence read must not rewrite a known card, especially self, as Invisible.
+  const presence =
+    loaded.error && fallback
+      ? presenceFromFallback(fallback)
+      : presenceOrOffline(loaded.map, userId);
   return {
     id: data.id,
     username: data.username,
@@ -604,7 +636,10 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     const supabase = createClient();
     async function refreshOpenProfiles() {
       for (const id of openIds) {
-        const next = await fetchProfile(id);
+        const previous =
+          (small?.profile.id === id ? small.profile : null) ??
+          (big?.profile.id === id ? big.profile : null);
+        const next = await fetchProfile(id, previous);
         if (cancelled || !next) continue;
         setSmall((prev) =>
           prev && prev.profile.id === id
@@ -645,9 +680,9 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
               ? { ...prev, profile: { ...prev.profile, ...merged } }
               : prev,
           );
-          void loadProfilePresence([row.id]).then((map) => {
-            if (cancelled) return;
-            const presence = presenceOrOffline(map, row.id);
+          void loadProfilePresenceResult([row.id]).then((loaded) => {
+            if (cancelled || loaded.error) return;
+            const presence = presenceOrOffline(loaded.map, row.id);
             setSmall((prev) =>
               prev && prev.profile.id === row.id
                 ? { ...prev, profile: { ...prev.profile, ...presence } }
@@ -871,7 +906,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
 
       // Load everything before opening so the card appears as one finished piece.
       const [profile, blockedByResult, ignoreResult] = await Promise.all([
-        fetchProfile(userId),
+        fetchProfile(userId, isSelf ? current : null),
         isSelf
           ? Promise.resolve({ blockedByThem: false, error: null as string | null })
           : loadProfileBlockedBy(userId),
@@ -926,7 +961,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       });
       overlayMiniRootRef.current = containedRoot;
     },
-    [user],
+    [user, current],
   );
 
   const openBigProfile = useCallback(async (
@@ -936,7 +971,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     const reqId = ++openReqRef.current;
     const isSelf = !!user && user.id === userId;
     const [profile, blockedByResult, ignoreResult] = await Promise.all([
-      fetchProfile(userId),
+      fetchProfile(userId, isSelf ? current : null),
       isSelf
         ? Promise.resolve({ blockedByThem: false, error: null as string | null })
         : loadProfileBlockedBy(userId),
@@ -996,14 +1031,14 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       ignoredByThem: ignoreResult.ignored,
       miniRoot,
     });
-  }, [user, small?.miniRoot]);
+  }, [user, current, small?.miniRoot]);
 
   const openEditProfile = useCallback(async () => {
     if (!user) return;
     const profile =
       big?.profile.id === user.id
         ? big.profile
-        : (await fetchProfile(user.id)) ??
+        : (await fetchProfile(user.id, current)) ??
           (current
             ? {
                 id: current.id,

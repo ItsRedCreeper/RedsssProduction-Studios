@@ -22,7 +22,7 @@ import {
 import { notifyProfileUpdated } from "@/hooks/useCurrentProfile";
 import { isSiteOwnerUserId } from "@/lib/site-owner";
 import {
-  loadProfilePresence,
+  loadProfilePresenceResult,
   presenceOrOffline,
 } from "@/lib/profile-presence";
 import { UserAvatar } from "@/components/ui/UserAvatar";
@@ -184,10 +184,17 @@ export function EditProfileModal({
       }
       return;
     }
-    const presence = presenceOrOffline(
-      await loadProfilePresence([profile.id]),
-      profile.id,
-    );
+    const loaded = await loadProfilePresenceResult([profile.id]);
+    const presence = loaded.error
+      ? {
+          status: profile.status,
+          status_text: profile.status_text,
+          last_seen_at: profile.last_seen_at,
+          manual_status: profile.manual_status,
+          manual_status_expires_at: profile.manual_status_expires_at,
+          status_text_expires_at: profile.status_text_expires_at,
+        }
+      : presenceOrOffline(loaded.map, profile.id);
     onSaved({
       ...profile,
       id: data.id,
