@@ -64,12 +64,16 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: "Not allowed." }, 403);
   }
 
-  let body: { requestId?: unknown };
+  let parsed: unknown;
   try {
-    body = await req.json();
+    parsed = await req.json();
   } catch {
     return jsonResponse({ error: "Invalid request." }, 400);
   }
+  if (parsed == null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return jsonResponse({ error: "Invalid request." }, 400);
+  }
+  const body = parsed as { requestId?: unknown };
 
   const requestId =
     typeof body.requestId === "string" ? body.requestId.trim() : "";
@@ -105,15 +109,20 @@ Deno.serve(async (req: Request) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
+  try {
   const { error: passwordError } = await admin.auth.admin.updateUserById(
     claimed.user_id,
     { password: temporaryPassword },
   );
 
   if (passwordError) {
-    await userClient.rpc("reopen_password_reset_request", {
-      p_request_id: claimed.id,
-    });
+    const { error: reopenError } = await userClient.rpc(
+      "reopen_password_reset_request",
+      { p_request_id: claimed.id },
+    );
+    if (reopenError) {
+      console.error("reopen after password error", reopenError.message);
+    }
     return jsonResponse(
       { error: "Could not set the temporary password. Try again." },
       502,
@@ -133,9 +142,13 @@ Deno.serve(async (req: Request) => {
     ).error;
   }
   if (revokeError) {
-    await userClient.rpc("reopen_password_reset_request", {
-      p_request_id: claimed.id,
-    });
+    const { error: reopenError } = await userClient.rpc(
+      "reopen_password_reset_request",
+      { p_request_id: claimed.id },
+    );
+    if (reopenError) {
+      console.error("reopen after revoke error", reopenError.message);
+    }
     const { data: profile } = await userClient
       .from("profiles")
       .select("username")
@@ -167,10 +180,15 @@ Deno.serve(async (req: Request) => {
 
   let reopened = false;
   if (finishError) {
-    await userClient.rpc("reopen_password_reset_request", {
-      p_request_id: claimed.id,
-    });
-    reopened = true;
+    const { error: reopenError } = await userClient.rpc(
+      "reopen_password_reset_request",
+      { p_request_id: claimed.id },
+    );
+    if (reopenError) {
+      console.error("reopen after finish error", reopenError.message);
+    } else {
+      reopened = true;
+    }
   }
 
   const { data: profile } = await userClient
@@ -187,4 +205,21 @@ Deno.serve(async (req: Request) => {
     reopened,
     sessionsRevoked: true,
   });
+  } catch (err) {
+    const { error: reopenError } = await userClient.rpc(
+      "reopen_password_reset_request",
+      { p_request_id: claimed.id },
+    );
+    if (reopenError) {
+      console.error("reopen after generate crash", reopenError.message);
+    }
+    console.error(
+      "generate-temp-password",
+      err instanceof Error ? err.message : err,
+    );
+    return jsonResponse(
+      { error: "Could not generate a password. Try again." },
+      502,
+    );
+  }
 });

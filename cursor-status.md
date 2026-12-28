@@ -75,6 +75,11 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-60** | High | Dirty role saves could overwrite a concurrent edit after a live reload | Saves compare the live role to the snapshot the editor started from, and a conflict rebases the draft |
 | **P36-61** | High | Channel member lists inferred View from redacted overwrite maps | The roster loads `list_channel_viewers`, which uses live View permission checks |
 | **P36-62** | Med | Member-join realtime cleared an active timeout until the next poll | Join handling refreshes timeouts through `get_server_member_timeouts` |
+| **P36-63** | High | A stuck `processing` password-reset row locked the account and disappeared from the owner queue | Claim and list recover stale processing rows after a 2-minute lease, and generate reopens on every post-claim failure |
+| **P36-64** | Med | The owner password panel hid the request list while an error was showing | The list stays visible under the error banner, and a successful refresh clears the error |
+| **P36-65** | Med | Generate preferred a client Bearer token over the cookie session | Generate uses the cookie session token after `getUser()`, and retries that token on Edge 401/403 |
+| **P36-66** | Med | Username password resets could not be finished at email-only sign-in | Sign-in accepts a username and resolves the account email on the server |
+| **P36-67** | Low | `generate-temp-password` crashed on a JSON `null` body | The Edge Function rejects null, arrays, and non-objects with 400 |
 
 ## Pass 35
 

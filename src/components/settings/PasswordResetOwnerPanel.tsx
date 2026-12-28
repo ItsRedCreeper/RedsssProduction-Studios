@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Check, Copy, RefreshCw } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
 
 type OpenRequest = {
   id: string;
@@ -57,6 +56,7 @@ export function PasswordResetOwnerPanel() {
         return;
       }
       setRequests(data.requests ?? []);
+      if (!opts?.quiet) setError(null);
     } catch {
       if (!opts?.quiet) {
         setError("Network error. Try again.");
@@ -80,26 +80,9 @@ export function PasswordResetOwnerPanel() {
     setError(null);
     setCopied(false);
     try {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
-
-      // Forward the browser access token so the API can call the Edge Function.
-      try {
-        const supabase = createClient();
-        const {
-          data: { session },
-        } = await supabase.auth.getSession();
-        if (session?.access_token) {
-          headers.Authorization = `Bearer ${session.access_token}`;
-        }
-      } catch {
-        // Cookie session on the API route is enough as a fallback.
-      }
-
       const res = await fetch("/api/password-reset/generate", {
         method: "POST",
-        headers,
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ requestId }),
       });
 
@@ -239,7 +222,7 @@ export function PasswordResetOwnerPanel() {
 
       {loading ? (
         <p className="text-sm text-[var(--ms-text-muted)]">Loading requests…</p>
-      ) : error ? null : requests.length === 0 ? (
+      ) : requests.length === 0 ? (
         <p className="rounded-md border border-white/10 bg-[var(--ms-border)] px-3 py-3 text-sm text-[#b5bac1]">
           No pending password reset requests. When someone uses Forgot password
           on the login page, their request will appear here.

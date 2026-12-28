@@ -757,6 +757,7 @@ export type Database = {
           created_at: string
           handled_at: string | null
           handled_by: string | null
+          claimed_at: string | null
         }
         Insert: {
           id?: string
@@ -766,6 +767,7 @@ export type Database = {
           created_at?: string
           handled_at?: string | null
           handled_by?: string | null
+          claimed_at?: string | null
         }
         Update: Partial<Database["public"]["Tables"]["password_reset_requests"]["Insert"]>
         Relationships: []
@@ -897,6 +899,10 @@ export type Database = {
       }
       resolve_auth_user_id_by_email: {
         Args: { p_email: string }
+        Returns: string
+      }
+      resolve_login_email: {
+        Args: { p_identifier: string }
         Returns: string
       }
       current_user_has_password: {

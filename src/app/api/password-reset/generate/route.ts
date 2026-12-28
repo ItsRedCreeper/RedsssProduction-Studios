@@ -59,24 +59,33 @@ export async function POST(request: Request) {
   const {
     data: { session },
   } = await supabase.auth.getSession();
-  const accessToken = bearerFromClient || session?.access_token || "";
+  const cookieToken = session?.access_token || "";
+  const accessToken = cookieToken || bearerFromClient;
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const anonKey = getAnonKey();
 
+  async function callEdge(token: string) {
+    return fetch(`${supabaseUrl}/functions/v1/generate-temp-password`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        apikey: anonKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ requestId }),
+    });
+  }
+
   if (accessToken && supabaseUrl && anonKey) {
     try {
-      const edgeRes = await fetch(
-        `${supabaseUrl}/functions/v1/generate-temp-password`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            apikey: anonKey,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ requestId }),
-        },
-      );
+      let edgeRes = await callEdge(accessToken);
+      if (
+        (edgeRes.status === 401 || edgeRes.status === 403) &&
+        cookieToken &&
+        accessToken !== cookieToken
+      ) {
+        edgeRes = await callEdge(cookieToken);
+      }
 
       let edgeData: {
         ok?: boolean;
@@ -160,7 +169,21 @@ export async function POST(request: Request) {
           .select("id, status")
           .eq("id", requestId)
           .maybeSingle();
-        if (!existing || existing.status !== "open") {
+        if (existing?.status === "processing") {
+          const { error: reopenError } = await supabase.rpc(
+            "reopen_password_reset_request",
+            { p_request_id: requestId },
+          );
+          if (reopenError) {
+            return NextResponse.json(
+              {
+                error:
+                  "The password service did not return a result. Check whether the request is still open before generating again.",
+              },
+              { status: 502 },
+            );
+          }
+        } else if (!existing || existing.status !== "open") {
           return NextResponse.json(
             {
               error:
@@ -219,16 +242,21 @@ export async function POST(request: Request) {
   const temporaryPassword = generateTemporaryPassword();
   const admin = createAdminClient();
 
+  try {
   const { error: passwordError } = await admin.auth.admin.updateUserById(
     claimed.user_id,
     { password: temporaryPassword },
   );
 
   if (passwordError) {
-    await supabase.rpc("reopen_password_reset_request", {
-      p_request_id: claimed.id,
-    });
+    const { error: reopenError } = await supabase.rpc(
+      "reopen_password_reset_request",
+      { p_request_id: claimed.id },
+    );
     console.error("[password-reset/generate] password", passwordError.message);
+    if (reopenError) {
+      console.error("[password-reset/generate] reopen", reopenError.message);
+    }
     return NextResponse.json(
       { error: "Could not set the temporary password. Try again." },
       { status: 502 },
@@ -249,9 +277,13 @@ export async function POST(request: Request) {
   }
   if (revokeError) {
     console.error("[password-reset/generate] revoke", revokeError.message);
-    await supabase.rpc("reopen_password_reset_request", {
-      p_request_id: claimed.id,
-    });
+    const { error: reopenError } = await supabase.rpc(
+      "reopen_password_reset_request",
+      { p_request_id: claimed.id },
+    );
+    if (reopenError) {
+      console.error("[password-reset/generate] reopen", reopenError.message);
+    }
     const { data: profile } = await supabase
       .from("profiles")
       .select("username")
@@ -289,10 +321,15 @@ export async function POST(request: Request) {
     console.error("[password-reset/generate] finish", finishError.message);
     // Avoid a permanent `processing` stuck row — reopen so Generate can retry.
     // Password was already set; still return it so the owner can share it now.
-    await supabase.rpc("reopen_password_reset_request", {
-      p_request_id: claimed.id,
-    });
-    reopened = true;
+    const { error: reopenError } = await supabase.rpc(
+      "reopen_password_reset_request",
+      { p_request_id: claimed.id },
+    );
+    if (reopenError) {
+      console.error("[password-reset/generate] reopen", reopenError.message);
+    } else {
+      reopened = true;
+    }
   }
 
   const { data: profile } = await supabase
@@ -308,4 +345,21 @@ export async function POST(request: Request) {
     identifier: claimed.identifier,
     reopened,
   });
+  } catch (err) {
+    const { error: reopenError } = await supabase.rpc(
+      "reopen_password_reset_request",
+      { p_request_id: claimed.id },
+    );
+    if (reopenError) {
+      console.error("[password-reset/generate] reopen", reopenError.message);
+    }
+    console.error(
+      "[password-reset/generate]",
+      err instanceof Error ? err.message : err,
+    );
+    return NextResponse.json(
+      { error: "Could not generate a password. Try again." },
+      { status: 502 },
+    );
+  }
 }

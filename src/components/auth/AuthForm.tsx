@@ -430,19 +430,27 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
         return;
       }
 
-      const { data, error: signInError } = await supabase.auth.signInWithPassword(
-        {
-          email: cleanEmail,
-          password,
-        },
-      );
-
-      if (signInError) {
-        setError(friendlyAuthError(signInError.message));
+      let signInRes: Response;
+      try {
+        signInRes = await fetch("/api/auth/sign-in", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ identifier: cleanEmail, password }),
+        });
+      } catch {
+        setError("Could not sign in. Try again.");
+        return;
+      }
+      const signInData = (await signInRes.json()) as { error?: string };
+      if (!signInRes.ok) {
+        setError(friendlyAuthError(signInData.error ?? "Sign-in failed. Try again."));
         return;
       }
 
-      if (!data.session) {
+      const {
+        data: { user: signedInUser },
+      } = await supabase.auth.getUser();
+      if (!signedInUser) {
         setError("Sign-in failed. Try again.");
         return;
       }
@@ -579,18 +587,18 @@ export function AuthForm({ nextPath = "/" }: AuthFormProps) {
 
         <label className="block space-y-1.5">
           <span className="text-xs font-medium uppercase tracking-wide text-muted">
-            {mode === "forgot" ? "Email or username" : "Email"}
+            {mode === "signup" ? "Email" : "Email or username"}
           </span>
           <input
-            type={mode === "forgot" ? "text" : "email"}
+            type={mode === "signup" ? "email" : "text"}
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="w-full rounded-md border border-border bg-background px-3 py-2.5 text-sm text-foreground outline-none transition focus:border-accent/60 focus:ring-1 focus:ring-accent-ring"
             placeholder={
-              mode === "forgot" ? "you@email.com or username" : "you@email.com"
+              mode === "signup" ? "you@email.com" : "you@email.com or username"
             }
-            autoComplete={mode === "forgot" ? "username" : "email"}
+            autoComplete={mode === "signup" ? "email" : "username"}
           />
         </label>
 
