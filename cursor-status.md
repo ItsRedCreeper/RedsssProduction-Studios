@@ -105,6 +105,8 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-90** | Med | A live poll could stay locked if vote hydration failed | Live poll inserts retry the vote read before leaving the poll locked |
 | **P36-91** | Med | Older-page reaction failures left newly paged messages blank | Older channel, thread, preview, and DM pages retry reaction reads and skip merge on persistent failure |
 | **P36-92** | Low | The 250-pin cap was client-only | Channel and DM pin writes enforce the 250 cap in the database |
+| **P36-93** | High | Granting Administrator to a timed-out member could fail when the actor lacked Timeout Members | Administrator timeout clears skip the timeout-column checks and only clear `timed_out_until` |
+| **P36-94** | High | A timed-out rejoin failed when `@everyone` granted Administrator | Join-time Administrator clears use the same bypass, and `@everyone` Administrator also drops leftover carryover |
 
 ## Pass 35
 
