@@ -96,6 +96,15 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-81** | Low | Thread search extras aborted when both queries failed | Dual query errors stay partial, and the older-thread page scan still runs |
 | **P36-82** | High | Moderators could still read a blocked or ignored author's channel message, but legacy attachment signing, preview, and reuse hid the media | Legacy reads, preview signing, and channel reuse use `viewer_can_read_channel_author` |
 | **P36-83** | Low | Chat still loaded stored attachment URLs that were not `message-attachments` objects | Only project `message-attachments` paths and `blob:` previews resolve, and the two leftover fake public URLs were cleared |
+| **P36-84** | Med | Channel history still hid reactions from authors moderators can read | History reactions use `viewer_can_read_channel_author` |
+| **P36-85** | Med | Poll vote reads, votes, and member tallies still hid polls and voters moderators can read | Vote SELECT/INSERT and member tallies use `viewer_can_read_channel_author` |
+| **P36-86** | Med | Moderators could not add reactions on messages they can read | Reaction INSERT uses `viewer_can_read_channel_author` |
+| **P36-87** | Med | Non-poll messages could store a hidden poll payload that search still matched | Non-poll writes clear `poll`, and search matches poll fields only on poll messages |
+| **P36-88** | Med | Pin-notice system rows could carry a poll payload | Client pin notices are allowed only when `poll` is null |
+| **P36-89** | Med | Forwarding a poll into a DM dropped the options | DM forwards write the poll question and numbered options into the body |
+| **P36-90** | Med | A live poll could stay locked if vote hydration failed | Live poll inserts retry the vote read before leaving the poll locked |
+| **P36-91** | Med | Older-page reaction failures left newly paged messages blank | Older channel, thread, preview, and DM pages retry reaction reads and skip merge on persistent failure |
+| **P36-92** | Low | The 250-pin cap was client-only | Channel and DM pin writes enforce the 250 cap in the database |
 
 ## Pass 35
 
