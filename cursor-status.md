@@ -110,6 +110,7 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-95** | High | Role preview still auto-marked channels and threads read | Channel auto-mark and thread mark-read skip while view-as is active |
 | **P36-96** | High | Channel auto-mark could clear unread after a failed timeline load | Auto-mark waits until that channel's messages load successfully |
 | **P36-97** | Med | Members could read `user_channel_reads` rows for channels they cannot view | Own read-cursor SELECT, update, and delete now require View Channel |
+| **P36-98** | High | Mention and reply notification reads failed with permission denied | `authenticated` can execute `recipient_ignores_author`, which inbox visibility still calls |
 
 ## Pass 35
 
