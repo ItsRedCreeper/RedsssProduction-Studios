@@ -117,6 +117,12 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-102** | High | Discover preview could stick on Loading if the poll or reconnect won the first chrome load | Every successful preview chrome apply marks the server loaded, and a definitive poll miss leaves Loading |
 | **P36-103** | Med | Preview poll votes skipped retry on first load and the 8s poll | Those tally reads retry once and keep the previous snapshot if both attempts fail |
 | **P36-104** | Low | A successful Discover stats refresh could clear a failed list or membership error | Stats refresh clears only stats errors, and list or membership errors stay until those reads succeed |
+| **P36-105** | High | Group inbox kept a blocked or ignored author's preview | A null last-message preview clears the sidebar instead of reusing the hidden author's text |
+| **P36-106** | Med | First DM history load marked reply quotes deleted when the parent fetch failed | The first DM page uses the same parent retry and stub-after-success path as recover |
+| **P36-107** | Med | A failed DM inbox load looked empty and never became ready | Failed inbox loads keep the last good list, retry, and stay unready until a successful load |
+| **P36-108** | Med | Group DM history could paint empty before block and ignore lists loaded | Group timelines stay in Checking until those lists are ready |
+| **P36-109** | Med | A hidden DM URL could stay on Checking conversation if unhide failed | Unhide requires the updated row, and a still-hidden DM becomes unavailable |
+| **P36-110** | Med | 1:1 inbox showed No conversations yet until hide lists loaded | The DM sidebar stays on the loading skeleton until block, ignore, and inbound lists are ready |
 
 ## Pass 35
 

@@ -1387,7 +1387,6 @@ export function MessengerShell({
   dmConversationUnavailableRef.current = dmConversationUnavailable;
   const dmRelationPending =
     dmMode &&
-    (!activeThread || !activeThread.isGroup) &&
     (!relationListsReady || !inboundReady || dmConversationUnavailable);
 
   // Voice channels use chat (not the member list); close chat when leaving voice.
@@ -2692,7 +2691,11 @@ export function MessengerShell({
       if (requestId !== threadsRequest.current) return;
       if (mineError) {
         setError(mineError.message);
-        if (!silent) setThreads([]);
+        if (!silent) {
+          window.setTimeout(() => {
+            if (threadsRequest.current === requestId) void refreshThreads();
+          }, 600);
+        }
         return;
       }
       const ids = (mine ?? []).map((row) => row.conversation_id);
@@ -2707,6 +2710,11 @@ export function MessengerShell({
         .in("conversation_id", ids);
       if (partsError || !parts) {
         if (partsError) setError(partsError.message);
+        if (!silent) {
+          window.setTimeout(() => {
+            if (threadsRequest.current === requestId) void refreshThreads();
+          }, 600);
+        }
         return;
       }
       const { data: convos, error: convosError } = await supabase
@@ -2715,6 +2723,11 @@ export function MessengerShell({
         .in("id", ids);
       if (convosError || !convos) {
         if (convosError) setError(convosError.message);
+        if (!silent) {
+          window.setTimeout(() => {
+            if (threadsRequest.current === requestId) void refreshThreads();
+          }, 600);
+        }
         return;
       }
       const convoById = new Map(convos.map((row) => [row.id, row]));
@@ -2752,6 +2765,11 @@ export function MessengerShell({
       );
       if (lastError) {
         setError(lastError.message);
+        if (!silent) {
+          window.setTimeout(() => {
+            if (threadsRequest.current === requestId) void refreshThreads();
+          }, 600);
+        }
         return;
       }
       for (const row of lastRows ?? []) {
@@ -2885,19 +2903,6 @@ export function MessengerShell({
               status_text: old.status_text,
             };
           }
-          // Group: blocked/ignored last author — keep the prior visible preview.
-          if (
-            old &&
-            thread.isGroup &&
-            thread.preview == null &&
-            old.preview != null
-          ) {
-            return {
-              ...thread,
-              preview: old.preview,
-              previewAt: old.previewAt,
-            };
-          }
           // Keep live presence fields from the existing row when only preview changed.
           if (old && old.otherUserId === thread.otherUserId && !thread.isGroup) {
             return {
@@ -2915,6 +2920,11 @@ export function MessengerShell({
       setDmThreadsReady(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load DMs");
+      if (!silent) {
+        window.setTimeout(() => {
+          if (threadsRequest.current === requestId) void refreshThreads();
+        }, 600);
+      }
     } finally {
       if (!silent) setLoadingThreads(false);
     }
@@ -3208,23 +3218,28 @@ export function MessengerShell({
 
   const unhideOwnDm = useCallback(
     async (conversationId: string) => {
-      if (!user) return;
+      if (!user) return false;
       const supabase = createClient();
-      const { data: mine } = await supabase
+      const { data: mine, error: mineError } = await supabase
         .from("dm_participants")
         .select("hidden")
         .eq("user_id", user.id)
         .eq("conversation_id", conversationId)
         .maybeSingle();
-      if (!mine) return;
+      if (mineError || !mine) return false;
       if (mine.hidden) {
-        await supabase
+        const { data: updated, error: updateError } = await supabase
           .from("dm_participants")
           .update({ hidden: false })
           .eq("user_id", user.id)
-          .eq("conversation_id", conversationId);
+          .eq("conversation_id", conversationId)
+          .select("conversation_id, hidden");
+        if (updateError || !updated?.length || updated[0]?.hidden) {
+          return false;
+        }
       }
       await refreshThreads();
+      return true;
     },
     [user, refreshThreads],
   );
@@ -3266,7 +3281,11 @@ export function MessengerShell({
       if (cancelled) return;
       if (convoError || !convo) return;
       if (convo.is_group) {
-        await unhideOwnDm(activeConversationId);
+        const unhidden = await unhideOwnDm(activeConversationId);
+        if (!unhidden) {
+          setError("This conversation is unavailable.");
+          navigate(messengerHomePath(), "replace");
+        }
         return;
       }
       const { data: peers } = await supabase
@@ -3308,7 +3327,12 @@ export function MessengerShell({
         navigate(messengerHomePath(), "replace");
         return;
       }
-      await unhideOwnDm(activeConversationId);
+      const unhidden = await unhideOwnDm(activeConversationId);
+      if (cancelled) return;
+      if (!unhidden) {
+        setError("This conversation is unavailable.");
+        navigate(messengerHomePath(), "replace");
+      }
     })();
     return () => {
       cancelled = true;
@@ -3466,7 +3490,27 @@ export function MessengerShell({
         }
       }
       // Participant exists; inbox just has not caught up, or the DM is still hidden.
-      await refreshThreads({ silent: true });
+      if (mine.hidden) {
+        const unhidden = await unhideOwnDm(activeConversationId);
+        if (cancelled) return;
+        if (!unhidden) {
+          setDmMissingThreadState("unavailable");
+          return;
+        }
+      } else {
+        await refreshThreads({ silent: true });
+      }
+      if (cancelled) return;
+      const { data: again } = await supabase
+        .from("dm_participants")
+        .select("hidden")
+        .eq("user_id", user.id)
+        .eq("conversation_id", activeConversationId)
+        .maybeSingle();
+      if (cancelled) return;
+      if (!again || again.hidden) {
+        setDmMissingThreadState("unavailable");
+      }
     })();
     return () => {
       cancelled = true;
@@ -3478,6 +3522,7 @@ export function MessengerShell({
     dmThreadsReady,
     activeThread,
     refreshThreads,
+    unhideOwnDm,
   ]);
 
   useEffect(() => {
@@ -6435,25 +6480,6 @@ export function MessengerShell({
         return;
       }
       const rows = dmRowsToMessages([...data].reverse());
-      const present = new Set(rows.map((row) => row.id));
-      const missing = [
-        ...new Set(
-          rows
-            .map((row) => row.reply_to_id)
-            .filter((id): id is string => !!id && !present.has(id)),
-        ),
-      ];
-      let parents: Tables<"messages">[] = [];
-      if (missing.length > 0) {
-        const parentResult = await supabase
-          .from("dm_messages")
-          .select("*")
-          .in("id", missing);
-        parents = dmRowsToMessages(parentResult.data ?? []);
-      }
-      const profiles = await loadProfiles(
-        [...rows, ...parents].map((row) => row.user_id),
-      );
       const ids = rows.map((row) => row.id).filter((id) => !id.startsWith("temp-"));
       const reactionQuery =
         ids.length > 0
@@ -6464,9 +6490,7 @@ export function MessengerShell({
           : { data: [] as Tables<"dm_message_reactions">[], error: null };
       if (!stillCurrent()) return;
       const reactionRows = reactionQuery.error ? null : reactionQuery.data;
-      const hydrated = await fillHiddenReplyAuthors(
-        hydrateMessages(rows, profiles, parents),
-      );
+      const hydrated = await hydrateDmMessageRows(data);
       const mergedDm = (() => {
         const fetchedIds = new Set(hydrated.map((row) => row.id));
         const coversAll = data.length < CHANNEL_MESSAGE_PAGE_SIZE;
@@ -14615,7 +14639,12 @@ export function MessengerShell({
           <HomeSidebar
             threads={visibleThreads}
             activeThreadId={activeConversationId}
-            loadingThreads={loadingThreads}
+            loadingThreads={
+              loadingThreads ||
+              !dmThreadsReady ||
+              !relationListsReady ||
+              !inboundReady
+            }
             typingUserIds={dmSidebarTypingIds}
             typingUserIdsKey={typingUserIdsKey}
             unreadDmCounts={unreadFeed?.dmCountById ?? {}}
