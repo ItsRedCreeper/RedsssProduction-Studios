@@ -44,7 +44,16 @@ async function ensurePermanentInvite(serverId: string, userId: string) {
     .eq("is_permanent", true)
     .is("channel_id", null)
     .maybeSingle();
-  if (existing) return existing;
+  if (existing) {
+    if (existing.max_uses == null && !existing.expires_at) return existing;
+    const { error: deleteError } = await supabase
+      .from("invites")
+      .delete()
+      .eq("id", existing.id);
+    if (deleteError) {
+      throw new Error(deleteError.message);
+    }
+  }
 
   const code = makeInviteCode();
   const { data, error } = await supabase
@@ -72,7 +81,7 @@ async function ensurePermanentInvite(serverId: string, userId: string) {
         .eq("is_permanent", true)
         .is("channel_id", null)
         .maybeSingle();
-      if (raced) return raced;
+      if (raced && raced.max_uses == null && !raced.expires_at) return raced;
     }
     throw new Error(error?.message ?? "Could not create invite link.");
   }

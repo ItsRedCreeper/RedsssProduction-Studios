@@ -70,9 +70,18 @@ export function ProfileFriendButton({
       if (!silent) setRelationReady(false);
       const blockedResult =
         initialBlockedByThem !== undefined && !silent
-          ? { blockedByThem: initialBlockedByThem }
+          ? { blockedByThem: initialBlockedByThem, error: null as string | null }
           : await loadIsBlockedBy(otherUserId);
       if (cancelled) return;
+      if (blockedResult.error) {
+        if (!silent) setRelationReady(false);
+        setActionError("Could not verify block status. Try again.");
+        window.setTimeout(() => {
+          if (!cancelled) void refreshRelation({ silent: true });
+        }, 800);
+        return;
+      }
+      setActionError(null);
       setBlockedByThem(blockedResult.blockedByThem);
       if (blockedResult.blockedByThem) {
         setStatus("none");

@@ -123,6 +123,9 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-108** | Med | Group DM history could paint empty before block and ignore lists loaded | Group timelines stay in Checking until those lists are ready |
 | **P36-109** | Med | A hidden DM URL could stay on Checking conversation if unhide failed | Unhide requires the updated row, and a still-hidden DM becomes unavailable |
 | **P36-110** | Med | 1:1 inbox showed No conversations yet until hide lists loaded | The DM sidebar stays on the loading skeleton until block, ignore, and inbound lists are ready |
+| **P36-111** | High | Permanent invites could be minted with expiry or a use cap | Permanent inserts clear those fields, invalid permanent rows are replaced, and a check constraint keeps them unlimited |
+| **P36-112** | Med | Friend buttons treated a failed block check as They Blocked You | Block-check errors keep the last relation, hide Add/Accept, and ask the user to retry |
+| **P36-113** | Low | Server create could finish with no permanent invite | The permanent invite is minted as soon as owner membership exists, including starter-channel failure paths |
 
 ## Pass 35
 

@@ -96,6 +96,16 @@ export function CreateServerModal({
       return;
     }
 
+    const { error: inviteError } = await supabase.from("invites").insert({
+      code: makeInviteCode(),
+      server_id: server.id,
+      creator_id: userId,
+      max_uses: null,
+      expires_at: null,
+      is_permanent: true,
+      uses: 0,
+    });
+
     const { data: categories, error: categoryError } = await supabase
       .from("channel_categories")
       .insert([
@@ -108,7 +118,8 @@ export function CreateServerModal({
     if (categoryError || categoryRows.length < 2) {
       setLoading(false);
       setError(
-        categoryError?.message ??
+        inviteError?.message ??
+          categoryError?.message ??
           "Server created, but we couldn’t set up the starter channels. You can still open it and add them yourself.",
       );
       onCreated(server.id);
@@ -147,7 +158,8 @@ export function CreateServerModal({
     if (channelsError) {
       setLoading(false);
       setError(
-        `${channelsError.message} Server was created — you can open it and add channels.`,
+        inviteError?.message ??
+          `${channelsError.message} Server was created — you can open it and add channels.`,
       );
       onCreated(server.id);
       onClose();
@@ -155,16 +167,13 @@ export function CreateServerModal({
     }
     await supabase.rpc("seed_missing_channel_reads", { p_server_id: server.id });
 
-    // One permanent invite link for the life of the server.
-    await supabase.from("invites").insert({
-      code: makeInviteCode(),
-      server_id: server.id,
-      creator_id: userId,
-      max_uses: null,
-      expires_at: null,
-      is_permanent: true,
-      uses: 0,
-    });
+    if (inviteError) {
+      setLoading(false);
+      setError(inviteError.message);
+      onCreated(server.id);
+      onClose();
+      return;
+    }
 
     setLoading(false);
     setName("");

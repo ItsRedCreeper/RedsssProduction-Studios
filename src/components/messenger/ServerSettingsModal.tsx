@@ -544,10 +544,33 @@ export function ServerSettingsModal({
         (invite) => invite.is_permanent && !invite.channel_id,
       );
       if (
+        permanent &&
+        (permanent.max_uses != null || permanent.expires_at) &&
+        (isOwner || canCreateInvites) &&
+        !writesLockedRef.current
+      ) {
+        const { error: deleteError } = await supabase
+          .from("invites")
+          .delete()
+          .eq("id", permanent.id);
+        if (!cancelled && !deleteError) {
+          loadedInvites = loadedInvites.filter((invite) => invite.id !== permanent.id);
+          bumpCatalog("invites");
+          setInvites(loadedInvites);
+        }
+      }
+      const usablePermanent = loadedInvites.find(
+        (invite) =>
+          invite.is_permanent &&
+          !invite.channel_id &&
+          invite.max_uses == null &&
+          !invite.expires_at,
+      );
+      if (
         (isOwner || canCreateInvites) &&
         !writesLockedRef.current &&
         !invitesResult.error &&
-        !permanent &&
+        !usablePermanent &&
         !creatingInvite.current
       ) {
         creatingInvite.current = true;
@@ -587,7 +610,12 @@ export function ServerSettingsModal({
                 .eq("is_permanent", true)
                 .is("channel_id", null)
                 .maybeSingle();
-              if (!cancelled && raced) {
+              if (
+                !cancelled &&
+                raced &&
+                raced.max_uses == null &&
+                !raced.expires_at
+              ) {
                 bumpCatalog("invites");
                 setInvites((prev) =>
                   prev.some((invite) => invite.id === raced.id)

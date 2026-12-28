@@ -493,7 +493,11 @@ export function FriendsPanel({
       setError("Unignore them to message them.");
       return;
     }
-    const { blockedByThem } = await loadIsBlockedBy(person.id);
+    const { blockedByThem, error: blockError } = await loadIsBlockedBy(person.id);
+    if (blockError) {
+      setError("Could not verify block status. Try again.");
+      return;
+    }
     if (blockedByThem) {
       setError("This user has blocked you.");
       return;
@@ -540,7 +544,11 @@ export function FriendsPanel({
       setError("Unignore this user before calling them.");
       return;
     }
-    const { blockedByThem } = await loadIsBlockedBy(person.id);
+    const { blockedByThem, error: blockError } = await loadIsBlockedBy(person.id);
+    if (blockError) {
+      setError("Could not verify block status. Try again.");
+      return;
+    }
     if (blockedByThem) {
       setError("This user has blocked you.");
       return;
@@ -633,7 +641,11 @@ export function FriendsPanel({
       setError("This user has blocked you.");
       return;
     }
-    const { blockedByThem } = await loadIsBlockedBy(person.id);
+    const { blockedByThem, error: blockError } = await loadIsBlockedBy(person.id);
+    if (blockError) {
+      setError("Could not verify block status. Try again.");
+      return;
+    }
     if (blockedByThem) {
       setError("This user has blocked you.");
       return;
