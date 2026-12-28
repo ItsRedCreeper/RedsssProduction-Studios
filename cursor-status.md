@@ -126,6 +126,7 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-111** | High | Permanent invites could be minted with expiry or a use cap | Permanent inserts clear those fields, invalid permanent rows are replaced, and a check constraint keeps them unlimited |
 | **P36-112** | Med | Friend buttons treated a failed block check as They Blocked You | Block-check errors keep the last relation, hide Add/Accept, and ask the user to retry |
 | **P36-113** | Low | Server create could finish with no permanent invite | The permanent invite is minted as soon as owner membership exists, including starter-channel failure paths |
+| **P36-114** | Low | Authenticated profile-asset POST returned 500 on a non-multipart body | `formData()` failures return 400 Invalid upload |
 
 ## Pass 35
 

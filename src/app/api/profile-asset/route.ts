@@ -131,7 +131,12 @@ export async function POST(request: Request) {
   if (!hasAdminClient()) {
     return NextResponse.json({ error: "Upload unavailable" }, { status: 503 });
   }
-  const form = await request.formData();
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return NextResponse.json({ error: "Invalid upload" }, { status: 400 });
+  }
   const file = form.get("file");
   const kind = String(form.get("kind") ?? "");
   if (!(file instanceof File) || (kind !== "avatar" && kind !== "banner")) {
