@@ -447,13 +447,18 @@ function mergeLiveTimelineRows(
       map.delete(row.id);
       continue;
     }
+    const existing = map.get(row.id);
+    if (existing) {
+      map.set(row.id, keepNewerEdit(existing, row));
+      continue;
+    }
     const isTemp = row.id.startsWith("temp-");
     const isThreadReply = keepThreadReplies && Boolean(row.thread_id);
     const rowTs = Date.parse(row.created_at);
     const arrivedDuringFetch =
       !Number.isNaN(rowTs) && rowTs >= fetchStartedAt - 1000;
     if (!isTemp && !isThreadReply && !arrivedDuringFetch) continue;
-    map.set(row.id, keepNewerEdit(map.get(row.id), row));
+    map.set(row.id, keepNewerEdit(existing, row));
   }
   return dropReplacedOptimisticTemps(
     [...map.values()].sort(
@@ -2378,7 +2383,7 @@ export function MessengerShell({
     };
   }, []);
 
-  const loadServers = useCallback(async () => {
+  const loadServers = useCallback(async (opts?: { silent?: boolean }) => {
     if (!user) {
       setServers([]);
       setLoadingServers(false);
@@ -2386,7 +2391,7 @@ export function MessengerShell({
     }
     const request = ++serversRequest.current;
     const membershipEpoch = membershipEpochRef.current;
-    setLoadingServers(true);
+    if (!opts?.silent) setLoadingServers(true);
     const { loadMyServerIds, loadServersByIds } = await import(
       "@/lib/messenger/membership"
     );
@@ -2473,7 +2478,7 @@ export function MessengerShell({
   // Missed kick/leave while the tab was hidden must drop the server rail.
   useEffect(() => {
     if (reconnectTick === 0) return;
-    void loadServers();
+    void loadServers({ silent: true });
   }, [reconnectTick, loadServers]);
 
   useEffect(() => {
@@ -10534,17 +10539,26 @@ export function MessengerShell({
       setError(updateError?.message ?? "Could not rename category.");
       return false;
     }
-    setCategories((prev) =>
-      prev.map((category) =>
-        category.id === categoryId
-          ? {
-              ...category,
-              ...data,
-              permission_overrides: category.permission_overrides,
-            }
-          : category,
-      ),
+    channelApplySeqRef.current += 1;
+    catalogApplySeqRef.current += 1;
+    const nextCategories = categoriesCatalogRef.current.map((category) =>
+      category.id === categoryId
+        ? {
+            ...category,
+            ...data,
+            permission_overrides: category.permission_overrides,
+          }
+        : category,
     );
+    categoriesCatalogRef.current = nextCategories;
+    setCategories(nextCategories);
+    if (activeServerId) {
+      chromeSnapshotRef.current = {
+        serverId: activeServerId,
+        channels: channelsCatalogRef.current,
+        categories: nextCategories,
+      };
+    }
     return true;
   }
 
@@ -15573,9 +15587,21 @@ export function MessengerShell({
           categoryCount={categories.length}
           onClose={() => setCreateCategoryOpen(false)}
           onCreated={(category) => {
-            setCategories((prev) =>
-              [...prev, category].sort((a, b) => a.position - b.position),
-            );
+            channelApplySeqRef.current += 1;
+            catalogApplySeqRef.current += 1;
+            const nextCategories = [
+              ...categoriesCatalogRef.current.filter(
+                (item) => item.id !== category.id,
+              ),
+              category,
+            ].sort((a, b) => a.position - b.position);
+            categoriesCatalogRef.current = nextCategories;
+            setCategories(nextCategories);
+            chromeSnapshotRef.current = {
+              serverId: activeServer.id,
+              channels: channelsCatalogRef.current,
+              categories: nextCategories,
+            };
           }}
         />
       )}
@@ -15613,14 +15639,22 @@ export function MessengerShell({
           onCreated={(channel) => {
             channelApplySeqRef.current += 1;
             catalogApplySeqRef.current += 1;
-            setChannels((prev) => {
-              if (prev.some((item) => item.id === channel.id)) return prev;
-              return [...prev, channel];
-            });
+            const nextChannels = channelsCatalogRef.current.some(
+              (item) => item.id === channel.id,
+            )
+              ? channelsCatalogRef.current
+              : [...channelsCatalogRef.current, channel];
+            channelsCatalogRef.current = nextChannels;
+            setChannels(nextChannels);
             setChannelServerMap((prev) => ({
               ...prev,
               [channel.id]: activeServer.id,
             }));
+            chromeSnapshotRef.current = {
+              serverId: activeServer.id,
+              channels: nextChannels,
+              categories: categoriesCatalogRef.current,
+            };
             navigate(messengerChannelPath(activeServer.id, channel.id));
           }}
         />
@@ -15683,18 +15717,34 @@ export function MessengerShell({
           onSaved={(next) => {
             channelApplySeqRef.current += 1;
             catalogApplySeqRef.current += 1;
-            setChannels((prev) =>
-              prev.map((channel) => (channel.id === next.id ? next : channel)),
+            const nextChannels = channelsCatalogRef.current.map((channel) =>
+              channel.id === next.id ? next : channel,
             );
+            channelsCatalogRef.current = nextChannels;
+            setChannels(nextChannels);
+            chromeSnapshotRef.current = {
+              serverId: activeServer.id,
+              channels: nextChannels,
+              categories: categoriesCatalogRef.current,
+            };
           }}
           onDuplicated={(next) => {
             channelApplySeqRef.current += 1;
             catalogApplySeqRef.current += 1;
-            setChannels((prev) => [...prev, next].sort((a, b) => a.position - b.position));
+            const nextChannels = [...channelsCatalogRef.current, next].sort(
+              (a, b) => a.position - b.position,
+            );
+            channelsCatalogRef.current = nextChannels;
+            setChannels(nextChannels);
             setChannelServerMap((prev) => ({
               ...prev,
               [next.id]: activeServer.id,
             }));
+            chromeSnapshotRef.current = {
+              serverId: activeServer.id,
+              channels: nextChannels,
+              categories: categoriesCatalogRef.current,
+            };
             setEditChannelId(next.id);
           }}
         />

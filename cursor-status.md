@@ -22,6 +22,10 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-7** | Med | Missing-seat heartbeat rewrite ignored camera-quality pending and Speak lock | The rewrite uses the same camera/screen expressions as the normal heartbeat |
 | **P36-8** | Low | Unplugging a saved mic or speaker overwrote the stored device pick | A missing saved device stays stored, and a fallback is written only when nothing was saved |
 | **P36-9** | Low | Call unmute while deafened left deafen on | Call unmute also clears deafen, matching voice |
+| **P36-10** | High | Reconnect recover was cancelled by the server-list reload | Reconnect server reloads stay silent, so recover owns gap-fill and the timeline does not restart first-page loading |
+| **P36-11** | High | Category create and rename lost to an in-flight catalog reload | Those writes bump the catalog apply generation and refresh the chrome snapshot |
+| **P36-12** | High | A failed catalog reload restored a stale chrome snapshot after local channel writes | Create, save, and duplicate write the live catalog into the chrome snapshot |
+| **P36-13** | Med | Live edits and pins could snap back after reply-parent stubbing | After stubbing, every already-loaded live row re-merges with `keepNewerEdit` |
 
 ## Pass 35
 
