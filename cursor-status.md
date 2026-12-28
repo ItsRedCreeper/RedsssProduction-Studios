@@ -34,6 +34,13 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-19** | Low | Failed channel and DM sends left uploaded attachments in storage | Insert failure, abort, and upload failure remove the just-uploaded paths |
 | **P36-20** | Low | Report detail still loaded when attachment signing failed | Detail load fails when signing fails or a path cannot be signed |
 | **P36-21** | Low | Comment deletes could orphan report attachment files | Comment delete removes the comment's `report-attachments` objects |
+| **P36-22** | High | Voice chat could not create or open threads | Voice chat uses the same Create Thread / Open Thread handler as text channels |
+| **P36-23** | High | Pin jump to a voice thread reply never opened the thread | Voice jumps open the reply's thread before paging |
+| **P36-24** | High | Jumping to an off-page thread starter could fail | The thread is marked loaded only after the starter fetch finishes, and jumps re-run when the starter arrives |
+| **P36-25** | High | Older thread pages could stub live reply quotes as deleted | Older thread pages retry parent reads and stub deleted quotes only after a successful read |
+| **P36-26** | High | Opening a thread cleared inbox rows before the thread loaded | Thread mark-read waits until that thread's messages load successfully |
+| **P36-27** | Med | Role preview could not open threads from starters | View-as keeps Open Thread on existing starters and still hides Create Thread |
+| **P36-28** | Med | Threads could not be archived, unarchived, or renamed in the UI | The thread creator and Manage Messages can rename, archive, and unarchive from the thread header |
 
 ## Pass 35
 

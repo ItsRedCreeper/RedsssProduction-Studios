@@ -8965,18 +8965,28 @@ export function MessengerShell({
               .filter((id): id is string => !!id),
           ),
         ];
-        const [{ data: parents }, profiles] = await Promise.all([
+        const loadParents = () =>
           parentIds.length > 0
             ? supabase.from("messages").select("*").in("id", parentIds)
-            : Promise.resolve({ data: [] as typeof olderRows }),
+            : Promise.resolve({ data: [] as typeof olderRows, error: null });
+        let [{ data: parents, error: parentError }, profiles] = await Promise.all([
+          loadParents(),
           loadProfiles(olderRows.map((row) => row.user_id)),
         ]);
+        if (parentError && parentIds.length > 0) {
+          ({ data: parents, error: parentError } = await loadParents());
+        }
         if (!stillHere()) {
           setLoadingOlderMessages(false);
           return;
         }
         const hydrated = await fillHiddenReplyAuthors(
-          hydrateMessages(olderRows, profiles, parents ?? []),
+          hydrateMessages(
+            olderRows,
+            profiles,
+            parents ?? [],
+            !parentError,
+          ),
         );
         if (!stillHere()) {
           setLoadingOlderMessages(false);
@@ -9167,6 +9177,7 @@ export function MessengerShell({
       (item) => item.meta?.thread_id === threadId,
     );
     if (!hasThreadInbox) return;
+    if (threadMessagesLoadedFor !== threadId) return;
     void unreadFeedRef.current?.markThreadRead(threadId);
   }, [
     activeThreadId,
@@ -9176,6 +9187,7 @@ export function MessengerShell({
     voiceMode,
     attentionTick,
     miniMinimized,
+    threadMessagesLoadedFor,
   ]);
 
   // Channel pages omit thread replies, so load the open thread on its own.
@@ -9284,7 +9296,6 @@ export function MessengerShell({
         ),
       );
       setThreadHasMore(result.hasMore);
-      setThreadMessagesLoadedFor(threadId);
       const reactionIds = [
         ...new Set([
           ...result.messages.map((message) => message.id),
@@ -9349,8 +9360,11 @@ export function MessengerShell({
         ?.starter_message_id;
       if (starterId && !result.messages.some((row) => row.id === starterId)) {
         const starter = await loadSingleMessage(starterId);
-        if (!stillThread() || !starter) return;
-        if (starter.channel_id !== channelId) return;
+        if (!stillThread()) return;
+        if (!starter || starter.channel_id !== channelId) {
+          setError("Could not load that thread.");
+          return;
+        }
         setOpenThreadStarter(starter);
         setMessages((prev) => {
           if (prev.some((row) => row.id === starter.id)) return prev;
@@ -9391,6 +9405,7 @@ export function MessengerShell({
           }
         }
       }
+      if (stillThread()) setThreadMessagesLoadedFor(threadId);
     })();
     return () => {
       cancelled = true;
@@ -10723,6 +10738,10 @@ export function MessengerShell({
       setVoiceChatOpen(true);
       setJumpTarget({ id: messageId, pages: 0 });
       setPinsOpen(false);
+      if (threadId && threadId !== activeThreadId) {
+        setActiveThreadId(threadId);
+        persistMiniThreadParam(threadId);
+      }
       return;
     }
     if (threadId && threadId !== activeThreadId) {
@@ -10782,6 +10801,14 @@ export function MessengerShell({
       return;
     }
     if (loadingOlderMessages) return;
+    const openStarterId =
+      channelThreads.find((thread) => thread.id === activeThreadId)
+        ?.starter_message_id ?? openThreadStarter?.id;
+    if (activeThreadId && jumpTarget.id === openStarterId) {
+      setJumpTarget(null);
+      setToast("That message isn't in the loaded history.");
+      return;
+    }
     const canPage = dmMode
       ? dmHasMore
       : activeThreadId
@@ -10796,7 +10823,7 @@ export function MessengerShell({
     if (dmMode) void loadOlderDm();
     else void loadOlderChannel();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally drives one page per fresh render
-  }, [jumpTarget, loadingOlderMessages, loadingChannelMessages, loadingDmMessages, dmMode, dmHasMore, activeThreadId, threadHasMore, channelHasMore, messages.length, dmMessages.length, threadMessagesLoadedFor, searchOpen, voiceMode, voiceChatOpen, relationListsReady, inboundReady, dmRelationPending, dmConversationUnavailable, unblockedDmMessages, unblockedMessages, miniMinimized]);
+  }, [jumpTarget, loadingOlderMessages, loadingChannelMessages, loadingDmMessages, dmMode, dmHasMore, activeThreadId, threadHasMore, channelHasMore, messages.length, dmMessages.length, threadMessagesLoadedFor, searchOpen, voiceMode, voiceChatOpen, relationListsReady, inboundReady, dmRelationPending, dmConversationUnavailable, unblockedDmMessages, unblockedMessages, miniMinimized, openThreadStarter, channelThreads]);
 
   // Deep-link ?msg= / ?thread= from copied message links.
   // Thread-only (?thread= without ?msg=) must still open the thread pane —
@@ -11070,6 +11097,7 @@ export function MessengerShell({
     activeServerId,
     activeThreadId,
     threadMessagesLoadedFor,
+    openThreadStarter,
     threadsReadyFor,
     pane,
     dmMode,
@@ -13153,7 +13181,7 @@ export function MessengerShell({
   const creatingThreadRef = useRef(false);
 
   async function createThreadFromMessage(message: ChatMessage) {
-    if (viewAsRoleId || previewMode) return;
+    if (previewMode) return;
     if (!user || !activeServer || !activeChannelId) return;
     if (creatingThreadRef.current) return;
     const existing = channelThreads.find(
@@ -13164,6 +13192,7 @@ export function MessengerShell({
       persistMiniThreadParam(existing.id);
       return;
     }
+    if (viewAsRoleId) return;
     if (isTimedOut) {
       setError("You are timed out in this server.");
       return;
@@ -13233,6 +13262,81 @@ export function MessengerShell({
     } finally {
       creatingThreadRef.current = false;
     }
+  }
+
+  function canManageThread(
+    thread: import("@/components/messenger/types").ChannelThread | null,
+  ) {
+    if (!thread || !user || previewMode || viewAsRoleId || isTimedOut) return false;
+    return (
+      thread.creator_id === user.id ||
+      canManageMessages ||
+      isServerOwner ||
+      !!myPerms.ADMINISTRATOR
+    );
+  }
+
+  async function reloadChannelThreads() {
+    if (!activeServer) return;
+    const { data, error: listError } = await createClient().rpc(
+      "list_channel_threads",
+      { p_server_id: activeServer.id },
+    );
+    if (listError) {
+      setError(listError.message);
+      return;
+    }
+    channelThreadsRequest.current += 1;
+    setChannelThreads(data ?? []);
+  }
+
+  async function renameActiveThread() {
+    const thread = activeThreadMeta;
+    if (!canManageThread(thread) || !thread) return;
+    const next = window.prompt("Thread name", thread.name)?.trim() ?? "";
+    if (!next || next === thread.name) return;
+    if (next.length > 100) {
+      setError("Thread name must be 100 characters or fewer.");
+      return;
+    }
+    const automodHit = findAutomodHit(next, automodRules);
+    if (automodHit && !isServerOwner && !myPerms.ADMINISTRATOR) {
+      setError(`Thread name blocked by AutoMod (matched “${automodHit}”).`);
+      return;
+    }
+    const { data, error: updateError } = await createClient()
+      .from("channel_threads")
+      .update({ name: next })
+      .eq("id", thread.id)
+      .select("id");
+    if (updateError) {
+      setError(updateError.message);
+      return;
+    }
+    if (!data?.length) {
+      setError("Could not rename that thread.");
+      return;
+    }
+    await reloadChannelThreads();
+  }
+
+  async function setActiveThreadArchived(archived: boolean) {
+    const thread = activeThreadMeta;
+    if (!canManageThread(thread) || !thread) return;
+    const { data, error: updateError } = await createClient()
+      .from("channel_threads")
+      .update({ archived })
+      .eq("id", thread.id)
+      .select("id");
+    if (updateError) {
+      setError(updateError.message);
+      return;
+    }
+    if (!data?.length) {
+      setError(archived ? "Could not archive that thread." : "Could not unarchive that thread.");
+      return;
+    }
+    await reloadChannelThreads();
   }
 
   const forwardingRef = useRef(false);
@@ -14897,6 +15001,26 @@ export function MessengerShell({
                             thread.channel_id === activeChannelId,
                         )?.name ?? "Thread")}
                   </span>
+                  {canManageThread(activeThreadMeta) ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void renameActiveThread()}
+                        className="rounded-md px-2 py-1 text-xs text-[var(--ms-text)] hover:bg-white/10"
+                      >
+                        Rename
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void setActiveThreadArchived(!activeThreadMeta?.archived)
+                        }
+                        className="rounded-md px-2 py-1 text-xs text-[var(--ms-text)] hover:bg-white/10"
+                      >
+                        {activeThreadMeta?.archived ? "Unarchive" : "Archive"}
+                      </button>
+                    </>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => {
@@ -14993,7 +15117,7 @@ export function MessengerShell({
                     : (message) => void markMessageUnread(message)
                 }
                 onCreateThread={
-                  previewMode || viewAsRoleId || activeThreadId
+                  previewMode || activeThreadId
                     ? undefined
                     : (message) => void createThreadFromMessage(message)
                 }
@@ -15372,6 +15496,26 @@ export function MessengerShell({
                             thread.channel_id === activeChannelId,
                         )?.name ?? "Thread")}
                   </span>
+                  {canManageThread(activeThreadMeta) ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void renameActiveThread()}
+                        className="rounded-md px-2 py-1 text-xs font-medium text-[var(--ms-text)] hover:bg-white/10"
+                      >
+                        Rename
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void setActiveThreadArchived(!activeThreadMeta?.archived)
+                        }
+                        className="rounded-md px-2 py-1 text-xs font-medium text-[var(--ms-text)] hover:bg-white/10"
+                      >
+                        {activeThreadMeta?.archived ? "Unarchive" : "Archive"}
+                      </button>
+                    </>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => {
@@ -15463,6 +15607,11 @@ export function MessengerShell({
                   viewAsRoleId
                     ? undefined
                     : (message) => void markMessageUnread(message)
+                }
+                onCreateThread={
+                  previewMode || activeThreadId
+                    ? undefined
+                    : (message) => void createThreadFromMessage(message)
                 }
                 threadIdByStarterMessageId={threadIdByStarterMessageId}
                 lockedMessageIds={archivedStarterIds}

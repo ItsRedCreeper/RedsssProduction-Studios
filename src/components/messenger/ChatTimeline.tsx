@@ -602,7 +602,9 @@ export function ChatTimeline({
                             ? () => onCreateThread(message)
                             : undefined
                           : readOnly
-                            ? undefined
+                            ? threadIdByStarterMessageId?.[message.id]
+                              ? () => onCreateThread(message)
+                              : undefined
                             : () => onCreateThread(message)
                     }
                     existingThreadId={
