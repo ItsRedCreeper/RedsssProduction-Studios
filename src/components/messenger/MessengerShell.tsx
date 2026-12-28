@@ -187,6 +187,7 @@ import {
   loadSingleDmMessage,
   enqueueChannelReadWrite,
   saveChannelRead,
+  removeUploadedAttachments,
   uploadAttachment,
   upsertReaction,
 } from "@/components/messenger/data";
@@ -11449,6 +11450,7 @@ export function MessengerShell({
       scopeRef.current === sendScope;
 
     const uploadedAttachments: MessageAttachment[] = [];
+    const uploadedPaths: string[] = [];
     uploadAbortRef.current?.abort();
     const uploadAbort = new AbortController();
     uploadAbortRef.current = uploadAbort;
@@ -11460,6 +11462,7 @@ export function MessengerShell({
         { channelId },
       );
       if (!sendStillCurrent() || uploadAbort.signal.aborted) {
+        void removeUploadedAttachments(uploadedPaths);
         delete lastChannelSendAt.current[channelId];
         setMessages((prev) => prev.filter((m) => m.id !== tempId));
         if (content && scopeRef.current !== sendScope) {
@@ -11470,6 +11473,7 @@ export function MessengerShell({
         return;
       }
       if (uploaded.error || !uploaded.attachment) {
+        void removeUploadedAttachments(uploadedPaths);
         if (uploaded.error === "aborted") {
           delete lastChannelSendAt.current[channelId];
           restoreComposer();
@@ -11497,9 +11501,11 @@ export function MessengerShell({
         ...uploaded.attachment,
         spoiler: Boolean(item.spoiler),
       });
+      if (uploaded.path) uploadedPaths.push(uploaded.path);
     }
 
     if (!sendStillCurrent()) {
+      void removeUploadedAttachments(uploadedPaths);
       delete lastChannelSendAt.current[channelId];
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
       if (content && scopeRef.current !== sendScope) {
@@ -11604,6 +11610,7 @@ export function MessengerShell({
     }
 
     if (insertError || !data) {
+      void removeUploadedAttachments(uploadedPaths);
       setMessages((prev) => {
         if (activeChannelRef.current !== channelId) {
           return prev.filter((message) => message.id !== tempId);
@@ -12041,6 +12048,7 @@ export function MessengerShell({
       conversationRef.current === conversationId;
 
     const uploadedAttachments: MessageAttachment[] = [];
+    const uploadedPaths: string[] = [];
     uploadAbortRef.current?.abort();
     const uploadAbort = new AbortController();
     uploadAbortRef.current = uploadAbort;
@@ -12052,6 +12060,7 @@ export function MessengerShell({
         { conversationId },
       );
       if (!sendStillCurrent() || uploadAbort.signal.aborted) {
+        void removeUploadedAttachments(uploadedPaths);
         setDmMessages((prev) => prev.filter((m) => m.id !== tempId));
         if (content && scopeRef.current !== sendScope) {
           draftsByScopeRef.current.set(sendScope, content);
@@ -12061,6 +12070,7 @@ export function MessengerShell({
         return;
       }
       if (uploaded.error || !uploaded.attachment) {
+        void removeUploadedAttachments(uploadedPaths);
         if (uploaded.error === "aborted") {
           setDmMessages((prev) => prev.filter((m) => m.id !== tempId));
           if (content && scopeRef.current !== sendScope) {
@@ -12088,9 +12098,11 @@ export function MessengerShell({
         ...uploaded.attachment,
         spoiler: Boolean(item.spoiler),
       });
+      if (uploaded.path) uploadedPaths.push(uploaded.path);
     }
 
     if (!sendStillCurrent()) {
+      void removeUploadedAttachments(uploadedPaths);
       setDmMessages((prev) => prev.filter((m) => m.id !== tempId));
       if (content && scopeRef.current !== sendScope) {
         draftsByScopeRef.current.set(sendScope, content);
@@ -12193,6 +12205,7 @@ export function MessengerShell({
     }
 
     if (insertError || !data) {
+      void removeUploadedAttachments(uploadedPaths);
       setDmMessages((prev) => {
         if (conversationRef.current !== conversationId) {
           return prev.filter((message) => message.id !== tempId);

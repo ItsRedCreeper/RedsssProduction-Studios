@@ -105,6 +105,15 @@ export async function POST(request: Request) {
       },
       billing_address_collection: "auto",
       client_reference_id: user.id,
+      payment_intent_data: {
+        metadata: {
+          purpose: "project_funding",
+          amount_usd: String(amountUsd),
+          user_id: user.id,
+          username: profile?.username ?? "",
+          note,
+        },
+      },
       line_items: [
         {
           quantity: 1,

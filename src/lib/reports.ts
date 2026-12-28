@@ -333,19 +333,23 @@ function safeFileName(name: string) {
 
 async function signAttachmentPaths(
   paths: string[],
-): Promise<Map<string, string>> {
-  const map = new Map<string, string>();
-  if (paths.length === 0) return map;
+): Promise<{ urls: Map<string, string>; error: string | null }> {
+  const urls = new Map<string, string>();
+  if (paths.length === 0) return { urls, error: null };
   const supabase = createClient();
-  const { data } = await supabase.storage
+  const { data, error } = await supabase.storage
     .from(REPORT_ATTACHMENT_BUCKET)
     .createSignedUrls(paths, 60 * 60);
+  if (error) return { urls, error: error.message };
   for (const row of data ?? []) {
     if (row.path && row.signedUrl) {
-      map.set(row.path, row.signedUrl);
+      urls.set(row.path, row.signedUrl);
     }
   }
-  return map;
+  if (paths.some((path) => !urls.has(path))) {
+    return { urls, error: "Could not sign report attachments." };
+  }
+  return { urls, error: null };
 }
 
 export async function loadReports(opts: {
@@ -599,6 +603,14 @@ export async function loadReportDetail(
 
   const paths = (attachmentRows ?? []).map((row) => row.storage_path);
   const signed = await signAttachmentPaths(paths);
+  if (signed.error) {
+    return {
+      report: null,
+      comments: [],
+      attachments: [],
+      error: signed.error,
+    };
+  }
 
   const mappedAttachments: ReportAttachment[] = (attachmentRows ?? []).map(
     (row) => ({
@@ -609,7 +621,7 @@ export async function loadReportDetail(
       mime_type: row.mime_type,
       byte_size: row.byte_size,
       sort_order: row.sort_order,
-      url: signed.get(row.storage_path) ?? null,
+      url: signed.urls.get(row.storage_path) ?? null,
     }),
   );
 
@@ -780,10 +792,11 @@ export async function deleteReport(
 ): Promise<{ error: string | null }> {
   const supabase = createClient();
 
-  const { data: attachments } = await supabase
+  const { data: attachments, error: attachmentError } = await supabase
     .from("report_attachments")
     .select("storage_path")
     .eq("report_id", reportId);
+  if (attachmentError) return { error: attachmentError.message };
 
   const paths = (attachments ?? []).map((row) => row.storage_path);
   const { data: deleted, error } = await supabase
@@ -794,7 +807,10 @@ export async function deleteReport(
   if (error) return { error: error.message };
   if (!deleted?.length) return { error: "Could not delete that report." };
   if (paths.length > 0) {
-    await supabase.storage.from(REPORT_ATTACHMENT_BUCKET).remove(paths);
+    const { error: storageError } = await supabase.storage
+      .from(REPORT_ATTACHMENT_BUCKET)
+      .remove(paths);
+    if (storageError) return { error: storageError.message };
   }
   return { error: null };
 }
@@ -1059,12 +1075,15 @@ export async function deleteReportAttachment(
   attachment: Pick<ReportAttachment, "id" | "storage_path">,
 ): Promise<{ error: string | null }> {
   const supabase = createClient();
-  await supabase.storage
-    .from(REPORT_ATTACHMENT_BUCKET)
-    .remove([attachment.storage_path]);
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("report_attachments")
     .delete()
-    .eq("id", attachment.id);
-  return { error: error?.message ?? null };
+    .eq("id", attachment.id)
+    .select("id");
+  if (error) return { error: error.message };
+  if (!data?.length) return { error: "Could not delete that attachment." };
+  const { error: storageError } = await supabase.storage
+    .from(REPORT_ATTACHMENT_BUCKET)
+    .remove([attachment.storage_path]);
+  return { error: storageError?.message ?? null };
 }

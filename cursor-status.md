@@ -26,6 +26,14 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-11** | High | Category create and rename lost to an in-flight catalog reload | Those writes bump the catalog apply generation and refresh the chrome snapshot |
 | **P36-12** | High | A failed catalog reload restored a stale chrome snapshot after local channel writes | Create, save, and duplicate write the live catalog into the chrome snapshot |
 | **P36-13** | Med | Live edits and pins could snap back after reply-parent stubbing | After stubbing, every already-loaded live row re-merges with `keepNewerEdit` |
+| **P36-14** | Med | Report attachment delete could remove the file and still report success | The row deletes first and must return, then storage is removed |
+| **P36-15** | Med | Report delete could skip storage cleanup after a failed attachment read | Delete fails when the attachment query errors, and storage cleanup failures surface |
+| **P36-16** | Med | Report attachment `created_at` was still client-writable | Insert stamps `created_at`, updates freeze it, and clients can no longer write that column |
+| **P36-17** | Med | Online funding notes were collected, then dropped | Checkout and PaymentIntent metadata notes persist on the contribution |
+| **P36-18** | Med | A single-choice poll could keep two votes from the same user | The vote trigger locks the poll row before replacing the user's other option |
+| **P36-19** | Low | Failed channel and DM sends left uploaded attachments in storage | Insert failure, abort, and upload failure remove the just-uploaded paths |
+| **P36-20** | Low | Report detail still loaded when attachment signing failed | Detail load fails when signing fails or a path cannot be signed |
+| **P36-21** | Low | Comment deletes could orphan report attachment files | Comment delete removes the comment's `report-attachments` objects |
 
 ## Pass 35
 

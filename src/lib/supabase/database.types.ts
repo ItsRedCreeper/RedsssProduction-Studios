@@ -876,6 +876,7 @@ export type Database = {
           p_name?: string | null
           p_stripe_checkout_session_id?: string | null
           p_stripe_payment_intent_id?: string | null
+          p_note?: string | null
         }
         Returns: {
           id: string

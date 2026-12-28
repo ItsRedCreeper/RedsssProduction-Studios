@@ -1110,8 +1110,15 @@ export async function uploadAttachment(
       width: dims?.width ?? null,
       height: dims?.height ?? null,
     },
+    path,
     error: null as string | null,
   };
+}
+
+export async function removeUploadedAttachments(paths: string[]) {
+  if (paths.length === 0) return;
+  const supabase = createClient();
+  await supabase.storage.from("message-attachments").remove(paths);
 }
 
 /** Re-sign legacy public attachment URLs after the bucket was made private. */

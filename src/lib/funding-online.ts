@@ -69,6 +69,7 @@ async function insertOnlineContribution(input: {
   name?: string | null;
   checkoutSessionId?: string | null;
   paymentIntentId?: string | null;
+  note?: string | null;
 }): Promise<{ contribution: RecordedOnlineContribution | null; error: string | null }> {
   try {
     const admin = createAdminClient();
@@ -78,6 +79,7 @@ async function insertOnlineContribution(input: {
       p_name: input.name ?? null,
       p_stripe_checkout_session_id: input.checkoutSessionId ?? null,
       p_stripe_payment_intent_id: input.paymentIntentId ?? null,
+      p_note: input.note ?? null,
     });
 
     if (error) return { contribution: null, error: error.message };
@@ -177,6 +179,7 @@ export async function recordPaidCheckoutSession(
       ).slice(0, 150) || null,
     checkoutSessionId: sessionId,
     paymentIntentId,
+    note: session.metadata?.note?.trim() || null,
   });
 }
 
@@ -222,6 +225,7 @@ export async function recordPaidPaymentIntent(
     amount,
     name: intent.metadata?.username?.trim() || null,
     paymentIntentId: intentId,
+    note: intent.metadata?.note?.trim() || null,
   });
 }
 
