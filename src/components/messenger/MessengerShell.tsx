@@ -1032,6 +1032,9 @@ export function MessengerShell({
   const [threadLoadFailedFor, setThreadLoadFailedFor] = useState<string | null>(
     null,
   );
+  const [channelMessagesLoadedFor, setChannelMessagesLoadedFor] = useState<
+    string | null
+  >(null);
   const [channelThreads, setChannelThreads] = useState<
     import("@/components/messenger/types").ChannelThread[]
   >([]);
@@ -1270,6 +1273,7 @@ export function MessengerShell({
     setThreadHasMore(false);
     setActiveThreadId(null);
     setPollVotesByMessage({});
+    setChannelMessagesLoadedFor(null);
     setLoadingChannelMessages(!!activeChannelId);
     messagesRequest.current += 1;
     setPinsOpen(false);
@@ -1918,6 +1922,7 @@ export function MessengerShell({
           ) {
             setMessages([]);
             setReactions([]);
+            setChannelMessagesLoadedFor(null);
             setPinsOpen(false);
             setPinnedExtra([]);
             setForwardMessage(null);
@@ -2006,6 +2011,7 @@ export function MessengerShell({
             return recovered;
           });
           setChannelHasMore(hasMore);
+          setChannelMessagesLoadedFor(channelId);
           setLoadingChannelMessages(false);
           const reactionIds = [
             ...new Set([
@@ -5521,6 +5527,7 @@ export function MessengerShell({
       setThreadHasMore(false);
       setActiveThreadId(null);
       setPollVotesByMessage({});
+      setChannelMessagesLoadedFor(null);
     }
     // Sync: show loading before first paint of the new channel so scroll-to-bottom
     // waits for the real message list instead of locking onto stale content.
@@ -5668,6 +5675,7 @@ export function MessengerShell({
           return next;
         });
       }
+      setChannelMessagesLoadedFor(channelId);
       setLoadingChannelMessages(false);
       setError((prev) =>
         prev === "Timed out loading messages. Try again." ? null : prev,
@@ -5759,6 +5767,7 @@ export function MessengerShell({
           setMessages([]);
           setReactions([]);
           setChannelHasMore(false);
+          setChannelMessagesLoadedFor(null);
           setPinsOpen(false);
           setPinnedExtra([]);
           setForwardMessage(null);
@@ -7162,13 +7171,16 @@ export function MessengerShell({
     if (
       !user ||
       previewMode ||
+      viewAsRoleId ||
       pane !== "server" ||
       !activeChannelId ||
       (activeChannel?.type !== "text" &&
         !(activeChannel?.type === "voice" && voiceChatOpen)) ||
       !activeLast ||
       activeThreadId ||
-      miniMinimized
+      miniMinimized ||
+      loadingChannelMessages ||
+      channelMessagesLoadedFor !== activeChannelId
     ) {
       return;
     }
@@ -7180,6 +7192,7 @@ export function MessengerShell({
     const timer = window.setTimeout(() => {
       if (suppressAutoMarkRef.current[channelId]) return;
       if (miniMinimizedRef.current) return;
+      if (viewAsRoleId) return;
       // Do not auto-mark read (and delete mention notifications) while tab is hidden or unfocused.
       if (document.visibilityState !== "visible" || !document.hasFocus()) return;
       const currentRead = readAtRef.current[channelId];
@@ -7227,8 +7240,11 @@ export function MessengerShell({
     activeThreadId,
     attentionTick,
     previewMode,
+    viewAsRoleId,
     voiceChatOpen,
     miniMinimized,
+    loadingChannelMessages,
+    channelMessagesLoadedFor,
     unreadFeed?.notifications,
     unreadFeed?.channels,
   ]);
@@ -8471,6 +8487,7 @@ export function MessengerShell({
     messagesRequest.current += 1;
     setMessages([]);
     setReactions([]);
+    setChannelMessagesLoadedFor(null);
     setLoadingChannelMessages(false);
     setRealtimeEpoch((n) => n + 1);
     setSearchOpen(false);
@@ -9402,7 +9419,7 @@ export function MessengerShell({
     };
   }, [activeThreadId, previewMode]);
   useEffect(() => {
-    if (!activeThreadId || previewMode) return;
+    if (!activeThreadId || previewMode || viewAsRoleId) return;
     if (miniMinimized) return;
     if (voiceMode && !voiceChatOpen) return;
     if (typeof document !== "undefined") {
@@ -9421,6 +9438,7 @@ export function MessengerShell({
   }, [
     activeThreadId,
     previewMode,
+    viewAsRoleId,
     unreadFeed?.notifications,
     voiceChatOpen,
     voiceMode,

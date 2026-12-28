@@ -107,6 +107,8 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-92** | Low | The 250-pin cap was client-only | Channel and DM pin writes enforce the 250 cap in the database |
 | **P36-93** | High | Granting Administrator to a timed-out member could fail when the actor lacked Timeout Members | Administrator timeout clears skip the timeout-column checks and only clear `timed_out_until` |
 | **P36-94** | High | A timed-out rejoin failed when `@everyone` granted Administrator | Join-time Administrator clears use the same bypass, and `@everyone` Administrator also drops leftover carryover |
+| **P36-95** | High | Role preview still auto-marked channels and threads read | Channel auto-mark and thread mark-read skip while view-as is active |
+| **P36-96** | High | Channel auto-mark could clear unread after a failed timeline load | Auto-mark waits until that channel's messages load successfully |
 
 ## Pass 35
 
