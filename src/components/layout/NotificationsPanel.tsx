@@ -304,7 +304,9 @@ export function NotificationsPanel({
     // Aggregates: navigate only — auto-mark-on-view clears badges after the divider is seen.
     if (entry.kind === "server") {
       onClose();
-      openMessengerHref(messengerChannelPath(entry.serverId, entry.channelId));
+      openMessengerHref(
+        `${messengerChannelPath(entry.serverId, entry.channelId)}?chat=1`,
+      );
       return;
     }
     if (entry.kind === "dm") {

@@ -1029,6 +1029,9 @@ export function MessengerShell({
   const [threadMessagesLoadedFor, setThreadMessagesLoadedFor] = useState<
     string | null
   >(null);
+  const [threadLoadFailedFor, setThreadLoadFailedFor] = useState<string | null>(
+    null,
+  );
   const [channelThreads, setChannelThreads] = useState<
     import("@/components/messenger/types").ChannelThread[]
   >([]);
@@ -2386,7 +2389,7 @@ export function MessengerShell({
     if (window.matchMedia("(min-width: 1024px)").matches) return;
     setMembersOpen(false);
     setVoiceChatOpen(false);
-  }, [pathname, searchParams, activeServerId, activeChannelId, activeConversationId]);
+  }, [pathname, activeServerId, activeChannelId, activeConversationId]);
 
   useEffect(() => {
     if (!authLoading) {
@@ -3734,6 +3737,7 @@ export function MessengerShell({
     const thread = searchParams.get("thread");
     if (msg) keep.set("msg", msg);
     if (thread) keep.set("thread", thread);
+    if (searchParams.get("chat") === "1") keep.set("chat", "1");
     const qs = keep.toString();
     navigate(qs ? `${path}?${qs}` : path, "replace");
   }, [
@@ -6942,6 +6946,7 @@ export function MessengerShell({
           const thread = searchParams.get("thread");
           if (msg) keep.set("msg", msg);
           if (thread) keep.set("thread", thread);
+          if (searchParams.get("chat") === "1") keep.set("chat", "1");
           const qs = keep.toString();
           navigate(
             qs
@@ -8484,6 +8489,7 @@ export function MessengerShell({
     const thread = searchParams.get("thread");
     if (msg) keep.set("msg", msg);
     if (thread) keep.set("thread", thread);
+    if (searchParams.get("chat") === "1") keep.set("chat", "1");
     navigate(`${path}?${keep.toString()}`, "replace");
   }, [
     pane,
@@ -8558,6 +8564,7 @@ export function MessengerShell({
       const thread = searchParams.get("thread");
       if (msg) keep.set("msg", msg);
       if (thread) keep.set("thread", thread);
+      if (searchParams.get("chat") === "1") keep.set("chat", "1");
       const qs = keep.toString();
       navigate(
         qs ? `${nextPath}${nextPath.includes("?") ? "&" : "?"}${qs}` : nextPath,
@@ -9405,6 +9412,7 @@ export function MessengerShell({
       threadOpenKeyRef.current = threadKey;
       setOpenThreadStarter(null);
       setThreadMessagesLoadedFor(null);
+      setThreadLoadFailedFor(null);
     }
     void (async () => {
       const fetchStartedAt = Date.now();
@@ -9417,11 +9425,16 @@ export function MessengerShell({
       let hasMore = false;
       const pageCap = reconnectTick > 0 ? RECOVER_PAGE_CAP : 1;
       for (let page = 0; page < pageCap; page += 1) {
-        const result = await loadThreadMessages(channelId, threadId, { before });
+        let result = await loadThreadMessages(channelId, threadId, { before });
         if (!stillThread()) return;
+        if (result.error) {
+          result = await loadThreadMessages(channelId, threadId, { before });
+          if (!stillThread()) return;
+        }
         if (result.error) {
           setError(result.error);
           setThreadHasMore(false);
+          setThreadLoadFailedFor(threadId);
           return;
         }
         const seen = new Set(fetched.map((row) => row.id));
@@ -9554,10 +9567,15 @@ export function MessengerShell({
       const starterId = channelThreads.find((thread) => thread.id === threadId)
         ?.starter_message_id;
       if (starterId && !result.messages.some((row) => row.id === starterId)) {
-        const starter = await loadSingleMessage(starterId);
+        let starter = await loadSingleMessage(starterId);
         if (!stillThread()) return;
         if (!starter || starter.channel_id !== channelId) {
+          starter = await loadSingleMessage(starterId);
+          if (!stillThread()) return;
+        }
+        if (!starter || starter.channel_id !== channelId) {
           setError("Could not load that thread.");
+          setThreadLoadFailedFor(threadId);
           return;
         }
         setOpenThreadStarter(starter);
@@ -10193,7 +10211,9 @@ export function MessengerShell({
             .order("created_at", { ascending: false })
             .limit(40),
         ]);
-      if (cancelled || (contentError && pollError)) return;
+      if (cancelled) return;
+      void contentError;
+      void pollError;
       const merged = new Map<string, NonNullable<typeof contentHits>[number]>();
       for (const row of [...(contentHits ?? []), ...(pollHits ?? [])]) {
         merged.set(row.id, row);
@@ -10620,6 +10640,7 @@ export function MessengerShell({
     const thread = searchParams.get("thread");
     if (msg) keep.set("msg", msg);
     if (thread) keep.set("thread", thread);
+    if (searchParams.get("chat") === "1") keep.set("chat", "1");
     const qs = keep.toString();
     navigate(qs ? `${path}?${qs}` : path, "replace");
   }
@@ -10981,6 +11002,16 @@ export function MessengerShell({
       setVoiceChatOpen(true);
       return;
     }
+    if (
+      !dmMode &&
+      activeThreadId &&
+      threadLoadFailedFor === activeThreadId
+    ) {
+      setJumpTarget(null);
+      setDeepLinkJumpPending(false);
+      setToast("Could not load that thread.");
+      return;
+    }
     if (loadingChannelMessages || loadingDmMessages) return;
     if (!relationListsReady || !inboundReady) return;
     if (dmMode && (dmRelationPending || dmConversationUnavailable)) return;
@@ -11021,7 +11052,7 @@ export function MessengerShell({
     if (dmMode) void loadOlderDm();
     else void loadOlderChannel();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally drives one page per fresh render
-  }, [jumpTarget, loadingOlderMessages, loadingChannelMessages, loadingDmMessages, dmMode, dmHasMore, activeThreadId, threadHasMore, channelHasMore, messages.length, dmMessages.length, threadMessagesLoadedFor, searchOpen, voiceMode, voiceChatOpen, relationListsReady, inboundReady, dmRelationPending, dmConversationUnavailable, unblockedDmMessages, unblockedMessages, miniMinimized, openThreadStarter, channelThreads]);
+  }, [jumpTarget, loadingOlderMessages, loadingChannelMessages, loadingDmMessages, dmMode, dmHasMore, activeThreadId, threadHasMore, channelHasMore, messages.length, dmMessages.length, threadMessagesLoadedFor, threadLoadFailedFor, searchOpen, voiceMode, voiceChatOpen, relationListsReady, inboundReady, dmRelationPending, dmConversationUnavailable, unblockedDmMessages, unblockedMessages, miniMinimized, openThreadStarter, channelThreads]);
 
   // Deep-link ?msg= / ?thread= from copied message links.
   // Thread-only (?thread= without ?msg=) must still open the thread pane —
@@ -11040,7 +11071,8 @@ export function MessengerShell({
     }
     const msgId = searchParams.get("msg");
     const threadId = searchParams.get("thread");
-    if (!threadId && !msgId) return;
+    const wantsVoiceChat = searchParams.get("chat") === "1";
+    if (!threadId && !msgId && !wantsVoiceChat) return;
     if (miniMinimized) return;
     // Search filters the timeline, so a same-channel ?msg= cannot highlight
     // until the unfiltered list is back on screen.
@@ -11053,9 +11085,18 @@ export function MessengerShell({
     if (msgId) setShowUnreadDivider(false);
     // Voice chat starts closed, so a copied ?msg= link has no timeline to highlight.
     // After that jump is handled, leave chat under the user's control even if ?msg= stays.
-    if ((msgId || threadId) && voiceMode && !voiceChatOpen) {
-      const pendingKey = `${activeChannelId ?? activeConversationId ?? ""}:${msgId ?? ""}:${threadId ?? ""}`;
+    if (
+      (msgId || threadId || searchParams.get("chat") === "1") &&
+      voiceMode &&
+      !voiceChatOpen
+    ) {
+      const pendingKey = `${activeChannelId ?? activeConversationId ?? ""}:${msgId ?? ""}:${threadId ?? ""}:${wantsVoiceChat ? "chat" : ""}`;
       if (deepLinkHandledRef.current === pendingKey) return;
+      if (!msgId && !threadId) {
+        deepLinkHandledRef.current = pendingKey;
+        setVoiceChatOpen(true);
+        return;
+      }
       setDeepLinkJumpPending(true);
       setVoiceChatOpen(true);
       return;
@@ -11128,6 +11169,11 @@ export function MessengerShell({
       // main timeline instead of stalling with no toast and no retry.
       if (!threadOk) {
         // Fall through to main-channel ?msg= handling.
+      } else if (threadLoadFailedFor === threadId) {
+        deepLinkHandledRef.current = `${activeChannelId ?? ""}:${msgId}:${threadId}`;
+        setDeepLinkJumpPending(false);
+        setToast("Could not load that thread.");
+        return;
       } else if (threadMessagesLoadedFor !== threadId) {
         // ?thread=&msg= waits for that thread's messages before highlighting.
         return;
@@ -15254,7 +15300,9 @@ export function MessengerShell({
                 messages={visibleMessages}
                 loading={
                   loadingChannelMessages ||
-                  (!!activeThreadId && threadMessagesLoadedFor !== activeThreadId)
+                  (!!activeThreadId &&
+                    threadMessagesLoadedFor !== activeThreadId &&
+                    threadLoadFailedFor !== activeThreadId)
                 }
                 emptyIcon="hash"
                 emptyTitle={
@@ -15764,7 +15812,9 @@ export function MessengerShell({
                 messages={visibleMessages}
                 loading={
                   loadingChannelMessages ||
-                  (!!activeThreadId && threadMessagesLoadedFor !== activeThreadId)
+                  (!!activeThreadId &&
+                    threadMessagesLoadedFor !== activeThreadId &&
+                    threadLoadFailedFor !== activeThreadId)
                 }
                 emptyIcon="hash"
                 emptyTitle={`Welcome to ${visibleActiveChannel?.name ?? "voice"} chat`}

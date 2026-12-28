@@ -90,6 +90,10 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-75** | Med | Settings Create Channel reported failure after a successful insert | A successful insert stays successful even if the override re-read fails |
 | **P36-76** | High | Other-tab logout could be undone because session recovery cleared the shared sign-out flag | The flag stays until a real new login, and session recovery or `SIGNED_OUT` no longer clears it |
 | **P36-77** | High | Google sign-in after logout could leave presence stuck Offline | OAuth landing clears the leftover logout flag, and presence restarts when that flag is removed |
+| **P36-78** | High | Phone mini thread URL changes closed voice chat | Voice and members sheets close only when the channel or conversation path changes |
+| **P36-79** | Med | Failed thread loads stalled `?msg=` jumps | Thread loads retry once, then jumps and deep links stop waiting and show the error |
+| **P36-80** | Med | Voice unread notification clicks never opened chat | Server unread clicks open the channel with `?chat=1`, which opens voice chat |
+| **P36-81** | Low | Thread search extras aborted when both queries failed | Dual query errors stay partial, and the older-thread page scan still runs |
 
 ## Pass 35
 
