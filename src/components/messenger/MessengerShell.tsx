@@ -1148,6 +1148,8 @@ export function MessengerShell({
   const dmMessagesRequest = useRef(0);
   const threadsRequest = useRef(0);
   const channelThreadsRequest = useRef(0);
+  const automodReloadSeq = useRef(0);
+  const stickerReloadSeq = useRef(0);
   const pinMutatedAtRef = useRef(new Map<string, number>());
   const pinToggleGenRef = useRef(new Map<string, number>());
   const memberNickAtRef = useRef(new Map<string, number>());
@@ -4039,8 +4041,9 @@ export function MessengerShell({
         .from("server_automod_rules")
         .select("id, enabled, keywords, action")
         .eq("server_id", serverId)
-        .then(({ data }) => {
+        .then(({ data, error: automodError }) => {
           if (cancelled || routeServerRef.current !== serverId) return;
+          if (automodError) return;
           setAutomodRules((data as AutomodRule[]) ?? []);
         });
       const loadChromeThreads = (attempt: number) => {
@@ -16214,24 +16217,33 @@ export function MessengerShell({
                 });
             }
             if (!activeServer) return;
+            const serverId = activeServer.id;
+            const requestId = ++stickerReloadSeq.current;
             const supabase = createClient();
             void supabase
               .from("server_stickers")
               .select("id, name, url")
-              .eq("server_id", activeServer.id)
+              .eq("server_id", serverId)
               .then(({ data, error: stickersError }) => {
                 if (stickersError) return;
+                if (requestId !== stickerReloadSeq.current) return;
+                if (routeServerRef.current !== serverId) return;
                 setServerStickers(data ?? []);
               });
           }}
           onAutomodChanged={() => {
             if (!activeServer) return;
+            const serverId = activeServer.id;
+            const requestId = ++automodReloadSeq.current;
             const supabase = createClient();
             void supabase
               .from("server_automod_rules")
               .select("id, enabled, keywords, action")
-              .eq("server_id", activeServer.id)
-              .then(({ data }) => {
+              .eq("server_id", serverId)
+              .then(({ data, error: automodError }) => {
+                if (automodError) return;
+                if (requestId !== automodReloadSeq.current) return;
+                if (routeServerRef.current !== serverId) return;
                 setAutomodRules((data as AutomodRule[]) ?? []);
               });
           }}

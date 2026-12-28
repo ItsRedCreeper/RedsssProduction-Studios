@@ -186,7 +186,15 @@ export function CreateChannelModal({
       return;
     }
     const created = await fetchChannelWithOverrides(data.id, serverId);
-    onCreated((created.data ?? { ...data, permission_overrides: {} }) as Channel);
+    if (!created.data) {
+      setSaving(false);
+      setError(
+        created.error?.message ??
+          "Channel created, but its access settings could not be read.",
+      );
+      return;
+    }
+    onCreated(created.data as Channel);
     onClose();
   }
 

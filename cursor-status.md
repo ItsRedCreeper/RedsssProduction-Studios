@@ -64,6 +64,11 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-49** | Low | The signed-in Home navbar overflowed around 320px | The site title hides on the narrowest phones so Sign out stays reachable |
 | **P36-50** | High | `@everyone` / `@here` after `|` or `]` in a URL survived strip and rendered as chips | Client and SQL URL holding stop at the same `|` / `]` ends as the renderer |
 | **P36-51** | High | SQL mention boundaries ignored combining marks the client treats as word characters | `mention_char_is_word` now treats the full Unicode mark set as word characters |
+| **P36-52** | High | Channel override reads failed open to an empty map | Channel override reads fail closed, and create/edit callers refuse to apply a channel without a successful map read |
+| **P36-53** | High | Role writes applied a stale roles snapshot | Create, save, move, and delete re-read the live role catalog after the write |
+| **P36-54** | Med | The 60-second timeout option lasted 1 minute | The first timeout option is labeled 1 minute, matching the minute-based duration |
+| **P36-55** | Med | Failed AutoMod reloads wiped the live rule catalog | AutoMod reads keep the previous rules when the query fails |
+| **P36-56** | Med | Sticker and AutoMod reloads could apply after a server switch | Settings reloads apply only for the server and request that started them |
 
 ## Pass 35
 

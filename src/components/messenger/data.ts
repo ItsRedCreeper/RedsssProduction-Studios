@@ -1439,9 +1439,12 @@ export async function fetchServerChannelsWithOverrides(serverId: string) {
   if (error) {
     return { data: null, error };
   }
+  if (overrides.error) {
+    return { data: null, error: { message: overrides.error } };
+  }
   return {
     data: withChannelOverrides(data as ChannelPublicRow[], overrides.map),
-    error: overrides.error ? { message: overrides.error } : null,
+    error: null,
   };
 }
 
@@ -1461,9 +1464,18 @@ export async function fetchChannelWithOverrides(
   if (error || !data) {
     return { data: null, error };
   }
+  if (overrides.error || !overrides.map.has(channelId)) {
+    return {
+      data: null,
+      error: {
+        message:
+          overrides.error ?? "Could not read this channel’s access settings.",
+      },
+    };
+  }
   return {
     data: withChannelOverrides([data as ChannelPublicRow], overrides.map)[0] ?? null,
-    error: overrides.error ? { message: overrides.error } : null,
+    error: null,
   };
 }
 

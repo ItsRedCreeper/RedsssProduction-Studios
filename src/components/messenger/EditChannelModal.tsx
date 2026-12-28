@@ -499,9 +499,14 @@ export function EditChannelModal({
       data.id,
       channel.server_id,
     );
-    onDuplicated(
-      (duplicated.data ?? { ...data, permission_overrides: {} }) as Channel,
-    );
+    if (!duplicated.data) {
+      setError(
+        duplicated.error?.message ??
+          "Channel duplicated, but its access settings could not be read.",
+      );
+      return;
+    }
+    onDuplicated(duplicated.data as Channel);
     onClose();
   }
 

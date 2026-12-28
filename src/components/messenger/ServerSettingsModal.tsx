@@ -316,6 +316,20 @@ export function ServerSettingsModal({
   function bumpCatalog(slice: keyof typeof catalogEpochRef.current) {
     catalogEpochRef.current[slice] += 1;
   }
+
+  async function refreshRolesCatalog() {
+    const supabase = createClient();
+    const { data, error: rolesError } = await supabase
+      .from("roles")
+      .select("*")
+      .eq("server_id", server.id);
+    if (rolesError || !data) return false;
+    const next = [...data].sort(compareRolePositionDesc);
+    bumpCatalog("roles");
+    setRoles(next);
+    onRolesChangedRef.current?.(next);
+    return true;
+  }
   const canEditOverview = isOwner || canManageServer;
   const actorPerms = isOwner
     ? (Object.fromEntries(
@@ -1167,15 +1181,18 @@ export function ServerSettingsModal({
       setError(insertError?.message ?? "Could not create role.");
       return;
     }
-    const bumped = roles.map((role) =>
-      role.position >= newPosition
-        ? { ...role, position: role.position + 1 }
-        : role,
-    );
-    const next = [...bumped, createdRole].sort(compareRolePositionDesc);
-    bumpCatalog("roles");
-    setRoles(next);
-          onRolesChangedRef.current?.(next);
+    const refreshed = await refreshRolesCatalog();
+    if (!refreshed) {
+      const bumped = roles.map((role) =>
+        role.position >= newPosition
+          ? { ...role, position: role.position + 1 }
+          : role,
+      );
+      const next = [...bumped, createdRole].sort(compareRolePositionDesc);
+      bumpCatalog("roles");
+      setRoles(next);
+      onRolesChangedRef.current?.(next);
+    }
     setRoleName("");
     setSelectedRoleId(createdRole.id);
   }
@@ -1260,12 +1277,17 @@ export function ServerSettingsModal({
       JSON.stringify(liveRole.permissions ?? {}) !==
         JSON.stringify(role.permissions ?? {})
     ) {
-      const next = roles
-        .map((item) => (item.id === liveRole.id ? (liveRole as Role) : item))
-        .sort(compareRolePositionDesc);
-      bumpCatalog("roles");
-      setRoles(next);
+      const refreshed = await refreshRolesCatalog();
+      if (!refreshed) {
+        setRoles((prev) => {
+          const next = prev
+            .map((item) => (item.id === liveRole.id ? (liveRole as Role) : item))
+            .sort(compareRolePositionDesc);
           onRolesChangedRef.current?.(next);
+          return next;
+        });
+        bumpCatalog("roles");
+      }
       setError("This role changed. Review it and save again.");
       return;
     }
@@ -1284,12 +1306,17 @@ export function ServerSettingsModal({
       setError(updateError?.message ?? "Could not update role.");
       return;
     }
-    const next = roles
-      .map((item) => (item.id === role.id ? data : item))
-      .sort(compareRolePositionDesc);
-    bumpCatalog("roles");
-    setRoles(next);
-          onRolesChangedRef.current?.(next);
+    const refreshed = await refreshRolesCatalog();
+    if (!refreshed) {
+      setRoles((prev) => {
+        const next = prev
+          .map((item) => (item.id === role.id ? data : item))
+          .sort(compareRolePositionDesc);
+        onRolesChangedRef.current?.(next);
+        return next;
+      });
+      bumpCatalog("roles");
+    }
   }
 
   async function moveRole(roleId: string, direction: -1 | 1) {
@@ -1328,12 +1355,17 @@ export function ServerSettingsModal({
       setError(swapError?.message ?? "Could not reorder roles.");
       return;
     }
-    const byId = new Map(roles.map((role) => [role.id, role]));
-    for (const row of swapped) byId.set(row.id, row);
-    const next = [...byId.values()].sort(compareRolePositionDesc);
-    bumpCatalog("roles");
-    setRoles(next);
-          onRolesChangedRef.current?.(next);
+    const refreshed = await refreshRolesCatalog();
+    if (!refreshed) {
+      setRoles((prev) => {
+        const byId = new Map(prev.map((role) => [role.id, role]));
+        for (const row of swapped) byId.set(row.id, row);
+        const next = [...byId.values()].sort(compareRolePositionDesc);
+        onRolesChangedRef.current?.(next);
+        return next;
+      });
+      bumpCatalog("roles");
+    }
   }
 
   async function deleteRole(roleId: string) {
@@ -1362,10 +1394,15 @@ export function ServerSettingsModal({
       setConfirmRoleId(null);
       return;
     }
-    const next = roles.filter((role) => role.id !== roleId);
-    bumpCatalog("roles");
-    setRoles(next);
-          onRolesChangedRef.current?.(next);
+    const refreshed = await refreshRolesCatalog();
+    if (!refreshed) {
+      setRoles((prev) => {
+        const next = prev.filter((role) => role.id !== roleId);
+        onRolesChangedRef.current?.(next);
+        return next;
+      });
+      bumpCatalog("roles");
+    }
     onMembersChanged((prev) =>
       prev.map((member) => ({
         ...member,
@@ -3541,7 +3578,7 @@ export function ServerSettingsModal({
                               }
                               className="mt-1 block rounded-md border border-[#3f4147] bg-[#111214] px-2 py-1.5 text-sm text-[var(--ms-text)]"
                             >
-                              <option value={1}>60 seconds</option>
+                              <option value={1}>1 minute</option>
                               <option value={5}>5 minutes</option>
                               <option value={10}>10 minutes</option>
                               <option value={60}>1 hour</option>
