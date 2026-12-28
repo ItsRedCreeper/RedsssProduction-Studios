@@ -80,6 +80,9 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-65** | Med | Generate preferred a client Bearer token over the cookie session | Generate uses the cookie session token after `getUser()`, and retries that token on Edge 401/403 |
 | **P36-66** | Med | Username password resets could not be finished at email-only sign-in | Sign-in accepts a username and resolves the account email on the server |
 | **P36-67** | Low | `generate-temp-password` crashed on a JSON `null` body | The Edge Function rejects null, arrays, and non-objects with 400 |
+| **P36-68** | High | Join and restore could leave an unmuted speaker with no published mic | After Speak unlock, join and restore reapply the current mute state so an unmuted mic actually publishes |
+| **P36-69** | High | Voice token mint returned 403 even when the re-read seat was fresh | A fresh re-read seat continues to mint; drop and 403 stay only for a missing or stale seat |
+| **P36-70** | Med | Speak, CONNECT, and VIEW wakes died after a realtime channel error | The permission wake channel remounts on `CHANNEL_ERROR` / `TIMED_OUT` and immediately rechecks permissions |
 
 ## Pass 35
 

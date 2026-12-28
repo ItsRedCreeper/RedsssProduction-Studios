@@ -97,6 +97,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const [hideVoiceChannelChrome, setHideVoiceChannelChrome] = useState(false);
   const [inboundBlockedIds, setInboundBlockedIds] = useState<string[]>([]);
   const [speakLocked, setSpeakLocked] = useState(false);
+  const [speakWakeEpoch, setSpeakWakeEpoch] = useState(0);
   const [muted, setMuted] = useState(false);
   const [deafened, setDeafened] = useState(false);
   const [muteLinked, setMuteLinked] = useState(false);
@@ -148,6 +149,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const speakLockedRef = useRef(false);
   const micLostRef = useRef(false);
   const speakRemintInflightRef = useRef(false);
+  const lastSpeakWakeResubAtRef = useRef(0);
   const sessionConnectInflightRef = useRef(false);
   const listsReadyRef = useRef(false);
   const speakingLocalRef = useRef(false);
@@ -608,6 +610,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           speakLockedRef.current = false;
           setSpeakLocked(false);
           session.setPublishLocked(false);
+          session.setMuted(mutedRef.current);
         }
         return true;
       } catch (error) {
@@ -1964,6 +1967,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           speakLockedRef.current = false;
           setSpeakLocked(false);
           session.setPublishLocked(false);
+          session.setMuted(mutedRef.current);
           if (devicesRef.current.inputDeviceId) {
             void session.setInputDeviceId(devicesRef.current.inputDeviceId);
           }
@@ -2089,7 +2093,16 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
           void enforcePermissions();
         },
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          const now = Date.now();
+          if (now - lastSpeakWakeResubAtRef.current >= 5_000) {
+            lastSpeakWakeResubAtRef.current = now;
+            setSpeakWakeEpoch((n) => n + 1);
+          }
+          void enforcePermissions();
+        }
+      });
     return () => {
       window.clearInterval(timer);
       window.clearInterval(permTimer);
@@ -2098,7 +2111,15 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("focus", onWake);
       void supabase.removeChannel(permChannel);
     };
-  }, [connection, user, leaveVoice, persistFlags, persistMediaFlags, lockSpeakPublish]);
+  }, [
+    connection,
+    user,
+    leaveVoice,
+    persistFlags,
+    persistMediaFlags,
+    lockSpeakPublish,
+    speakWakeEpoch,
+  ]);
 
   // Leave when blocked with a seated LiveKit peer (outgoing or inbound).
   useEffect(() => {

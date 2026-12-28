@@ -154,8 +154,8 @@ export async function POST(request: Request) {
         !seatStampIsFresh(latestSeat.updated_at, VOICE_STALE_AFTER_MS)
       ) {
         await dropLiveKitParticipant(voiceRoomName(channel.id), user.id);
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
     canPublish = canSpeak === true;
   } else {
