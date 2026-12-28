@@ -1124,13 +1124,14 @@ export async function removeUploadedAttachments(paths: string[]) {
 /** Re-sign legacy public attachment URLs after the bucket was made private. */
 export async function resolveAttachmentUrl(url: string) {
   if (!url) return url;
+  if (url.startsWith("blob:")) return url;
   const marker = "/message-attachments/";
   const idx = url.indexOf(marker);
-  if (idx === -1) return url;
+  if (idx === -1) return "";
   const path = decodeURIComponent(
     url.slice(idx + marker.length).split("?")[0] ?? "",
   );
-  if (!path) return url;
+  if (!path) return "";
   const supabase = createClient();
   const { data } = await supabase.storage
     .from("message-attachments")

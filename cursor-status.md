@@ -94,6 +94,8 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-79** | Med | Failed thread loads stalled `?msg=` jumps | Thread loads retry once, then jumps and deep links stop waiting and show the error |
 | **P36-80** | Med | Voice unread notification clicks never opened chat | Server unread clicks open the channel with `?chat=1`, which opens voice chat |
 | **P36-81** | Low | Thread search extras aborted when both queries failed | Dual query errors stay partial, and the older-thread page scan still runs |
+| **P36-82** | High | Moderators could still read a blocked or ignored author's channel message, but legacy attachment signing, preview, and reuse hid the media | Legacy reads, preview signing, and channel reuse use `viewer_can_read_channel_author` |
+| **P36-83** | Low | Chat still loaded stored attachment URLs that were not `message-attachments` objects | Only project `message-attachments` paths and `blob:` previews resolve, and the two leftover fake public URLs were cleared |
 
 ## Pass 35
 
