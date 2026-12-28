@@ -3843,6 +3843,9 @@ export function MessengerShell({
         routeServerRef.current !== serverId ||
         chromeSeq !== previewChromeSeqRef.current
       ) {
+        if (!cancelled && routeServerRef.current === serverId) {
+          setLoadingChannels(false);
+        }
         return;
       }
       if (previewError || !preview) {
@@ -3899,6 +3902,9 @@ export function MessengerShell({
         routeServerRef.current !== serverId ||
         chromeSeq !== previewChromeSeqRef.current
       ) {
+        if (!cancelled && routeServerRef.current === serverId) {
+          setLoadingChannels(false);
+        }
         return;
       }
       if (tagProfiles.length > 0) {
@@ -5732,7 +5738,8 @@ export function MessengerShell({
         .filter((message) => message.message_kind === "poll")
         .map((message) => message.id);
       if (pollIds.length > 0) {
-        const votes = await loadPublicPollVotes(pollIds);
+        let votes = await loadPublicPollVotes(pollIds);
+        if (!votes) votes = await loadPublicPollVotes(pollIds);
         if (
           !stillCurrent() ||
           historySeq !== previewHistorySeqRef.current ||
@@ -6900,6 +6907,9 @@ export function MessengerShell({
           setMembers([]);
           setMessages([]);
           setReactions([]);
+          setLoadedServerId(serverId);
+          setThreadsReadyFor(serverId);
+          setLoadingChannels(false);
           return;
         }
       }
@@ -6956,6 +6966,9 @@ export function MessengerShell({
         for (const channel of preview.channels) next[channel.id] = serverId;
         return next;
       });
+      setLoadedServerId(serverId);
+      setThreadsReadyFor(serverId);
+      setLoadingChannels(false);
       const openId = activeChannelRef.current;
       if (openId && !preview.channels.some((channel) => channel.id === openId)) {
         const next = preview.channels[0];
@@ -7119,7 +7132,8 @@ export function MessengerShell({
         .filter((message) => message.message_kind === "poll")
         .map((message) => message.id);
       if (pollIds.length > 0) {
-        const votes = await loadPublicPollVotes(pollIds);
+        let votes = await loadPublicPollVotes(pollIds);
+        if (!votes) votes = await loadPublicPollVotes(pollIds);
         if (!votes) return;
         if (
           !cancelled &&

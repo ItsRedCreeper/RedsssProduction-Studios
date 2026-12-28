@@ -114,6 +114,9 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-99** | High | Client `force_reclaim` could kick a live 1:1 peer | Session ensure only reclaims stale seats; ghost seats drop only after LiveKit shows the peer is gone |
 | **P36-100** | High | DM Join never reverse-rang a ghost 1:1 seat | Join uses the same leave, LiveKit reclaim, and ring retry as Start, and a one-seat 1:1 keeps Start |
 | **P36-101** | High | Declining a recovered ghost ring blocked reverse Start | Decline reclaims a 1:1 seat that is gone from LiveKit so Start can ring again |
+| **P36-102** | High | Discover preview could stick on Loading if the poll or reconnect won the first chrome load | Every successful preview chrome apply marks the server loaded, and a definitive poll miss leaves Loading |
+| **P36-103** | Med | Preview poll votes skipped retry on first load and the 8s poll | Those tally reads retry once and keep the previous snapshot if both attempts fail |
+| **P36-104** | Low | A successful Discover stats refresh could clear a failed list or membership error | Stats refresh clears only stats errors, and list or membership errors stay until those reads succeed |
 
 ## Pass 35
 

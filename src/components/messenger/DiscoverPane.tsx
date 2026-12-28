@@ -66,6 +66,8 @@ export function DiscoverPane({
     let loadRequest = 0;
     let statsRequest = 0;
     let statsTimer: number | null = null;
+    let listError: string | null = null;
+    let statsError: string | null = null;
     setMembershipReady(false);
 
     async function refreshStats() {
@@ -73,10 +75,12 @@ export function DiscoverPane({
       const statsRes = await supabase.rpc("discover_server_stats");
       if (cancelled || requestId !== statsRequest) return;
       if (statsRes.error) {
-        setError(statsRes.error.message);
+        statsError = statsRes.error.message;
+        setError(listError ?? statsError);
         return;
       }
-      setError(null);
+      statsError = null;
+      setError(listError);
       const nextStats: Record<string, ServerStats> = {};
       for (const row of statsRes.data ?? []) {
         nextStats[row.server_id] = {
@@ -110,18 +114,23 @@ export function DiscoverPane({
       if (cancelled || requestId !== loadRequest) return;
 
       if (publicRes.error) {
-        setError(publicRes.error.message);
+        listError = publicRes.error.message;
+        setError(listError);
       } else {
         setServers(publicRes.data ?? []);
       }
 
       if (membershipRes.error) {
-        setError(membershipRes.error.message);
+        listError = membershipRes.error.message;
+        setError(listError);
       } else {
         setMemberIds((membershipRes.data ?? []).map((row) => row.server_id));
         setMembershipReady(true);
       }
-      if (!publicRes.error && !membershipRes.error) setError(null);
+      if (!publicRes.error && !membershipRes.error) {
+        listError = null;
+        setError(statsError);
+      }
       await refreshStats();
       if (!cancelled && requestId === loadRequest) setLoading(false);
     }
