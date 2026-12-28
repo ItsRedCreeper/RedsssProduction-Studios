@@ -41,6 +41,15 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-26** | High | Opening a thread cleared inbox rows before the thread loaded | Thread mark-read waits until that thread's messages load successfully |
 | **P36-27** | Med | Role preview could not open threads from starters | View-as keeps Open Thread on existing starters and still hides Create Thread |
 | **P36-28** | Med | Threads could not be archived, unarchived, or renamed in the UI | The thread creator and Manage Messages can rename, archive, and unarchive from the thread header |
+| **P36-29** | High | Mini thread remount unlocked an in-flight send | Post-remount `?thread=` restore keeps the module-level send lock and does not treat that restore as a chat switch |
+| **P36-30** | High | Remounted mini dropped a failed or aborted send | When an in-flight mini send settles unsuccessfully, the live composer reapplies the cached draft, files, and reply if it is still empty |
+| **P36-31** | High | A successful mini send could leave a remounted composer stuck on Sending | Success deletes the in-flight send before notifying the cache |
+| **P36-32** | High | Opening full messenger during a mini send could duplicate the message | The page shell honors the same in-flight send lock as mini |
+| **P36-33** | Med | Late GIF/sticker picks after mini remount used a stale shell snapshot | Late picks merge into the live mini cache, and scope restore reads that cache |
+| **P36-34** | Med | A failed send after leaving the chat dropped the reply target | Failed sends write `replyTo` / `replyPing` back onto the send scope, including after a chat switch |
+| **P36-35** | Med | Reply on a main-channel thread hit leaked onto the main composer | Opening a thread for reply stashes the target on the thread scope and applies it after that composer is active |
+| **P36-36** | Med | Mini cache notify relocked Sending on the wrong chat | Sending stays locked only while the open composer matches the in-flight scope |
+| **P36-37** | Low | DM Reply did not reset the ping toggle | Starting a DM reply turns ping back on, matching channel reply |
 
 ## Pass 35
 
