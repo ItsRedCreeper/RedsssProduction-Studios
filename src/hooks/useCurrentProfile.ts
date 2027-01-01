@@ -57,7 +57,7 @@ async function fetchProfile(userId: string) {
   const generation = ++profileFetchGen;
   profileInflight = (async () => {
     const supabase = createClient();
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("profiles")
       .select(
         "id, username, avatar_url, created_at, bio, banner_url, banner_color, profile_tags",
@@ -65,6 +65,16 @@ async function fetchProfile(userId: string) {
       .eq("id", userId)
       .maybeSingle();
     if (snapshot.user?.id !== userId || generation !== profileFetchGen) return;
+    if (error) {
+      // A failed profile read must not hide the signed-in account chip.
+      if (snapshot.profile?.id === userId) {
+        setSnapshot({ ...snapshot, loading: false });
+      }
+      window.setTimeout(() => {
+        if (snapshot.user?.id === userId) void fetchProfile(userId);
+      }, 800);
+      return;
+    }
     if (!data) {
       setSnapshot({ ...snapshot, profile: null, loading: false });
       return;

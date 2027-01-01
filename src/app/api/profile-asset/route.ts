@@ -51,6 +51,23 @@ function sniffStaticImage(bytes: Uint8Array) {
   return null;
 }
 
+const GOOGLE_AVATAR =
+  /^https:\/\/[a-z0-9.-]+\.googleusercontent\.com\/[^\s]+$/i;
+
+function parseGoogleAvatar(src: string) {
+  if (!GOOGLE_AVATAR.test(src)) return null;
+  try {
+    const url = new URL(src);
+    if (url.protocol !== "https:") return null;
+    if (!url.hostname.toLowerCase().endsWith(".googleusercontent.com")) {
+      return null;
+    }
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
 function parseProfileAsset(src: string) {
   const base = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   if (!base) return null;
@@ -90,22 +107,39 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Missing src" }, { status: 400 });
   }
   const path = parseProfileAsset(src);
-  if (!path) {
+  const googleSrc = path ? null : parseGoogleAvatar(src);
+  if (!path && !googleSrc) {
     return NextResponse.json({ error: "Invalid asset" }, { status: 400 });
   }
   const user = await requireUser();
   if (!user) {
     return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   }
-  if (!hasAdminClient()) {
-    return NextResponse.json({ error: "Asset unavailable" }, { status: 503 });
+  let bytes: Uint8Array;
+  if (googleSrc) {
+    const remote = await fetch(googleSrc, { redirect: "follow" });
+    if (!remote.ok) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
+    const finalHost = new URL(remote.url).hostname.toLowerCase();
+    if (!finalHost.endsWith(".googleusercontent.com")) {
+      return NextResponse.json({ error: "Invalid asset" }, { status: 400 });
+    }
+    bytes = new Uint8Array(await remote.arrayBuffer());
+    if (bytes.byteLength > PROFILE_ASSET_MAX_BYTES) {
+      return NextResponse.json({ error: "Image is too large." }, { status: 400 });
+    }
+  } else {
+    if (!hasAdminClient()) {
+      return NextResponse.json({ error: "Asset unavailable" }, { status: 503 });
+    }
+    const admin = createAdminClient();
+    const file = await admin.storage.from("profile-assets").download(path!);
+    if (file.error || !file.data) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
+    bytes = new Uint8Array(await file.data.arrayBuffer());
   }
-  const admin = createAdminClient();
-  const file = await admin.storage.from("profile-assets").download(path);
-  if (file.error || !file.data) {
-    return NextResponse.json({ error: "Not found" }, { status: 404 });
-  }
-  const bytes = new Uint8Array(await file.data.arrayBuffer());
   if (isGifBytes(bytes)) {
     return NextResponse.json({ error: "GIFs aren't allowed here." }, { status: 415 });
   }
@@ -113,7 +147,7 @@ export async function GET(request: Request) {
   if (!sniffed) {
     return NextResponse.json({ error: "Unsupported image" }, { status: 415 });
   }
-  return new NextResponse(bytes, {
+  return new NextResponse(Buffer.from(bytes), {
     headers: {
       "Content-Type": sniffed,
       "Cache-Control": "private, max-age=60",

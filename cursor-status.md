@@ -163,6 +163,13 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-148** | High | A transient first preview chrome miss showed Preview unavailable | First-open transient misses stay on Loading; unavailable is only for a definitive preview miss |
 | **P36-149** | High | Moderators could not forward a blocked or ignored author's channel message | Channel forwards use the same Manage Messages read rule as history |
 | **P36-150** | High | Moderators could not sign a blocked or ignored uploader's forwarded attachment | Channel forwards can sign those files when the viewer can read the forwarded row |
+| **P36-151** | High | SQL reserved usernames still accepted small-cap lookalikes | The SQL skeleton maps the same small-cap letters as the client |
+| **P36-152** | High | SQL still allowed U+FFA0 in usernames | Hidden-character checks now reject halfwidth Hangul filler |
+| **P36-153** | High | Google avatar URLs skipped GIF byte checks | Google avatars are proxied through the GIF-rejecting fetcher, and later writes must use uploaded profile assets |
+| **P36-154** | High | A failed current-profile read cleared the signed-in profile | Profile-row errors keep the last good profile and retry |
+| **P36-155** | Med | Profile cards treated a failed profiles read as a missing user | Card opens retry failed reads and keep any already-open card |
+| **P36-156** | Med | Mutual friend and server load failures painted empty lists | Failed mutual reads retry and do not publish empty lists |
+| **P36-157** | Med | Switching profiles from a mini big profile left the mini panel | Later profile opens keep the current mini root |
 
 ## Pass 35
 

@@ -187,16 +187,17 @@ function presenceFromFallback(
 async function fetchProfile(
   userId: string,
   fallback?: PresenceFallback | null,
-): Promise<FriendProfile | null> {
+): Promise<{ profile: FriendProfile | null; error: string | null }> {
   const supabase = createClient();
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("profiles")
     .select(
       "id, username, avatar_url, bio, banner_url, banner_color, created_at, profile_tags",
     )
     .eq("id", userId)
     .maybeSingle();
-  if (!data) return null;
+  if (error) return { profile: null, error: error.message };
+  if (!data) return { profile: null, error: null };
   const loaded = await loadProfilePresenceResult([userId]);
   // A failed presence read must not rewrite a known card, especially self, as Invisible.
   const presence =
@@ -204,21 +205,41 @@ async function fetchProfile(
       ? presenceFromFallback(fallback)
       : presenceOrOffline(loaded.map, userId);
   return {
-    id: data.id,
-    username: data.username,
-    avatar_url: data.avatar_url,
-    status: presence.status,
-    status_text: presence.status_text,
-    last_seen_at: presence.last_seen_at,
-    manual_status: presence.manual_status,
-    manual_status_expires_at: presence.manual_status_expires_at,
-    status_text_expires_at: presence.status_text_expires_at,
-    bio: data.bio,
-    banner_url: data.banner_url,
-    banner_color: data.banner_color,
-    created_at: data.created_at,
-    profile_tags: normalizeProfileTags(data.profile_tags),
+    profile: {
+      id: data.id,
+      username: data.username,
+      avatar_url: data.avatar_url,
+      status: presence.status,
+      status_text: presence.status_text,
+      last_seen_at: presence.last_seen_at,
+      manual_status: presence.manual_status,
+      manual_status_expires_at: presence.manual_status_expires_at,
+      status_text_expires_at: presence.status_text_expires_at,
+      bio: data.bio,
+      banner_url: data.banner_url,
+      banner_color: data.banner_color,
+      created_at: data.created_at,
+      profile_tags: normalizeProfileTags(data.profile_tags),
+    },
+    error: null,
   };
+}
+
+async function loadProfileWithRetry(
+  userId: string,
+  fallback?: PresenceFallback | null,
+) {
+  let loaded = await fetchProfile(userId, fallback);
+  if (loaded.error) loaded = await fetchProfile(userId, fallback);
+  return loaded;
+}
+
+async function loadMutualsWithRetry(userId: string) {
+  let friendsResult = await loadMutualFriends(userId);
+  let serversResult = await loadMutualServers(userId);
+  if (friendsResult.error) friendsResult = await loadMutualFriends(userId);
+  if (serversResult.error) serversResult = await loadMutualServers(userId);
+  return { friendsResult, serversResult };
 }
 
 export function ProfileProvider({ children }: { children: ReactNode }) {
@@ -526,6 +547,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         ]);
       if (cancelled) return;
       if (friendship.error) return;
+      if (friendsResult.error || serversResult.error) return;
       if (kind === "small") {
         setSmall((prev) => {
           if (!prev || prev.profile.id !== profileId) return prev;
@@ -639,8 +661,9 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         const previous =
           (small?.profile.id === id ? small.profile : null) ??
           (big?.profile.id === id ? big.profile : null);
-        const next = await fetchProfile(id, previous);
-        if (cancelled || !next) continue;
+        const loaded = await loadProfileWithRetry(id, previous);
+        const next = loaded.profile;
+        if (cancelled || loaded.error || !next) continue;
         setSmall((prev) =>
           prev && prev.profile.id === id
             ? { ...prev, profile: { ...prev.profile, ...next } }
@@ -905,8 +928,8 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       const isSelf = !!user && user.id === userId;
 
       // Load everything before opening so the card appears as one finished piece.
-      const [profile, blockedByResult, ignoreResult] = await Promise.all([
-        fetchProfile(userId, isSelf ? current : null),
+      const [loadedProfile, blockedByResult, ignoreResult] = await Promise.all([
+        loadProfileWithRetry(userId, isSelf ? current : null),
         isSelf
           ? Promise.resolve({ blockedByThem: false, error: null as string | null })
           : loadProfileBlockedBy(userId),
@@ -919,21 +942,28 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
                 error: error?.message ?? null,
               })),
       ]);
-      if (!profile) return;
+      if (loadedProfile.error || !loadedProfile.profile) return;
+      const profile = loadedProfile.profile;
       // A transport error is not a block. Leave the previous card closed.
       if (!isSelf && (blockedByResult.error || ignoreResult.error)) return;
 
       const restricted = blockedByResult.blockedByThem;
-      const emptyFriends = { friends: [] as MutualFriend[] };
-      const emptyServers = { servers: [] as MutualServer[] };
+      const emptyFriends = {
+        friends: [] as MutualFriend[],
+        error: null as string | null,
+      };
+      const emptyServers = {
+        servers: [] as MutualServer[],
+        error: null as string | null,
+      };
 
-      const [friendsResult, serversResult, friendship] = await Promise.all([
+      const [mutuals, friendship] = await Promise.all([
         isSelf || restricted
-          ? Promise.resolve(emptyFriends)
-          : loadMutualFriends(userId),
-        isSelf || restricted
-          ? Promise.resolve(emptyServers)
-          : loadMutualServers(userId),
+          ? Promise.resolve({
+              friendsResult: emptyFriends,
+              serversResult: emptyServers,
+            })
+          : loadMutualsWithRetry(userId),
         isSelf || restricted
           ? Promise.resolve({
               status: "none" as const,
@@ -942,9 +972,11 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
             })
           : loadFriendshipWith(userId),
       ]);
+      const { friendsResult, serversResult } = mutuals;
 
       if (reqId !== openReqRef.current) return;
       if (friendship.error) return;
+      if (friendsResult.error || serversResult.error) return;
       const pos = clampCardPosition(anchorRect);
       setSmall({
         profile,
@@ -970,8 +1002,8 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   ) => {
     const reqId = ++openReqRef.current;
     const isSelf = !!user && user.id === userId;
-    const [profile, blockedByResult, ignoreResult] = await Promise.all([
-      fetchProfile(userId, isSelf ? current : null),
+    const [loadedProfile, blockedByResult, ignoreResult] = await Promise.all([
+      loadProfileWithRetry(userId, isSelf ? current : null),
       isSelf
         ? Promise.resolve({ blockedByThem: false, error: null as string | null })
         : loadProfileBlockedBy(userId),
@@ -984,22 +1016,35 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
               error: error?.message ?? null,
             })),
     ]);
-    if (!profile || reqId !== openReqRef.current) return;
+    if (
+      loadedProfile.error ||
+      !loadedProfile.profile ||
+      reqId !== openReqRef.current
+    ) {
+      return;
+    }
+    const profile = loadedProfile.profile;
     // A transport error is not a block. Do not paint the blocked-you profile.
     if (!isSelf && (blockedByResult.error || ignoreResult.error)) return;
 
     const restricted = blockedByResult.blockedByThem;
-    const emptyFriends = { friends: [] as MutualFriend[] };
-    const emptyServers = { servers: [] as MutualServer[] };
+    const emptyFriends = {
+      friends: [] as MutualFriend[],
+      error: null as string | null,
+    };
+    const emptyServers = {
+      servers: [] as MutualServer[],
+      error: null as string | null,
+    };
 
-    const [friendsResult, serversResult, friendship, sinceResult] =
+    const [mutuals, friendship, sinceResult] =
       await Promise.all([
         isSelf || restricted
-          ? Promise.resolve(emptyFriends)
-          : loadMutualFriends(userId),
-        isSelf || restricted
-          ? Promise.resolve(emptyServers)
-          : loadMutualServers(userId),
+          ? Promise.resolve({
+              friendsResult: emptyFriends,
+              serversResult: emptyServers,
+            })
+          : loadMutualsWithRetry(userId),
         isSelf || restricted
           ? Promise.resolve({
               status: "none" as const,
@@ -1011,10 +1056,14 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           ? Promise.resolve({ friendsSince: null as string | null })
           : loadFriendsSince(userId),
       ]);
+    const { friendsResult, serversResult } = mutuals;
 
     if (reqId !== openReqRef.current) return;
     if (friendship.error) return;
-    const miniRoot = liveMiniRoot(small?.miniRoot);
+    if (friendsResult.error || serversResult.error) return;
+    const miniRoot = liveMiniRoot(
+      small?.miniRoot ?? overlayMiniRootRef.current,
+    );
     overlayMiniRootRef.current = miniRoot;
     setSmall(null);
     setBigFocus(focus);
@@ -1038,7 +1087,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     const profile =
       big?.profile.id === user.id
         ? big.profile
-        : (await fetchProfile(user.id, current)) ??
+        : (await loadProfileWithRetry(user.id, current)).profile ??
           (current
             ? {
                 id: current.id,
