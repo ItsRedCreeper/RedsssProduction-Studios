@@ -1356,6 +1356,11 @@ export function MessengerShell({
     !!activeThread &&
     !activeThread.isGroup &&
     isIgnored(activeThread.otherUserId);
+  const dmInboundIgnored =
+    !!activeThread &&
+    !activeThread.isGroup &&
+    inboundReady &&
+    inboundIgnoredIds.includes(activeThread.otherUserId);
   /** null = still checking; never paint peer messages until resolved. */
   const [dmBlockedByThem, setDmBlockedByThem] = useState<boolean | null>(null);
   const dmBlockedByThemRequest = useRef(0);
@@ -1374,6 +1379,9 @@ export function MessengerShell({
       if (isBlocked(userId) || isIgnored(userId)) return true;
       if (!inboundReady && userId !== user?.id) return true;
       if (inboundBlockedIds.includes(userId)) return true;
+      if (dmOtherId && userId === dmOtherId && inboundIgnoredIds.includes(userId)) {
+        return true;
+      }
       if (!dmOtherId || userId !== dmOtherId) return false;
       // While the blocked-by or ignored-by check is in flight, treat peer content as hidden.
       return dmBlockedByThem !== false || dmIgnoredByThem !== false;
@@ -1383,6 +1391,7 @@ export function MessengerShell({
       isBlocked,
       isIgnored,
       inboundBlockedIds,
+      inboundIgnoredIds,
       inboundReady,
       relationListsReady,
       user?.id,
@@ -1408,7 +1417,7 @@ export function MessengerShell({
     dmMode &&
     !!activeThread &&
     !activeThread.isGroup &&
-    (dmIgnored || dmIgnoredByThem !== false);
+    (dmIgnored || dmInboundIgnored || dmIgnoredByThem !== false);
   const dmConversationUnavailable =
     dmInboxPending || dmThreadMissing || dmPeerHidden || dmIgnoreLocked;
   const dmConversationUnavailableRef = useRef(dmConversationUnavailable);
@@ -2336,10 +2345,11 @@ export function MessengerShell({
   }, [dmMode, dmOtherId, user, isIgnored]);
 
   useEffect(() => {
-    if (!dmMode || !dmOtherId || dmIgnoredByThem !== true) return;
+    if (!dmMode || !dmOtherId) return;
+    if (!dmInboundIgnored && dmIgnoredByThem !== true) return;
     setError("This conversation isn't accepting messages.");
     navigate(messengerHomePath(), "replace");
-  }, [dmMode, dmOtherId, dmIgnoredByThem, navigate]);
+  }, [dmMode, dmOtherId, dmInboundIgnored, dmIgnoredByThem, navigate]);
 
   useEffect(() => {
     if (!dmMode || !dmOtherId || dmBlocked || dmIgnored || !user) {
@@ -3381,6 +3391,11 @@ export function MessengerShell({
         navigate(messengerHomePath(), "replace");
         return;
       }
+      if (inboundIgnoredIdsRef.current.includes(otherId)) {
+        setError("This conversation isn't accepting messages.");
+        navigate(messengerHomePath(), "replace");
+        return;
+      }
       const { blockedByThem } = await loadIsBlockedBy(otherId);
       if (cancelled) return;
       if (blockedByThem) {
@@ -3419,6 +3434,7 @@ export function MessengerShell({
     unhideOwnDm,
     relationListsReady,
     inboundReady,
+    inboundIgnoredIds,
   ]);
 
   useEffect(() => {
@@ -3482,6 +3498,11 @@ export function MessengerShell({
             navigate(messengerHomePath(), "replace");
             return;
           }
+          if (inboundIgnoredIdsRef.current.includes(otherId)) {
+            setError("This conversation isn't accepting messages.");
+            navigate(messengerHomePath(), "replace");
+            return;
+          }
           const { blockedByThem } = await loadIsBlockedBy(otherId);
           if (cancelled) return;
           if (blockedByThem) {
@@ -3512,7 +3533,7 @@ export function MessengerShell({
     return () => {
       cancelled = true;
     };
-  }, [user, dmParam, pane, openDm, navigate, isBlocked, isIgnored, unhideOwnDm, relationListsReady, inboundReady]);
+  }, [user, dmParam, pane, openDm, navigate, isBlocked, isIgnored, unhideOwnDm, relationListsReady, inboundReady, inboundIgnoredIds]);
 
   useEffect(() => {
     if (!user || !dmMode || !activeConversationId || !dmThreadsReady) {
@@ -12332,6 +12353,10 @@ export function MessengerShell({
       setError("Unignore them to message them.");
       return;
     }
+    if (otherId && inboundIgnoredIdsRef.current.includes(otherId)) {
+      setError("This conversation isn't accepting messages.");
+      return;
+    }
     const replyAtLock = replyToRef.current;
     const pingAtLock = replyPingRef.current;
     let lockId = ++sendLock.current;
@@ -13063,6 +13088,7 @@ export function MessengerShell({
     if (
       dmBlocked ||
       dmIgnored ||
+      dmInboundIgnored ||
       (!activeThread?.isGroup &&
         (dmIgnoredByThem !== false || dmBlockedByThem !== false))
     ) {
@@ -13402,6 +13428,7 @@ export function MessengerShell({
       (dmRelationPending ||
         dmBlocked ||
         dmIgnored ||
+        dmInboundIgnored ||
         dmBlockedByThem !== false ||
         dmIgnoredByThem !== false)
     ) {
@@ -13507,6 +13534,7 @@ export function MessengerShell({
       !activeThread?.isGroup &&
       (dmBlocked ||
         dmIgnored ||
+        dmInboundIgnored ||
         dmBlockedByThem !== false ||
         dmIgnoredByThem !== false)
     ) {
@@ -15211,6 +15239,7 @@ export function MessengerShell({
               !channelPending &&
               !!activeThread &&
               !dmBlocked &&
+              !dmInboundIgnored &&
               !dmRelationPending &&
               dmBlockedByThem === false &&
               dmIgnoredByThem === false &&
@@ -15224,6 +15253,7 @@ export function MessengerShell({
             joinCallAvailable={
               !!activeConversationId &&
               !dmBlocked &&
+              !dmInboundIgnored &&
               !dmRelationPending &&
               dmBlockedByThem === false &&
               dmIgnoredByThem === false &&
@@ -15277,6 +15307,7 @@ export function MessengerShell({
               activeThread &&
               activeConversationId &&
               !dmBlocked &&
+              !dmInboundIgnored &&
               !dmRelationPending &&
               dmBlockedByThem === false &&
               (activeThread.isGroup || dmIgnoredByThem === false) &&
@@ -15309,6 +15340,7 @@ export function MessengerShell({
               activeThread &&
               activeConversationId &&
               !dmBlocked &&
+              !dmInboundIgnored &&
               dmBlockedByThem === false &&
               (activeThread.isGroup || dmIgnoredByThem === false)
                 ? () =>
@@ -15545,6 +15577,7 @@ export function MessengerShell({
                 (!activeThread?.isGroup &&
                   (dmBlocked ||
                     dmIgnored ||
+                    dmInboundIgnored ||
                     dmBlockedByThem !== false ||
                     dmIgnoredByThem !== false))
               }
@@ -15571,6 +15604,7 @@ export function MessengerShell({
                 (!activeThread?.isGroup &&
                   (dmBlocked ||
                     dmIgnored ||
+                    dmInboundIgnored ||
                     dmBlockedByThem !== false ||
                     dmIgnoredByThem !== false))
                   ? undefined
@@ -15891,7 +15925,7 @@ export function MessengerShell({
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
                 You ignored this user. Unignore them to send messages.
               </div>
-            ) : dmMode && dmIgnoredByThem === true ? (
+            ) : dmMode && (dmInboundIgnored || dmIgnoredByThem === true) ? (
               <div className="border-t border-[var(--ms-border)] bg-[var(--ms-sidebar)] px-4 py-3 text-sm text-[#b5bac1]">
                 This user isn&apos;t accepting messages from you.
               </div>

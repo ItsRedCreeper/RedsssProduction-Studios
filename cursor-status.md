@@ -173,6 +173,7 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-158** | High | Full messenger never wrote the mini composer cache | Page sends clear the shared cache, and page unmount snapshots drafts, files, and replies |
 | **P36-159** | High | Mini overlays were sized to the viewport and clipped inside the panel | Contained mini dialogs size to the panel, Settings stacks from panel width, and Server Settings crop stays in the mini root |
 | **P36-160** | High | Mini Escape could bind to host-page focus, so minimize did not pause it | Mini overlay Escape entries bind to the overlay's mini root instead of current focus |
+| **P36-161** | High | An open 1:1 stayed readable after the inbound-ignore list updated | A ready inbound-ignore hit locks the 1:1, hides peer messages, and sends the viewer Home |
 
 ## Pass 35
 
