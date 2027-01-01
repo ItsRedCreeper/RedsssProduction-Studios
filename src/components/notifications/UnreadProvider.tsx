@@ -191,6 +191,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   const { inboundIgnoredIds, inboundIgnoreReady } = useInboundIgnoredUsers();
   const inboundIgnoredKey = inboundIgnoredIds.join(",");
   const [loading, setLoading] = useState(true);
+  const inboxLoadedOnceRef = useRef(false);
   const [feedEpoch, setFeedEpoch] = useState(0);
   const lastFeedResubscribeAt = useRef(0);
   const feedResubTimer = useRef<number | null>(null);
@@ -229,6 +230,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       setNotifications([]);
       setChannels([]);
       setDms([]);
+      inboxLoadedOnceRef.current = false;
       setLoading(false);
       return;
     }
@@ -267,7 +269,12 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     ]);
     if (requestId !== refreshRequestRef.current) return;
     if (blocked.error || ignored.error || inbound.error || inboundIgnored.error) {
-      setLoading(false);
+      if (!inboxLoadedOnceRef.current) setLoading(true);
+      else setLoading(false);
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
+      refreshTimer.current = setTimeout(() => {
+        void refresh();
+      }, 1000);
       return;
     }
     const inboundIgnoredIds = new Set(
@@ -318,7 +325,13 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       if (!conversationId) return true;
       return groupConversationIds.has(conversationId);
     });
-    if (!notifs.error) {
+    if (notifs.error) {
+      if (!inboxLoadedOnceRef.current) setLoading(true);
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
+      refreshTimer.current = setTimeout(() => {
+        void refresh();
+      }, 1000);
+    } else {
       const filteredNotifs = nextNotifs.filter((item) => {
         const meta = item.meta ?? {};
         const threadId =
@@ -352,6 +365,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       );
       if (requestId !== refreshRequestRef.current) return;
       setNotifications(visibleNotifs);
+      inboxLoadedOnceRef.current = true;
     }
     let raw = summary.data as UnreadSummary | string | null;
     if (typeof raw === "string") {
@@ -834,9 +848,10 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
 
   const markAllNotificationsRead = useCallback(async (extraChannelIds?: string[]) => {
     if (!user) return;
-    setNotifications([]);
+    const cutoff = new Date().toISOString();
+    setNotifications((prev) => prev.filter((item) => item.created_at > cutoff));
     // Also clear message unread by advancing reads to max(now, latest_at) for all unread channels/dms
-    let now = new Date().toISOString();
+    let now = cutoff;
     for (const c of channels) {
       if (c.latest_at && c.latest_at > now) now = c.latest_at;
     }
@@ -887,7 +902,11 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     }
     publishReadSync({ type: "mark-all", at: now, channelIds, dmIds });
     const supabase = createClient();
-    await supabase.from("notifications").delete().eq("user_id", user.id);
+    await supabase
+      .from("notifications")
+      .delete()
+      .eq("user_id", user.id)
+      .lte("created_at", cutoff);
     void refresh();
   }, [user, channels, dms, refresh]);
 

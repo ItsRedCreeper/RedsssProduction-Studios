@@ -190,6 +190,10 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-175** | High | Big profiles could lose or inherit the wrong mini root | Profile switches keep the current overlay root, and host opens stay on the host page |
 | **P36-176** | High | Phone Server Settings Tab trapping included hidden panes | Focus traps skip hidden, `display: none`, and zero-size nodes, while keeping visible fixed controls |
 | **P36-177** | Med | Mini emoji detail cards portaled onto the host page | Emoji hover and detail cards portal into the mini root and clamp against the panel |
+| **P36-178** | High | DM auto-mark could clear unread before history loaded | DM auto-mark waits until that conversation's history load succeeds |
+| **P36-179** | High | Mark all could delete pings that arrived during the write | Mark-all deletes only notifications at or before the cutoff captured before the write |
+| **P36-180** | High | DM mention notify still pinged tokens inside URLs | DM mention scan holds URLs before looking for mention tokens |
+| **P36-181** | Med | A failed notification inbox load looked like you were caught up | Failed inbox loads keep the last good list, retry, and stay unready until a successful load |
 
 ## Pass 35
 

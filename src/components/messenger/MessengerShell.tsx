@@ -1088,6 +1088,9 @@ export function MessengerShell({
   const [channelMessagesLoadedFor, setChannelMessagesLoadedFor] = useState<
     string | null
   >(null);
+  const [dmMessagesLoadedFor, setDmMessagesLoadedFor] = useState<string | null>(
+    null,
+  );
   const [channelThreads, setChannelThreads] = useState<
     import("@/components/messenger/types").ChannelThread[]
   >([]);
@@ -6616,6 +6619,7 @@ export function MessengerShell({
     if (!activeConversationId) {
       setDmMessages([]);
       setReactions([]);
+      setDmMessagesLoadedFor(null);
       return;
     }
     if (dmConversationUnavailable) {
@@ -6623,8 +6627,10 @@ export function MessengerShell({
       setReactions([]);
       setDmHasMore(false);
       setLoadingDmMessages(false);
+      setDmMessagesLoadedFor(null);
       return;
     }
+    setDmMessagesLoadedFor(null);
     const conversationId = activeConversationId;
     const requestId = ++dmMessagesRequest.current;
     const supabase = createClient();
@@ -6753,6 +6759,7 @@ export function MessengerShell({
         );
       }
       setDmHasMore(data.length >= CHANNEL_MESSAGE_PAGE_SIZE);
+      setDmMessagesLoadedFor(conversationId);
       setLoadingDmMessages(false);
     }
 
@@ -10445,6 +10452,9 @@ export function MessengerShell({
       return;
     }
     if (dmConversationUnavailable || dmRelationPending || miniMinimized) return;
+    if (loadingDmMessages || dmMessagesLoadedFor !== activeConversationId) {
+      return;
+    }
     const conversationId = activeConversationId;
     const at = activeDmLatestAt;
     const timer = window.setTimeout(() => {
@@ -10468,6 +10478,8 @@ export function MessengerShell({
     dmConversationUnavailable,
     dmRelationPending,
     miniMinimized,
+    loadingDmMessages,
+    dmMessagesLoadedFor,
     unreadFeed?.notifications,
     unreadFeed?.dms,
   ]);
