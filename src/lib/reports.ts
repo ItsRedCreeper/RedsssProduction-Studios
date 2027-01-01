@@ -798,6 +798,14 @@ export async function deleteReport(
   if (attachmentError) return { error: attachmentError.message };
 
   const paths = (attachments ?? []).map((row) => row.storage_path);
+  // Storage remove needs SELECT, and report_storage_select requires the
+  // report row. Remove files first, then delete the report.
+  if (paths.length > 0) {
+    const { error: storageError } = await supabase.storage
+      .from(REPORT_ATTACHMENT_BUCKET)
+      .remove(paths);
+    if (storageError) return { error: storageError.message };
+  }
   const { data: deleted, error } = await supabase
     .from("reports")
     .delete()
@@ -805,12 +813,6 @@ export async function deleteReport(
     .select("id");
   if (error) return { error: error.message };
   if (!deleted?.length) return { error: "Could not delete that report." };
-  if (paths.length > 0) {
-    const { error: storageError } = await supabase.storage
-      .from(REPORT_ATTACHMENT_BUCKET)
-      .remove(paths);
-    if (storageError) return { error: storageError.message };
-  }
   return { error: null };
 }
 

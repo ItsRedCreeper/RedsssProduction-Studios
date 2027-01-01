@@ -1019,6 +1019,48 @@ export function ServerSettingsModal({
     setTransferQuery("");
   }
 
+  async function listStoragePrefix(
+    bucket: "server-icons" | "server-emojis",
+    prefix: string,
+  ) {
+    const supabase = createClient();
+    const paths: string[] = [];
+    async function walk(folder: string) {
+      let offset = 0;
+      for (;;) {
+        const { data, error } = await supabase.storage.from(bucket).list(folder, {
+          limit: 100,
+          offset,
+        });
+        if (error) throw new Error(error.message);
+        if (!data?.length) break;
+        for (const item of data) {
+          const child = folder ? `${folder}/${item.name}` : item.name;
+          if (!item.id) await walk(child);
+          else paths.push(child);
+        }
+        if (data.length < 100) break;
+        offset += data.length;
+      }
+    }
+    await walk(prefix);
+    return paths;
+  }
+
+  async function removeStoragePaths(
+    bucket: "server-icons" | "server-emojis",
+    paths: string[],
+  ) {
+    if (paths.length === 0) return;
+    const supabase = createClient();
+    for (let i = 0; i < paths.length; i += 1000) {
+      const { error } = await supabase.storage
+        .from(bucket)
+        .remove(paths.slice(i, i + 1000));
+      if (error) throw new Error(error.message);
+    }
+  }
+
   async function deleteServer() {
     if (!isOwner) return;
     if (deleteConfirmName.trim() !== server.name) {
@@ -1028,6 +1070,22 @@ export function ServerSettingsModal({
     setDeletingServer(true);
     setError(null);
     const supabase = createClient();
+    try {
+      const [iconPaths, emojiPaths] = await Promise.all([
+        listStoragePrefix("server-icons", server.id),
+        listStoragePrefix("server-emojis", server.id),
+      ]);
+      await removeStoragePaths("server-icons", iconPaths);
+      await removeStoragePaths("server-emojis", emojiPaths);
+    } catch (cleanupError) {
+      setDeletingServer(false);
+      setError(
+        cleanupError instanceof Error
+          ? cleanupError.message
+          : "Could not remove server files.",
+      );
+      return;
+    }
     const { data: deletedRows, error: deleteError } = await supabase
       .from("servers")
       .delete()
@@ -2536,6 +2594,7 @@ export function ServerSettingsModal({
       .single();
     setEmojiBusy(false);
     if (insertError || !data) {
+      await supabase.storage.from("server-emojis").remove([path]);
       setError(insertError?.message ?? "Could not save emoji.");
       return;
     }
@@ -2646,6 +2705,7 @@ export function ServerSettingsModal({
       .single();
     setStickerBusy(false);
     if (insertError || !data) {
+      await supabase.storage.from(bucket).remove([path]);
       setError(insertError?.message ?? "Could not save sticker.");
       return;
     }

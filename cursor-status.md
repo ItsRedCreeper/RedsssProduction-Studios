@@ -154,6 +154,10 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-139** | Med | A failed activity poll cleared live activity captions | Failed `get_user_activities` reads keep the previous activity snapshot |
 | **P36-140** | Med | A failed privacy refresh blanked friend and server activity labels | Failed friend, nickname, and membership reads keep the last good privacy context and retry |
 | **P36-141** | High | Thread typing appeared as parent-channel typing | Typing rows carry `thread_id`, and parent viewers only see channel-level typing |
+| **P36-142** | High | Report delete could not remove attachment files after the report row was gone | Report files are removed through the Storage API while the report still exists, then the row is deleted |
+| **P36-143** | High | Comment cleanup SQL-deleted Storage metadata and orphaned the blobs | Comment cleanup no longer deletes `storage.objects` in SQL; report delete removes those files through the Storage API |
+| **P36-144** | High | Server delete left icons, emojis, and stickers in Storage | Server delete lists and removes those files while membership policies still apply |
+| **P36-145** | Med | Failed emoji or sticker inserts left the uploaded file | A failed catalog insert removes the file that was just uploaded |
 
 ## Pass 35
 
