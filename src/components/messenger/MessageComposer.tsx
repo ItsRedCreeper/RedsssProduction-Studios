@@ -128,6 +128,8 @@ type MessageComposerProps = {
   onLimitReached?: (message: string) => void;
   /** Expanded draft (emoji chips → tokens) so scope switches can restore chips. */
   onPersistDraft?: (expanded: string) => void;
+  /** Same-scope remounts need the expanded draft written back into parent state. */
+  onUnmountDraft?: (expanded: string) => void;
 };
 
 const TEXTAREA_MIN_PX = 24;
@@ -176,6 +178,7 @@ export function MessageComposer({
   onEditLastOwnMessage,
   onLimitReached,
   onPersistDraft,
+  onUnmountDraft,
 }: MessageComposerProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -294,6 +297,8 @@ export function MessageComposer({
   expandForSendRef.current = expandForSend;
   const onPersistDraftRef = useRef(onPersistDraft);
   onPersistDraftRef.current = onPersistDraft;
+  const onUnmountDraftRef = useRef(onUnmountDraft);
+  onUnmountDraftRef.current = onUnmountDraft;
 
   useLayoutEffect(() => {
     onPersistDraftRef.current?.(expandForSendRef.current(draftLiveRef.current));
@@ -301,9 +306,9 @@ export function MessageComposer({
 
   useLayoutEffect(() => {
     return () => {
-      onPersistDraftRef.current?.(
-        expandForSendRef.current(draftLiveRef.current),
-      );
+      const expanded = expandForSendRef.current(draftLiveRef.current);
+      onPersistDraftRef.current?.(expanded);
+      onUnmountDraftRef.current?.(expanded);
     };
   }, []);
 

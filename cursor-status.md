@@ -231,6 +231,8 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-216** | High | Same-channel rejoin was ignored during unexpected disconnect teardown | Disconnect clears the live connection immediately, and join waits for teardown before treating the channel as already joined |
 | **P36-217** | High | Call token mint still 403ed without re-reading the seat | Call mint re-reads the session and seat, and drops only when the second read is still missing or stale |
 | **P36-218** | High | LiveKit disconnect dropped the identity when the seat read failed | A failed seat read returns 503 and does not drop; drop happens only after a successful missing or stale read |
+| **P36-219** | High | Composer remount without a chat switch dropped custom emoji chips | Unmount writes the expanded draft back into parent state so chips rebuild |
+| **P36-220** | High | Chat switch during a send wait dropped a completed GIF, sticker, or file pick | Unsent restore merges live scope files with the lock snapshot |
 
 ## Pass 35
 

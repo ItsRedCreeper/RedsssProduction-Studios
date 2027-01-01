@@ -371,6 +371,22 @@ function finishSuccessfulMiniSend(
   });
 }
 
+function mergePendingAttachments(
+  ...lists: Array<PendingAttachment[] | undefined>
+) {
+  const seen = new Set<string>();
+  const out: PendingAttachment[] = [];
+  for (const list of lists) {
+    for (const item of list ?? []) {
+      if (seen.has(item.id)) continue;
+      if (out.length >= MAX_ATTACHMENTS_PER_MESSAGE) return out;
+      seen.add(item.id);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
 function mergeMiniCacheIntoScopeMaps(
   userId: string,
   drafts: Map<string, string>,
@@ -12000,10 +12016,14 @@ export function MessengerShell({
       notifyMiniComposerCache();
     }
     const restoreUnsentChannelSend = () => {
-      const inflightFiles =
+      const inflightFiles = mergePendingAttachments(
+        filesByScopeRef.current.get(sendScope),
+        user.id ? miniComposerCache.get(user.id)?.files.get(sendScope) : undefined,
+        scopeRef.current === sendScope ? pendingFilesRef.current : undefined,
         miniInflightSends.get(user.id)?.files ??
-        miniInflightRef.current?.files ??
-        pendingFilesRef.current;
+          miniInflightRef.current?.files ??
+          pendingFilesRef.current,
+      );
       miniInflightRef.current = null;
       draftsByScopeRef.current.set(sendScope, draftSnapshot);
       filesByScopeRef.current.set(sendScope, inflightFiles);
@@ -12625,10 +12645,14 @@ export function MessengerShell({
       notifyMiniComposerCache();
     }
     const restoreUnsentDmSend = () => {
-      const inflightFiles =
+      const inflightFiles = mergePendingAttachments(
+        filesByScopeRef.current.get(sendScope),
+        user.id ? miniComposerCache.get(user.id)?.files.get(sendScope) : undefined,
+        scopeRef.current === sendScope ? pendingFilesRef.current : undefined,
         miniInflightSends.get(user.id)?.files ??
-        miniInflightRef.current?.files ??
-        pendingFilesRef.current;
+          miniInflightRef.current?.files ??
+          pendingFilesRef.current,
+      );
       miniInflightRef.current = null;
       draftsByScopeRef.current.set(sendScope, draftSnapshot);
       filesByScopeRef.current.set(sendScope, inflightFiles);
@@ -16379,6 +16403,12 @@ export function MessengerShell({
                   draftsByScopeRef.current.set(scope, expanded);
                   if (scopeRef.current === scope) expandedDraftRef.current = expanded;
                 }}
+                onUnmountDraft={(expanded) => {
+                  draftsByScopeRef.current.set(scope, expanded);
+                  if (scopeRef.current !== scope) return;
+                  expandedDraftRef.current = expanded;
+                  setDraft(expanded);
+                }}
                 onSubmit={(content) => {
                   if (dmMode) void sendDm(content);
                   else void sendChannel(content);
@@ -16686,6 +16716,12 @@ export function MessengerShell({
                 onPersistDraft={(expanded) => {
                   draftsByScopeRef.current.set(scope, expanded);
                   if (scopeRef.current === scope) expandedDraftRef.current = expanded;
+                }}
+                onUnmountDraft={(expanded) => {
+                  draftsByScopeRef.current.set(scope, expanded);
+                  if (scopeRef.current !== scope) return;
+                  expandedDraftRef.current = expanded;
+                  setDraft(expanded);
                 }}
                 onSubmit={(content) => void sendChannel(content)}
               />
