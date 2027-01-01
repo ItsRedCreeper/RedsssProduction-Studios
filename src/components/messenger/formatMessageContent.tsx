@@ -549,7 +549,7 @@ function parseInline(
 
     // ***bold italic***
     if (slice.startsWith("***")) {
-      const end = slice.indexOf("***", 3);
+      const end = indexOfOutsideCode(slice, "***", 3);
       if (end > 3) {
         parts.push(
           <strong key={nextKey()} className="font-semibold italic text-white">
@@ -570,7 +570,7 @@ function parseInline(
 
     // **bold**
     if (slice.startsWith("**")) {
-      const end = slice.indexOf("**", 2);
+      const end = indexOfOutsideCode(slice, "**", 2);
       if (end > 2) {
         parts.push(
           <strong key={nextKey()} className="font-semibold text-white">
@@ -685,9 +685,33 @@ function parseInline(
   return parts;
 }
 
+function indexOfOutsideCode(slice: string, marker: string, from: number) {
+  let index = from;
+  while (index < slice.length) {
+    if (slice.startsWith("```", index)) {
+      const close = slice.indexOf("```", index + 3);
+      if (close < 0) return -1;
+      index = close + 3;
+      continue;
+    }
+    if (slice[index] === "`") {
+      const close = slice.indexOf("`", index + 1);
+      if (close < 0) {
+        index += 1;
+        continue;
+      }
+      index = close + 1;
+      continue;
+    }
+    if (slice.startsWith(marker, index)) return index;
+    index += 1;
+  }
+  return -1;
+}
+
 function matchWrapped(slice: string, marker: string) {
   if (!slice.startsWith(marker)) return null;
-  const end = slice.indexOf(marker, marker.length);
+  const end = indexOfOutsideCode(slice, marker, marker.length);
   if (end <= marker.length) return null;
   return {
     inner: slice.slice(marker.length, end),
@@ -697,6 +721,20 @@ function matchWrapped(slice: string, marker: string) {
 
 function findClosingSingle(slice: string, marker: string, from: number) {
   for (let i = from; i < slice.length; i++) {
+    if (slice.startsWith("```", i)) {
+      const close = slice.indexOf("```", i + 3);
+      if (close < 0) return -1;
+      i = close + 2;
+      continue;
+    }
+    if (slice[i] === "`") {
+      const close = slice.indexOf("`", i + 1);
+      if (close < 0) {
+        continue;
+      }
+      i = close;
+      continue;
+    }
     if (slice[i] !== marker) continue;
     // Don't treat ** or __ as single close.
     if (slice[i + 1] === marker) continue;

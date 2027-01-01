@@ -173,29 +173,83 @@ export function extractUrls(text: string): string[] {
  * URLs inside `||...||` are marked `spoiler: true` so LinkEmbeds skips them;
  * SpoilerText owns the single reveal that shows the URL + preview together.
  */
-export function extractEmbeddableUrlInfos(text: string): EmbeddableUrl[] {
-  // Strip fenced + inline code so URLs inside don't unfurl.
-  const withoutCode = text
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/`[^`]+`/g, " ");
+function collectCodeRanges(text: string) {
+  const ranges: Array<{ start: number; end: number }> = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text.startsWith("```", i)) {
+      const close = text.indexOf("```", i + 3);
+      if (close < 0) break;
+      ranges.push({ start: i, end: close + 3 });
+      i = close + 3;
+      continue;
+    }
+    if (text[i] === "`") {
+      const close = text.indexOf("`", i + 1);
+      if (close < 0) {
+        i += 1;
+        continue;
+      }
+      ranges.push({ start: i, end: close + 1 });
+      i = close + 1;
+      continue;
+    }
+    i += 1;
+  }
+  return ranges;
+}
 
-  // Collect <url> suppressions.
+function inRanges(
+  index: number,
+  ranges: Array<{ start: number; end: number }>,
+) {
+  return ranges.some((range) => index >= range.start && index < range.end);
+}
+
+export function extractEmbeddableUrlInfos(text: string): EmbeddableUrl[] {
+  const codeRanges = collectCodeRanges(text);
+
+  // Collect <url> suppressions. Keep | inside the span so it matches the renderer.
   const suppressed = new Set(
-    [...withoutCode.matchAll(/<(https?:\/\/[^>\s|]+)>/gi)].map((m) =>
-      cleanMatchedUrl(m[1]),
-    ),
+    [...text.matchAll(/<(https?:\/\/[^>\s]+)>/gi)]
+      .filter((match) => !inRanges(match.index ?? 0, codeRanges))
+      .map((m) => cleanMatchedUrl(m[1])),
   );
 
-  // Ranges covered by ||spoiler|| blocks (for marking embeds as spoilered).
+  // Ranges covered by ||spoiler|| blocks, skipping code the same way the renderer does.
   const spoilerRanges: Array<{ start: number; end: number }> = [];
   {
     let i = 0;
-    while (i < withoutCode.length) {
-      const open = withoutCode.indexOf("||", i);
-      if (open < 0) break;
-      const close = withoutCode.indexOf("||", open + 2);
+    while (i < text.length) {
+      if (inRanges(i, codeRanges)) {
+        const range = codeRanges.find(
+          (item) => i >= item.start && i < item.end,
+        );
+        i = range?.end ?? i + 1;
+        continue;
+      }
+      if (!text.startsWith("||", i)) {
+        i += 1;
+        continue;
+      }
+      let close = -1;
+      let cursor = i + 2;
+      while (cursor < text.length) {
+        if (inRanges(cursor, codeRanges)) {
+          const range = codeRanges.find(
+            (item) => cursor >= item.start && cursor < item.end,
+          );
+          cursor = range?.end ?? cursor + 1;
+          continue;
+        }
+        if (text.startsWith("||", cursor)) {
+          close = cursor;
+          break;
+        }
+        cursor += 1;
+      }
       if (close < 0) break;
-      spoilerRanges.push({ start: open, end: close + 2 });
+      spoilerRanges.push({ start: i, end: close + 2 });
       i = close + 2;
     }
   }
@@ -229,18 +283,51 @@ export function extractEmbeddableUrlInfos(text: string): EmbeddableUrl[] {
 
   // Destinations of [label](url) are the same occurrence as the masked link,
   // not a second visible bare URL. Labels may contain `]`.
-  const maskedLinks = findMaskedMarkdownLinks(withoutCode);
+  const maskedLinks = findMaskedMarkdownLinks(text).filter(
+    (link) => !inRanges(link.start, codeRanges),
+  );
   function inMaskedDestination(index: number) {
     return maskedLinks.some(
       (link) => index >= link.destStart && index < link.destEnd,
     );
   }
+  function spoileredMaskedLinkAt(index: number) {
+    return maskedLinks.some((link) => {
+      const end = link.start + link.raw.length;
+      if (index < link.start || index >= end) return false;
+      return (
+        inSpoiler(link.start) ||
+        link.label.includes("||") ||
+        spoilerRanges.some(
+          (range) => link.start < range.end && end > range.start,
+        )
+      );
+    });
+  }
+
+  const angleUrlRanges = [...text.matchAll(/<(https?:\/\/[^>\s]+)>/gi)]
+    .filter((match) => !inRanges(match.index ?? 0, codeRanges))
+    .map((match) => ({
+      start: match.index ?? 0,
+      end: (match.index ?? 0) + match[0].length,
+    }));
+  function inAngleUrl(index: number) {
+    return angleUrlRanges.some(
+      (range) => index >= range.start && index < range.end,
+    );
+  }
 
   // Bare URLs — stop at | and ] so spoilers and markdown labels stay off the href.
-  for (const match of withoutCode.matchAll(/https?:\/\/[^\s<>"'|\]]+/gi)) {
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"'|\]]+/gi)) {
     const start = match.index ?? 0;
-    if (inMaskedDestination(start)) continue;
-    push(match[0], start);
+    if (
+      inRanges(start, codeRanges) ||
+      inMaskedDestination(start) ||
+      inAngleUrl(start)
+    ) {
+      continue;
+    }
+    push(match[0], start, inSpoiler(start) || spoileredMaskedLinkAt(start));
   }
 
   // Masked links [label](url) — Discord still unfurls these.

@@ -70,29 +70,49 @@ export function findMaskedMarkdownLinks(
   return found;
 }
 
+function skipCodeSpan(text: string, index: number): number | null {
+  if (text.startsWith("```", index)) {
+    const close = text.indexOf("```", index + 3);
+    return close < 0 ? text.length : close + 3;
+  }
+  if (text[index] === "`") {
+    const close = text.indexOf("`", index + 1);
+    return close < 0 ? null : close + 1;
+  }
+  return null;
+}
+
 export function hideMaskedMarkdownDestinations(
   text: string,
   shouldHide: (label: string) => boolean,
+  opts?: { replaceEntire?: boolean },
 ): string {
   let out = "";
   let i = 0;
   while (i < text.length) {
-    const open = text.indexOf("[", i);
-    if (open < 0) {
-      out += text.slice(i);
-      break;
-    }
-    out += text.slice(i, open);
-    const parsed = parseMaskedMarkdownLink(text.slice(open));
-    if (!parsed) {
-      out += "[";
-      i = open + 1;
+    const codeEnd = skipCodeSpan(text, i);
+    if (codeEnd != null) {
+      out += text.slice(i, codeEnd);
+      i = codeEnd;
       continue;
     }
-    out += shouldHide(parsed.label)
-      ? `[${parsed.label}](Spoiler)`
-      : parsed.raw;
-    i = open + parsed.raw.length;
+    if (text[i] !== "[") {
+      out += text[i];
+      i += 1;
+      continue;
+    }
+    const parsed = parseMaskedMarkdownLink(text.slice(i));
+    if (!parsed) {
+      out += "[";
+      i += 1;
+      continue;
+    }
+    if (shouldHide(parsed.label)) {
+      out += opts?.replaceEntire ? "Spoiler" : `[${parsed.label}](Spoiler)`;
+    } else {
+      out += parsed.raw;
+    }
+    i += parsed.raw.length;
   }
   return out;
 }

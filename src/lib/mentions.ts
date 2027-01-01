@@ -238,6 +238,7 @@ function withProtectedMarkup(
   const masked = content
     .replace(/```[\s\S]*?```/g, hold)
     .replace(/`[^`]+`/g, hold)
+    .replace(/<https?:\/\/[^>\s]+>/gi, hold)
     .replace(/https?:\/\/[^\s<>|\]]+/gi, hold);
   const transformed = transform(masked);
   return transformed.replace(/\0HOLD(\d+)\0/g, (_match, index: string) => {
@@ -402,15 +403,16 @@ function withProtectedCode(
  * custom emoji as `:name:` (never raw `<:name:uuid>` storage tokens).
  */
 export function redactSpoilers(content: string): string {
-  return withProtectedCode(content, (masked) => {
-    const withHiddenLabels = hideMaskedMarkdownDestinations(masked, (label) =>
-      label.includes("||"),
-    );
-    const redacted = withHiddenLabels.replace(/\|\|[\s\S]*?\|\|/g, "Spoiler");
-    return hideMaskedMarkdownDestinations(redacted, (label) =>
-      label.includes("Spoiler"),
-    );
-  });
+  // Match the renderer: a masked link is spoilered when its original label
+  // contains ||, including || that only appears inside inline code.
+  const withHiddenLinks = hideMaskedMarkdownDestinations(
+    content,
+    (label) => label.includes("||"),
+    { replaceEntire: true },
+  );
+  return withProtectedCode(withHiddenLinks, (masked) =>
+    masked.replace(/\|\|[\s\S]*?\|\|/g, "Spoiler"),
+  );
 }
 
 export function displayUserFacingText(

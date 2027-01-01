@@ -213,6 +213,12 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-198** | Med | Search extras could drop reactions on a large or failed read | Search-extra reactions load in chunks, retry once, and keep the previous snapshot if both attempts fail |
 | **P36-199** | Low | Copy Text on a poll copied only the question | Poll Copy Text includes the question and the option list |
 | **P36-200** | Med | Poll-option custom emoji could fail to resolve off-catalog | Emoji resolve also collects ids from poll questions and options |
+| **P36-201** | High | Spoilered markdown-link labels leaked in copy, search, and previews | Client and SQL redaction replace the whole spoilered link with `Spoiler` |
+| **P36-202** | High | URLs inside spoilered markdown-link labels still unfurled | Every URL inside a spoilered masked link is marked spoilered |
+| **P36-203** | High | `||` inside code in a masked-link label still exposed the destination | Redaction and embeds treat the link as spoilered the same way the renderer does |
+| **P36-204** | Med | Bold, italic, underline, and strikethrough closed inside inline code | Wrapper closers skip fenced and inline code spans |
+| **P36-205** | High | Angle-bracket URLs that contain `|` broke embeds, strip, and mention holding | Hold, strip, notify, and suppress `<https://...>` as one span through `>` |
+| **P36-206** | Med | Visible links whose labels contain the word Spoiler lost their destination | Destinations hide only for labels that originally contained `||` |
 
 ## Pass 35
 
