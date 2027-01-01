@@ -857,6 +857,10 @@ export type Database = {
         Args: { p_user_id: string }
         Returns: undefined
       }
+      revoke_user_auth_sessions_except: {
+        Args: { p_user_id: string; p_keep_session_id: string }
+        Returns: undefined
+      }
       seed_missing_channel_reads: {
         Args: { p_server_id: string }
         Returns: undefined
@@ -964,14 +968,15 @@ export type Database = {
           id: string
           user_id: string
           identifier: string
+          claimed_at: string
         }[]
       }
       finish_password_reset_request: {
-        Args: { p_request_id: string }
+        Args: { p_request_id: string; p_claimed_at: string }
         Returns: undefined
       }
       reopen_password_reset_request: {
-        Args: { p_request_id: string }
+        Args: { p_request_id: string; p_claimed_at: string }
         Returns: undefined
       }
       is_funding_owner: {

@@ -29,6 +29,20 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
+function sessionIdFromAccessToken(token: string) {
+  const part = token.replace(/^Bearer\s+/i, "").split(".")[1];
+  if (!part) return null;
+  try {
+    const padded = part.replace(/-/g, "+").replace(/_/g, "/");
+    const json = JSON.parse(atob(padded)) as { session_id?: unknown };
+    return typeof json.session_id === "string" && json.session_id
+      ? json.session_id
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -91,10 +105,10 @@ Deno.serve(async (req: Request) => {
   }
 
   const claimed = (Array.isArray(claimData) ? claimData[0] : claimData) as
-    | { id?: string; user_id?: string; identifier?: string }
+    | { id?: string; user_id?: string; identifier?: string; claimed_at?: string }
     | undefined;
 
-  if (!claimed?.id || !claimed.user_id) {
+  if (!claimed?.id || !claimed.user_id || !claimed.claimed_at) {
     return jsonResponse(
       {
         error: "This request was already handled.",
@@ -109,6 +123,28 @@ Deno.serve(async (req: Request) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
+  async function reopenClaim() {
+    return userClient.rpc("reopen_password_reset_request", {
+      p_request_id: claimed!.id,
+      p_claimed_at: claimed!.claimed_at,
+    });
+  }
+
+  async function revokeSessions() {
+    if (claimed!.user_id === user!.id) {
+      const keepSessionId = sessionIdFromAccessToken(authHeader);
+      if (keepSessionId) {
+        return admin.rpc("revoke_user_auth_sessions_except", {
+          p_user_id: claimed!.user_id,
+          p_keep_session_id: keepSessionId,
+        });
+      }
+    }
+    return admin.rpc("revoke_user_auth_sessions", {
+      p_user_id: claimed!.user_id,
+    });
+  }
+
   try {
   const { error: passwordError } = await admin.auth.admin.updateUserById(
     claimed.user_id,
@@ -116,10 +152,7 @@ Deno.serve(async (req: Request) => {
   );
 
   if (passwordError) {
-    const { error: reopenError } = await userClient.rpc(
-      "reopen_password_reset_request",
-      { p_request_id: claimed.id },
-    );
+    const { error: reopenError } = await reopenClaim();
     if (reopenError) {
       console.error("reopen after password error", reopenError.message);
     }
@@ -129,23 +162,12 @@ Deno.serve(async (req: Request) => {
     );
   }
 
-  let revokeError = (
-    await admin.rpc("revoke_user_auth_sessions", {
-      p_user_id: claimed.user_id,
-    })
-  ).error;
+  let revokeError = (await revokeSessions()).error;
   if (revokeError) {
-    revokeError = (
-      await admin.rpc("revoke_user_auth_sessions", {
-        p_user_id: claimed.user_id,
-      })
-    ).error;
+    revokeError = (await revokeSessions()).error;
   }
   if (revokeError) {
-    const { error: reopenError } = await userClient.rpc(
-      "reopen_password_reset_request",
-      { p_request_id: claimed.id },
-    );
+    const { error: reopenError } = await reopenClaim();
     if (reopenError) {
       console.error("reopen after revoke error", reopenError.message);
     }
@@ -168,22 +190,19 @@ Deno.serve(async (req: Request) => {
 
   let { error: finishError } = await userClient.rpc(
     "finish_password_reset_request",
-    { p_request_id: claimed.id },
+    { p_request_id: claimed.id, p_claimed_at: claimed.claimed_at },
   );
 
   if (finishError) {
     ({ error: finishError } = await userClient.rpc(
       "finish_password_reset_request",
-      { p_request_id: claimed.id },
+      { p_request_id: claimed.id, p_claimed_at: claimed.claimed_at },
     ));
   }
 
   let reopened = false;
   if (finishError) {
-    const { error: reopenError } = await userClient.rpc(
-      "reopen_password_reset_request",
-      { p_request_id: claimed.id },
-    );
+    const { error: reopenError } = await reopenClaim();
     if (reopenError) {
       console.error("reopen after finish error", reopenError.message);
     } else {
@@ -206,10 +225,7 @@ Deno.serve(async (req: Request) => {
     sessionsRevoked: true,
   });
   } catch (err) {
-    const { error: reopenError } = await userClient.rpc(
-      "reopen_password_reset_request",
-      { p_request_id: claimed.id },
-    );
+    const { error: reopenError } = await reopenClaim();
     if (reopenError) {
       console.error("reopen after generate crash", reopenError.message);
     }

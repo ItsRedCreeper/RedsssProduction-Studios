@@ -2,6 +2,13 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Check, Copy, RefreshCw } from "lucide-react";
+import {
+  readRevealedTempPassword,
+  setPasswordResetGenerateBusy,
+  setPasswordResetRevealPending,
+  writeRevealedTempPassword,
+  type RevealedTempPassword,
+} from "@/lib/password-reset-ui";
 
 type OpenRequest = {
   id: string;
@@ -26,13 +33,10 @@ function formatWhen(iso: string) {
 export function PasswordResetOwnerPanel() {
   const [requests, setRequests] = useState<OpenRequest[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadedOnce, setLoadedOnce] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [revealed, setRevealed] = useState<{
-    requestId: string;
-    username: string | null;
-    password: string;
-  } | null>(null);
+  const [revealed, setRevealed] = useState<RevealedTempPassword | null>(null);
   const [copied, setCopied] = useState(false);
 
   const refresh = useCallback(async (opts?: { quiet?: boolean }) => {
@@ -51,16 +55,15 @@ export function PasswordResetOwnerPanel() {
       if (!res.ok) {
         if (!opts?.quiet) {
           setError(data.error ?? "Could not load requests.");
-          setRequests([]);
         }
         return;
       }
       setRequests(data.requests ?? []);
+      setLoadedOnce(true);
       if (!opts?.quiet) setError(null);
     } catch {
       if (!opts?.quiet) {
         setError("Network error. Try again.");
-        setRequests([]);
       }
     } finally {
       if (!opts?.quiet) setLoading(false);
@@ -68,6 +71,11 @@ export function PasswordResetOwnerPanel() {
   }, []);
 
   useEffect(() => {
+    const stored = readRevealedTempPassword();
+    if (stored) {
+      setRevealed(stored);
+      setPasswordResetRevealPending(true);
+    }
     void refresh();
     const id = window.setInterval(() => {
       void refresh({ quiet: true });
@@ -75,8 +83,14 @@ export function PasswordResetOwnerPanel() {
     return () => window.clearInterval(id);
   }, [refresh]);
 
+  function revealPassword(next: RevealedTempPassword) {
+    writeRevealedTempPassword(next);
+    setRevealed(next);
+  }
+
   async function handleGenerate(requestId: string) {
     setBusyId(requestId);
+    setPasswordResetGenerateBusy(true);
     setError(null);
     setCopied(false);
     try {
@@ -103,7 +117,7 @@ export function PasswordResetOwnerPanel() {
 
       if (!res.ok || !data.temporaryPassword) {
         if (data.temporaryPassword) {
-          setRevealed({
+          revealPassword({
             requestId,
             username: data.username ?? null,
             password: data.temporaryPassword,
@@ -117,7 +131,7 @@ export function PasswordResetOwnerPanel() {
         await refresh({ quiet: true });
         return;
       }
-      setRevealed({
+      revealPassword({
         requestId,
         username: data.username ?? null,
         password: data.temporaryPassword,
@@ -135,6 +149,7 @@ export function PasswordResetOwnerPanel() {
       setError("Network error. Try again.");
     } finally {
       setBusyId(null);
+      setPasswordResetGenerateBusy(false);
     }
   }
 
@@ -203,6 +218,7 @@ export function PasswordResetOwnerPanel() {
             <button
               type="button"
               onClick={() => {
+                writeRevealedTempPassword(null);
                 setRevealed(null);
                 setCopied(false);
               }}
@@ -220,13 +236,15 @@ export function PasswordResetOwnerPanel() {
         </p>
       ) : null}
 
-      {loading ? (
+      {loading && !loadedOnce ? (
         <p className="text-sm text-[var(--ms-text-muted)]">Loading requests…</p>
       ) : requests.length === 0 ? (
-        <p className="rounded-md border border-white/10 bg-[var(--ms-border)] px-3 py-3 text-sm text-[#b5bac1]">
-          No pending password reset requests. When someone uses Forgot password
-          on the login page, their request will appear here.
-        </p>
+        error ? null : (
+          <p className="rounded-md border border-white/10 bg-[var(--ms-border)] px-3 py-3 text-sm text-[#b5bac1]">
+            No pending password reset requests. When someone uses Forgot password
+            on the login page, their request will appear here.
+          </p>
+        )
       ) : (
         <ul className="space-y-2">
           {requests.map((row) => (

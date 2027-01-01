@@ -30,35 +30,45 @@ export async function POST(request: Request) {
     );
   }
 
-  let email = identifier;
-  if (!identifier.includes("@")) {
-    if (!hasAdminClient()) {
-      return NextResponse.json(
-        { error: GENERIC_SIGN_IN_ERROR },
-        { status: 401 },
-      );
-    }
+  async function resolveEmail(value: string) {
+    if (!hasAdminClient()) return null;
     const admin = createAdminClient();
     const { data, error } = await admin.rpc("resolve_login_email", {
-      p_identifier: identifier,
+      p_identifier: value,
     });
-    if (error || typeof data !== "string" || !data) {
+    if (error || typeof data !== "string" || !data) return null;
+    return data;
+  }
+
+  let email = identifier;
+  if (!identifier.includes("@")) {
+    const resolved = await resolveEmail(identifier);
+    if (!resolved) {
       return NextResponse.json(
         { error: GENERIC_SIGN_IN_ERROR },
         { status: 401 },
       );
     }
-    email = data;
+    email = resolved;
   }
 
   const supabase = await createClient();
-  const { data, error } = await supabase.auth.signInWithPassword({
+  let { data, error } = await supabase.auth.signInWithPassword({
     email,
     password,
   });
+  if ((error || !data.session) && identifier.includes("@")) {
+    const resolved = await resolveEmail(identifier);
+    if (resolved && resolved !== email) {
+      ({ data, error } = await supabase.auth.signInWithPassword({
+        email: resolved,
+        password,
+      }));
+    }
+  }
   if (error || !data.session) {
     return NextResponse.json(
-      { error: error?.message ?? GENERIC_SIGN_IN_ERROR },
+      { error: GENERIC_SIGN_IN_ERROR },
       { status: 401 },
     );
   }

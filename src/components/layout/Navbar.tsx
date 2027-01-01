@@ -12,7 +12,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SiteLogo } from "@/components/layout/SiteLogo";
 import type { FriendListItem } from "@/components/layout/FriendsPanel";
 import { useCurrentProfile } from "@/hooks/useCurrentProfile";
@@ -29,6 +29,10 @@ import { NavVoiceMenu } from "@/components/messenger/mini/NavVoiceMenu";
 import { useProfileUi } from "@/components/profile/ProfileProvider";
 import { navLinksForViewer } from "@/lib/nav";
 import { loginPath } from "@/lib/login-url";
+import {
+  passwordResetUiLocked,
+  subscribePasswordResetUi,
+} from "@/lib/password-reset-ui";
 import { writeOfflineAndClosePresence } from "@/lib/presence";
 import { messengerDmPath, messengerHomePath } from "@/lib/messenger-routes";
 import { ensureDmConversation } from "@/lib/friends";
@@ -97,6 +101,13 @@ export function Navbar() {
   const unreadFeed = useOptionalUnread();
   const bellCount = unreadFeed?.bellCount ?? unreadNotifications;
   const [accountSettingsOpen, setAccountSettingsOpen] = useState(false);
+  const passwordResetLocked = useSyncExternalStore(
+    subscribePasswordResetUi,
+    passwordResetUiLocked,
+    () => false,
+  );
+  const passwordResetLockedRef = useRef(passwordResetLocked);
+  passwordResetLockedRef.current = passwordResetLocked;
   const [toast, setToast] = useState<string | null>(null);
   // While session is hydrating, keep full nav (auth gate already protects routes).
   const sessionPending = profileLoading && !user;
@@ -118,7 +129,7 @@ export function Navbar() {
     setNavOpen(false);
     setVoiceMenuOpen(false);
     setNotificationsOpen(false);
-    setAccountSettingsOpen(false);
+    if (!passwordResetLockedRef.current) setAccountSettingsOpen(false);
   }, [pathname]);
 
   useEffect(() => {
@@ -407,7 +418,9 @@ export function Navbar() {
                       setNavOpen(false);
                       setVoiceMenuOpen(false);
                       if (profileUi.friendsOpen) profileUi.closeFriends();
-                      if (accountSettingsOpen) setAccountSettingsOpen(false);
+                      if (accountSettingsOpen && !passwordResetLocked) {
+                        setAccountSettingsOpen(false);
+                      }
                       setNotificationsOpen((open) => !open);
                     }}
                   >
@@ -436,7 +449,9 @@ export function Navbar() {
                       setNavOpen(false);
                       setVoiceMenuOpen(false);
                       setNotificationsOpen(false);
-                      if (accountSettingsOpen) setAccountSettingsOpen(false);
+                      if (accountSettingsOpen && !passwordResetLocked) {
+                        setAccountSettingsOpen(false);
+                      }
                       if (profileUi.friendsOpen) profileUi.closeFriends();
                       else profileUi.openFriends("friends");
                     }}
@@ -465,7 +480,9 @@ export function Navbar() {
                         setVoiceMenuOpen(false);
                         setNotificationsOpen(false);
                         if (profileUi.friendsOpen) profileUi.closeFriends();
-                        setAccountSettingsOpen((open) => !open);
+                        setAccountSettingsOpen((open) =>
+                          open && passwordResetLocked ? true : !open,
+                        );
                       }}
                     >
                       <Settings className="h-5 w-5" strokeWidth={1.75} />

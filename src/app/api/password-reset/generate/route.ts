@@ -4,6 +4,7 @@ import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { generateTemporaryPassword } from "@/lib/password-reset";
 import { isSiteOwnerUserId } from "@/lib/site-owner";
+import { sessionIdFromAccessToken } from "@/lib/auth-session-id";
 
 type Body = {
   requestId?: unknown;
@@ -13,6 +14,7 @@ type ClaimedRow = {
   id: string;
   user_id: string;
   identifier: string;
+  claimed_at: string;
 };
 
 function getAnonKey() {
@@ -21,6 +23,33 @@ function getAnonKey() {
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
     ""
   );
+}
+
+function claimStillLeased(claimedAt: string | null | undefined) {
+  if (!claimedAt) return false;
+  const at = Date.parse(claimedAt);
+  if (!Number.isFinite(at)) return false;
+  return Date.now() - at < 2 * 60 * 1000;
+}
+
+async function revokeTargetSessions(
+  admin: ReturnType<typeof createAdminClient>,
+  targetUserId: string,
+  ownerUserId: string,
+  accessToken: string,
+) {
+  if (targetUserId === ownerUserId) {
+    const keepSessionId = sessionIdFromAccessToken(accessToken);
+    if (keepSessionId) {
+      return admin.rpc("revoke_user_auth_sessions_except", {
+        p_user_id: targetUserId,
+        p_keep_session_id: keepSessionId,
+      });
+    }
+  }
+  return admin.rpc("revoke_user_auth_sessions", {
+    p_user_id: targetUserId,
+  });
 }
 
 /**
@@ -166,19 +195,15 @@ export async function POST(request: Request) {
         const admin = createAdminClient();
         const { data: existing } = await admin
           .from("password_reset_requests")
-          .select("id, status")
+          .select("id, status, claimed_at")
           .eq("id", requestId)
           .maybeSingle();
         if (existing?.status === "processing") {
-          const { error: reopenError } = await supabase.rpc(
-            "reopen_password_reset_request",
-            { p_request_id: requestId },
-          );
-          if (reopenError) {
+          if (claimStillLeased(existing.claimed_at)) {
             return NextResponse.json(
               {
                 error:
-                  "The password service did not return a result. Check whether the request is still open before generating again.",
+                  "The password service did not return a result. Wait for the current Generate to finish before trying again.",
               },
               { status: 502 },
             );
@@ -229,7 +254,7 @@ export async function POST(request: Request) {
     | ClaimedRow
     | undefined;
 
-  if (!claimed?.id || !claimed.user_id) {
+  if (!claimed?.id || !claimed.user_id || !claimed.claimed_at) {
     return NextResponse.json(
       {
         error: "This request was already handled.",
@@ -251,7 +276,7 @@ export async function POST(request: Request) {
   if (passwordError) {
     const { error: reopenError } = await supabase.rpc(
       "reopen_password_reset_request",
-      { p_request_id: claimed.id },
+      { p_request_id: claimed.id, p_claimed_at: claimed.claimed_at },
     );
     console.error("[password-reset/generate] password", passwordError.message);
     if (reopenError) {
@@ -264,22 +289,18 @@ export async function POST(request: Request) {
   }
 
   let revokeError = (
-    await admin.rpc("revoke_user_auth_sessions", {
-      p_user_id: claimed.user_id,
-    })
+    await revokeTargetSessions(admin, claimed.user_id, user.id, accessToken)
   ).error;
   if (revokeError) {
     revokeError = (
-      await admin.rpc("revoke_user_auth_sessions", {
-        p_user_id: claimed.user_id,
-      })
+      await revokeTargetSessions(admin, claimed.user_id, user.id, accessToken)
     ).error;
   }
   if (revokeError) {
     console.error("[password-reset/generate] revoke", revokeError.message);
     const { error: reopenError } = await supabase.rpc(
       "reopen_password_reset_request",
-      { p_request_id: claimed.id },
+      { p_request_id: claimed.id, p_claimed_at: claimed.claimed_at },
     );
     if (reopenError) {
       console.error("[password-reset/generate] reopen", reopenError.message);
@@ -304,6 +325,7 @@ export async function POST(request: Request) {
   let finishError = (
     await supabase.rpc("finish_password_reset_request", {
       p_request_id: claimed.id,
+      p_claimed_at: claimed.claimed_at,
     })
   ).error;
 
@@ -312,6 +334,7 @@ export async function POST(request: Request) {
     finishError = (
       await supabase.rpc("finish_password_reset_request", {
         p_request_id: claimed.id,
+        p_claimed_at: claimed.claimed_at,
       })
     ).error;
   }
@@ -323,7 +346,7 @@ export async function POST(request: Request) {
     // Password was already set; still return it so the owner can share it now.
     const { error: reopenError } = await supabase.rpc(
       "reopen_password_reset_request",
-      { p_request_id: claimed.id },
+      { p_request_id: claimed.id, p_claimed_at: claimed.claimed_at },
     );
     if (reopenError) {
       console.error("[password-reset/generate] reopen", reopenError.message);
@@ -348,7 +371,7 @@ export async function POST(request: Request) {
   } catch (err) {
     const { error: reopenError } = await supabase.rpc(
       "reopen_password_reset_request",
-      { p_request_id: claimed.id },
+      { p_request_id: claimed.id, p_claimed_at: claimed.claimed_at },
     );
     if (reopenError) {
       console.error("[password-reset/generate] reopen", reopenError.message);

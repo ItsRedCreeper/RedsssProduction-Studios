@@ -174,6 +174,11 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-159** | High | Mini overlays were sized to the viewport and clipped inside the panel | Contained mini dialogs size to the panel, Settings stacks from panel width, and Server Settings crop stays in the mini root |
 | **P36-160** | High | Mini Escape could bind to host-page focus, so minimize did not pause it | Mini overlay Escape entries bind to the overlay's mini root instead of current focus |
 | **P36-161** | High | An open 1:1 stayed readable after the inbound-ignore list updated | A ready inbound-ignore hit locks the 1:1, hides peer messages, and sends the viewer Home |
+| **P36-162** | High | Closing Account Settings during Generate dropped the one-time temp password | Generate keeps the revealed password until it is copied or dismissed, and close stays locked while Generate is running |
+| **P36-163** | High | Owner self-reset revoked the owner session before the temp password could be kept | A self-reset keeps the current owner session and revokes the others |
+| **P36-164** | High | A lost Edge response could reopen an in-flight claim and start a second Generate | Finish and reopen match `claimed_at`, and a leased processing row is not reopened after a lost Edge response |
+| **P36-165** | High | Usernames that contain `@` could not sign in | Sign-in falls back to a unique username match when the `@` identifier is not an email |
+| **P36-166** | Med | A failed owner-queue refresh showed an empty request list | Failed refreshes keep the last successful list and show only the error |
 
 ## Pass 35
 

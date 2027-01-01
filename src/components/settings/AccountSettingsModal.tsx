@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { User, UserIdentity } from "@supabase/supabase-js";
 import { X } from "lucide-react";
 import { PasswordInput } from "@/components/ui/PasswordInput";
@@ -15,6 +15,10 @@ import {
   setUiSoundsEnabled,
 } from "@/lib/ui-sounds";
 import { isSiteOwnerUserId } from "@/lib/site-owner";
+import {
+  passwordResetUiLocked,
+  subscribePasswordResetUi,
+} from "@/lib/password-reset-ui";
 import { clearOAuthIntentCookie } from "@/lib/auth-oauth";
 import {
   readPendingOtherSessionRevoke,
@@ -120,6 +124,11 @@ export function AccountSettingsModal({
   const [busy, setBusy] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
+  const passwordResetLocked = useSyncExternalStore(
+    subscribePasswordResetUi,
+    passwordResetUiLocked,
+    () => false,
+  );
   const [resetSent, setResetSent] = useState(false);
   const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -187,7 +196,7 @@ export function AccountSettingsModal({
   }, [open, user, accountUser?.id, refreshIdentities]);
 
   async function handleClose() {
-    if (googleBusy || disconnectConfirmOpen) return;
+    if (googleBusy || disconnectConfirmOpen || passwordResetLocked) return;
     const userId = accountUser?.id ?? user?.id;
     if (
       passwordUpdatedPendingRevoke ||
@@ -212,7 +221,7 @@ export function AccountSettingsModal({
 
   const settingsDialogRef = useRef<HTMLDivElement | null>(null);
   useEscapeToClose(
-    open && !disconnectConfirmOpen && !googleBusy,
+    open && !disconnectConfirmOpen && !googleBusy && !passwordResetLocked,
     () => {
       void handleClose();
     },
@@ -482,7 +491,7 @@ export function AccountSettingsModal({
         type="button"
         className="absolute inset-0 bg-black/75 disabled:cursor-wait"
         aria-label="Close account settings"
-        disabled={googleBusy || disconnectConfirmOpen}
+        disabled={googleBusy || disconnectConfirmOpen || passwordResetLocked}
         onClick={() => {
           void handleClose();
         }}
@@ -517,7 +526,7 @@ export function AccountSettingsModal({
               onClick={() => {
                 void handleClose();
               }}
-              disabled={googleBusy || disconnectConfirmOpen}
+              disabled={googleBusy || disconnectConfirmOpen || passwordResetLocked}
               className="rounded-lg p-1.5 text-[var(--ms-text-muted)] hover:bg-white/5 hover:text-white disabled:cursor-wait disabled:opacity-50"
               aria-label="Close"
             >
