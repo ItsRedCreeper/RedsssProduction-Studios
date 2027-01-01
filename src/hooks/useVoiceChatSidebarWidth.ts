@@ -21,8 +21,16 @@ function clamp(width: number, maxAllowed = VOICE_CHAT_MAX) {
   return Math.min(upper, Math.max(VOICE_CHAT_MIN, Math.round(width)));
 }
 
+function clampToRow(width: number) {
+  const parent = document.querySelector(
+    "[data-voice-chat-row]",
+  ) as HTMLElement | null;
+  if (!parent) return clamp(width);
+  return clamp(width, parent.clientWidth - VOICE_STAGE_MIN);
+}
+
 /** Right-side panel: drag left edge — left increases width, right shrinks. */
-export function useVoiceChatSidebarWidth() {
+export function useVoiceChatSidebarWidth(active = false) {
   const [width, setWidth] = useState(VOICE_CHAT_DEFAULT);
   const [ready, setReady] = useState(false);
 
@@ -46,21 +54,25 @@ export function useVoiceChatSidebarWidth() {
     }
   }, [width, ready]);
 
-  // If the window shrinks, don't leave a saved width that starves the stage.
+  // Clamp on mount, when chat opens, and when the stage row changes size.
   useEffect(() => {
+    if (!ready) return;
     function onResize() {
-      setWidth((current) => {
-        const parent = document.querySelector(
-          "[data-voice-chat-row]",
-        ) as HTMLElement | null;
-        if (!parent) return clamp(current);
-        const maxForStage = parent.clientWidth - VOICE_STAGE_MIN;
-        return clamp(current, maxForStage);
-      });
+      setWidth((current) => clampToRow(current));
     }
+    onResize();
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
+    const parent = document.querySelector("[data-voice-chat-row]");
+    const observer =
+      parent && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(onResize)
+        : null;
+    if (parent && observer) observer.observe(parent);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      observer?.disconnect();
+    };
+  }, [ready, active]);
 
   const beginResize = useCallback((event: ReactPointerEvent<HTMLElement>) => {
     event.preventDefault();

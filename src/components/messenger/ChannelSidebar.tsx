@@ -99,62 +99,76 @@ function ChannelButton({
   );
   const tip = channel.topic?.trim() || channel.name;
   return (
-    <HoverTip
-      label={tip}
-      onlyIfTruncated
-      side="right"
-      delayMs={60}
-      className="block w-full"
-    >
-      <button
-        type="button"
-        onClick={onClick}
-        onContextMenu={
-          onEdit
-            ? (event) => {
-                event.preventDefault();
-                onEdit();
-              }
-            : undefined
-        }
-        className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[15px] transition-colors ${
-          active
-            ? "messenger-row-active text-white"
-            : unread
-              ? "font-semibold text-white hover:bg-white/5"
-              : "text-[var(--ms-text-muted)] hover:bg-white/5 hover:text-[var(--ms-text)]"
-        }`}
+    <div className="group/channel flex w-full items-center">
+      <HoverTip
+        label={tip}
+        onlyIfTruncated
+        side="right"
+        delayMs={60}
+        className="block min-w-0 flex-1"
       >
-        {voice ? (
-          <Volume2
-            className={`h-4 w-4 shrink-0 ${active ? "text-white" : "text-[var(--ms-text-muted)]"}`}
-            strokeWidth={2}
-          />
-        ) : (
-          <Hash
-            className={`h-4 w-4 shrink-0 ${active ? "text-white" : "text-[var(--ms-text-muted)]"}`}
-            strokeWidth={2.25}
-          />
-        )}
-        <span className="min-w-0 flex-1 truncate">{channel.name}</span>
-        {privateChannel ? (
-          <Lock
-            className="h-3.5 w-3.5 shrink-0 opacity-60"
-            strokeWidth={2}
-            aria-label="Private"
-          />
-        ) : null}
-        {unreadCount > 0 && !viewingChat ? (
-          <UnreadBadge count={unreadCount} />
-        ) : unread && !viewingChat ? (
-          <span
-            className="h-2 w-2 shrink-0 rounded-full"
-            style={{ backgroundColor: "#ed4245" }}
-            aria-label="Unread"
-          />
-        ) : null}
-      </button>
-    </HoverTip>
+        <button
+          type="button"
+          onClick={onClick}
+          onContextMenu={
+            onEdit
+              ? (event) => {
+                  event.preventDefault();
+                  onEdit();
+                }
+              : undefined
+          }
+          className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[15px] transition-colors ${
+            active
+              ? "messenger-row-active text-white"
+              : unread
+                ? "font-semibold text-white hover:bg-white/5"
+                : "text-[var(--ms-text-muted)] hover:bg-white/5 hover:text-[var(--ms-text)]"
+          }`}
+        >
+          {voice ? (
+            <Volume2
+              className={`h-4 w-4 shrink-0 ${active ? "text-white" : "text-[var(--ms-text-muted)]"}`}
+              strokeWidth={2}
+            />
+          ) : (
+            <Hash
+              className={`h-4 w-4 shrink-0 ${active ? "text-white" : "text-[var(--ms-text-muted)]"}`}
+              strokeWidth={2.25}
+            />
+          )}
+          <span className="min-w-0 flex-1 truncate">{channel.name}</span>
+          {privateChannel ? (
+            <Lock
+              className="h-3.5 w-3.5 shrink-0 opacity-60"
+              strokeWidth={2}
+              aria-label="Private"
+            />
+          ) : null}
+          {unreadCount > 0 && !viewingChat ? (
+            <UnreadBadge count={unreadCount} />
+          ) : unread && !viewingChat ? (
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{ backgroundColor: "#ed4245" }}
+              aria-label="Unread"
+            />
+          ) : null}
+        </button>
+      </HoverTip>
+      {onEdit ? (
+        <HoverTip label="Edit Channel" delayMs={40}>
+          <button
+            type="button"
+            onClick={onEdit}
+            className="rounded-md p-1 text-[var(--ms-text-muted)] opacity-0 transition-opacity hover:bg-white/10 hover:text-white group-hover/channel:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100"
+            aria-label={`Edit ${channel.name}`}
+          >
+            <Pencil className="h-3.5 w-3.5" strokeWidth={2} />
+          </button>
+        </HoverTip>
+      ) : null}
+    </div>
   );
 }
 

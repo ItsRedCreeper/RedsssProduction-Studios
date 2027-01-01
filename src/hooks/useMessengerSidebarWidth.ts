@@ -13,15 +13,18 @@ function clampPreferred(width: number) {
   return Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(width)));
 }
 
-function viewportSidebarMax() {
+function viewportSidebarMax(reservedRight = 0) {
   if (typeof window === "undefined") return SIDEBAR_MAX;
   return Math.max(
     SIDEBAR_MIN,
-    Math.min(SIDEBAR_MAX, window.innerWidth - SERVER_RAIL - MIN_CHAT),
+    Math.min(
+      SIDEBAR_MAX,
+      window.innerWidth - SERVER_RAIL - MIN_CHAT - Math.max(0, reservedRight),
+    ),
   );
 }
 
-export function useMessengerSidebarWidth() {
+export function useMessengerSidebarWidth(reservedRight = 0) {
   const [preferred, setPreferred] = useState(SIDEBAR_DEFAULT);
   const [viewportMax, setViewportMax] = useState(SIDEBAR_MAX);
   const [ready, setReady] = useState(false);
@@ -35,17 +38,17 @@ export function useMessengerSidebarWidth() {
     } catch {
       setPreferred(SIDEBAR_DEFAULT);
     }
-    setViewportMax(viewportSidebarMax());
     setReady(true);
   }, []);
 
   useEffect(() => {
     function onResize() {
-      setViewportMax(viewportSidebarMax());
+      setViewportMax(viewportSidebarMax(reservedRight));
     }
+    onResize();
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, []);
+  }, [reservedRight]);
 
   useEffect(() => {
     if (!ready) return;
@@ -60,14 +63,14 @@ export function useMessengerSidebarWidth() {
     event.preventDefault();
     const handle = event.currentTarget;
     const startX = event.clientX;
-    const startWidth = Math.min(preferred, viewportSidebarMax());
+    const startWidth = Math.min(preferred, viewportSidebarMax(reservedRight));
     handle.setPointerCapture(event.pointerId);
     document.body.style.cursor = "ew-resize";
     document.body.style.userSelect = "none";
 
     function onMove(moveEvent: PointerEvent) {
       const next = clampPreferred(startWidth + (moveEvent.clientX - startX));
-      setPreferred(Math.min(next, viewportSidebarMax()));
+      setPreferred(Math.min(next, viewportSidebarMax(reservedRight)));
     }
 
     function onUp(upEvent: PointerEvent) {
@@ -82,7 +85,7 @@ export function useMessengerSidebarWidth() {
     handle.addEventListener("pointermove", onMove);
     handle.addEventListener("pointerup", onUp);
     handle.addEventListener("pointercancel", onUp);
-  }, [preferred]);
+  }, [preferred, reservedRight]);
 
   return { width, beginResize };
 }

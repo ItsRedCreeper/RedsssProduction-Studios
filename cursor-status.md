@@ -141,6 +141,11 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-126** | High | Comment cleanup tripped storage `protect_delete`, so comments and reports with comments could not be deleted | Comment cleanup sets `storage.allow_delete_query` for the transaction before removing the files |
 | **P36-127** | High | Attachment rows could point at missing files and brick report detail | Inserts require the stored object, and one unsigned path no longer fails the whole detail load |
 | **P36-128** | High | Report-level attachment inserts could claim comment file paths | Report-body paths must stay in the report root and cannot use `/comments/` |
+| **P36-129** | High | Edit Channel was right-click only, so touch users could not open topic, slowmode, or duplicate | Channel rows show a tap-visible Edit control, matching category Rename |
+| **P36-130** | High | Open voice chat could crush the stage at the 1024px breakpoint | Channel sidebar width reserves the open voice-chat column, and voice-chat width clamps on mount and when chat opens |
+| **P36-131** | Med | Phone Server Settings section list had no Close button | The phone section-list header now shows Close |
+| **P36-132** | Med | A 320px DM header clipped Pins when In call and Join Call both showed | In call and Join Call become icons below the `sm` breakpoint |
+| **P36-133** | Med | 320px Server Settings member rows clipped Nick | Member moderation actions wrap on narrow phones |
 
 ## Pass 35
 

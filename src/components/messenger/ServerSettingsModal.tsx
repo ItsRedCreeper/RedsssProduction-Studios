@@ -2836,12 +2836,24 @@ export function ServerSettingsModal({
             phoneSettings ? "w-full" : "w-40 sm:w-52"
           }`}
         >
-          <p
-            id="server-settings-title"
-            className="mb-3 truncate px-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--ms-text-muted)]"
-          >
-            {server.name}
-          </p>
+          <div className="mb-3 flex items-center justify-between gap-2 px-2">
+            <p
+              id="server-settings-title"
+              className="min-w-0 truncate text-[11px] font-semibold uppercase tracking-wide text-[var(--ms-text-muted)]"
+            >
+              {server.name}
+            </p>
+            {phoneSettings ? (
+              <button
+                type="button"
+                onClick={requestClose}
+                className="rounded-lg p-1.5 text-[var(--ms-text-muted)] hover:bg-white/10 hover:text-white"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" strokeWidth={2} />
+              </button>
+            ) : null}
+          </div>
           <nav className="space-y-0.5">
             {visibleTabs.map((item) => {
               const Icon = item.icon;
@@ -3441,7 +3453,7 @@ export function ServerSettingsModal({
                       key={member.user_id}
                       className="rounded-md bg-[var(--ms-sidebar)] px-3 py-2.5"
                     >
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
                         <UserAvatar
                           username={label}
                           avatarUrl={member.avatar_url}
@@ -3478,7 +3490,7 @@ export function ServerSettingsModal({
                             member.roleIds,
                             { isOwner },
                           ) && (
-                          <div className="flex items-center gap-1">
+                          <div className="flex flex-wrap items-center gap-1">
                             {(canKickMembers || isOwner) && (
                               <button
                                 type="button"

@@ -1508,14 +1508,22 @@ export function MessengerShell({
       void supabase.removeChannel(channel);
     };
   }, [threads, refreshOpenCalls, user?.id, callOpenEpoch]);
-  const { width: sidebarWidthRaw, beginResize } = useMessengerSidebarWidth();
-  const sidebarWidth = isMini
-    ? Math.min(sidebarWidthRaw, 180)
-    : sidebarWidthRaw;
+  const voiceChatDesktopOpen =
+    desktopLists &&
+    !isMini &&
+    pane === "server" &&
+    activeChannel?.type === "voice" &&
+    voiceChatOpen;
   const {
     width: voiceChatWidth,
     beginResize: beginVoiceChatResize,
-  } = useVoiceChatSidebarWidth();
+  } = useVoiceChatSidebarWidth(voiceChatDesktopOpen);
+  const { width: sidebarWidthRaw, beginResize } = useMessengerSidebarWidth(
+    voiceChatDesktopOpen ? voiceChatWidth : 0,
+  );
+  const sidebarWidth = isMini
+    ? Math.min(sidebarWidthRaw, 180)
+    : sidebarWidthRaw;
   const connectedHere =
     !!connection &&
     !!activeChannel &&

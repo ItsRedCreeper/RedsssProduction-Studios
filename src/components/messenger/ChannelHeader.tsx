@@ -103,20 +103,23 @@ export function ChannelHeader({
           <button
             type="button"
             onClick={onExpandCall}
+            aria-label="In call"
             className="mr-1 rounded-md bg-[var(--ms-connected)]/15 px-2 py-1 text-xs font-semibold text-[var(--ms-connected)] hover:bg-[var(--ms-connected)]/25"
           >
-            In call
+            <Phone className="h-4 w-4 sm:hidden" strokeWidth={1.75} />
+            <span className="hidden sm:inline">In call</span>
           </button>
         ) : null}
         {showCall && joinCallAvailable && onJoinCall ? (
           <HoverTip label="Join Call" delayMs={40}>
             <button
               type="button"
-              className="rounded-md bg-[var(--ms-connected)]/20 px-2.5 py-1.5 text-xs font-semibold text-[var(--ms-connected)] hover:bg-[var(--ms-connected)]/30"
+              className="rounded-md bg-[var(--ms-connected)]/20 px-2 py-1.5 text-xs font-semibold text-[var(--ms-connected)] hover:bg-[var(--ms-connected)]/30 sm:px-2.5"
               aria-label="Join call"
               onClick={onJoinCall}
             >
-              Join Call
+              <Phone className="h-4 w-4 sm:hidden" strokeWidth={1.75} />
+              <span className="hidden sm:inline">Join Call</span>
             </button>
           </HoverTip>
         ) : null}
