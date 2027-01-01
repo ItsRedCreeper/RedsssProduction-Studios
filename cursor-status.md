@@ -161,6 +161,8 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-146** | High | Preview public history painted empty until hide lists loaded | Channel and voice timelines stay loading until block, ignore, and inbound lists are ready |
 | **P36-147** | Med | Preview reaction reads skipped retry on first load and the 8s poll | Those reads retry once and keep the last snapshot if both attempts fail |
 | **P36-148** | High | A transient first preview chrome miss showed Preview unavailable | First-open transient misses stay on Loading; unavailable is only for a definitive preview miss |
+| **P36-149** | High | Moderators could not forward a blocked or ignored author's channel message | Channel forwards use the same Manage Messages read rule as history |
+| **P36-150** | High | Moderators could not sign a blocked or ignored uploader's forwarded attachment | Channel forwards can sign those files when the viewer can read the forwarded row |
 
 ## Pass 35
 
