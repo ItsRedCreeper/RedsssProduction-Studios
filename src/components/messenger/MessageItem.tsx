@@ -364,6 +364,27 @@ export function MessageItem({
     let value = message.content
       ? redactSpoilers(displayUserFacingText(message.content, mentionMaps))
       : "";
+    if (
+      message.message_kind === "poll" &&
+      message.poll &&
+      typeof message.poll === "object" &&
+      !Array.isArray(message.poll)
+    ) {
+      const raw = message.poll as { question?: unknown; options?: unknown };
+      const question =
+        typeof raw.question === "string"
+          ? redactSpoilers(displayUserFacingText(raw.question, mentionMaps))
+          : value;
+      const options = Array.isArray(raw.options)
+        ? raw.options
+            .filter((option): option is string => typeof option === "string")
+            .map(
+              (option, index) =>
+                `${index + 1}. ${redactSpoilers(displayUserFacingText(option, mentionMaps))}`,
+            )
+        : [];
+      value = [question, ...options].filter((line) => line.trim()).join("\n");
+    }
     if (!value.trim()) {
       const media = attachmentsFromMessage(message);
       const hasSpoilerAttachment = media.some((item) => item.spoiler);

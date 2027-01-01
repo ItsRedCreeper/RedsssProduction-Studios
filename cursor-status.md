@@ -208,6 +208,11 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-193** | High | Accepting a recovered ghost 1:1 ring left the caller seat behind | The 8s Accept timeout leaves, reclaims the ghost seat, and reverse-Starts the same way Join does |
 | **P36-194** | High | Ghost reclaim treated a LiveKit list failure as a missing peer | Reclaim returns empty only when the room is gone, and LiveKit errors leave the seats alone |
 | **P36-195** | High | Ring timeout could write a missed call and delete a just-answered call | Seat writes lock the call session, and the missed-call RPC rechecks for a fresh callee seat before teardown |
+| **P36-196** | Low | The 250-pin cap could be skipped by inserting a pinned channel message | Channel inserts lock the channel and enforce the same 250-pin cap as pin updates |
+| **P36-197** | Med | Pinning a thread reply posted the notice in the parent channel | Thread pin notices keep the reply `thread_id` and use thread wording |
+| **P36-198** | Med | Search extras could drop reactions on a large or failed read | Search-extra reactions load in chunks, retry once, and keep the previous snapshot if both attempts fail |
+| **P36-199** | Low | Copy Text on a poll copied only the question | Poll Copy Text includes the question and the option list |
+| **P36-200** | Med | Poll-option custom emoji could fail to resolve off-catalog | Emoji resolve also collects ids from poll questions and options |
 
 ## Pass 35
 

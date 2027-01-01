@@ -2753,10 +2753,39 @@ export function MessengerShell({
   }, [customEmojis]);
 
   useEffect(() => {
+    const pollTexts = (
+      rows: { message_kind?: string | null; poll?: unknown }[],
+    ) =>
+      rows.flatMap((message) => {
+        if (
+          message.message_kind !== "poll" ||
+          !message.poll ||
+          typeof message.poll !== "object" ||
+          Array.isArray(message.poll)
+        ) {
+          return [];
+        }
+        const raw = message.poll as { question?: unknown; options?: unknown };
+        const texts: string[] = [];
+        if (typeof raw.question === "string") texts.push(raw.question);
+        if (Array.isArray(raw.options)) {
+          for (const option of raw.options) {
+            if (typeof option === "string") texts.push(option);
+          }
+        }
+        return texts;
+      });
     const ids = collectCustomEmojiIds(
       ...messages.map((message) => message.content),
       ...dmMessages.map((message) => message.content),
       ...pinnedExtra.map((message) => message.content),
+      ...searchExtraHits.map((message) => message.content),
+      ...(openThreadStarter ? [openThreadStarter.content] : []),
+      ...pollTexts(messages),
+      ...pollTexts(dmMessages),
+      ...pollTexts(pinnedExtra),
+      ...pollTexts(searchExtraHits),
+      ...(openThreadStarter ? pollTexts([openThreadStarter]) : []),
       ...reactions.map((reaction) => reaction.emoji),
     );
     const known = new Set<string>();
@@ -2776,7 +2805,16 @@ export function MessengerShell({
     return () => {
       cancelled = true;
     };
-  }, [messages, dmMessages, pinnedExtra, reactions, customEmojis, emojiExtras]);
+  }, [
+    messages,
+    dmMessages,
+    pinnedExtra,
+    searchExtraHits,
+    openThreadStarter,
+    reactions,
+    customEmojis,
+    emojiExtras,
+  ]);
 
   const refreshThreads = useCallback(async (opts?: { silent?: boolean }) => {
     if (!user) {
@@ -10727,8 +10765,8 @@ export function MessengerShell({
       const pollIds = extras
         .filter((row) => row.message_kind === "poll")
         .map((row) => row.id);
-      const [{ data: extraReactions }, extraVotes] = await Promise.all([
-        supabase.from("message_reactions").select("*").in("message_id", extraIds),
+      const [extraReactionsFirst, extraVotes] = await Promise.all([
+        loadReactionsByMessageIds("message_reactions", extraIds),
         pollIds.length > 0
           ? loadPollVotesByMessageIds(pollIds).then(async (votes) =>
               votes ?? (await loadPollVotesByMessageIds(pollIds)),
@@ -10741,6 +10779,13 @@ export function MessengerShell({
               }[],
             ),
       ]);
+      let extraReactions = extraReactionsFirst;
+      if (!extraReactions) {
+        extraReactions = await loadReactionsByMessageIds(
+          "message_reactions",
+          extraIds,
+        );
+      }
       if (cancelled) return;
       if (extraReactions) {
         setReactions((prev) =>
@@ -13814,12 +13859,16 @@ export function MessengerShell({
     }
     // Discord: system notice when pinning (not itself pinnable).
     if (next && pane === "server" && activeChannelId && user) {
-      const notice = `${profile?.username ?? "Someone"} pinned a message to this channel.`;
+      const pinThreadId = message.thread_id ?? null;
+      const notice = pinThreadId
+        ? `${profile?.username ?? "Someone"} pinned a message to this thread.`
+        : `${profile?.username ?? "Someone"} pinned a message to this channel.`;
       const pinChannelId = activeChannelId;
       const { data: systemRow, error: noticeError } = await supabase
         .from("messages")
         .insert({
           channel_id: pinChannelId,
+          thread_id: pinThreadId,
           user_id: user.id,
           content: notice,
           is_system: true,
