@@ -42,6 +42,7 @@ import {
 import dynamic from "next/dynamic";
 import { expandSlashCommand } from "@/lib/slash-commands";
 import {
+  checkServerAutomod,
   findAutomodHit,
   normalizeAutomodText,
   type AutomodRule,
@@ -12047,19 +12048,32 @@ export function MessengerShell({
       setError("You don't have permission to attach files.");
       return;
     }
-    const automodHit = findAutomodHit(
-      [
-        content,
-        displayUserFacingText(content, mentionMaps),
-        ...filesSnapshot.map((item) => item.file.name),
-      ].join(" "),
-      automodRules,
-    );
-    if (automodHit && !isServerOwner && !myPerms.ADMINISTRATOR) {
-      restoreUnsentChannelSend();
-      releaseChannelSendLock();
-      setError(`Message blocked by AutoMod (matched “${automodHit}”).`);
-      return;
+    if (!isServerOwner && !myPerms.ADMINISTRATOR && activeServer) {
+      const automod = await checkServerAutomod(
+        activeServer.id,
+        [
+          content,
+          displayUserFacingText(content, mentionMaps),
+          ...filesSnapshot.map((item) => item.file.name),
+        ].join(" "),
+        automodRules,
+      );
+      if (automod.error) {
+        restoreUnsentChannelSend();
+        releaseChannelSendLock();
+        setError("Could not check AutoMod. Try again.");
+        return;
+      }
+      if (automod.hit) {
+        restoreUnsentChannelSend();
+        releaseChannelSendLock();
+        setError(
+          automod.keyword
+            ? `Message blocked by AutoMod (matched “${automod.keyword}”).`
+            : "Message blocked by AutoMod.",
+        );
+        return;
+      }
     }
     if (filesSnapshot.some((item) => item.file.size > MAX_ATTACHMENT_BYTES)) {
       restoreUnsentChannelSend();
@@ -13147,13 +13161,24 @@ export function MessengerShell({
     const previousQuotes = messages
       .filter((message) => message.reply_to_id === messageId)
       .map((message) => ({ id: message.id, reply_to: message.reply_to }));
-    const automodHit = findAutomodHit(
-      [content, displayUserFacingText(content, mentionMaps)].join(" "),
-      automodRules,
-    );
-    if (automodHit && !isServerOwner && !myPerms.ADMINISTRATOR) {
-      setError(`Message blocked by AutoMod (matched “${automodHit}”).`);
-      return false;
+    if (!isServerOwner && !myPerms.ADMINISTRATOR && activeServer) {
+      const automod = await checkServerAutomod(
+        activeServer.id,
+        [content, displayUserFacingText(content, mentionMaps)].join(" "),
+        automodRules,
+      );
+      if (automod.error) {
+        setError("Could not check AutoMod. Try again.");
+        return false;
+      }
+      if (automod.hit) {
+        setError(
+          automod.keyword
+            ? `Message blocked by AutoMod (matched “${automod.keyword}”).`
+            : "Message blocked by AutoMod.",
+        );
+        return false;
+      }
     }
     const withEmojis = resolveEmojiShortcodes(
       content,
@@ -14009,10 +14034,24 @@ export function MessengerShell({
           displayUserFacingText(message.content, mentionMaps),
         ).trim().slice(0, 80) ||
         `thread-${message.id.slice(0, 6)}`;
-      const automodHit = findAutomodHit(name, automodRules);
-      if (automodHit && !isServerOwner && !myPerms.ADMINISTRATOR) {
-        setError(`Thread name blocked by AutoMod (matched “${automodHit}”).`);
-        return;
+      if (!isServerOwner && !myPerms.ADMINISTRATOR && activeServer) {
+        const automod = await checkServerAutomod(
+          activeServer.id,
+          name,
+          automodRules,
+        );
+        if (automod.error) {
+          setError("Could not check AutoMod. Try again.");
+          return;
+        }
+        if (automod.hit) {
+          setError(
+            automod.keyword
+              ? `Thread name blocked by AutoMod (matched “${automod.keyword}”).`
+              : "Thread name blocked by AutoMod.",
+          );
+          return;
+        }
       }
       const { error: insertError } = await supabase.from("channel_threads").insert({
         channel_id: activeChannelId,
@@ -14086,10 +14125,24 @@ export function MessengerShell({
       setError("Thread name must be 100 characters or fewer.");
       return;
     }
-    const automodHit = findAutomodHit(next, automodRules);
-    if (automodHit && !isServerOwner && !myPerms.ADMINISTRATOR) {
-      setError(`Thread name blocked by AutoMod (matched “${automodHit}”).`);
-      return;
+    if (!isServerOwner && !myPerms.ADMINISTRATOR && activeServer) {
+      const automod = await checkServerAutomod(
+        activeServer.id,
+        next,
+        automodRules,
+      );
+      if (automod.error) {
+        setError("Could not check AutoMod. Try again.");
+        return;
+      }
+      if (automod.hit) {
+        setError(
+          automod.keyword
+            ? `Thread name blocked by AutoMod (matched “${automod.keyword}”).`
+            : "Thread name blocked by AutoMod.",
+        );
+        return;
+      }
     }
     const { data, error: updateError } = await createClient()
       .from("channel_threads")
@@ -14308,6 +14361,30 @@ export function MessengerShell({
       return false;
     }
     encodedPoll.options = encodedOptions;
+    if (!isServerOwner && !myPerms.ADMINISTRATOR && activeServer) {
+      const automod = await checkServerAutomod(
+        activeServer.id,
+        [
+          poll.question,
+          ...poll.options,
+          encodedPoll.question,
+          ...encodedPoll.options,
+        ].join(" "),
+        automodRules,
+      );
+      if (automod.error) {
+        setError("Could not check AutoMod. Try again.");
+        return false;
+      }
+      if (automod.hit) {
+        setError(
+          automod.keyword
+            ? `Message blocked by AutoMod (matched “${automod.keyword}”).`
+            : "Message blocked by AutoMod.",
+        );
+        return false;
+      }
+    }
     if (slowmode > 0 && !canBypassSlowmode) {
       lastChannelSendAt.current[channelId] = Date.now();
     }

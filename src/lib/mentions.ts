@@ -239,7 +239,7 @@ function withProtectedMarkup(
     .replace(/```[\s\S]*?```/g, hold)
     .replace(/`[^`]+`/g, hold)
     .replace(/<https?:\/\/[^>\s]+>/gi, hold)
-    .replace(/https?:\/\/[^\s<>|\]]+/gi, hold);
+    .replace(/https?:\/\/[^\s<|\]]+/gi, hold);
   const transformed = transform(masked);
   return transformed.replace(/\0HOLD(\d+)\0/g, (_match, index: string) => {
     return held[Number(index)] ?? "";

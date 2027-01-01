@@ -219,6 +219,9 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-204** | Med | Bold, italic, underline, and strikethrough closed inside inline code | Wrapper closers skip fenced and inline code spans |
 | **P36-205** | High | Angle-bracket URLs that contain `|` broke embeds, strip, and mention holding | Hold, strip, notify, and suppress `<https://...>` as one span through `>` |
 | **P36-206** | Med | Visible links whose labels contain the word Spoiler lost their destination | Destinations hide only for labels that originally contained `||` |
+| **P36-207** | High | `@everyone` / `@here` after `>` in a rendered URL still notified and stripped | Client and SQL mention URL holding keep `>` inside the URL, matching the renderer |
+| **P36-208** | High | Ordinary members never loaded AutoMod rules, so client AutoMod never ran | Members keep the keyword list hidden and pre-check through a hit-only RPC |
+| **P36-209** | Med | Poll create skipped the client AutoMod check | Poll create runs the same AutoMod check on the question and options before insert |
 
 ## Pass 35
 

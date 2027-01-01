@@ -1,3 +1,5 @@
+import { createClient } from "@/lib/supabase/client";
+
 export type AutomodRule = {
   id: string;
   enabled: boolean;
@@ -14,6 +16,25 @@ export function normalizeAutomodText(value: string): string {
       "",
     )
     .toLowerCase();
+}
+
+export async function checkServerAutomod(
+  serverId: string,
+  content: string,
+  rules: AutomodRule[],
+): Promise<{ hit: boolean; keyword: string | null; error: string | null }> {
+  const local = findAutomodHit(content, rules);
+  if (local) return { hit: true, keyword: local, error: null };
+  if (rules.length > 0) return { hit: false, keyword: null, error: null };
+  const { data, error } = await createClient().rpc(
+    "check_server_automod" as never,
+    {
+      p_server_id: serverId,
+      p_text: content,
+    } as never,
+  );
+  if (error) return { hit: false, keyword: null, error: error.message };
+  return { hit: data === true, keyword: null, error: null };
 }
 
 /** Returns matching keyword if content should be blocked. */
