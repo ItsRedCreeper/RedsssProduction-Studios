@@ -248,7 +248,9 @@ export function FriendsPanel({
       setEdgesReady(true);
     }
     setError(loadError ?? blockedResult.error ?? ignoredResult.error);
-    if (!silent) setLoading(false);
+    // A silent refresh can supersede the first load. Always clear loading for
+    // the latest generation so the panel cannot stay on "Loading friends…".
+    setLoading(false);
   }, [userId]);
 
   useEffect(() => {

@@ -233,6 +233,7 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-218** | High | LiveKit disconnect dropped the identity when the seat read failed | A failed seat read returns 503 and does not drop; drop happens only after a successful missing or stale read |
 | **P36-219** | High | Composer remount without a chat switch dropped custom emoji chips | Unmount writes the expanded draft back into parent state so chips rebuild |
 | **P36-220** | High | Chat switch during a send wait dropped a completed GIF, sticker, or file pick | Unsent restore merges live scope files with the lock snapshot |
+| **P36-221** | High | A silent Friends panel refresh during the first load could leave the panel on Loading friends | The latest refresh generation always clears loading, including silent refreshes |
 
 ## Pass 35
 
