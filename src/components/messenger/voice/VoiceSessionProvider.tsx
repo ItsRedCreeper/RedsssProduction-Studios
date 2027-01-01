@@ -505,6 +505,10 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             });
             const priorLeave = leaveInflightRef.current;
             leaveInflightRef.current = gate;
+            // Clear the live connection immediately so a same-channel rejoin
+            // is not treated as already connected while teardown is in flight.
+            setConnection(null);
+            connectionRef.current = null;
             if (priorLeave) await priorLeave;
             try {
             setMicError(
@@ -538,10 +542,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             }
             await stopSession();
             // stopSession bumps sessionGenRef — do not treat that as a newer join.
-            if (
-              op !== voiceOpRef.current ||
-              connectionRef.current?.channelId !== channelId
-            ) {
+            if (op !== voiceOpRef.current) {
               return;
             }
             detachBroadcast();
@@ -887,14 +888,16 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
   const joinVoice = useCallback(
     async (args: JoinVoiceArgs) => {
       cancelPendingLeave();
+      const pendingLeave = leaveInflightRef.current;
+      if (pendingLeave) await pendingLeave;
       const already =
         connectionRef.current?.channelId === args.channelId &&
         connectionRef.current?.serverId === args.serverId;
       // A second click on the same channel must not bump the in-flight join.
       if (already) return;
       const op = ++voiceOpRef.current;
-      const pendingLeave = leaveInflightRef.current;
-      if (pendingLeave) await pendingLeave;
+      const leaveAfterWait = leaveInflightRef.current;
+      if (leaveAfterWait) await leaveAfterWait;
       if (op !== voiceOpRef.current) return;
       const pendingRestore = restoreInflightRef.current;
       if (pendingRestore) await pendingRestore;
@@ -1625,6 +1628,20 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (timedOut === true) {
+        await supabase
+          .from("voice_states")
+          .delete()
+          .eq("user_id", uid)
+          .eq("channel_id", data.channel_id);
+        return;
+      }
+
+      const blockedOccupantRes = await supabase.rpc(
+        "voice_channel_blocked_for_me",
+        { p_channel_id: data.channel_id },
+      );
+      if (cancelled || connectionRef.current) return;
+      if (blockedOccupantRes.error || blockedOccupantRes.data === true) {
         await supabase
           .from("voice_states")
           .delete()

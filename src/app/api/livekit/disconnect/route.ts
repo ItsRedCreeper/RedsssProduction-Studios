@@ -44,22 +44,34 @@ export async function POST(request: Request) {
 
   const parsed = parseRoomName(canonical);
   if (parsed?.kind === "voice") {
-    const { data: seat } = await supabase
+    const { data: seat, error: seatError } = await supabase
       .from("voice_states")
       .select("user_id, updated_at")
       .eq("user_id", user.id)
       .eq("channel_id", parsed.id)
       .maybeSingle();
+    if (seatError) {
+      return NextResponse.json(
+        { error: "Could not read voice seat" },
+        { status: 503 },
+      );
+    }
     if (seat && seatStampIsFresh(seat.updated_at, VOICE_STALE_AFTER_MS)) {
       return NextResponse.json({ ok: true, skipped: true });
     }
   } else if (parsed?.kind === "call") {
-    const { data: seat } = await supabase
+    const { data: seat, error: seatError } = await supabase
       .from("dm_call_participants")
       .select("user_id, updated_at, joined_at")
       .eq("user_id", user.id)
       .eq("conversation_id", parsed.id)
       .maybeSingle();
+    if (seatError) {
+      return NextResponse.json(
+        { error: "Could not read call seat" },
+        { status: 503 },
+      );
+    }
     if (
       seat &&
       seatStampIsFresh(seat.updated_at || seat.joined_at, CALL_SEAT_STALE_AFTER_MS)

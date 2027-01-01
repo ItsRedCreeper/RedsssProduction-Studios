@@ -217,8 +217,30 @@ export async function POST(request: Request) {
         CALL_SEAT_STALE_AFTER_MS,
       )
     ) {
-      await dropLiveKitParticipant(callRoomName(parsed.id), user.id);
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      const [{ data: latestSession }, { data: latestSeat }] = await Promise.all([
+        supabase
+          .from("dm_call_sessions")
+          .select("conversation_id")
+          .eq("conversation_id", parsed.id)
+          .maybeSingle(),
+        supabase
+          .from("dm_call_participants")
+          .select("user_id, updated_at, joined_at")
+          .eq("conversation_id", parsed.id)
+          .eq("user_id", user.id)
+          .maybeSingle(),
+      ]);
+      if (
+        !latestSession ||
+        !latestSeat ||
+        !seatStampIsFresh(
+          latestSeat.updated_at || latestSeat.joined_at,
+          CALL_SEAT_STALE_AFTER_MS,
+        )
+      ) {
+        await dropLiveKitParticipant(callRoomName(parsed.id), user.id);
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
     }
     authorizedId = parsed.id;
   }

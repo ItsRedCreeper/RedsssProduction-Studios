@@ -227,6 +227,10 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-212** | Med | GIF Load more never ended after the offset 4999 clamp | `hasMore` is false once the next offset would pass Giphy's 4999 window |
 | **P36-213** | High | Role reloads skipped timeout refresh after Administrator grants cleared a timeout | Role reloads and settings role writes re-read `get_server_member_timeouts` with the same stamp guards as the timeout poll |
 | **P36-214** | High | Member-join timeout reads failed open to not timed out | Join handling retries the timeout read and keeps the previous timeout until a successful snapshot arrives |
+| **P36-215** | High | Voice restore could reseat next to a blocked occupant | Restore runs the same fail-closed block check as join and deletes the leftover seat on error or a block |
+| **P36-216** | High | Same-channel rejoin was ignored during unexpected disconnect teardown | Disconnect clears the live connection immediately, and join waits for teardown before treating the channel as already joined |
+| **P36-217** | High | Call token mint still 403ed without re-reading the seat | Call mint re-reads the session and seat, and drops only when the second read is still missing or stale |
+| **P36-218** | High | LiveKit disconnect dropped the identity when the seat read failed | A failed seat read returns 503 and does not drop; drop happens only after a successful missing or stale read |
 
 ## Pass 35
 
