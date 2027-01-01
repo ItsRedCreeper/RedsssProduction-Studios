@@ -128,7 +128,7 @@ export function BigProfileModal({
   const router = useRouter();
   const mini = useOptionalMiniMessenger();
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  useEscapeToClose(true, onClose);
+  useEscapeToClose(true, onClose, portalRoot);
   useFocusTrap(true, dialogRef);
   const restricted = ready.restricted;
   const shownName = displayName || profile.username;
@@ -469,7 +469,13 @@ export function BigProfileModal({
         aria-label="Close profile"
         onClick={onClose}
       />
-      <div className="relative z-10 flex max-h-[min(90dvh,56rem)] w-full max-w-5xl flex-col overflow-visible rounded-2xl border border-white/[0.08] bg-[#111214] shadow-2xl shadow-black/60 ring-1 ring-accent/20">
+      <div
+        className={`relative z-10 flex w-full flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111214] shadow-2xl shadow-black/60 ring-1 ring-accent/20 ${
+          contained
+            ? "max-h-full max-w-full"
+            : "max-h-[min(90dvh,56rem)] max-w-5xl overflow-visible"
+        }`}
+      >
         <div className="relative shrink-0 overflow-visible rounded-t-2xl pb-14">
           <ProfileBanner
             bannerUrl={profile.banner_url}

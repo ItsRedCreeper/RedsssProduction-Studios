@@ -104,7 +104,7 @@ export function EditProfileModal({
 
   // Stacked Escape — crop modal (z higher) registers later when open.
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  useEscapeToClose(open && !crop, requestClose);
+  useEscapeToClose(open && !crop, requestClose, portalRoot);
   useFocusTrap(open && !crop, dialogRef);
 
   if (!open) return null;
@@ -249,7 +249,9 @@ export function EditProfileModal({
       />
       <form
         onSubmit={(event) => void onSubmit(event)}
-        className="relative w-full max-w-lg overflow-hidden rounded-xl border border-border bg-[#111214] shadow-2xl shadow-black/60"
+        className={`relative flex w-full flex-col overflow-hidden rounded-xl border border-border bg-[#111214] shadow-2xl shadow-black/60 ${
+          contained ? "max-h-full max-w-full" : "max-w-lg"
+        }`}
       >
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <h2 className="text-sm font-semibold text-white">Edit Profile</h2>
@@ -264,7 +266,7 @@ export function EditProfileModal({
           </button>
         </div>
 
-        <div className="space-y-4 p-4">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
           <div>
             <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[#949ba4]">
               Banner

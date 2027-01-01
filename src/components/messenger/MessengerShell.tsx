@@ -1677,7 +1677,7 @@ export function MessengerShell({
     };
   }, []);
   useEffect(() => {
-    if (!isMini || !user?.id) return;
+    if (!user?.id) return;
     const userId = user.id;
     return () => {
       const inflight = miniInflightSends.get(userId) ?? miniInflightRef.current;
@@ -1709,7 +1709,7 @@ export function MessengerShell({
         replies: new Map(repliesByScopeRef.current),
       });
     };
-  }, [isMini, user?.id]);
+  }, [user?.id]);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -7863,18 +7863,30 @@ export function MessengerShell({
     if (miniMinimized) return;
     // Desktop lists stay persistent. Mini voice chat is still an overlay.
     if (desktopLists && !isMini) return;
-    return pushOverlayEscape(() => {
-      if (membersOpen) setMembersOpen(false);
-      if (voiceChatOpen) setVoiceChatOpen(false);
-    });
+    const miniRoot = isMini
+      ? document.querySelector("[data-mini-messenger-root]")
+      : null;
+    return pushOverlayEscape(
+      () => {
+        if (membersOpen) setMembersOpen(false);
+        if (voiceChatOpen) setVoiceChatOpen(false);
+      },
+      miniRoot instanceof HTMLElement ? miniRoot : null,
+    );
   }, [membersOpen, voiceChatOpen, desktopLists, isMini, miniMinimized]);
 
   useEffect(() => {
     if (!pinsOpen || miniMinimized) return;
-    const unregisterEscape = pushOverlayEscape(() => {
-      setPinsOpen(false);
-      pinsButtonRef.current?.focus();
-    });
+    const miniRoot = isMini
+      ? document.querySelector("[data-mini-messenger-root]")
+      : null;
+    const unregisterEscape = pushOverlayEscape(
+      () => {
+        setPinsOpen(false);
+        pinsButtonRef.current?.focus();
+      },
+      miniRoot instanceof HTMLElement ? miniRoot : null,
+    );
     function onKey(event: KeyboardEvent) {
       if (event.key !== "Tab") return;
       const panel = pinsPanelRef.current;
@@ -11722,7 +11734,7 @@ export function MessengerShell({
       draft: draftSnapshot,
       files: pendingFilesRef.current,
     };
-    if (isMini && user?.id) {
+    if (user?.id) {
       miniInflightSends.set(user.id, {
         scope: sendScope,
         draft: draftSnapshot,
@@ -11746,7 +11758,7 @@ export function MessengerShell({
           replyPing: pingAtLock,
         });
       }
-      if (isMini && userIdRef.current) {
+      if (userIdRef.current) {
         miniInflightSends.delete(userIdRef.current);
         writeMiniComposerCache(userIdRef.current, {
           drafts: new Map(draftsByScopeRef.current),
@@ -11824,7 +11836,7 @@ export function MessengerShell({
       draft: content,
       files: filesSnapshot,
     };
-    if (isMini && user?.id) {
+    if (user?.id) {
       miniInflightSends.set(user.id, {
         scope: scopeRef.current,
         draft: content,
@@ -11914,7 +11926,7 @@ export function MessengerShell({
     const pingReply = pingAtLock;
     const clearChannelMiniInflight = () => {
       miniInflightRef.current = null;
-      if (isMini && userIdRef.current) {
+      if (userIdRef.current) {
         miniInflightSends.delete(userIdRef.current);
         notifyMiniComposerCache();
       }
@@ -11939,7 +11951,7 @@ export function MessengerShell({
           replyPing: pingReply,
         });
       }
-      if (isMini && userIdRef.current) {
+      if (userIdRef.current) {
         miniInflightSends.delete(userIdRef.current);
         writeMiniComposerCache(userIdRef.current, {
           drafts: new Map(draftsByScopeRef.current),
@@ -12168,7 +12180,7 @@ export function MessengerShell({
           });
         }
         finishSuccessfulMiniSend(
-          isMini ? userIdRef.current : null,
+          userIdRef.current,
           sendScope,
           filesSnapshot,
           draftsByScopeRef.current,
@@ -12215,7 +12227,7 @@ export function MessengerShell({
     miniInflightRef.current = null;
     failedComposerByScopeRef.current.delete(sendScope);
     finishSuccessfulMiniSend(
-      isMini ? userIdRef.current : null,
+      userIdRef.current,
       sendScope,
       filesSnapshot,
       draftsByScopeRef.current,
@@ -12330,7 +12342,7 @@ export function MessengerShell({
       draft: draftSnapshot,
       files: pendingFilesRef.current,
     };
-    if (isMini && user?.id) {
+    if (user?.id) {
       miniInflightSends.set(user.id, {
         scope: sendScope,
         draft: draftSnapshot,
@@ -12354,7 +12366,7 @@ export function MessengerShell({
           replyPing: pingAtLock,
         });
       }
-      if (isMini && userIdRef.current) {
+      if (userIdRef.current) {
         miniInflightSends.delete(userIdRef.current);
         writeMiniComposerCache(userIdRef.current, {
           drafts: new Map(draftsByScopeRef.current),
@@ -12378,7 +12390,7 @@ export function MessengerShell({
     };
     const clearDmMiniInflight = () => {
       miniInflightRef.current = null;
-      if (isMini && userIdRef.current) {
+      if (userIdRef.current) {
         miniInflightSends.delete(userIdRef.current);
         notifyMiniComposerCache();
       }
@@ -12458,7 +12470,7 @@ export function MessengerShell({
       draft: content,
       files: filesSnapshot,
     };
-    if (isMini && user?.id) {
+    if (user?.id) {
       miniInflightSends.set(user.id, {
         scope: sendScope,
         draft: content,
@@ -12544,7 +12556,7 @@ export function MessengerShell({
           replyPing: pingReply,
         });
       }
-      if (isMini && userIdRef.current) {
+      if (userIdRef.current) {
         miniInflightSends.delete(userIdRef.current);
         writeMiniComposerCache(userIdRef.current, {
           drafts: new Map(draftsByScopeRef.current),
@@ -12764,7 +12776,7 @@ export function MessengerShell({
           });
         }
         finishSuccessfulMiniSend(
-          isMini ? userIdRef.current : null,
+          userIdRef.current,
           sendScope,
           filesSnapshot,
           draftsByScopeRef.current,
@@ -12815,7 +12827,7 @@ export function MessengerShell({
     miniInflightRef.current = null;
     failedComposerByScopeRef.current.delete(sendScope);
     finishSuccessfulMiniSend(
-      isMini ? userIdRef.current : null,
+      userIdRef.current,
       sendScope,
       filesSnapshot,
       draftsByScopeRef.current,
@@ -14431,7 +14443,7 @@ export function MessengerShell({
     }
     if (next.length === 0) return;
     if (scopeRef.current !== startScope || !shellMountedRef.current) {
-      if (isMini && userIdRef.current && !shellMountedRef.current) {
+      if (userIdRef.current && !shellMountedRef.current) {
         mergeLateMiniPickIntoCache(
           userIdRef.current,
           startScope,
@@ -14448,7 +14460,7 @@ export function MessengerShell({
       for (const item of next.slice(keep.length)) {
         if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
       }
-      if (isMini && userIdRef.current) {
+      if (userIdRef.current) {
         const liveFiles = filesByScopeRef.current.get(startScope) ?? stored;
         const liveRoom = MAX_ATTACHMENTS_PER_MESSAGE - liveFiles.length;
         const liveKeep = next.slice(0, Math.max(0, liveRoom));
@@ -14752,7 +14764,7 @@ export function MessengerShell({
 
   return (
     <div
-      className={`messenger-shell flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${
+      className={`messenger-shell relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${
         isMini ? "messenger-shell--mini" : ""
       }`}
     >
@@ -16423,6 +16435,7 @@ export function MessengerShell({
 
       {user && activeServer && (
         <EditChannelModal
+          contained={isMini}
           open={!!editChannelId && !isTimedOut}
           channel={
             channels.find((channel) => channel.id === editChannelId) ?? null
@@ -16560,6 +16573,7 @@ export function MessengerShell({
       )}
 
       <CreatePollModal
+        contained={isMini}
         open={pollOpen && !isTimedOut}
         onClose={() => setPollOpen(false)}
         onCreate={(poll) => postPoll(poll)}
@@ -16567,6 +16581,7 @@ export function MessengerShell({
 
       {user && activeServer && settingsOpen && settingsServerId === activeServer.id && (
         <ServerSettingsModal
+          contained={isMini}
           open={canOpenServerSettings}
           server={activeServer}
           userId={user.id}

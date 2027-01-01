@@ -65,9 +65,14 @@ export function ResizableSidebar({
 
   useEffect(() => {
     if (!trapPhoneSheet) return;
-    return pushOverlayEscape(() => {
-      onMobileCloseRef.current?.();
-    });
+    const miniRoot =
+      sheetRef.current?.closest("[data-mini-messenger-root]") ?? null;
+    return pushOverlayEscape(
+      () => {
+        onMobileCloseRef.current?.();
+      },
+      miniRoot instanceof HTMLElement ? miniRoot : null,
+    );
   }, [trapPhoneSheet]);
 
   return (

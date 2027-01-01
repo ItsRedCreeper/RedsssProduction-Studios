@@ -165,6 +165,7 @@ type ServerSettingsModalProps = {
   onRolesChanged?: (roles: Role[]) => void;
   onEmojisChanged?: () => void;
   onAutomodChanged?: () => void;
+  contained?: boolean;
 };
 
 export function ServerSettingsModal({
@@ -196,6 +197,7 @@ export function ServerSettingsModal({
   onRolesChanged,
   onEmojisChanged,
   onAutomodChanged,
+  contained = false,
 }: ServerSettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [phoneSettings, setPhoneSettings] = useState(false);
@@ -781,7 +783,11 @@ export function ServerSettingsModal({
   }
 
   const settingsDialogRef = useRef<HTMLDivElement | null>(null);
-  useEscapeToClose(open && !iconCropFile, requestClose);
+  useEscapeToClose(
+    open && !iconCropFile,
+    requestClose,
+    contained ? settingsDialogRef : undefined,
+  );
   useFocusTrap(open && !iconCropFile, settingsDialogRef);
 
   const channelCategoryPicked = useRef(false);
@@ -841,12 +847,29 @@ export function ServerSettingsModal({
   }, [open, roles]);
 
   useEffect(() => {
+    if (contained) {
+      const node = settingsDialogRef.current;
+      const root =
+        node?.closest("[data-mini-messenger-root]") ?? node?.parentElement;
+      const sync = () => {
+        const width =
+          (root instanceof HTMLElement ? root.clientWidth : 0) ||
+          node?.clientWidth ||
+          0;
+        setPhoneSettings(width > 0 && width < 640);
+      };
+      sync();
+      if (!(root instanceof HTMLElement)) return;
+      const observer = new ResizeObserver(sync);
+      observer.observe(root);
+      return () => observer.disconnect();
+    }
     const mq = window.matchMedia("(max-width: 639px)");
     const sync = () => setPhoneSettings(mq.matches);
     sync();
     mq.addEventListener("change", sync);
     return () => mq.removeEventListener("change", sync);
-  }, []);
+  }, [contained, open]);
 
   if (!open) return null;
 
@@ -2864,7 +2887,9 @@ export function ServerSettingsModal({
   const sortedCategories = [...categories].sort(byPosition);
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+    <div
+      className={`${contained ? "absolute" : "fixed"} inset-0 z-[70] flex items-center justify-center p-3`}
+    >
       <button
         type="button"
         className="absolute inset-0 bg-black/70"
@@ -2875,6 +2900,13 @@ export function ServerSettingsModal({
         open={!!iconCropFile}
         file={iconCropFile}
         kind="icon"
+        portalRoot={
+          contained
+            ? ((settingsDialogRef.current?.closest(
+                "[data-mini-messenger-root]",
+              ) as HTMLElement | null) ?? null)
+            : null
+        }
         onCancel={() => setIconCropFile(null)}
         onCropped={(cropped) => {
           setIconCropFile(null);
@@ -2886,8 +2918,16 @@ export function ServerSettingsModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="server-settings-title"
-        className="messenger-shell relative z-10 flex h-[min(90dvh,52rem)] max-h-[min(90dvh,52rem)] min-h-0 w-full max-w-4xl overflow-hidden rounded-2xl border border-white/[0.08] bg-[var(--ms-chat)] shadow-2xl shadow-black/50 ring-1 ring-accent/15"
-        style={{ height: "min(90dvh, 52rem)", maxHeight: "min(90dvh, 52rem)" }}
+        className={`messenger-shell relative z-10 flex min-h-0 w-full overflow-hidden rounded-2xl border border-white/[0.08] bg-[var(--ms-chat)] shadow-2xl shadow-black/50 ring-1 ring-accent/15 ${
+          contained
+            ? "h-full max-h-full max-w-full"
+            : "h-[min(90dvh,52rem)] max-h-[min(90dvh,52rem)] max-w-4xl"
+        }`}
+        style={
+          contained
+            ? { height: "100%", maxHeight: "100%" }
+            : { height: "min(90dvh, 52rem)", maxHeight: "min(90dvh, 52rem)" }
+        }
       >
         <aside
           className={`${

@@ -453,12 +453,17 @@ export function MessageComposer({
   // Escape while emoji/gif/sticker search is focused (outside the textarea).
   useEffect(() => {
     if (!emojiOpen && !gifOpen && !stickerOpen && !attachMenuOpen) return;
-    return pushOverlayEscape(() => {
-      setEmojiOpen(false);
-      setGifOpen(false);
-      setStickerOpen(false);
-      setAttachMenuOpen(false);
-    });
+    const miniRoot =
+      inputRef.current?.closest("[data-mini-messenger-root]") ?? null;
+    return pushOverlayEscape(
+      () => {
+        setEmojiOpen(false);
+        setGifOpen(false);
+        setStickerOpen(false);
+        setAttachMenuOpen(false);
+      },
+      miniRoot instanceof HTMLElement ? miniRoot : null,
+    );
   }, [emojiOpen, gifOpen, stickerOpen, attachMenuOpen]);
 
   useLayoutEffect(() => {

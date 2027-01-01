@@ -228,9 +228,13 @@ export function ImageCropModal({
     }
   }
 
-  useEscapeToClose(open && !!file, () => {
-    if (!busy) onCancel();
-  });
+  useEscapeToClose(
+    open && !!file,
+    () => {
+      if (!busy) onCancel();
+    },
+    portalRoot,
+  );
   useFocusTrap(open && !!file, dialogRef);
 
   if (!open || !file) return null;
@@ -256,7 +260,9 @@ export function ImageCropModal({
       />
       <div
         ref={dialogRef}
-        className="relative z-10 w-full max-w-lg overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111214] shadow-2xl shadow-black/60"
+        className={`relative z-10 flex w-full flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111214] shadow-2xl shadow-black/60 ${
+          contained ? "max-h-full max-w-full" : "max-w-lg"
+        }`}
       >
         <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
           <div>
@@ -278,7 +284,7 @@ export function ImageCropModal({
           </button>
         </div>
 
-        <div className="space-y-4 p-4">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
           <div
             ref={frameRef}
             className={`relative mx-auto w-full max-w-md touch-none overflow-hidden bg-[#1e1f22] ${

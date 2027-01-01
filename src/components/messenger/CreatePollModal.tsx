@@ -14,12 +14,14 @@ type CreatePollModalProps = {
     options: string[];
     allowMultiple: boolean;
   }) => boolean | Promise<boolean>;
+  contained?: boolean;
 };
 
 export function CreatePollModal({
   open,
   onClose,
   onCreate,
+  contained = false,
 }: CreatePollModalProps) {
   const [question, setQuestion] = useState("");
   const [options, setOptions] = useState(["", ""]);
@@ -38,7 +40,7 @@ export function CreatePollModal({
   }, [open]);
 
   const dialogRef = useRef<HTMLFormElement | null>(null);
-  useEscapeToClose(open, onClose);
+  useEscapeToClose(open, onClose, contained ? dialogRef : undefined);
   useFocusTrap(open, dialogRef);
 
   if (!open) return null;
@@ -75,7 +77,9 @@ export function CreatePollModal({
   }
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
+    <div
+      className={`${contained ? "absolute" : "fixed"} inset-0 z-[80] flex items-center justify-center p-3`}
+    >
       <button
         type="button"
         className="absolute inset-0 bg-black/70"
@@ -88,7 +92,9 @@ export function CreatePollModal({
         aria-modal="true"
         aria-labelledby="create-poll-title"
         onSubmit={submit}
-        className="relative z-10 w-full max-w-md rounded-2xl border border-white/[0.08] bg-[var(--ms-chat)] shadow-2xl ring-1 ring-accent/15"
+        className={`relative z-10 flex w-full flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[var(--ms-chat)] shadow-2xl ring-1 ring-accent/15 ${
+          contained ? "max-h-full max-w-full" : "max-w-md"
+        }`}
       >
         <div className="flex items-center justify-between border-b border-black/30 px-4 py-3">
           <h2 id="create-poll-title" className="text-base font-semibold text-white">Create Poll</h2>
@@ -101,7 +107,7 @@ export function CreatePollModal({
             <X className="h-4 w-4" strokeWidth={2} />
           </button>
         </div>
-        <div className="space-y-3 px-4 py-3">
+        <div className="min-h-0 space-y-3 overflow-y-auto px-4 py-3">
           {error ? (
             <p className="rounded-md border border-accent/40 bg-accent-muted px-3 py-2 text-sm text-accent">
               {error}

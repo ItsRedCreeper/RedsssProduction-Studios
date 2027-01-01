@@ -1,6 +1,6 @@
 # Cursor Status
 
-**Last updated:** 2026-12-28 (Pass 36 in progress)
+**Last updated:** 2027-01-01 (Pass 36 in progress)
 
 ## Localhost health
 **Healthy.** `/`, `/messenger`, `/games`, `/reports`, `/funding`, `/login`, and `/messenger/discover` all respond 200 after redirect to login. Unauthenticated `/api/oembed`, `/api/media-search`, `POST /api/livekit/token`, and `POST /api/livekit/disconnect` return 401. `/api/server-asset` and `/api/profile-asset` without `src` return 400. Login page renders. `npx tsc --noEmit` passes.
@@ -170,6 +170,9 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-155** | Med | Profile cards treated a failed profiles read as a missing user | Card opens retry failed reads and keep any already-open card |
 | **P36-156** | Med | Mutual friend and server load failures painted empty lists | Failed mutual reads retry and do not publish empty lists |
 | **P36-157** | Med | Switching profiles from a mini big profile left the mini panel | Later profile opens keep the current mini root |
+| **P36-158** | High | Full messenger never wrote the mini composer cache | Page sends clear the shared cache, and page unmount snapshots drafts, files, and replies |
+| **P36-159** | High | Mini overlays were sized to the viewport and clipped inside the panel | Contained mini dialogs size to the panel, Settings stacks from panel width, and Server Settings crop stays in the mini root |
+| **P36-160** | High | Mini Escape could bind to host-page focus, so minimize did not pause it | Mini overlay Escape entries bind to the overlay's mini root instead of current focus |
 
 ## Pass 35
 

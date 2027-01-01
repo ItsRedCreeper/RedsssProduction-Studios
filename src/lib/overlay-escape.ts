@@ -12,11 +12,15 @@ type EscapeEntry = {
 const stack: EscapeEntry[] = [];
 let listening = false;
 
+function miniRootFromNode(node: Element | null | undefined): HTMLElement | null {
+  if (!node) return null;
+  const root = node.closest("[data-mini-messenger-root]");
+  return root instanceof HTMLElement ? root : null;
+}
+
 function miniRootFromActive(): HTMLElement | null {
   const active = document.activeElement;
-  if (!(active instanceof Element)) return null;
-  const root = active.closest("[data-mini-messenger-root]");
-  return root instanceof HTMLElement ? root : null;
+  return active instanceof Element ? miniRootFromNode(active) : null;
 }
 
 function entryIsPaused(entry: EscapeEntry) {
@@ -48,11 +52,15 @@ export const CLOSE_SITE_NAV_EVENT = "redsss-close-site-nav";
 export const CLOSE_PHONE_SHEET_EVENT = "redsss-close-phone-sheet";
 
 /** Register a close handler while an overlay is open. Returns unregister. */
-export function pushOverlayEscape(handler: EscapeHandler) {
+export function pushOverlayEscape(
+  handler: EscapeHandler,
+  miniRoot?: HTMLElement | null,
+) {
   ensureListener();
   const entry: EscapeEntry = {
     handler,
-    miniRoot: miniRootFromActive(),
+    miniRoot:
+      miniRoot === undefined ? miniRootFromActive() : miniRootFromNode(miniRoot) ?? miniRoot,
   };
   stack.push(entry);
   return () => {

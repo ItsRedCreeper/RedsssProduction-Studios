@@ -68,6 +68,7 @@ type EditChannelModalProps = {
   onClose: () => void;
   onSaved: (channel: Channel) => void;
   onDuplicated?: (channel: Channel) => void;
+  contained?: boolean;
 };
 
 type Tab = "overview" | "permissions";
@@ -127,6 +128,7 @@ export function EditChannelModal({
   onClose,
   onSaved,
   onDuplicated,
+  contained = false,
 }: EditChannelModalProps) {
   const [tab, setTab] = useState<Tab>("overview");
   const [name, setName] = useState("");
@@ -206,7 +208,11 @@ export function EditChannelModal({
   }
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  useEscapeToClose(open, requestClose);
+  useEscapeToClose(
+    open,
+    requestClose,
+    contained ? dialogRef : undefined,
+  );
   useFocusTrap(open && !!channel, dialogRef);
 
   if (!open || !channel) return null;
@@ -557,7 +563,9 @@ export function EditChannelModal({
   }
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+    <div
+      className={`${contained ? "absolute" : "fixed"} inset-0 z-[70] flex items-center justify-center p-3`}
+    >
       <button
         type="button"
         className="absolute inset-0 bg-black/70"
@@ -569,7 +577,11 @@ export function EditChannelModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="edit-channel-title"
-        className="relative z-10 flex max-h-[min(90dvh,42rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[var(--ms-chat)] shadow-2xl shadow-black/50 ring-1 ring-accent/15"
+        className={`relative z-10 flex w-full flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[var(--ms-chat)] shadow-2xl shadow-black/50 ring-1 ring-accent/15 ${
+          contained
+            ? "max-h-full max-w-full"
+            : "max-h-[min(90dvh,42rem)] max-w-2xl"
+        }`}
       >
         <div className="messenger-header flex items-start justify-between bg-[var(--ms-chat,#313338)] px-5 py-4">
           <div className="flex items-center gap-2">
