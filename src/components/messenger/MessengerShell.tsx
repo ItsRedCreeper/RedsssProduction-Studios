@@ -488,29 +488,57 @@ function mergeLiveTimelineRows(
   fetchStartedAt: number,
   keepThreadReplies: boolean,
   deletedAt?: Map<string, number>,
+  pinMutatedAt?: Map<string, number>,
 ) {
   const tombstoned = (id: string) =>
     (deletedAt?.get(id) ?? 0) >= fetchStartedAt;
   const map = new Map(
     stubbed.filter((row) => !tombstoned(row.id)).map((row) => [row.id, row]),
   );
+  const oldestStubbed = stubbed.reduce((min, row) => {
+    const ts = Date.parse(row.created_at);
+    return Number.isNaN(ts) ? min : Math.min(min, ts);
+  }, Infinity);
   for (const row of latest) {
     if (tombstoned(row.id)) {
       map.delete(row.id);
       continue;
     }
     const existing = map.get(row.id);
+    const rowTs = Date.parse(row.created_at);
+    const arrivedDuringFetch =
+      !Number.isNaN(rowTs) && rowTs >= fetchStartedAt - 1000;
     if (existing) {
-      map.set(row.id, keepNewerEdit(existing, row));
+      const liveEdit = row.edited_at ? Date.parse(row.edited_at) : 0;
+      const recoveredEdit = existing.edited_at
+        ? Date.parse(existing.edited_at)
+        : 0;
+      const pinLocal = (pinMutatedAt?.get(row.id) ?? 0) >= fetchStartedAt;
+      if (liveEdit > recoveredEdit || pinLocal || arrivedDuringFetch) {
+        const next = keepNewerEdit(existing, row);
+        map.set(row.id, {
+          ...next,
+          pinned: pinLocal ? row.pinned : existing.pinned,
+          reply_to:
+            existing.reply_to?.content === "Original message was deleted."
+              ? existing.reply_to
+              : next.reply_to,
+        });
+      } else {
+        map.set(row.id, existing);
+      }
       continue;
     }
     const isTemp = row.id.startsWith("temp-");
     const isThreadReply = keepThreadReplies && Boolean(row.thread_id);
-    const rowTs = Date.parse(row.created_at);
-    const arrivedDuringFetch =
-      !Number.isNaN(rowTs) && rowTs >= fetchStartedAt - 1000;
-    if (!isTemp && !isThreadReply && !arrivedDuringFetch) continue;
-    map.set(row.id, keepNewerEdit(existing, row));
+    const olderThanWindow =
+      Number.isFinite(oldestStubbed) &&
+      !Number.isNaN(rowTs) &&
+      rowTs < oldestStubbed;
+    if (!isTemp && !isThreadReply && !arrivedDuringFetch && !olderThanWindow) {
+      continue;
+    }
+    map.set(row.id, row);
   }
   return dropReplacedOptimisticTemps(
     [...map.values()].sort(
@@ -1767,15 +1795,23 @@ export function MessengerShell({
   });
   /** Prevent CHANNEL_ERROR storms from remounting realtime every few hundred ms. */
   const lastResubscribeAtRef = useRef(0);
+  const resubscribeTimerRef = useRef<number | null>(null);
   const awaitSubscribeRecoverRef = useRef(false);
   const subscribeRecoverTimerRef = useRef<number | null>(null);
   bumpReconnectRef.current = (opts?: { resubscribe?: boolean }) => {
     setReconnectTick((n) => n + 1);
     if (opts?.resubscribe) {
       const now = Date.now();
-      if (now - lastResubscribeAtRef.current >= 5_000) {
+      const elapsed = now - lastResubscribeAtRef.current;
+      if (elapsed >= 5_000) {
         lastResubscribeAtRef.current = now;
         setRealtimeEpoch((n) => n + 1);
+      } else if (resubscribeTimerRef.current == null) {
+        resubscribeTimerRef.current = window.setTimeout(() => {
+          resubscribeTimerRef.current = null;
+          lastResubscribeAtRef.current = Date.now();
+          setRealtimeEpoch((n) => n + 1);
+        }, 5_000 - elapsed);
       }
       awaitSubscribeRecoverRef.current = true;
       if (subscribeRecoverTimerRef.current != null) {
@@ -1827,6 +1863,10 @@ export function MessengerShell({
     return () => {
       window.removeEventListener("online", onOnline);
       document.removeEventListener("visibilitychange", onVisible);
+      if (resubscribeTimerRef.current != null) {
+        window.clearTimeout(resubscribeTimerRef.current);
+        resubscribeTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -1990,10 +2030,11 @@ export function MessengerShell({
             setMessages((prev) => {
             const recovered = mergeLiveTimelineRows(
               stubbed,
-              messagesRef.current,
+              prev,
               fetchStartedAt,
               true,
               messageDeletedAtRef.current,
+              pinMutatedAtRef.current,
             );
             if (
               activeThreadIdRef.current &&
@@ -2009,7 +2050,19 @@ export function MessengerShell({
             }
             return recovered;
           });
-          setChannelHasMore(hasMore);
+          setChannelHasMore((prevHasMore) => {
+            if (coversAll || fetched.length === 0) return hasMore;
+            const oldestRecovered = fetched.reduce(
+              (min, row) => Math.min(min, Date.parse(row.created_at)),
+              Infinity,
+            );
+            const keptOlder = messagesRef.current.some(
+              (row) =>
+                !row.thread_id &&
+                Date.parse(row.created_at) < oldestRecovered,
+            );
+            return keptOlder ? prevHasMore : hasMore;
+          });
           setChannelMessagesLoadedFor(channelId);
           setLoadingChannelMessages(false);
           const reactionIds = [
@@ -2175,16 +2228,26 @@ export function MessengerShell({
           !dmConversationUnavailableRef.current &&
           dmRequestAtRecover === dmMessagesRequest.current
         ) {
-          setDmMessages(
+          setDmMessages((prev) =>
             mergeLiveTimelineRows(
               stubbedDm,
-              dmMessagesRef.current,
+              prev,
               dmFetchStartedAt,
               false,
               messageDeletedAtRef.current,
             ),
           );
-          setDmHasMore(hasMore);
+          setDmHasMore((prevHasMore) => {
+            if (coversAllDm || hydrated.length === 0) return hasMore;
+            const oldestRecovered = hydrated.reduce(
+              (min, row) => Math.min(min, Date.parse(row.created_at)),
+              Infinity,
+            );
+            const keptOlder = dmMessagesRef.current.some(
+              (row) => Date.parse(row.created_at) < oldestRecovered,
+            );
+            return keptOlder ? prevHasMore : hasMore;
+          });
           setLoadingDmMessages(false);
         } else if (
           !cancelled &&
@@ -2544,7 +2607,7 @@ export function MessengerShell({
     }
     if (memberError) {
       setError(memberError);
-      setServers([]);
+      if (!opts?.silent) setServers([]);
       setLoadingServers(false);
       if (routeServerRef.current) {
         setLoadedServerId(routeServerRef.current);
@@ -2576,7 +2639,7 @@ export function MessengerShell({
     if (serversRequest.current !== request) return;
     if (serversError) {
       setError(serversError);
-      setServers([]);
+      if (!opts?.silent) setServers([]);
       if (routeServerRef.current) {
         setLoadedServerId(routeServerRef.current);
       }
@@ -3771,7 +3834,7 @@ export function MessengerShell({
       bc?.close();
       void supabase.removeChannel(channel);
     };
-  }, [user, realtimeEpoch]);
+  }, [user, realtimeEpoch, reconnectTick]);
 
   // Members who open a preview URL get upgraded to the live server view.
   useEffect(() => {
@@ -5649,13 +5712,14 @@ export function MessengerShell({
         ? await stubGoneReplyParents(merged, "messages")
         : merged;
       if (!stillCurrent()) return;
-      setMessages(
+      setMessages((prev) =>
         mergeLiveTimelineRows(
           stubbed,
-          messagesRef.current,
+          prev,
           fetchStartedAt,
           true,
           messageDeletedAtRef.current,
+          pinMutatedAtRef.current,
         ),
       );
       if (reactionRows) {
@@ -6531,10 +6595,10 @@ export function MessengerShell({
       })();
       const stubbedDm = await stubGoneReplyParents(mergedDm, "dm_messages");
       if (!stillCurrent()) return;
-      setDmMessages(
+      setDmMessages((prev) =>
         mergeLiveTimelineRows(
           stubbedDm,
-          dmMessagesRef.current,
+          prev,
           fetchStartedAt,
           false,
           messageDeletedAtRef.current,
@@ -9615,13 +9679,14 @@ export function MessengerShell({
       })();
       const stubbedThread = await stubGoneReplyParents(mergedThread, "messages");
       if (!stillThread()) return;
-      setMessages(
+      setMessages((prev) =>
         mergeLiveTimelineRows(
           stubbedThread,
-          messagesRef.current,
+          prev,
           fetchStartedAt,
           false,
           messageDeletedAtRef.current,
+          pinMutatedAtRef.current,
         ),
       );
       setThreadHasMore(result.hasMore);

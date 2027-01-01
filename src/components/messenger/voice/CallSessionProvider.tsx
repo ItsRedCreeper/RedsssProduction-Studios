@@ -314,6 +314,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
   const callOpBusyRef = useRef(false);
   const leaveInflightRef = useRef<Promise<void> | null>(null);
   const lastCallSignalResubAtRef = useRef(0);
+  const callSignalResubTimerRef = useRef<number | null>(null);
   const mutedRef = useRef(muted);
   /** True when deafen forced mute so undeafen can restore prior mute. */
   const muteLinkedRef = useRef(false);
@@ -3411,9 +3412,16 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       .subscribe((status) => {
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
           const now = Date.now();
-          if (now - lastCallSignalResubAtRef.current >= 5_000) {
+          const elapsed = now - lastCallSignalResubAtRef.current;
+          if (elapsed >= 5_000) {
             lastCallSignalResubAtRef.current = now;
             setCallSignalEpoch((n) => n + 1);
+          } else if (callSignalResubTimerRef.current == null) {
+            callSignalResubTimerRef.current = window.setTimeout(() => {
+              callSignalResubTimerRef.current = null;
+              lastCallSignalResubAtRef.current = Date.now();
+              setCallSignalEpoch((n) => n + 1);
+            }, 5_000 - elapsed);
           }
           void recoverMissedInvites();
         }
@@ -3436,15 +3444,26 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       .subscribe((status) => {
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
           const now = Date.now();
-          if (now - lastCallSignalResubAtRef.current >= 5_000) {
+          const elapsed = now - lastCallSignalResubAtRef.current;
+          if (elapsed >= 5_000) {
             lastCallSignalResubAtRef.current = now;
             setCallSignalEpoch((n) => n + 1);
+          } else if (callSignalResubTimerRef.current == null) {
+            callSignalResubTimerRef.current = window.setTimeout(() => {
+              callSignalResubTimerRef.current = null;
+              lastCallSignalResubAtRef.current = Date.now();
+              setCallSignalEpoch((n) => n + 1);
+            }, 5_000 - elapsed);
           }
           void recoverMissedInvites();
         }
       });
     return () => {
       void supabase.removeChannel(channel);
+      if (callSignalResubTimerRef.current != null) {
+        window.clearTimeout(callSignalResubTimerRef.current);
+        callSignalResubTimerRef.current = null;
+      }
     };
   }, [callSignalEpoch, handleCtrlMessage, recoverMissedInvites, user]);
 

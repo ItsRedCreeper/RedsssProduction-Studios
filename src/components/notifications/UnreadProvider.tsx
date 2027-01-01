@@ -193,6 +193,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [feedEpoch, setFeedEpoch] = useState(0);
   const lastFeedResubscribeAt = useRef(0);
+  const feedResubTimer = useRef<number | null>(null);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const notificationsRef = useRef<AppNotification[]>(notifications);
   notificationsRef.current = notifications;
@@ -429,7 +430,17 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       if (document.visibilityState !== "visible" || !navigator.onLine) return;
       void refresh();
       const now = Date.now();
-      if (now - lastFeedResubscribeAt.current < 5_000) return;
+      const elapsed = now - lastFeedResubscribeAt.current;
+      if (elapsed < 5_000) {
+        if (feedResubTimer.current == null) {
+          feedResubTimer.current = window.setTimeout(() => {
+            feedResubTimer.current = null;
+            lastFeedResubscribeAt.current = Date.now();
+            setFeedEpoch((n) => n + 1);
+          }, 5_000 - elapsed);
+        }
+        return;
+      }
       lastFeedResubscribeAt.current = now;
       setFeedEpoch((n) => n + 1);
     }
@@ -438,6 +449,10 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     return () => {
       window.removeEventListener("online", onOnline);
       document.removeEventListener("visibilitychange", onVisible);
+      if (feedResubTimer.current != null) {
+        window.clearTimeout(feedResubTimer.current);
+        feedResubTimer.current = null;
+      }
     };
   }, [refresh]);
 
@@ -742,16 +757,30 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       )
       .subscribe((status) => {
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          void refresh();
           const now = Date.now();
-          if (now - lastFeedResubscribeAt.current < 5_000) return;
+          const elapsed = now - lastFeedResubscribeAt.current;
+          if (elapsed < 5_000) {
+            if (feedResubTimer.current == null) {
+              feedResubTimer.current = window.setTimeout(() => {
+                feedResubTimer.current = null;
+                lastFeedResubscribeAt.current = Date.now();
+                setFeedEpoch((n) => n + 1);
+              }, 5_000 - elapsed);
+            }
+            return;
+          }
           lastFeedResubscribeAt.current = now;
           setFeedEpoch((n) => n + 1);
-          void refresh();
         }
       });
     return () => {
       void supabase.removeChannel(channel);
       if (refreshTimer.current) clearTimeout(refreshTimer.current);
+      if (feedResubTimer.current != null) {
+        window.clearTimeout(feedResubTimer.current);
+        feedResubTimer.current = null;
+      }
     };
   }, [user, scheduleRefresh, feedEpoch]);
 

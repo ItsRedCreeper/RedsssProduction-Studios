@@ -132,6 +132,12 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-117** | High | Cached starter IDs outlived the 60s history window and failed the thread | History ticks reload the thread list, and an unreadable starter opens the thread without it |
 | **P36-118** | Med | Thread open and recover reaction reads skipped retry and chunking | Those reads use the chunked helper, retry once, and keep the previous snapshot on failure |
 | **P36-119** | Low | History-limited thread headers always said Thread | Headers show the RPC name, which is already redacted when the starter is unreadable |
+| **P36-120** | High | Recover re-merge restored stale pins and deleted-reply quotes | After stubbing, recovered rows win unless the live row is newer, pin-mutated, or arrived during the fetch |
+| **P36-121** | High | History apply dropped older pages that landed during reply-parent stubbing | Post-stub merges use the latest timeline and keep already-loaded rows older than the recovered window |
+| **P36-122** | High | Recover and history apply could drop a live insert that had not rendered yet | Post-stub applies are functional updates against the pending timeline |
+| **P36-123** | High | A silent reconnect server reload wiped the rail on a read error | Silent reload failures keep the last good server list |
+| **P36-124** | High | Realtime remount debounce dropped `CHANNEL_ERROR` with no retry | The 5s guard still holds, and one remount is queued when the window ends |
+| **P36-125** | Med | Read-cursor gap-fill ran only on realtime remount | Channel and DM read cursors also reload on `reconnectTick` |
 
 ## Pass 35
 
