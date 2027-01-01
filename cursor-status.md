@@ -235,6 +235,7 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-220** | High | Chat switch during a send wait dropped a completed GIF, sticker, or file pick | Unsent restore merges live scope files with the lock snapshot |
 | **P36-221** | High | A silent Friends panel refresh during the first load could leave the panel on Loading friends | The latest refresh generation always clears loading, including silent refreshes |
 | **P36-222** | High | Same-category sync writes could mark a channel synced without copying the live category overwrite map | Channel updates copy the category map whenever the channel stays synced, and readable override lists return that live map |
+| **P36-223** | High | A second voice unread notification click did nothing after chat was closed on the same `?chat=1` URL | Voice chat treats `?chat=1` as a one-shot open signal and drops it after the visit is handled |
 
 ## Pass 35
 

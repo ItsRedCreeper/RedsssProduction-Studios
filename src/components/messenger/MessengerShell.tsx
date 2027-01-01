@@ -1015,6 +1015,14 @@ export function MessengerShell({
     [isMini, pane, searchParams, pathname, navigate],
   );
 
+  const stripVoiceChatQuery = useCallback(() => {
+    if (searchParams.get("chat") !== "1") return;
+    const next = new URLSearchParams(searchParams.toString());
+    next.delete("chat");
+    const qs = next.toString();
+    navigate(qs ? `${pathname}?${qs}` : pathname, "replace");
+  }, [searchParams, pathname, navigate]);
+
   const [servers, setServers] = useState<Server[]>([]);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -11635,11 +11643,24 @@ export function MessengerShell({
     const hrefKey = `${pathname}?${searchParams.toString()}`;
     // Back/Forward restores the same ?msg= / ?thread= URL on a still-mounted shell.
     // Clear the handled keys when the href changes, but keep them when the user
-    // closes a thread without changing the URL.
+    // closes a thread without changing the URL. Dropping only ?chat=1 is the
+    // one-shot consume, not a new jump.
     if (deepLinkHrefRef.current !== hrefKey) {
+      const previousHref = deepLinkHrefRef.current;
       deepLinkHrefRef.current = hrefKey;
-      deepLinkHandledRef.current = null;
-      deepLinkThreadHandledRef.current = null;
+      const hrefWithoutChat = (href: string | null) => {
+        if (!href) return href;
+        const qIndex = href.indexOf("?");
+        if (qIndex < 0) return href;
+        const params = new URLSearchParams(href.slice(qIndex + 1));
+        params.delete("chat");
+        const qs = params.toString();
+        return qs ? `${href.slice(0, qIndex)}?${qs}` : href.slice(0, qIndex);
+      };
+      if (hrefWithoutChat(previousHref) !== hrefWithoutChat(hrefKey)) {
+        deepLinkHandledRef.current = null;
+        deepLinkThreadHandledRef.current = null;
+      }
     }
     const msgId = searchParams.get("msg");
     const threadId = searchParams.get("thread");
@@ -11655,6 +11676,19 @@ export function MessengerShell({
       return;
     }
     if (msgId) setShowUnreadDivider(false);
+    // Drop the one-shot ?chat=1 after chat opened, or after Close handled that visit.
+    if (wantsVoiceChat && voiceMode) {
+      const channelKey = activeChannelId ?? activeConversationId ?? "";
+      const chatHandledKey = `${channelKey}:${msgId ?? ""}:${threadId ?? ""}:chat`;
+      const jumpHandledKey = `${channelKey}:${msgId ?? ""}:${threadId ?? ""}`;
+      if (
+        voiceChatOpen ||
+        deepLinkHandledRef.current === chatHandledKey ||
+        deepLinkHandledRef.current === jumpHandledKey
+      ) {
+        stripVoiceChatQuery();
+      }
+    }
     // Voice chat starts closed, so a copied ?msg= link has no timeline to highlight.
     // After that jump is handled, leave chat under the user's control even if ?msg= stays.
     if (
@@ -11940,6 +11974,7 @@ export function MessengerShell({
     unblockedDmMessages,
     navigate,
     searchOpen,
+    stripVoiceChatQuery,
     voiceMode,
     voiceChatOpen,
     relationListsReady,
