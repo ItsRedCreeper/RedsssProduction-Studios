@@ -1656,6 +1656,23 @@ export function ServerSettingsModal({
       bumpCatalog("roles");
     }
     setRoleEditorReset((value) => value + 1);
+    const { data: timeoutRows } = await supabase.rpc(
+      "get_server_member_timeouts",
+      { p_server_id: server.id },
+    );
+    if (timeoutRows) {
+      const timeoutByUser = new Map(
+        timeoutRows.map((row) => [row.user_id, row.timed_out_until]),
+      );
+      onMembersChanged((prev) =>
+        prev.map((item) => ({
+          ...item,
+          timed_out_until: timeoutByUser.has(item.user_id)
+            ? (timeoutByUser.get(item.user_id) ?? null)
+            : (item.timed_out_until ?? null),
+        })),
+      );
+    }
     } finally {
       savingRoleRef.current = false;
       setSavingRole(false);
@@ -1887,6 +1904,23 @@ export function ServerSettingsModal({
         return { ...item, roleIds: [...nextRoleIds] };
       }),
     );
+    const { data: timeoutRows } = await supabase.rpc(
+      "get_server_member_timeouts",
+      { p_server_id: server.id },
+    );
+    if (timeoutRows) {
+      const timeoutByUser = new Map(
+        timeoutRows.map((row) => [row.user_id, row.timed_out_until]),
+      );
+      onMembersChanged((prev) =>
+        prev.map((item) => ({
+          ...item,
+          timed_out_until: timeoutByUser.has(item.user_id)
+            ? (timeoutByUser.get(item.user_id) ?? null)
+            : (item.timed_out_until ?? null),
+        })),
+      );
+    }
   }
 
   async function removeRole(memberId: string, roleId: string) {
@@ -1934,6 +1968,23 @@ export function ServerSettingsModal({
           : item,
       ),
     );
+    const { data: timeoutRows } = await supabase.rpc(
+      "get_server_member_timeouts",
+      { p_server_id: server.id },
+    );
+    if (timeoutRows) {
+      const timeoutByUser = new Map(
+        timeoutRows.map((row) => [row.user_id, row.timed_out_until]),
+      );
+      onMembersChanged((prev) =>
+        prev.map((item) => ({
+          ...item,
+          timed_out_until: timeoutByUser.has(item.user_id)
+            ? (timeoutByUser.get(item.user_id) ?? null)
+            : (item.timed_out_until ?? null),
+        })),
+      );
+    }
     const nextRoleIds =
       members
         .find((item) => item.user_id === memberId)

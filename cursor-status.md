@@ -225,6 +225,8 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-210** | High | Call reclaim deleted fresh seats that had not joined LiveKit yet | Reclaim leaves a seat alone during the join grace window, even if LiveKit has not listed it yet |
 | **P36-211** | High | Call reclaim deleted the session when the remaining-seat read failed | A failed remaining-seat read returns 500 and leaves the session row |
 | **P36-212** | Med | GIF Load more never ended after the offset 4999 clamp | `hasMore` is false once the next offset would pass Giphy's 4999 window |
+| **P36-213** | High | Role reloads skipped timeout refresh after Administrator grants cleared a timeout | Role reloads and settings role writes re-read `get_server_member_timeouts` with the same stamp guards as the timeout poll |
+| **P36-214** | High | Member-join timeout reads failed open to not timed out | Join handling retries the timeout read and keeps the previous timeout until a successful snapshot arrives |
 
 ## Pass 35
 

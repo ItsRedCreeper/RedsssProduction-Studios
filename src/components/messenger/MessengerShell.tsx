@@ -5072,24 +5072,47 @@ export function MessengerShell({
                 (r) => r.role_id as string,
               );
               memberRoleAtRef.current.set(row.user_id!, Date.now());
-              const timeoutSeq = ++timeoutRefreshSeq.current;
               const timeoutStarted = Date.now();
-              const { data: timeoutRows } = await supabaseJoin.rpc(
+              let timeoutResult = await supabaseJoin.rpc(
                 "get_server_member_timeouts",
                 { p_server_id: serverId },
               );
+              if (timeoutResult.error || !timeoutResult.data) {
+                timeoutResult = await supabaseJoin.rpc(
+                  "get_server_member_timeouts",
+                  { p_server_id: serverId },
+                );
+              }
+              if (timeoutResult.error || !timeoutResult.data) {
+                await new Promise((resolve) => window.setTimeout(resolve, 1500));
+                if (routeServerRef.current !== serverId) return;
+                timeoutResult = await supabaseJoin.rpc(
+                  "get_server_member_timeouts",
+                  { p_server_id: serverId },
+                );
+              }
               if (routeServerRef.current !== serverId) return;
+              const timeoutRows = timeoutResult.data;
+              const timeoutReadOk = !timeoutResult.error && !!timeoutRows;
+              const timeoutSeq = timeoutReadOk
+                ? ++timeoutRefreshSeq.current
+                : timeoutRefreshSeq.current;
               const timeoutByUser = new Map(
                 (timeoutRows ?? []).map((item) => [
                   item.user_id,
                   item.timed_out_until,
                 ]),
               );
-              const joinedTimeout = timeoutByUser.has(row.user_id!)
-                ? (timeoutByUser.get(row.user_id!) ?? null)
-                : null;
+              const previousJoinedTimeout =
+                membersRef.current.find((member) => member.user_id === row.user_id)
+                  ?.timed_out_until ?? null;
+              const joinedTimeout = timeoutReadOk
+                ? timeoutByUser.has(row.user_id!)
+                  ? (timeoutByUser.get(row.user_id!) ?? null)
+                  : null
+                : previousJoinedTimeout;
               const applyJoinedTimeout =
-                timeoutSeq === timeoutRefreshSeq.current && !!timeoutRows;
+                timeoutReadOk && timeoutSeq === timeoutRefreshSeq.current;
               setMembers((prev) => {
                 if (prev.some((member) => member.user_id === row.user_id)) {
                   return prev.map((member) => {
@@ -5124,7 +5147,9 @@ export function MessengerShell({
                     user_id: row.user_id!,
                     nickname: row.nickname ?? null,
                     joined_at: row.joined_at ?? new Date().toISOString(),
-                    timed_out_until: applyJoinedTimeout ? joinedTimeout : null,
+                    timed_out_until: applyJoinedTimeout
+                      ? joinedTimeout
+                      : previousJoinedTimeout,
                     username: profile?.username ?? "Unknown",
                     avatar_url: profile?.avatar_url ?? null,
                     status: profile?.status ?? "offline",
@@ -5284,6 +5309,45 @@ export function MessengerShell({
           const roleIds = [...new Set(rolesByUser.get(member.user_id) ?? [])];
           memberRoleAtRef.current.set(member.user_id, Date.now());
           return { ...member, roleIds };
+        }),
+      );
+      // Administrator grants clear timed_out_until without a membership UPDATE.
+      const timeoutSeq = ++timeoutRefreshSeq.current;
+      const timeoutStarted = Date.now();
+      let timeoutResult = await supabase.rpc("get_server_member_timeouts", {
+        p_server_id: serverId,
+      });
+      if (timeoutResult.error) {
+        timeoutResult = await supabase.rpc("get_server_member_timeouts", {
+          p_server_id: serverId,
+        });
+      }
+      if (
+        cancelled ||
+        requestId !== rolesReloadRequest.current ||
+        timeoutSeq !== timeoutRefreshSeq.current ||
+        routeServerRef.current !== serverId ||
+        timeoutResult.error ||
+        !timeoutResult.data
+      ) {
+        return;
+      }
+      const timeoutByUser = new Map(
+        timeoutResult.data.map((item) => [item.user_id, item.timed_out_until]),
+      );
+      const selfId = userIdRef.current;
+      setMembers((prev) =>
+        prev.map((member) => {
+          const timeoutAt = memberTimeoutAtRef.current.get(member.user_id) ?? 0;
+          if (timeoutAt >= timeoutStarted) return member;
+          const nextUntil = timeoutByUser.has(member.user_id)
+            ? (timeoutByUser.get(member.user_id) ?? null)
+            : member.user_id === selfId
+              ? (member.timed_out_until ?? null)
+              : null;
+          if ((member.timed_out_until ?? null) === nextUntil) return member;
+          memberTimeoutAtRef.current.set(member.user_id, Date.now());
+          return { ...member, timed_out_until: nextUntil };
         }),
       );
     }
