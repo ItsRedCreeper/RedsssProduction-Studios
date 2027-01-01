@@ -1783,7 +1783,12 @@ export function ServerSettingsModal({
       setError(banError?.message ?? "Could not ban that member.");
       return;
     }
-    if (deleteSeconds > 0) {
+    const existingBan = bans.find((row) => row.user_id === memberId);
+    const existingStillActive =
+      !!existingBan &&
+      (!existingBan.expires_at ||
+        Date.parse(existingBan.expires_at) > Date.now());
+    if (deleteSeconds > 0 && !existingStillActive) {
       const since = new Date(Date.now() - deleteSeconds * 1000).toISOString();
       const channelIds = channels.map((channel) => channel.id);
       if (channelIds.length > 0) {

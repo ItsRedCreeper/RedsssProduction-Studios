@@ -183,6 +183,10 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-168** | High | Inbound-block RPC errors were reported as “This user has blocked you” | DM open, land, and send paths retry `is_blocked_by` and only claim a block after a successful true result |
 | **P36-169** | High | A failed first DM history read emptied the chat and stopped | The first DM page retries, keeps any last good timeline, and stays loading until a successful read |
 | **P36-170** | Med | A failed first DM reaction read left the open chat blank of reactions | The first DM page retries the reaction read and skips the merge only after both attempts fail |
+| **P36-171** | High | A failed timeout load left the server stuck on Loading | Timeout loads retry, keep the last good snapshot, fail closed for self, and still hydrate members |
+| **P36-172** | High | A failed channel-viewer load emptied the member list | Viewer loads retry and keep the previous roster instead of publishing an empty set |
+| **P36-173** | Med | Typing indicators ignored server and friend nicknames | Typing labels use the server nickname, then the friend nickname, then the username |
+| **P36-174** | High | Updating an active ban could purge messages again | Message purge runs only on ban insert or reactivation; active updates still kick membership, voice, and invites |
 
 ## Pass 35
 

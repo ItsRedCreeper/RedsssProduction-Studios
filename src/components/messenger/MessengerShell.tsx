@@ -1006,6 +1006,8 @@ export function MessengerShell({
   );
   const [serverRoles, setServerRoles] = useState<Role[]>([]);
   const [members, setMembers] = useState<MemberView[]>([]);
+  const membersRef = useRef<MemberView[]>([]);
+  membersRef.current = members;
   const [channelViewerIds, setChannelViewerIds] = useState<Set<string> | null>(
     null,
   );
@@ -4301,19 +4303,36 @@ export function MessengerShell({
         return;
       }
       const memberRows = memberResult.data ?? [];
-      const { data: timeoutRows, error: timeoutError } = await supabase.rpc(
+      let { data: timeoutRows, error: timeoutError } = await supabase.rpc(
         "get_server_member_timeouts",
         { p_server_id: serverId },
       );
+      if (timeoutError) {
+        ({ data: timeoutRows, error: timeoutError } = await supabase.rpc(
+          "get_server_member_timeouts",
+          { p_server_id: serverId },
+        ));
+      }
       if (cancelled || routeServerRef.current !== serverId) return;
+      const previousTimeouts = new Map(
+        membersRef.current.map((member) => [
+          member.user_id,
+          member.timed_out_until ?? null,
+        ]),
+      );
       if (timeoutError) {
         setError(timeoutError.message);
-        return;
       }
       setTimeoutsReadyFor(serverId);
-      const timeoutByUser = new Map(
-        (timeoutRows ?? []).map((row) => [row.user_id, row.timed_out_until]),
-      );
+      const timeoutByUser = timeoutError
+        ? previousTimeouts
+        : new Map(
+            (timeoutRows ?? []).map((row) => [row.user_id, row.timed_out_until]),
+          );
+      if (timeoutError && user?.id && !timeoutByUser.get(user.id)) {
+        // Fail closed for self until a later timeout poll succeeds.
+        timeoutByUser.set(user.id, new Date(Date.now() + 60_000).toISOString());
+      }
       const timeoutAppliedAt = Date.now();
       const stubMembers = memberRows.map((row) => {
         // Real role grants live on member_roles only — never trust legacy role_id.
@@ -8979,17 +8998,29 @@ export function MessengerShell({
     const serverId = activeServerId;
     const seq = ++channelViewerSeq.current;
     setChannelViewersFor((prev) => (prev === channelId ? prev : null));
-    void loadChannelViewerIds(channelId).then(({ ids, error }) => {
+    let retryTimer: number | null = null;
+    async function loadViewers(attempt: number) {
+      let result = await loadChannelViewerIds(channelId);
+      if (result.error) result = await loadChannelViewerIds(channelId);
       if (seq !== channelViewerSeq.current) return;
       if (routeServerRef.current !== serverId) return;
-      if (error) {
-        setChannelViewerIds(new Set());
-        setChannelViewersFor(channelId);
+      if (result.error) {
+        setError(result.error);
+        if (attempt < 3) {
+          retryTimer = window.setTimeout(() => {
+            retryTimer = null;
+            void loadViewers(attempt + 1);
+          }, 1500);
+        }
         return;
       }
-      setChannelViewerIds(ids);
+      setChannelViewerIds(result.ids);
       setChannelViewersFor(channelId);
-    });
+    }
+    void loadViewers(0);
+    return () => {
+      if (retryTimer) window.clearTimeout(retryTimer);
+    };
   }, [
     previewMode,
     pane,
@@ -9221,10 +9252,16 @@ export function MessengerShell({
         const member = membersById.get(userId);
         const dmName =
           activeThread?.otherUserId === userId ? activeThread.username : null;
+        const friendNick = profileUi?.nicknameFor(userId)?.trim() || null;
         return {
           userId,
           username:
-            member?.username || dmName || info.username || "Someone",
+            member?.nickname?.trim() ||
+            member?.username ||
+            friendNick ||
+            dmName ||
+            info.username ||
+            "Someone",
           avatarUrl:
             member?.avatar_url ??
             (activeThread?.otherUserId === userId
@@ -9241,6 +9278,7 @@ export function MessengerShell({
     membersById,
     isMessageHidden,
     activeThread,
+    profileUi,
     scopeSettled,
     relationListsReady,
     inboundReady,
