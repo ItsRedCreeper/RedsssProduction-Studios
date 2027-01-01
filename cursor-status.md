@@ -179,6 +179,10 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-164** | High | A lost Edge response could reopen an in-flight claim and start a second Generate | Finish and reopen match `claimed_at`, and a leased processing row is not reopened after a lost Edge response |
 | **P36-165** | High | Usernames that contain `@` could not sign in | Sign-in falls back to a unique username match when the `@` identifier is not an email |
 | **P36-166** | Med | A failed owner-queue refresh showed an empty request list | Failed refreshes keep the last successful list and show only the error |
+| **P36-167** | High | Ignore RPC errors ejected open 1:1 DMs | Failed `are_users_ignored` checks keep the last known flag and do not bounce or refuse the chat |
+| **P36-168** | High | Inbound-block RPC errors were reported as “This user has blocked you” | DM open, land, and send paths retry `is_blocked_by` and only claim a block after a successful true result |
+| **P36-169** | High | A failed first DM history read emptied the chat and stopped | The first DM page retries, keeps any last good timeline, and stays loading until a successful read |
+| **P36-170** | Med | A failed first DM reaction read left the open chat blank of reactions | The first DM page retries the reaction read and skips the merge only after both attempts fail |
 
 ## Pass 35
 

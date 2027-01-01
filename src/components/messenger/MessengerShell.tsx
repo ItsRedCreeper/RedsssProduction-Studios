@@ -323,6 +323,29 @@ function writeMiniComposerCache(userId: string, snapshot: MiniComposerSnapshot) 
   notifyMiniComposerCache();
 }
 
+async function readIgnoredEither(userId: string, otherId: string) {
+  const supabase = createClient();
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const { data, error } = await supabase.rpc("are_users_ignored", {
+      a: userId,
+      b: otherId,
+    });
+    if (!error) {
+      return { ignored: Boolean(data), error: null as string | null };
+    }
+  }
+  return {
+    ignored: false,
+    error: "Could not check this conversation.",
+  };
+}
+
+async function readBlockedBy(otherId: string) {
+  let result = await loadIsBlockedBy(otherId);
+  if (result.error) result = await loadIsBlockedBy(otherId);
+  return result;
+}
+
 function finishSuccessfulMiniSend(
   userId: string | null,
   sendScope: string,
@@ -2329,7 +2352,7 @@ export function MessengerShell({
       if (cancelled) return;
       // Fail closed while the check is unknown.
       if (error) {
-        setDmIgnoredByThem(true);
+        // Keep the last known flag. A failed check is not a real ignore.
         return;
       }
       setDmIgnoredByThem(Boolean(data) && !isIgnored(peerId));
@@ -3214,17 +3237,23 @@ export function MessengerShell({
         setError("Unignore them to message them.");
         return null;
       }
-      const { blockedByThem } = await loadIsBlockedBy(otherUserId);
+      const { blockedByThem, error: blockedByError } =
+        await readBlockedBy(otherUserId);
+      if (blockedByError) {
+        setError("Could not check this conversation.");
+        return null;
+      }
       if (blockedByThem) {
         setError("This user has blocked you.");
         return null;
       }
-      const ignoreClient = createClient();
-      const { data: ignoredEither, error: ignoreError } = await ignoreClient.rpc(
-        "are_users_ignored",
-        { a: user.id, b: otherUserId },
-      );
-      if (ignoreError || ignoredEither) {
+      const { ignored: ignoredEither, error: ignoreError } =
+        await readIgnoredEither(user.id, otherUserId);
+      if (ignoreError) {
+        setError(ignoreError);
+        return null;
+      }
+      if (ignoredEither) {
         setError("This conversation isn't accepting messages.");
         return null;
       }
@@ -3396,19 +3425,26 @@ export function MessengerShell({
         navigate(messengerHomePath(), "replace");
         return;
       }
-      const { blockedByThem } = await loadIsBlockedBy(otherId);
+      const { blockedByThem, error: blockedByError } =
+        await readBlockedBy(otherId);
       if (cancelled) return;
+      if (blockedByError) {
+        setError("Could not check this conversation.");
+        return;
+      }
       if (blockedByThem) {
         setError("This user has blocked you.");
         navigate(messengerHomePath(), "replace");
         return;
       }
-      const { data: ignoredEither, error: ignoreError } = await supabase.rpc(
-        "are_users_ignored",
-        { a: user.id, b: otherId },
-      );
+      const { ignored: ignoredEither, error: ignoreError } =
+        await readIgnoredEither(user.id, otherId);
       if (cancelled) return;
-      if (ignoreError || ignoredEither) {
+      if (ignoreError) {
+        setError(ignoreError);
+        return;
+      }
+      if (ignoredEither) {
         setError("This conversation isn't accepting messages.");
         navigate(messengerHomePath(), "replace");
         return;
@@ -3503,19 +3539,26 @@ export function MessengerShell({
             navigate(messengerHomePath(), "replace");
             return;
           }
-          const { blockedByThem } = await loadIsBlockedBy(otherId);
+          const { blockedByThem, error: blockedByError } =
+            await readBlockedBy(otherId);
           if (cancelled) return;
+          if (blockedByError) {
+            setError("Could not check this conversation.");
+            return;
+          }
           if (blockedByThem) {
             setError("This user has blocked you.");
             navigate(messengerHomePath(), "replace");
             return;
           }
-          const { data: ignoredEither, error: ignoreError } = await supabase.rpc(
-            "are_users_ignored",
-            { a: user.id, b: otherId },
-          );
+          const { ignored: ignoredEither, error: ignoreError } =
+            await readIgnoredEither(user.id, otherId);
           if (cancelled) return;
-          if (ignoreError || ignoredEither) {
+          if (ignoreError) {
+            setError(ignoreError);
+            return;
+          }
+          if (ignoredEither) {
             setError("This conversation isn't accepting messages.");
             navigate(messengerHomePath(), "replace");
             return;
@@ -6567,6 +6610,7 @@ export function MessengerShell({
     const requestId = ++dmMessagesRequest.current;
     const supabase = createClient();
     let cancelled = false;
+    let retryTimer: number | null = null;
     // Clear immediately so rapid DM switches never flash the previous thread.
     setDmMessages([]);
     setReactions([]);
@@ -6582,30 +6626,49 @@ export function MessengerShell({
 
     async function load() {
       const fetchStartedAt = Date.now();
-      const { data, error: dmError } = await supabase
+      let { data, error: dmError } = await supabase
         .from("dm_messages")
         .select("*")
         .eq("conversation_id", conversationId)
         .order("created_at", { ascending: false })
         .limit(CHANNEL_MESSAGE_PAGE_SIZE);
+      if ((dmError || !data) && stillCurrent()) {
+        ({ data, error: dmError } = await supabase
+          .from("dm_messages")
+          .select("*")
+          .eq("conversation_id", conversationId)
+          .order("created_at", { ascending: false })
+          .limit(CHANNEL_MESSAGE_PAGE_SIZE));
+      }
       if (!stillCurrent()) return;
       if (dmError || !data) {
         setError(dmError?.message ?? "Failed to load direct messages");
-        setDmMessages([]);
-        setReactions([]);
-        setDmHasMore(false);
+        if (dmMessagesRef.current.length === 0) {
+          setLoadingDmMessages(true);
+          retryTimer = window.setTimeout(() => {
+            retryTimer = null;
+            if (stillCurrent()) void load();
+          }, 1500);
+          return;
+        }
         setLoadingDmMessages(false);
         return;
       }
       const rows = dmRowsToMessages([...data].reverse());
       const ids = rows.map((row) => row.id).filter((id) => !id.startsWith("temp-"));
-      const reactionQuery =
+      let reactionQuery =
         ids.length > 0
           ? await supabase
               .from("dm_message_reactions")
               .select("*")
               .in("message_id", ids)
           : { data: [] as Tables<"dm_message_reactions">[], error: null };
+      if (reactionQuery.error && ids.length > 0 && stillCurrent()) {
+        reactionQuery = await supabase
+          .from("dm_message_reactions")
+          .select("*")
+          .in("message_id", ids);
+      }
       if (!stillCurrent()) return;
       const reactionRows = reactionQuery.error ? null : reactionQuery.data;
       const hydrated = await hydrateDmMessageRows(data);
@@ -6678,6 +6741,7 @@ export function MessengerShell({
 
     return () => {
       cancelled = true;
+      if (retryTimer) window.clearTimeout(retryTimer);
     };
   }, [activeConversationId, dmConversationUnavailable]);
 
@@ -11126,17 +11190,27 @@ export function MessengerShell({
       return;
     }
     void (async () => {
-      const { blockedByThem } = await loadIsBlockedBy(otherUserId);
+      const { blockedByThem, error: blockedByError } =
+        await readBlockedBy(otherUserId);
+      if (blockedByError) {
+        setError("Could not check this conversation.");
+        return;
+      }
       if (blockedByThem) {
         setError("This user has blocked you.");
         return;
       }
-      const supabase = createClient();
-      const { data: ignoredEither, error: ignoreError } = await supabase.rpc(
-        "are_users_ignored",
-        { a: user?.id ?? "", b: otherUserId },
-      );
-      if (!user || ignoreError || ignoredEither) {
+      if (!user) {
+        setError("This conversation isn't accepting messages.");
+        return;
+      }
+      const { ignored: ignoredEither, error: ignoreError } =
+        await readIgnoredEither(user.id, otherUserId);
+      if (ignoreError) {
+        setError(ignoreError);
+        return;
+      }
+      if (ignoredEither) {
         setError("This conversation isn't accepting messages.");
         return;
       }
@@ -12426,7 +12500,8 @@ export function MessengerShell({
       setSending(false);
     };
     if (otherId) {
-      const { blockedByThem } = await loadIsBlockedBy(otherId);
+      const { blockedByThem, error: blockedByError } =
+        await readBlockedBy(otherId);
       if (
         sendLock.current !== lockId ||
         conversationRef.current !== conversationId ||
@@ -12434,6 +12509,12 @@ export function MessengerShell({
       ) {
         restoreUnsentDmSend();
         releaseSendLock();
+        return;
+      }
+      if (blockedByError) {
+        restoreUnsentDmSend();
+        releaseSendLock();
+        setError("Could not check this conversation.");
         return;
       }
       if (blockedByThem) {
@@ -12443,11 +12524,8 @@ export function MessengerShell({
         setError("This user has blocked you.");
         return;
       }
-      const supabaseIgnore = createClient();
-      const { data: ignoredEither, error: ignoreError } = await supabaseIgnore.rpc(
-        "are_users_ignored",
-        { a: user.id, b: otherId },
-      );
+      const { ignored: ignoredEither, error: ignoreError } =
+        await readIgnoredEither(user.id, otherId);
       if (
         sendLock.current !== lockId ||
         conversationRef.current !== conversationId ||
@@ -12457,7 +12535,13 @@ export function MessengerShell({
         releaseSendLock();
         return;
       }
-      if (ignoreError || ignoredEither) {
+      if (ignoreError) {
+        restoreUnsentDmSend();
+        releaseSendLock();
+        setError(ignoreError);
+        return;
+      }
+      if (ignoredEither) {
         restoreUnsentDmSend();
         releaseSendLock();
         setDmIgnoredByThem(true);
