@@ -138,6 +138,9 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-123** | High | A silent reconnect server reload wiped the rail on a read error | Silent reload failures keep the last good server list |
 | **P36-124** | High | Realtime remount debounce dropped `CHANNEL_ERROR` with no retry | The 5s guard still holds, and one remount is queued when the window ends |
 | **P36-125** | Med | Read-cursor gap-fill ran only on realtime remount | Channel and DM read cursors also reload on `reconnectTick` |
+| **P36-126** | High | Comment cleanup tripped storage `protect_delete`, so comments and reports with comments could not be deleted | Comment cleanup sets `storage.allow_delete_query` for the transaction before removing the files |
+| **P36-127** | High | Attachment rows could point at missing files and brick report detail | Inserts require the stored object, and one unsigned path no longer fails the whole detail load |
+| **P36-128** | High | Report-level attachment inserts could claim comment file paths | Report-body paths must stay in the report root and cannot use `/comments/` |
 
 ## Pass 35
 

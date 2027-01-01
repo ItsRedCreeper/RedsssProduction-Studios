@@ -346,9 +346,8 @@ async function signAttachmentPaths(
       urls.set(row.path, row.signedUrl);
     }
   }
-  if (paths.some((path) => !urls.has(path))) {
-    return { urls, error: "Could not sign report attachments." };
-  }
+  // A missing object should not hide the rest of the report. The insert
+  // policy now rejects paths that are not in report-attachments.
   return { urls, error: null };
 }
 
