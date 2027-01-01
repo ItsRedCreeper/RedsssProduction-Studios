@@ -59,10 +59,22 @@ export function presenceCaption(opts: {
   lastSeenAt?: string | null;
   activityLabel?: string | null;
   customStatus?: string | null;
+  /** Signed-in viewer looking at their own card. */
+  viewerIsSelf?: boolean;
+  manualStatus?: string | null;
 }): string {
   const stored = asPresenceStatus(opts.status);
   const custom = opts.customStatus?.trim() || null;
   const activity = opts.activityLabel?.trim() || null;
+  const selfInvisible =
+    !!opts.viewerIsSelf &&
+    ((opts.manualStatus ?? "").toLowerCase() === "offline" ||
+      (opts.manualStatus ?? "").toLowerCase() === "invisible");
+
+  // You still see Invisible and your own custom status. Others see Offline.
+  if (selfInvisible) {
+    return custom || "Invisible";
+  }
 
   // Invisible / offline — Discord hides custom status from others.
   if (stored === "offline") {

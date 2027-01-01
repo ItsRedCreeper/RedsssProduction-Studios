@@ -72,8 +72,11 @@ export function UserPresenceBar({
   const custom =
     (live?.statusText !== undefined ? live.statusText : profile.status_text)?.trim() ||
     null;
-  const display = resolveDisplayStatus(mergedStatus, mergedLastSeen);
   const manual = (profile.manual_status ?? mergedStatus ?? "online").toLowerCase();
+  const display =
+    manual === "offline" || manual === "invisible"
+      ? "invisible"
+      : resolveDisplayStatus(mergedStatus, mergedLastSeen);
   const presenceClear = formatPresenceClearLabel(manualExpiresAt, nowTick, {
     isOnline: manual === "online",
   });

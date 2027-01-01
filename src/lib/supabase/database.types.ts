@@ -623,12 +623,14 @@ export type Database = {
           user_id: string
           channel_id: string | null
           conversation_id: string | null
+          thread_id: string | null
           updated_at: string
         }
         Insert: {
           user_id: string
           channel_id?: string | null
           conversation_id?: string | null
+          thread_id?: string | null
           updated_at?: string
         }
         Update: Partial<Database["public"]["Tables"]["typing_states"]["Insert"]>
@@ -1312,7 +1314,7 @@ export type Database = {
           p_context_extra?: string | null
           p_is_public?: boolean
         }
-        Returns: undefined
+        Returns: boolean
       }
     }
     Enums: Record<string, never>

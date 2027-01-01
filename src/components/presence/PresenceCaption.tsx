@@ -13,6 +13,7 @@ import {
 } from "@/components/presence/PresenceFeed";
 import { useInboundBlockedUsers } from "@/hooks/useInboundBlockedUsers";
 import { useBlockedUsers } from "@/hooks/useBlockedUsers";
+import { useCurrentProfile } from "@/hooks/useCurrentProfile";
 
 type PresenceCaptionProps = {
   userId: string;
@@ -47,9 +48,16 @@ export function PresenceCaption({
 }: PresenceCaptionProps) {
   const feed = useOptionalPresenceFeed();
   const live = useUserPresence(userId);
+  const { user, profile } = useCurrentProfile();
   const { hidesPresence } = useInboundBlockedUsers();
   const { isBlocked } = useBlockedUsers();
   const hidden = hideLive || hidesPresence(userId) || isBlocked(userId);
+  const viewerIsSelf = !!user?.id && user.id === userId;
+  const selfManual = viewerIsSelf ? (profile?.manual_status ?? null) : null;
+  const selfInvisible =
+    viewerIsSelf &&
+    ((selfManual ?? "").toLowerCase() === "offline" ||
+      (selfManual ?? "").toLowerCase() === "invisible");
 
   useEffect(() => {
     if (hideLive || !feed || !userId) return;
@@ -68,7 +76,9 @@ export function PresenceCaption({
 
   const displayStatus = hidden
     ? "offline"
-    : resolveDisplayStatus(mergedStatus, mergedLastSeen);
+    : selfInvisible
+      ? "invisible"
+      : resolveDisplayStatus(mergedStatus, mergedLastSeen);
   const caption = hidden
     ? presenceCaption({
         status: "offline",
@@ -81,10 +91,12 @@ export function PresenceCaption({
         lastSeenAt: mergedLastSeen,
         activityLabel: mergedActivity,
         customStatus: mergedCustom,
+        viewerIsSelf,
+        manualStatus: selfManual,
       });
 
   const tone =
-    displayStatus === "offline"
+    displayStatus === "offline" || displayStatus === "invisible"
       ? "text-[#6d6f78]"
       : displayStatus === "idle"
         ? "text-[#f0b232]"

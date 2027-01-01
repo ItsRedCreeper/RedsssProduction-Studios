@@ -206,7 +206,12 @@ export function BigProfileModal({
       ? formatStatusExpiry(liveCustomExpiresAt, expiryTick) ??
         "Doesn't clear"
       : null;
-  const selfPresenceLabel = resolveDisplayStatus(liveStatus, liveLastSeen);
+  const selfPresenceLabel =
+    isSelf &&
+    ((liveManual ?? "").toLowerCase() === "offline" ||
+      (liveManual ?? "").toLowerCase() === "invisible")
+      ? "invisible"
+      : resolveDisplayStatus(liveStatus, liveLastSeen);
 
   // Keep status circle + caption synced from PresenceFeed for self and others.
   // Expiry / manual_status come from profile props (ProfileProvider + notifyProfileUpdated).

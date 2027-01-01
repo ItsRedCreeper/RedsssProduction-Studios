@@ -65,7 +65,7 @@ export async function setUserActivity(opts: {
   const seq = ++activityWriteSeq;
   latestActivityWrite = opts;
   const supabase = createClient();
-  const { error } = await supabase.rpc("set_user_activity", {
+  const { data, error } = await supabase.rpc("set_user_activity", {
     p_activity_type: opts.type,
     p_context_id: opts.contextId ?? null,
     p_context_name: opts.contextName ?? null,
@@ -76,7 +76,10 @@ export async function setUserActivity(opts: {
     return setUserActivity(latestActivityWrite);
   }
   if (!error) notifyActivityChanged();
-  return { error: error?.message ?? null };
+  return {
+    error: error?.message ?? null,
+    skipped: !error && data === false,
+  };
 }
 
 export async function loadActivitiesFor(userIds: string[]) {

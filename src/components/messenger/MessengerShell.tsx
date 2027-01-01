@@ -7423,7 +7423,9 @@ export function MessengerShell({
         ? `dm:${activeConversationId}`
         : activeChannelId &&
             (activeChannel?.type === "text" || activeChannel?.type === "voice")
-          ? `channel:${activeChannelId}`
+          ? activeThreadId
+            ? `thread:${activeThreadId}`
+            : `channel:${activeChannelId}`
           : null;
 
     if (!user || !typingKey) {
@@ -7435,9 +7437,16 @@ export function MessengerShell({
 
     const selfId = user.id;
     const scopeChannelId =
-      typingKey.startsWith("channel:") ? activeChannelId : null;
+      typingKey.startsWith("channel:") || typingKey.startsWith("thread:")
+        ? activeChannelId
+        : null;
     const scopeConversationId =
       typingKey.startsWith("dm:") ? activeConversationId : null;
+    const scopeThreadId = typingKey.startsWith("thread:")
+      ? activeThreadId
+      : null;
+    const typingMatchesScope = (threadId?: string | null) =>
+      (threadId ?? null) === (scopeThreadId ?? null);
     setSelfTyping(false);
     setTypingUsers({});
     const typingGen = ++typingApplyGenRef.current;
@@ -7460,7 +7469,12 @@ export function MessengerShell({
           if (cancelled || typingApplyGenRef.current !== typingGen) return;
           const row = (payload.eventType === "DELETE"
             ? payload.old
-            : payload.new) as { user_id?: string; updated_at?: string };
+            : payload.new) as {
+            user_id?: string;
+            updated_at?: string;
+            thread_id?: string | null;
+          };
+          if (!typingMatchesScope(row.thread_id)) return;
           void applyTypingRow(
             row,
             selfId,
@@ -7477,11 +7491,14 @@ export function MessengerShell({
     void (async () => {
       let query = supabase
         .from("typing_states")
-        .select("user_id, updated_at")
+        .select("user_id, updated_at, thread_id")
         .gt("updated_at", new Date(Date.now() - 10_000).toISOString());
       query = scopeChannelId
         ? query.eq("channel_id", scopeChannelId)
         : query.eq("conversation_id", scopeConversationId!);
+      query = scopeThreadId
+        ? query.eq("thread_id", scopeThreadId)
+        : query.is("thread_id", null);
       const snapshotStartedAt = Date.now();
       const { data } = await query;
       if (cancelled || typingApplyGenRef.current !== typingGen) return;
@@ -7523,6 +7540,9 @@ export function MessengerShell({
         clear = scopeChannelId
           ? clear.eq("channel_id", scopeChannelId)
           : clear.eq("conversation_id", scopeConversationId!);
+        clear = scopeThreadId
+          ? clear.eq("thread_id", scopeThreadId)
+          : clear.is("thread_id", null);
         void clear;
       }
       typingWantedRef.current = false;
@@ -7537,6 +7557,7 @@ export function MessengerShell({
     activeConversationId,
     activeChannelId,
     activeChannel?.type,
+    activeThreadId,
     user,
     realtimeEpoch,
     relationListsReady,
@@ -7634,6 +7655,7 @@ export function MessengerShell({
         .from("typing_states")
         .select("user_id, conversation_id, updated_at")
         .in("conversation_id", watchIds)
+        .is("thread_id", null)
         .gt("updated_at", new Date(Date.now() - 10_000).toISOString());
       if (cancelled) return;
       for (const row of data ?? []) {
@@ -9940,9 +9962,17 @@ export function MessengerShell({
     const supabase = createClient();
     const scope =
       pane === "home" && activeConversationId
-        ? { conversation_id: activeConversationId, channel_id: null }
+        ? {
+            conversation_id: activeConversationId,
+            channel_id: null,
+            thread_id: null,
+          }
         : activeChannelId
-          ? { channel_id: activeChannelId, conversation_id: null }
+          ? {
+              channel_id: activeChannelId,
+              conversation_id: null,
+              thread_id: activeThreadId,
+            }
           : null;
     if (!scope) return;
     const writeGen = typingWriteGenRef.current;
@@ -9961,6 +9991,9 @@ export function MessengerShell({
       update = scope.channel_id
         ? update.eq("channel_id", scope.channel_id)
         : update.eq("conversation_id", scope.conversation_id!);
+      update = scope.thread_id
+        ? update.eq("thread_id", scope.thread_id)
+        : update.is("thread_id", null);
       const { data: updatedRows } = await update.select("user_id");
       if (
         typingWriteGenRef.current !== writeGen ||
@@ -9973,6 +10006,7 @@ export function MessengerShell({
         user_id: userId,
         channel_id: scope.channel_id,
         conversation_id: scope.conversation_id,
+        thread_id: scope.thread_id,
         updated_at: stamp,
       });
       if (
@@ -9983,6 +10017,9 @@ export function MessengerShell({
         clear = scope.channel_id
           ? clear.eq("channel_id", scope.channel_id)
           : clear.eq("conversation_id", scope.conversation_id!);
+        clear = scope.thread_id
+          ? clear.eq("thread_id", scope.thread_id)
+          : clear.is("thread_id", null);
         await clear;
       }
     })();
@@ -9991,6 +10028,7 @@ export function MessengerShell({
     pane,
     activeConversationId,
     activeChannelId,
+    activeThreadId,
     canSendMessages,
     isTimedOut,
     viewAsRoleId,
@@ -10007,14 +10045,17 @@ export function MessengerShell({
     const supabase = createClient();
     let clear = supabase.from("typing_states").delete().eq("user_id", userId);
     if (pane === "home" && activeConversationId) {
-      clear = clear.eq("conversation_id", activeConversationId);
+      clear = clear.eq("conversation_id", activeConversationId).is("thread_id", null);
     } else if (activeChannelId) {
       clear = clear.eq("channel_id", activeChannelId);
+      clear = activeThreadId
+        ? clear.eq("thread_id", activeThreadId)
+        : clear.is("thread_id", null);
     } else {
       return;
     }
     void clear;
-  }, [user?.id, pane, activeConversationId, activeChannelId]);
+  }, [user?.id, pane, activeConversationId, activeChannelId, activeThreadId]);
 
   const [unreadDotTick, setUnreadDotTick] = useState(0);
   useEffect(() => {

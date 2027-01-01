@@ -20,6 +20,7 @@ import {
 } from "@/lib/account-session";
 import type { PresenceStatus } from "@/components/messenger/data";
 import { notifyProfileUpdated } from "@/hooks/useCurrentProfile";
+import { requestActivityRepublish } from "@/lib/activity";
 
 type TabPing = {
   tabId: string;
@@ -300,7 +301,11 @@ export function PresenceController() {
     const raw =
       (profile as { manual_status?: string | null }).manual_status ?? "online";
     if (lastManualApplied.current === raw) return;
+    const previousManual = lastManualApplied.current;
     lastManualApplied.current = raw;
+    if (previousManual === "offline" && raw !== "offline") {
+      requestActivityRepublish();
+    }
     const manual = readManual(raw);
     manualRef.current = manual;
     const next = desiredStatusRef.current(Date.now());

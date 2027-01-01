@@ -167,7 +167,7 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
         generations.set(id, next);
       }
       const supabase = createClient();
-      const [{ data: profiles, error: profilesError }, presenceLoad, { rows: activities }] =
+      const [{ data: profiles, error: profilesError }, presenceLoad, activityLoad] =
         await Promise.all([
           supabase.from("profiles").select("id").in("id", unique),
           loadProfilePresenceResult(unique),
@@ -189,7 +189,9 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
         return;
       }
       const presenceMap = presenceLoad.map;
-      const activityMap = new Map(activities.map((row) => [row.user_id, row]));
+      const activityMap = new Map(
+        activityLoad.rows.map((row) => [row.user_id, row]),
+      );
       const knownIds = new Set((profiles ?? []).map((profile) => profile.id));
       for (const id of unique) {
         if (!stillCurrent(id)) continue;
@@ -207,7 +209,9 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
           status: presence.status ?? "offline",
           statusText: presence.status_text ?? null,
           lastSeenAt: presence.last_seen_at ?? null,
-          activity: activityMap.get(id) ?? null,
+          ...(activityLoad.error
+            ? {}
+            : { activity: activityMap.get(id) ?? null }),
         });
       }
     },
@@ -256,6 +260,7 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     watchedRef.current.add(viewerId);
 
+    let privacyRetryTimer: number | null = null;
     async function refreshPrivacy() {
       const { loadMyServerIds } = await import("@/lib/messenger/membership");
       const [edges, membership, nickResult] = await Promise.all([
@@ -264,6 +269,14 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
         loadFriendNicknames(),
       ]);
       if (cancelled) return;
+      if (edges.error || membership.error || nickResult.error) {
+        if (privacyRetryTimer != null) window.clearTimeout(privacyRetryTimer);
+        privacyRetryTimer = window.setTimeout(() => {
+          privacyRetryTimer = null;
+          if (!cancelled) void refreshPrivacy();
+        }, 1500);
+        return;
+      }
       const accepted = edges.edges.filter((edge) => edge.status === "accepted");
       friendIdsRef.current = new Set(
         accepted.map((edge) => edge.other.id.toLowerCase()),
@@ -381,6 +394,7 @@ export function PresenceFeedProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       window.clearTimeout(bootTimer);
       window.clearTimeout(subTimer);
+      if (privacyRetryTimer != null) window.clearTimeout(privacyRetryTimer);
       if (remountTimer != null) window.clearTimeout(remountTimer);
       window.removeEventListener("online", onWake);
       document.removeEventListener("visibilitychange", onWake);

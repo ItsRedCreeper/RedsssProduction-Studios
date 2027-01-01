@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import { useOptionalMiniMessenger } from "@/components/messenger/mini/MiniMessengerContext";
 import {
+  onActivityRepublish,
   requestActivityRepublish,
   setUserActivity,
   type ActivityType,
@@ -40,27 +41,28 @@ export function SiteActivityTracker() {
       return;
     }
     const key = next.type;
-    if (key === lastKey.current) return;
     let cancelled = false;
     let wrote = false;
 
-    void (async () => {
-      // Let route transitions cancel before we hit the network.
-      await Promise.resolve();
-      if (cancelled) return;
-      const { error } = await setUserActivity({
-        type: next.type,
-        contextName: next.name ?? null,
-        isPublic: true,
-      });
-      wrote = true;
-      if (cancelled) {
-        // Stale site write may have landed after leaving — force messenger to overwrite.
-        requestActivityRepublish();
-        return;
-      }
-      if (!error) lastKey.current = key;
-    })();
+    if (key !== lastKey.current) {
+      void (async () => {
+        // Let route transitions cancel before we hit the network.
+        await Promise.resolve();
+        if (cancelled) return;
+        const { error, skipped } = await setUserActivity({
+          type: next.type,
+          contextName: next.name ?? null,
+          isPublic: true,
+        });
+        wrote = true;
+        if (cancelled) {
+          // Stale site write may have landed after leaving — force messenger to overwrite.
+          requestActivityRepublish();
+          return;
+        }
+        if (!error && !skipped) lastKey.current = key;
+      })();
+    }
 
     function onVisible() {
       if (document.visibilityState !== "visible") return;
@@ -73,15 +75,31 @@ export function SiteActivityTracker() {
         type: again.type,
         contextName: again.name ?? null,
         isPublic: true,
-      }).then(({ error }) => {
-        if (!error) lastKey.current = key;
+      }).then(({ error, skipped }) => {
+        if (!error && !skipped) lastKey.current = key;
+      });
+    }
+    function onRepublish() {
+      const again = activityForPath(
+        typeof window !== "undefined" ? window.location.pathname : pathname,
+      );
+      if (!again || miniOpen) return;
+      lastKey.current = "";
+      void setUserActivity({
+        type: again.type,
+        contextName: again.name ?? null,
+        isPublic: true,
+      }).then(({ error, skipped }) => {
+        if (!error && !skipped) lastKey.current = again.type;
       });
     }
     document.addEventListener("visibilitychange", onVisible);
+    const offRepublish = onActivityRepublish(onRepublish);
 
     return () => {
       cancelled = true;
       document.removeEventListener("visibilitychange", onVisible);
+      offRepublish();
       if (wrote) requestActivityRepublish();
     };
   }, [pathname, miniOpen]);

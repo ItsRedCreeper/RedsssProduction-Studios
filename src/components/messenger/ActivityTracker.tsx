@@ -142,9 +142,9 @@ export function ActivityTracker({
       if (!force && key === lastKey.current) return;
       const seq = ++inflight.current;
       if (cancelled) return;
-      const { error } = await setUserActivity(built);
+      const { error, skipped } = await setUserActivity(built);
       if (cancelled || seq !== inflight.current) return;
-      if (!error) lastKey.current = key;
+      if (!error && !skipped) lastKey.current = key;
     }
 
     // Defer past server/message bootstrap — this RPC was competing for REST slots.

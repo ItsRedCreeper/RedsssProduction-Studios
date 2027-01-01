@@ -149,6 +149,11 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-134** | High | A failed camera-quality restart left camera on with no track | Voice and calls turn camera off and persist `camera_on: false` when the restart ends with no live camera |
 | **P36-135** | High | A failed or cancelled screen-quality restart left sharing on | Voice and calls turn sharing off and persist `screen_on: false` when the restart returns no screen track |
 | **P36-136** | High | Switching DM calls kept the previous mute and deafen on the new session | `leaveCall` clears mute, deafen, and mute-linked refs with the UI reset |
+| **P36-137** | Med | Own Invisible showed as Offline and hid your custom status | Self captions and status labels use `manual_status` and keep your custom text |
+| **P36-138** | High | Leaving Invisible left friends with Online and no activity | Invisible skips are not treated as published, and leaving Invisible republishes activity |
+| **P36-139** | Med | A failed activity poll cleared live activity captions | Failed `get_user_activities` reads keep the previous activity snapshot |
+| **P36-140** | Med | A failed privacy refresh blanked friend and server activity labels | Failed friend, nickname, and membership reads keep the last good privacy context and retry |
+| **P36-141** | High | Thread typing appeared as parent-channel typing | Typing rows carry `thread_id`, and parent viewers only see channel-level typing |
 
 ## Pass 35
 
