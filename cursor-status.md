@@ -146,6 +146,9 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-131** | Med | Phone Server Settings section list had no Close button | The phone section-list header now shows Close |
 | **P36-132** | Med | A 320px DM header clipped Pins when In call and Join Call both showed | In call and Join Call become icons below the `sm` breakpoint |
 | **P36-133** | Med | 320px Server Settings member rows clipped Nick | Member moderation actions wrap on narrow phones |
+| **P36-134** | High | A failed camera-quality restart left camera on with no track | Voice and calls turn camera off and persist `camera_on: false` when the restart ends with no live camera |
+| **P36-135** | High | A failed or cancelled screen-quality restart left sharing on | Voice and calls turn sharing off and persist `screen_on: false` when the restart returns no screen track |
+| **P36-136** | High | Switching DM calls kept the previous mute and deafen on the new session | `leaveCall` clears mute, deafen, and mute-linked refs with the UI reset |
 
 ## Pass 35
 

@@ -1320,8 +1320,12 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             session.setMediaQualityPrefs({ cameraQuality: latest });
             continue;
           }
-          if (!stream) setMicError("Couldn't apply camera quality.");
-          else {
+          if (!stream) {
+            setMicError("Couldn't apply camera quality.");
+            cameraOnRef.current = false;
+            setCameraOn(false);
+            setLocalVideoStream(null);
+          } else {
             cameraOnRef.current = true;
             await persistMediaFlags(true, screenSharingRef.current);
           }
@@ -1330,6 +1334,7 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
       } finally {
         cameraQualityPendingRef.current = false;
         if (!cameraOnRef.current) {
+          setCameraOn(false);
           void persistMediaFlags(false, screenSharingRef.current);
         }
       }
@@ -1414,12 +1419,19 @@ export function VoiceSessionProvider({ children }: { children: ReactNode }) {
             screenSharingRef.current = true;
             await persistMediaFlags(cameraOnRef.current, true);
           } else {
+            screenSharingRef.current = false;
+            setScreenSharing(false);
+            setLocalScreenStream(null);
             await persistMediaFlags(cameraOnRef.current, false);
           }
           break;
         }
       } finally {
         screenQualityPendingRef.current = false;
+        if (!screenSharingRef.current) {
+          setScreenSharing(false);
+          void persistMediaFlags(cameraOnRef.current, false);
+        }
       }
     },
     [mediaQuality, persistMediaFlags],

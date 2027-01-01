@@ -747,6 +747,9 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
     setIncoming(null);
     setMuted(false);
     setDeafened(false);
+    mutedRef.current = false;
+    deafenedRef.current = false;
+    muteLinkedRef.current = false;
     setMicError(null);
     setStageExpanded(true);
     } finally {
@@ -2103,8 +2106,12 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             session.setMediaQualityPrefs({ cameraQuality: latest });
             continue;
           }
-          if (!stream) setMicError("Couldn't apply camera quality.");
-          else {
+          if (!stream) {
+            setMicError("Couldn't apply camera quality.");
+            cameraOnRef.current = false;
+            setCameraOn(false);
+            setLocalVideoStream(null);
+          } else {
             cameraOnRef.current = true;
             await persistMediaFlagsRef.current?.(true, screenSharingRef.current);
           }
@@ -2113,6 +2120,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
       } finally {
         cameraQualityPendingRef.current = false;
         if (!cameraOnRef.current) {
+          setCameraOn(false);
           void persistMediaFlagsRef.current?.(false, screenSharingRef.current);
         }
       }
@@ -2155,12 +2163,19 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             screenSharingRef.current = true;
             await persistMediaFlags(cameraOnRef.current, true);
           } else {
+            screenSharingRef.current = false;
+            setScreenSharing(false);
+            setLocalScreenStream(null);
             await persistMediaFlags(cameraOnRef.current, false);
           }
           break;
         }
       } finally {
         screenQualityPendingRef.current = false;
+        if (!screenSharingRef.current) {
+          setScreenSharing(false);
+          void persistMediaFlags(cameraOnRef.current, false);
+        }
       }
     },
     [mediaQuality, persistMediaFlags],
