@@ -204,6 +204,10 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-189** | Med | Edit Channel overview save could keep pre-move overwrites | Overview save retries the override read and does not reuse the old map after a category change |
 | **P36-190** | Med | Role saves were not locked | Role save takes an in-flight lock and the Save button stays disabled while the write is running |
 | **P36-191** | Med | Settings bans and invites did not live-reload | Open settings subscribe to `server_bans` and `invites`, remount on channel error, and refetch on online/visible |
+| **P36-192** | High | Join Call treated a failed session or seat read as an ended call | Join retries on those read errors and treats the call as ended only after a successful read |
+| **P36-193** | High | Accepting a recovered ghost 1:1 ring left the caller seat behind | The 8s Accept timeout leaves, reclaims the ghost seat, and reverse-Starts the same way Join does |
+| **P36-194** | High | Ghost reclaim treated a LiveKit list failure as a missing peer | Reclaim returns empty only when the room is gone, and LiveKit errors leave the seats alone |
+| **P36-195** | High | Ring timeout could write a missed call and delete a just-answered call | Seat writes lock the call session, and the missed-call RPC rechecks for a fresh callee seat before teardown |
 
 ## Pass 35
 

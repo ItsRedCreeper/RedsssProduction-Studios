@@ -66,9 +66,17 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Not configured" }, { status: 500 });
   }
 
-  const liveIds = new Set(
-    await listLiveKitParticipantIds(callRoomName(conversationId)),
-  );
+  let liveIds: Set<string>;
+  try {
+    liveIds = new Set(
+      await listLiveKitParticipantIds(callRoomName(conversationId)),
+    );
+  } catch {
+    return NextResponse.json(
+      { error: "Could not read the live call" },
+      { status: 503 },
+    );
+  }
   const admin = createAdminClient();
   const { data: seats, error: seatError } = await admin
     .from("dm_call_participants")

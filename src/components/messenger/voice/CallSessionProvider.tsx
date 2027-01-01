@@ -1595,12 +1595,16 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         setMicError("Could not join call. Try again.");
         return;
       }
-      const { data: existing } = await supabase
+      const { data: existing, error: existingError } = await supabase
         .from("dm_call_sessions")
         .select("with_video")
         .eq("conversation_id", args.conversationId)
         .maybeSingle();
       if (opGen !== sessionGenRef.current) return;
+      if (existingError) {
+        setMicError("Could not join call. Try again.");
+        return;
+      }
       if (!existing) {
         openCallsRequestRef.current += 1;
         setOpenCalls((prev) => {
@@ -1613,11 +1617,15 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (!isGroup) {
-        const { data: seated } = await supabase
+        const { data: seated, error: seatedError } = await supabase
           .from("dm_call_participants")
           .select("user_id, updated_at, joined_at")
           .eq("conversation_id", args.conversationId);
         if (opGen !== sessionGenRef.current) return;
+        if (seatedError) {
+          setMicError("Could not join call. Try again.");
+          return;
+        }
         const freshAfter = Date.now() - CALL_LIVE_SEAT_FRESH_MS;
         const peerFresh = (seated ?? []).some((row) => {
           if (row.user_id === userIdRef.current) return false;
@@ -1837,7 +1845,19 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
           connectionRef.current?.conversationId === invite.conversationId &&
           !callJoinedPeersRef.current.has(invite.fromUserId)
         ) {
-          void leaveCallRef.current();
+          ghostJoinIdsRef.current.add(invite.conversationId);
+          void (async () => {
+            await leaveCall();
+            await reclaimGhostCall(invite.conversationId);
+            await startCallRef.current?.({
+              conversationId: invite.conversationId,
+              label: invite.fromUsername,
+              peerUserIds: [invite.fromUserId],
+              peerNames: { [invite.fromUserId]: invite.fromUsername },
+              isGroup: false,
+              withVideo: invite.withVideo,
+            });
+          })();
         }
       }, 8_000);
     }
