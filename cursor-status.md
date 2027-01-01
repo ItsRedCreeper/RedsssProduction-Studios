@@ -158,6 +158,9 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-143** | High | Comment cleanup SQL-deleted Storage metadata and orphaned the blobs | Comment cleanup no longer deletes `storage.objects` in SQL; report delete removes those files through the Storage API |
 | **P36-144** | High | Server delete left icons, emojis, and stickers in Storage | Server delete lists and removes those files while membership policies still apply |
 | **P36-145** | Med | Failed emoji or sticker inserts left the uploaded file | A failed catalog insert removes the file that was just uploaded |
+| **P36-146** | High | Preview public history painted empty until hide lists loaded | Channel and voice timelines stay loading until block, ignore, and inbound lists are ready |
+| **P36-147** | Med | Preview reaction reads skipped retry on first load and the 8s poll | Those reads retry once and keep the last snapshot if both attempts fail |
+| **P36-148** | High | A transient first preview chrome miss showed Preview unavailable | First-open transient misses stay on Loading; unavailable is only for a definitive preview miss |
 
 ## Pass 35
 

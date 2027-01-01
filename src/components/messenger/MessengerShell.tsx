@@ -3952,7 +3952,7 @@ export function MessengerShell({
       const chromeSeq = ++previewChromeSeqRef.current;
       setError(null);
       setPreviewUnavailable(false);
-      const { preview, error: previewError } =
+      let { preview, error: previewError } =
         await loadPublicServerPreview(serverId);
       if (
         cancelled ||
@@ -3968,24 +3968,44 @@ export function MessengerShell({
         const definitive =
           previewError === "This server is not available for preview." ||
           (!previewError && !preview);
-        if (!definitive && loadedServerId === serverId) {
-          // Keep the last good chrome on a transient first-load miss.
+        if (!definitive) {
+          const retry = await loadPublicServerPreview(serverId);
+          if (
+            cancelled ||
+            routeServerRef.current !== serverId ||
+            chromeSeq !== previewChromeSeqRef.current
+          ) {
+            if (!cancelled && routeServerRef.current === serverId) {
+              setLoadingChannels(false);
+            }
+            return;
+          }
+          if (retry.preview) {
+            preview = retry.preview;
+          } else if (loadedServerId === serverId) {
+            // Keep the last good chrome on a transient miss.
+            setLoadingChannels(false);
+            return;
+          } else {
+            // First open: stay on Loading instead of Preview unavailable.
+            setLoadingChannels(true);
+            return;
+          }
+        } else {
+          setError(previewError ?? "This server is not available for preview.");
+          setPreviewServer(null);
+          setPreviewUnavailable(true);
+          setChannels([]);
+          setCategories([]);
+          setMembers([]);
+          setServerRoles([]);
+          // Mark the server loaded so the shell leaves Loading and shows the error.
+          setLoadedServerId(serverId);
           setLoadingChannels(false);
+          // Stay on the preview URL so a transient miss isn't a hard bounce;
+          // user can leave via Discover / server rail.
           return;
         }
-        setError(previewError ?? "This server is not available for preview.");
-        setPreviewServer(null);
-        setPreviewUnavailable(true);
-        setChannels([]);
-        setCategories([]);
-        setMembers([]);
-        setServerRoles([]);
-        // Mark the server loaded so the shell leaves Loading and shows the error.
-        setLoadedServerId(serverId);
-        setLoadingChannels(false);
-        // Stay on the preview URL so a transient miss isn't a hard bounce;
-        // user can leave via Discover / server rail.
-        return;
       }
       setError(null);
       setPreviewUnavailable(false);
@@ -5832,9 +5852,14 @@ export function MessengerShell({
         return;
       }
       const fetchStartedAt = Date.now();
-      const reactionRows = await loadPublicMessageReactions(
+      let reactionRows = await loadPublicMessageReactions(
         result.messages.map((message) => message.id),
       );
+      if (!reactionRows) {
+        reactionRows = await loadPublicMessageReactions(
+          result.messages.map((message) => message.id),
+        );
+      }
       if (!stillCurrent() || historySeq !== previewHistorySeqRef.current) {
         if (stillCurrent()) setLoadingChannelMessages(false);
         return;
@@ -7161,9 +7186,14 @@ export function MessengerShell({
         if (!nextBefore || nextBefore === before) break;
         before = nextBefore;
       }
-      const reactionRows = await loadPublicMessageReactions(
+      let reactionRows = await loadPublicMessageReactions(
         fetched.map((message) => message.id),
       );
+      if (!reactionRows) {
+        reactionRows = await loadPublicMessageReactions(
+          fetched.map((message) => message.id),
+        );
+      }
       if (
         cancelled ||
         activeChannelRef.current !== channelId ||
@@ -15601,6 +15631,8 @@ export function MessengerShell({
                 messages={visibleMessages}
                 loading={
                   loadingChannelMessages ||
+                  !relationListsReady ||
+                  !inboundReady ||
                   (!!activeThreadId &&
                     threadMessagesLoadedFor !== activeThreadId &&
                     threadLoadFailedFor !== activeThreadId)
@@ -16111,6 +16143,8 @@ export function MessengerShell({
                 messages={visibleMessages}
                 loading={
                   loadingChannelMessages ||
+                  !relationListsReady ||
+                  !inboundReady ||
                   (!!activeThreadId &&
                     threadMessagesLoadedFor !== activeThreadId &&
                     threadLoadFailedFor !== activeThreadId)
