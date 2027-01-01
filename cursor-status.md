@@ -194,6 +194,8 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-179** | High | Mark all could delete pings that arrived during the write | Mark-all deletes only notifications at or before the cutoff captured before the write |
 | **P36-180** | High | DM mention notify still pinged tokens inside URLs | DM mention scan holds URLs before looking for mention tokens |
 | **P36-181** | Med | A failed notification inbox load looked like you were caught up | Failed inbox loads keep the last good list, retry, and stay unready until a successful load |
+| **P36-182** | High | Category rename, delete, and permission saves ignored Manage Channel and Manage Permissions denies on the category map | Category writes use the category map, and Settings hides those controls with the same checks |
+| **P36-183** | High | Full channel overwrite maps still loaded after a Manage Permissions deny | `list_readable_channel_overrides` returns the full map only for the owner, Administrator, or channel-level Manage Permissions |
 
 ## Pass 35
 

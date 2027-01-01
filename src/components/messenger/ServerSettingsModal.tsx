@@ -357,6 +357,19 @@ export function ServerSettingsModal({
       everyoneRoleId: roles.find((role) => role.is_default)?.id ?? null,
     });
   }
+  function canManageCategoryPerm(
+    category: Category,
+    permission: typeof PERMISSIONS.MANAGE_CHANNELS | typeof PERMISSIONS.MANAGE_ROLES,
+  ) {
+    if (isOwner) return true;
+    return can(actorPerms, permission, {
+      isOwner,
+      overrides: category.permission_overrides,
+      roleIds: actorRoleIds,
+      userId,
+      everyoneRoleId: roles.find((role) => role.is_default)?.id ?? null,
+    });
+  }
   const visibleTabs = TABS.filter((item) => {
     switch (item.id) {
       case "overview":
@@ -1577,10 +1590,17 @@ export function ServerSettingsModal({
     return isOwner || canManageServer || invite.creator_id === userId;
   }
 
-  function canFullyManageCategory(categoryId: string) {
+  function canFullyViewCategory(categoryId: string) {
     if (writesLocked) return false;
     if (isOwner || actorPerms.ADMINISTRATOR) return true;
     return manageableCategoryIds.has(categoryId);
+  }
+  function canFullyManageCategory(categoryId: string) {
+    if (!canFullyViewCategory(categoryId)) return false;
+    if (isOwner || actorPerms.ADMINISTRATOR) return true;
+    const category = categories.find((item) => item.id === categoryId);
+    if (!category) return false;
+    return canManageCategoryPerm(category, PERMISSIONS.MANAGE_CHANNELS);
   }
 
   async function assignRole(memberId: string, roleId: string) {
@@ -2296,7 +2316,11 @@ export function ServerSettingsModal({
       setError("You don't have permission to manage category permissions.");
       return;
     }
-    if (!canFullyManageCategory(category.id)) {
+    if (!canManageCategoryPerm(category, PERMISSIONS.MANAGE_ROLES)) {
+      setError("You don't have permission to manage category permissions.");
+      return;
+    }
+    if (!canFullyViewCategory(category.id)) {
       setError("You cannot manage a category that has a channel you cannot view.");
       return;
     }
@@ -4126,9 +4150,14 @@ export function ServerSettingsModal({
                       const privateCategory = isPrivateChannel(
                         category.permission_overrides,
                       );
+                      const canEditCategoryPerms = canManageCategoryPerm(
+                        category,
+                        PERMISSIONS.MANAGE_ROLES,
+                      );
                       const permsOpen =
                         permsCategoryId === category.id &&
-                        canFullyManageCategory(category.id);
+                        canEditCategoryPerms &&
+                        !writesLocked;
                       const grantableRoles = roles
                         .filter((role) => !role.is_default)
                         .sort(compareRolePositionDesc);
@@ -4145,7 +4174,7 @@ export function ServerSettingsModal({
                             onDelete={() => void deleteCategory(category.id)}
                             onTogglePerms={
                               (canManageRoles || isOwner) &&
-                              canFullyManageCategory(category.id)
+                              canEditCategoryPerms
                                 ? () =>
                                     setPermsCategoryId(
                                       permsOpen ? null : category.id,
