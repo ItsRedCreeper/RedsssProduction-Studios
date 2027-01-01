@@ -4,6 +4,10 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient, hasAdminClient } from "@/lib/supabase/admin";
 import { listLiveKitParticipantIds } from "@/lib/livekit/roomService";
 import { callRoomName, canonicalUuid } from "@/lib/livekit/rooms";
+import { seatStampIsFresh } from "@/lib/livekit/seatFreshness";
+
+/** Give a just-seated peer time to mint a token and join LiveKit. */
+const CALL_JOIN_GRACE_MS = 12_000;
 
 /**
  * Drop a 1:1 call seat only when that identity is gone from the LiveKit room.
@@ -80,15 +84,21 @@ export async function POST(request: Request) {
   const admin = createAdminClient();
   const { data: seats, error: seatError } = await admin
     .from("dm_call_participants")
-    .select("user_id")
+    .select("user_id, updated_at, joined_at")
     .eq("conversation_id", conversationId);
   if (seatError) {
     return NextResponse.json({ error: "Could not read call seats" }, { status: 500 });
   }
 
   const ghostIds = (seats ?? [])
-    .map((seat) => seat.user_id)
-    .filter((id) => id !== user.id && !liveIds.has(id));
+    .filter((seat) => {
+      if (seat.user_id === user.id || liveIds.has(seat.user_id)) return false;
+      const joinedStamp = seat.joined_at || seat.updated_at;
+      // A seat that has not reached LiveKit yet is still joining.
+      if (seatStampIsFresh(joinedStamp, CALL_JOIN_GRACE_MS)) return false;
+      return true;
+    })
+    .map((seat) => seat.user_id);
   if (ghostIds.length === 0) {
     return NextResponse.json({ reclaimed: false });
   }
@@ -102,10 +112,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Could not reclaim call" }, { status: 500 });
   }
 
-  const { data: remaining } = await admin
+  const { data: remaining, error: remainingError } = await admin
     .from("dm_call_participants")
     .select("user_id")
     .eq("conversation_id", conversationId);
+  if (remainingError) {
+    return NextResponse.json(
+      { error: "Could not read remaining call seats" },
+      { status: 500 },
+    );
+  }
   if (!remaining?.length) {
     await admin.from("dm_call_sessions").delete().eq("conversation_id", conversationId);
   } else {

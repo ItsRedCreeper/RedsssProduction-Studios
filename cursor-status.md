@@ -222,6 +222,9 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-207** | High | `@everyone` / `@here` after `>` in a rendered URL still notified and stripped | Client and SQL mention URL holding keep `>` inside the URL, matching the renderer |
 | **P36-208** | High | Ordinary members never loaded AutoMod rules, so client AutoMod never ran | Members keep the keyword list hidden and pre-check through a hit-only RPC |
 | **P36-209** | Med | Poll create skipped the client AutoMod check | Poll create runs the same AutoMod check on the question and options before insert |
+| **P36-210** | High | Call reclaim deleted fresh seats that had not joined LiveKit yet | Reclaim leaves a seat alone during the join grace window, even if LiveKit has not listed it yet |
+| **P36-211** | High | Call reclaim deleted the session when the remaining-seat read failed | A failed remaining-seat read returns 500 and leaves the session row |
+| **P36-212** | Med | GIF Load more never ended after the offset 4999 clamp | `hasMore` is false once the next offset would pass Giphy's 4999 window |
 
 ## Pass 35
 

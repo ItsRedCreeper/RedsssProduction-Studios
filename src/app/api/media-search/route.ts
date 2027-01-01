@@ -103,7 +103,10 @@ async function searchGifs(q: string, limit: number, offset: number) {
       {
         results,
         nextOffset,
-        hasMore: nextOffset < total && results.length > 0,
+        hasMore:
+          nextOffset < total &&
+          results.length > 0 &&
+          nextOffset <= 4999,
         total,
       },
       {

@@ -1333,7 +1333,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
                   await startCallRef.current?.(args);
                 })();
               }
-            }, 8_000);
+            }, 15_000);
           }
           started = joined;
           return started;
@@ -1674,7 +1674,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
               });
             })();
           }
-        }, 8_000);
+        }, 15_000);
       }
       } finally {
         callOpBusyRef.current = false;
@@ -1859,7 +1859,7 @@ export function CallSessionProvider({ children }: { children: ReactNode }) {
             });
           })();
         }
-      }, 8_000);
+      }, 15_000);
     }
     if (!joined) {
       void recoverMissedInvites();
