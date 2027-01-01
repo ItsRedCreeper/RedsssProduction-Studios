@@ -16525,7 +16525,6 @@ export function MessengerShell({
         <CreateCategoryModal
           open={createCategoryOpen && !isTimedOut}
           serverId={activeServer.id}
-          categoryCount={categories.length}
           onClose={() => setCreateCategoryOpen(false)}
           onCreated={(category) => {
             channelApplySeqRef.current += 1;
@@ -16557,7 +16556,6 @@ export function MessengerShell({
               !!myPerms.ADMINISTRATOR ||
               manageableCategoryIds.has(category.id),
           )}
-          channelCount={channels.length}
           existingNames={channels.map(
             (channel) => `${channel.type}:${channel.name}`,
           )}
@@ -16673,7 +16671,17 @@ export function MessengerShell({
           onDuplicated={(next) => {
             channelApplySeqRef.current += 1;
             catalogApplySeqRef.current += 1;
-            const nextChannels = [...channelsCatalogRef.current, next].sort(
+            const insertPosition = next.position;
+            const categoryId = next.category_id ?? null;
+            const bumped = channelsCatalogRef.current.map((channel) => {
+              if ((channel.category_id ?? null) !== categoryId) return channel;
+              if (channel.id === next.id) return channel;
+              if (channel.position >= insertPosition) {
+                return { ...channel, position: channel.position + 1 };
+              }
+              return channel;
+            });
+            const nextChannels = [...bumped, next].sort(
               (a, b) => a.position - b.position,
             );
             channelsCatalogRef.current = nextChannels;
@@ -16688,6 +16696,7 @@ export function MessengerShell({
               categories: categoriesCatalogRef.current,
             };
             setEditChannelId(next.id);
+            catalogReloadRef.current?.();
           }}
         />
       )}

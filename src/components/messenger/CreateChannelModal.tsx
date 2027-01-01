@@ -18,6 +18,7 @@ import {
   CHANNEL_PUBLIC_SELECT,
   fetchCategoryWithOverrides,
   fetchChannelWithOverrides,
+  readNextChannelPosition,
 } from "@/components/messenger/data";
 import type { Category, Channel } from "@/components/messenger/types";
 
@@ -25,7 +26,6 @@ type CreateChannelModalProps = {
   open: boolean;
   serverId: string;
   categories: Category[];
-  channelCount: number;
   /** Existing channel names (slug form) for duplicate checks. */
   existingNames?: string[];
   /** Creator role ids — auto-allowed VIEW when creating a private channel. */
@@ -47,7 +47,6 @@ export function CreateChannelModal({
   open,
   serverId,
   categories,
-  channelCount,
   existingNames = [],
   creatorRoleIds = [],
   creatorUserId,
@@ -154,6 +153,14 @@ export function CreateChannelModal({
     if (isPrivate && overrides && creatorUserId && !creatorIsAdmin) {
       overrides = setRoleChannelView(overrides, `user:${creatorUserId}`, true);
     }
+    const nextPosition = await readNextChannelPosition(serverId, nextCategoryId);
+    if (nextPosition.error || nextPosition.position == null) {
+      setSaving(false);
+      setError(
+        nextPosition.error?.message ?? "Could not place the new channel.",
+      );
+      return;
+    }
     const { data, error: insertError } = await supabase
       .from("channels")
       .insert({
@@ -161,7 +168,7 @@ export function CreateChannelModal({
         name: trimmed,
         type,
         category_id: nextCategoryId,
-        position: channelCount,
+        position: nextPosition.position,
         ...(overrides ? { permission_overrides: overrides } : {}),
         permissions_synced: Boolean(categoryForChannel && !isPrivate),
       })

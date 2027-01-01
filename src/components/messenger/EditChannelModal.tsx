@@ -301,10 +301,25 @@ export function EditChannelModal({
     setSlowmode(data.slowmode_seconds ?? 0);
     setNsfw(Boolean(data.nsfw));
     setCategoryId(data.category_id ?? "");
-    const savedOverview = await fetchChannelWithOverrides(
+    let savedOverview = await fetchChannelWithOverrides(
       channel.id,
       channel.server_id,
     );
+    if (!savedOverview.data) {
+      savedOverview = await fetchChannelWithOverrides(
+        channel.id,
+        channel.server_id,
+      );
+    }
+    const categoryChanged =
+      (data.category_id ?? null) !== (channel.category_id ?? null);
+    if (!savedOverview.data) {
+      setError(
+        savedOverview.error?.message ??
+          "Channel saved, but access settings could not be reloaded.",
+      );
+      if (categoryChanged) return;
+    }
     const nextChannel = (savedOverview.data ?? {
       ...data,
       permission_overrides: channel.permission_overrides,

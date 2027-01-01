@@ -169,6 +169,45 @@ export function byPosition<T extends { position: number; name: string }>(
   return a.name.localeCompare(b.name);
 }
 
+export function nextCatalogPosition(
+  rows: { position: number }[] | null | undefined,
+) {
+  let max = -1;
+  for (const row of rows ?? []) {
+    if (typeof row.position === "number" && row.position > max) {
+      max = row.position;
+    }
+  }
+  return max + 1;
+}
+
+export async function readNextChannelPosition(
+  serverId: string,
+  categoryId: string | null,
+) {
+  const supabase = createClient();
+  const base = supabase
+    .from("channels")
+    .select("position")
+    .eq("server_id", serverId);
+  const { data, error } =
+    categoryId == null
+      ? await base.is("category_id", null)
+      : await base.eq("category_id", categoryId);
+  if (error) return { position: null as number | null, error };
+  return { position: nextCatalogPosition(data), error: null };
+}
+
+export async function readNextCategoryPosition(serverId: string) {
+  const supabase = createClient();
+  const { data, error } = await supabase
+    .from("channel_categories")
+    .select("position")
+    .eq("server_id", serverId);
+  if (error) return { position: null as number | null, error };
+  return { position: nextCatalogPosition(data), error: null };
+}
+
 export function safeFileName(name: string) {
   const cleaned = name.replace(/[^\w.\-]+/g, "_").replace(/_+/g, "_");
   return (cleaned || "file").slice(0, 80);

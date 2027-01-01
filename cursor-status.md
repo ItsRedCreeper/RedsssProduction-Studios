@@ -196,6 +196,14 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-181** | Med | A failed notification inbox load looked like you were caught up | Failed inbox loads keep the last good list, retry, and stay unready until a successful load |
 | **P36-182** | High | Category rename, delete, and permission saves ignored Manage Channel and Manage Permissions denies on the category map | Category writes use the category map, and Settings hides those controls with the same checks |
 | **P36-183** | High | Full channel overwrite maps still loaded after a Manage Permissions deny | `list_readable_channel_overrides` returns the full map only for the owner, Administrator, or channel-level Manage Permissions |
+| **P36-184** | High | Duplicate Channel left sibling order stale in the sidebar | Duplicate bumps later siblings locally, writes the chrome snapshot, and reloads the catalog |
+| **P36-185** | Med | New channels and categories reused colliding positions after deletes | Creates use `max(position) + 1` in the same category or server |
+| **P36-186** | High | The permanent invite could be deleted and was not reminted | Settings hides revoke on the permanent invite, SQL rejects those deletes, and a missing permanent invite is reminted |
+| **P36-187** | Med | A friend-invite retry could send a second DM | After a successful DM the invite row stays, retries only mark delivery, and an existing invite DM is reused |
+| **P36-188** | High | Category delete could keep pre-delete overwrite maps after a failed re-read | The fallback copies the deleted category map onto synced children |
+| **P36-189** | Med | Edit Channel overview save could keep pre-move overwrites | Overview save retries the override read and does not reuse the old map after a category change |
+| **P36-190** | Med | Role saves were not locked | Role save takes an in-flight lock and the Save button stays disabled while the write is running |
+| **P36-191** | Med | Settings bans and invites did not live-reload | Open settings subscribe to `server_bans` and `invites`, remount on channel error, and refetch on online/visible |
 
 ## Pass 35
 

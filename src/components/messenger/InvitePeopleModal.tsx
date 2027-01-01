@@ -346,6 +346,8 @@ export function InvitePeopleModal({
 
     // Deliver the permanent invite link in a DM so the friend can open the preview.
     // A saved invite row is not delivery. Retry the DM if the row already exists.
+    const inviteMessage = `You're invited to join ${server.name}: ${inviteUrl(inviteCode)}`;
+    let dmSent = false;
     try {
       // Always go through ensure so a closed 1:1 is unhidden before insert.
       // dm_messages INSERT rejects a sender whose own participant row is hidden.
@@ -360,30 +362,53 @@ export function InvitePeopleModal({
         throw new Error("Could not open a direct message for this invite.");
       }
 
-      const { error: dmError } = await supabase.from("dm_messages").insert({
-        conversation_id: conversationId,
-        user_id: userId,
-        content: `You're invited to join ${server.name}: ${inviteUrl(inviteCode)}`,
-      });
-      if (dmError) throw new Error(dmError.message);
-      const { data: deliveredRows, error: deliveredError } = await supabase
-        .from("server_friend_invites")
-        .update({ delivered_at: new Date().toISOString() })
-        .eq("server_id", server.id)
-        .eq("inviter_id", userId)
-        .eq("invitee_id", friend.id)
-        .select("invitee_id");
+      const { data: existingDm, error: existingDmError } = await supabase
+        .from("dm_messages")
+        .select("id")
+        .eq("conversation_id", conversationId)
+        .eq("user_id", userId)
+        .eq("content", inviteMessage)
+        .limit(1)
+        .maybeSingle();
+      if (existingDmError) throw new Error(existingDmError.message);
+
+      if (!existingDm) {
+        const { error: dmError } = await supabase.from("dm_messages").insert({
+          conversation_id: conversationId,
+          user_id: userId,
+          content: inviteMessage,
+        });
+        if (dmError) throw new Error(dmError.message);
+      }
+      dmSent = true;
+
+      let deliveredRows: { invitee_id: string }[] | null = null;
+      let deliveredError: { message: string } | null = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const marked = await supabase
+          .from("server_friend_invites")
+          .update({ delivered_at: new Date().toISOString() })
+          .eq("server_id", server.id)
+          .eq("inviter_id", userId)
+          .eq("invitee_id", friend.id)
+          .select("invitee_id");
+        deliveredRows = marked.data;
+        deliveredError = marked.error;
+        if (!deliveredError && deliveredRows?.length) break;
+      }
       if (deliveredError) throw new Error(deliveredError.message);
       if (!deliveredRows?.length) {
         throw new Error("Could not mark that invite as delivered.");
       }
     } catch (deliveryError) {
-      await supabase
-        .from("server_friend_invites")
-        .delete()
-        .eq("server_id", server.id)
-        .eq("inviter_id", userId)
-        .eq("invitee_id", friend.id);
+      if (!dmSent) {
+        await supabase
+          .from("server_friend_invites")
+          .delete()
+          .eq("server_id", server.id)
+          .eq("inviter_id", userId)
+          .eq("invitee_id", friend.id);
+      }
       setError(
         deliveryError instanceof Error
           ? deliveryError.message

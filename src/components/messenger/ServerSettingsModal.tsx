@@ -39,6 +39,8 @@ import {
   fetchServerChannelsWithOverrides,
   inviteUrl,
   makeInviteCode,
+  readNextCategoryPosition,
+  readNextChannelPosition,
   statusLabel,
   withCategoryOverrides,
 } from "@/components/messenger/data";
@@ -205,6 +207,9 @@ export function ServerSettingsModal({
   const [presenceTick, setPresenceTick] = useState(0);
   const [rolesLiveEpoch, setRolesLiveEpoch] = useState(0);
   const lastRolesResubAtRef = useRef(0);
+  const [bansInvitesLiveEpoch, setBansInvitesLiveEpoch] = useState(0);
+  const lastBansInvitesResubAtRef = useRef(0);
+  const savingRoleRef = useRef(false);
   const onRolesChangedRef = useRef(onRolesChanged);
   onRolesChangedRef.current = onRolesChanged;
   const presenceFeed = useOptionalPresenceFeed();
@@ -251,6 +256,7 @@ export function ServerSettingsModal({
   const [channelCategoryId, setChannelCategoryId] = useState<string>("");
   const [categoryName, setCategoryName] = useState("");
   const [saving, setSaving] = useState(false);
+  const [savingRole, setSavingRole] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [confirmRoleId, setConfirmRoleId] = useState<string | null>(null);
@@ -745,6 +751,206 @@ export function ServerSettingsModal({
       void supabase.removeChannel(channel);
     };
   }, [open, server.id, rolesLiveEpoch]);
+
+  useEffect(() => {
+    if (!open) return;
+    const supabase = createClient();
+    const serverId = server.id;
+    let cancelled = false;
+    let bansRequestId = 0;
+    let invitesRequestId = 0;
+
+    async function reloadBans() {
+      const currentRequest = ++bansRequestId;
+      const startedEpoch = catalogEpochRef.current.bans;
+      const { data, error: bansError } = await supabase
+        .from("server_bans")
+        .select(
+          "user_id, reason, expires_at, created_at, banned_by, banned_by_position, banned_by_is_owner",
+        )
+        .eq("server_id", serverId)
+        .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
+        .order("created_at", { ascending: false });
+      if (cancelled || currentRequest !== bansRequestId) return;
+      if (catalogEpochRef.current.bans !== startedEpoch) return;
+      if (bansError || !data) return;
+      const ids = data.map((row) => row.user_id);
+      let names: Record<string, string> = {};
+      if (ids.length > 0) {
+        const { data: profiles } = await supabase
+          .from("profiles")
+          .select("id, username")
+          .in("id", ids);
+        if (cancelled || currentRequest !== bansRequestId) return;
+        if (catalogEpochRef.current.bans !== startedEpoch) return;
+        for (const profile of profiles ?? []) {
+          names[profile.id] = profile.username;
+        }
+      }
+      bumpCatalog("bans");
+      setBans(
+        data.map((row) => ({
+          ...row,
+          username: names[row.user_id],
+        })),
+      );
+    }
+
+    async function reloadInvites() {
+      const currentRequest = ++invitesRequestId;
+      const startedEpoch = catalogEpochRef.current.invites;
+      const { data, error: invitesError } = await supabase
+        .from("invites")
+        .select("*")
+        .eq("server_id", serverId)
+        .order("created_at", { ascending: false });
+      if (cancelled || currentRequest !== invitesRequestId) return;
+      if (catalogEpochRef.current.invites !== startedEpoch) return;
+      if (invitesError || !data) return;
+      bumpCatalog("invites");
+      setInvites(data);
+      const usablePermanent = data.find(
+        (invite) =>
+          invite.is_permanent &&
+          !invite.channel_id &&
+          invite.max_uses == null &&
+          !invite.expires_at,
+      );
+      if (
+        usablePermanent ||
+        writesLockedRef.current ||
+        creatingInvite.current ||
+        !(isOwner || canCreateInvites)
+      ) {
+        return;
+      }
+      creatingInvite.current = true;
+      try {
+        const code = makeInviteCode();
+        const { data: minted, error: insertError } = await supabase
+          .from("invites")
+          .insert({
+            code,
+            server_id: serverId,
+            creator_id: userId,
+            max_uses: null,
+            expires_at: null,
+            is_permanent: true,
+            uses: 0,
+          })
+          .select("*")
+          .single();
+        if (cancelled || currentRequest !== invitesRequestId) return;
+        if (!insertError && minted) {
+          bumpCatalog("invites");
+          setInvites((prev) =>
+            prev.some((invite) => invite.id === minted.id)
+              ? prev
+              : [minted, ...prev],
+          );
+          return;
+        }
+        const duplicate =
+          insertError?.code === "23505" ||
+          /duplicate key|invites_one_permanent_per_server/i.test(
+            insertError?.message ?? "",
+          );
+        if (!duplicate) return;
+        const { data: raced } = await supabase
+          .from("invites")
+          .select("*")
+          .eq("server_id", serverId)
+          .eq("is_permanent", true)
+          .is("channel_id", null)
+          .maybeSingle();
+        if (
+          cancelled ||
+          currentRequest !== invitesRequestId ||
+          !raced ||
+          raced.max_uses != null ||
+          raced.expires_at
+        ) {
+          return;
+        }
+        bumpCatalog("invites");
+        setInvites((prev) =>
+          prev.some((invite) => invite.id === raced.id)
+            ? prev
+            : [raced, ...prev],
+        );
+      } finally {
+        creatingInvite.current = false;
+      }
+    }
+
+    function reloadBansAndInvites() {
+      void reloadBans();
+      void reloadInvites();
+    }
+
+    const channel = supabase
+      .channel(`settings-bans-invites:${serverId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "server_bans",
+          filter: `server_id=eq.${serverId}`,
+        },
+        () => {
+          void reloadBans();
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "invites",
+          filter: `server_id=eq.${serverId}`,
+        },
+        () => {
+          void reloadInvites();
+        },
+      )
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          reloadBansAndInvites();
+          return;
+        }
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          reloadBansAndInvites();
+          const now = Date.now();
+          if (now - lastBansInvitesResubAtRef.current < 5_000) return;
+          lastBansInvitesResubAtRef.current = now;
+          setBansInvitesLiveEpoch((n) => n + 1);
+        }
+      });
+    function onWake() {
+      if (document.visibilityState === "hidden" || !navigator.onLine) return;
+      reloadBansAndInvites();
+      const now = Date.now();
+      if (now - lastBansInvitesResubAtRef.current < 5_000) return;
+      lastBansInvitesResubAtRef.current = now;
+      setBansInvitesLiveEpoch((n) => n + 1);
+    }
+    window.addEventListener("online", onWake);
+    document.addEventListener("visibilitychange", onWake);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("online", onWake);
+      document.removeEventListener("visibilitychange", onWake);
+      void supabase.removeChannel(channel);
+    };
+  }, [
+    open,
+    server.id,
+    userId,
+    isOwner,
+    canCreateInvites,
+    bansInvitesLiveEpoch,
+  ]);
 
   const overviewDirty =
     name.trim() !== server.name ||
@@ -1329,6 +1535,7 @@ export function ServerSettingsModal({
   ) {
     if (rejectIfWritesLocked()) return;
     if (rejectIfCatalogPending()) return;
+    if (savingRoleRef.current) return;
     if (
       !canManageRoleTarget(roles, actorRoleIds, role, { isOwner })
     ) {
@@ -1368,7 +1575,10 @@ export function ServerSettingsModal({
             return acc;
           }, {});
     setError(null);
+    savingRoleRef.current = true;
+    setSavingRole(true);
     const supabase = createClient();
+    try {
     const { data: liveRole, error: liveError } = await supabase
       .from("roles")
       .select("*")
@@ -1446,6 +1656,10 @@ export function ServerSettingsModal({
       bumpCatalog("roles");
     }
     setRoleEditorReset((value) => value + 1);
+    } finally {
+      savingRoleRef.current = false;
+      setSavingRole(false);
+    }
   }
 
   async function moveRole(roleId: string, direction: -1 | 1) {
@@ -1587,6 +1801,13 @@ export function ServerSettingsModal({
 
   function canDeleteInviteRow(invite: Invite) {
     if (writesLocked) return false;
+    if (
+      invite.is_permanent &&
+      invite.max_uses == null &&
+      !invite.expires_at
+    ) {
+      return false;
+    }
     return isOwner || canManageServer || invite.creator_id === userId;
   }
 
@@ -1925,6 +2146,14 @@ export function ServerSettingsModal({
   async function deleteInvite(inviteId: string) {
     if (rejectIfCatalogPending()) return;
     const invite = invites.find((row) => row.id === inviteId);
+    if (
+      invite?.is_permanent &&
+      invite.max_uses == null &&
+      !invite.expires_at
+    ) {
+      setError("The permanent invite cannot be revoked.");
+      return;
+    }
     if (invite && !canDeleteInviteRow(invite)) {
       setError("You can only revoke invites you created.");
       return;
@@ -1945,7 +2174,49 @@ export function ServerSettingsModal({
       return;
     }
     bumpCatalog("invites");
-    setInvites((prev) => prev.filter((invite) => invite.id !== inviteId));
+    setInvites((prev) => {
+      const next = prev.filter((row) => row.id !== inviteId);
+      const hasPermanent = next.some(
+        (row) =>
+          row.is_permanent &&
+          !row.channel_id &&
+          row.max_uses == null &&
+          !row.expires_at,
+      );
+      if (
+        !hasPermanent &&
+        (isOwner || canCreateInvites) &&
+        !writesLockedRef.current &&
+        !creatingInvite.current
+      ) {
+        creatingInvite.current = true;
+        const supabase = createClient();
+        void supabase
+          .from("invites")
+          .insert({
+            code: makeInviteCode(),
+            server_id: server.id,
+            creator_id: userId,
+            max_uses: null,
+            expires_at: null,
+            is_permanent: true,
+            uses: 0,
+          })
+          .select("*")
+          .single()
+          .then(({ data }) => {
+            creatingInvite.current = false;
+            if (!data) return;
+            bumpCatalog("invites");
+            setInvites((current) =>
+              current.some((row) => row.id === data.id)
+                ? current
+                : [data, ...current],
+            );
+          });
+      }
+      return next;
+    });
   }
 
   async function toggleInvitesPaused() {
@@ -2068,12 +2339,20 @@ export function ServerSettingsModal({
     setSaving(true);
     setError(null);
     const supabase = createClient();
+    const nextPosition = await readNextCategoryPosition(server.id);
+    if (nextPosition.error || nextPosition.position == null) {
+      setSaving(false);
+      setError(
+        nextPosition.error?.message ?? "Could not place the new category.",
+      );
+      return;
+    }
     const { data, error: insertError } = await supabase
       .from("channel_categories")
       .insert({
         server_id: server.id,
         name: trimmed,
-        position: categories.length,
+        position: nextPosition.position,
       })
       .select(CHANNEL_CATEGORY_PUBLIC_SELECT)
       .single();
@@ -2172,6 +2451,10 @@ export function ServerSettingsModal({
       );
       return;
     }
+    const deletedCategory = categories.find(
+      (category) => category.id === categoryId,
+    );
+    const deletedOverrides = deletedCategory?.permission_overrides ?? {};
     onChannelsChanged(
       (prev) =>
         prev.map((channel) =>
@@ -2180,6 +2463,9 @@ export function ServerSettingsModal({
                 ...channel,
                 category_id: null,
                 permissions_synced: false,
+                permission_overrides: channel.permissions_synced
+                  ? deletedOverrides
+                  : channel.permission_overrides,
               }
             : channel,
         ),
@@ -2266,6 +2552,17 @@ export function ServerSettingsModal({
         overrides = setRoleChannelView(overrides, `user:${userId}`, true);
       }
     }
+    const nextPosition = await readNextChannelPosition(
+      server.id,
+      channelCategoryId || null,
+    );
+    if (nextPosition.error || nextPosition.position == null) {
+      setSaving(false);
+      setError(
+        nextPosition.error?.message ?? "Could not place the new channel.",
+      );
+      return;
+    }
     const { data, error: insertError } = await supabase
       .from("channels")
       .insert({
@@ -2273,7 +2570,7 @@ export function ServerSettingsModal({
         name: trimmed,
         type: channelType,
         category_id: channelCategoryId || null,
-        position: channels.length,
+        position: nextPosition.position,
         ...(overrides ? { permission_overrides: overrides } : {}),
         permissions_synced: Boolean(categoryForChannel && !newChannelPrivate),
       })
@@ -3479,6 +3776,7 @@ export function ServerSettingsModal({
                           onMoveUp={() => void moveRole(role.id, -1)}
                           onMoveDown={() => void moveRole(role.id, 1)}
                           onSave={saveRole}
+                          saving={savingRole}
                           resetKey={roleEditorReset}
                           onAskDelete={() => setConfirmRoleId(role.id)}
                           onCancelDelete={() => setConfirmRoleId(null)}
@@ -5007,6 +5305,7 @@ function RoleRow({
   onMoveUp,
   onMoveDown,
   onSave,
+  saving = false,
   onAskDelete,
   onCancelDelete,
   onDelete,
@@ -5020,6 +5319,7 @@ function RoleRow({
   canMoveDown?: boolean;
   actorPerms?: PermissionMap;
   actorIsAdmin?: boolean;
+  saving?: boolean;
   onMoveUp: () => void;
   onMoveDown: () => void;
   onSave: (
@@ -5166,7 +5466,8 @@ function RoleRow({
           <DirtySaveButton
             size="sm"
             dirty={dirty}
-            disabled={!name.trim()}
+            saving={saving}
+            disabled={!name.trim() || saving}
             label="Save Changes"
             onClick={() => onSave(baselineRef.current, name, color, perms, hoist)}
           />

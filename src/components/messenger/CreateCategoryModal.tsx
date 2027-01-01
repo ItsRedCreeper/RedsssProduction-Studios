@@ -5,6 +5,7 @@ import { FolderPlus, X } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import {
   CHANNEL_CATEGORY_PUBLIC_SELECT,
+  readNextCategoryPosition,
   withCategoryOverrides,
 } from "@/components/messenger/data";
 import {
@@ -18,7 +19,6 @@ import type { Category } from "@/components/messenger/types";
 type CreateCategoryModalProps = {
   open: boolean;
   serverId: string;
-  categoryCount: number;
   onClose: () => void;
   onCreated: (category: Category) => void;
 };
@@ -26,7 +26,6 @@ type CreateCategoryModalProps = {
 export function CreateCategoryModal({
   open,
   serverId,
-  categoryCount,
   onClose,
   onCreated,
 }: CreateCategoryModalProps) {
@@ -61,12 +60,20 @@ export function CreateCategoryModal({
     setSaving(true);
     setError(null);
     const supabase = createClient();
+    const nextPosition = await readNextCategoryPosition(serverId);
+    if (nextPosition.error || nextPosition.position == null) {
+      setSaving(false);
+      setError(
+        nextPosition.error?.message ?? "Could not place the new category.",
+      );
+      return;
+    }
     const { data, error: insertError } = await supabase
       .from("channel_categories")
       .insert({
         server_id: serverId,
         name: trimmed,
-        position: categoryCount,
+        position: nextPosition.position,
       })
       .select(CHANNEL_CATEGORY_PUBLIC_SELECT)
       .single();
