@@ -104,7 +104,11 @@ type Anchor = { top: number; left: number };
 
 type ProfileContextValue = {
   openSmallProfile: (userId: string, anchorEl?: HTMLElement | null) => void;
-  openBigProfile: (userId: string, focus?: MutualFocus | null) => void;
+  openBigProfile: (
+    userId: string,
+    focus?: MutualFocus | null,
+    miniRoot?: HTMLElement | null,
+  ) => void;
   openEditProfile: () => void;
   openFriends: (tab?: FriendsTab) => void;
   closeFriends: () => void;
@@ -999,6 +1003,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   const openBigProfile = useCallback(async (
     userId: string,
     focus: MutualFocus | null = null,
+    miniRootHint?: HTMLElement | null,
   ) => {
     const reqId = ++openReqRef.current;
     const isSelf = !!user && user.id === userId;
@@ -1062,7 +1067,9 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     if (friendship.error) return;
     if (friendsResult.error || serversResult.error) return;
     const miniRoot = liveMiniRoot(
-      small?.miniRoot ?? overlayMiniRootRef.current,
+      miniRootHint !== undefined
+        ? miniRootHint
+        : (small?.miniRoot ?? big?.miniRoot ?? null),
     );
     overlayMiniRootRef.current = miniRoot;
     setSmall(null);
@@ -1080,7 +1087,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       ignoredByThem: ignoreResult.ignored,
       miniRoot,
     });
-  }, [user, current, small?.miniRoot]);
+  }, [user, current, small?.miniRoot, big?.miniRoot]);
 
   const openEditProfile = useCallback(async () => {
     if (!user) return;
@@ -1305,12 +1312,12 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
             onViewProfile={() => {
               const id = small.profile.id;
               setSmall(null);
-              void openBigProfile(id);
+              void openBigProfile(id, null, small.miniRoot ?? null);
             }}
             onViewMutuals={(section) => {
               const id = small.profile.id;
               setSmall(null);
-              void openBigProfile(id, section);
+              void openBigProfile(id, section, small.miniRoot ?? null);
             }}
             onBlock={() =>
               requestBlock(small.profile.id, small.profile.username)
@@ -1357,6 +1364,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
             openReqRef.current += 1;
             setBig(null);
             setBigFocus(null);
+            if (!small) overlayMiniRootRef.current = null;
           }}
           onMessage={() => {
             const id = big.profile.id;
@@ -1367,7 +1375,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
           }}
           onEdit={() => setEditOpen(true)}
           onOpenProfile={(userId) => {
-            void openBigProfile(userId);
+            void openBigProfile(userId, null, big.miniRoot ?? null);
           }}
           onBlock={() => requestBlock(big.profile.id, big.profile.username)}
           onUnblock={() => void unblockUserFn(big.profile.id)}

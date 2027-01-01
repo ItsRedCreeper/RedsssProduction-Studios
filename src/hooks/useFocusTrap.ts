@@ -14,12 +14,27 @@ type TrapController = {
 const trapStack: TrapController[] = [];
 let trapSeq = 0;
 
+function isUnfocusable(el: HTMLElement) {
+  if (el.closest("[hidden], [aria-hidden='true']")) return true;
+  let node: HTMLElement | null = el;
+  while (node) {
+    const style = window.getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden") return true;
+    node = node.parentElement;
+  }
+  if (el.getClientRects().length === 0) {
+    return window.getComputedStyle(el).position !== "fixed";
+  }
+  return false;
+}
+
 function listFocusable(root: HTMLElement) {
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
     (el) =>
       !el.hasAttribute("disabled") &&
       el.getAttribute("aria-hidden") !== "true" &&
-      !isDismissBackdrop(el),
+      !isDismissBackdrop(el) &&
+      !isUnfocusable(el),
   );
 }
 

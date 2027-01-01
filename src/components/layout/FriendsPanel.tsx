@@ -857,7 +857,7 @@ export function FriendsPanel({
                     <button
                       type="button"
                       className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                      onClick={() => profileUi?.openBigProfile(edge.other.id)}
+                      onClick={() => profileUi?.openBigProfile(edge.other.id, null, null)}
                     >
                       <span className="relative shrink-0">
                         <UserAvatar
@@ -1007,7 +1007,7 @@ export function FriendsPanel({
                           type="button"
                           className="flex min-w-0 flex-1 items-center gap-3 text-left"
                           onClick={() =>
-                            profileUi?.openBigProfile(edge.other.id)
+                            profileUi?.openBigProfile(edge.other.id, null, null)
                           }
                         >
                           <UserAvatar
@@ -1061,7 +1061,7 @@ export function FriendsPanel({
                           type="button"
                           className="flex min-w-0 flex-1 items-center gap-3 text-left"
                           onClick={() =>
-                            profileUi?.openBigProfile(edge.other.id)
+                            profileUi?.openBigProfile(edge.other.id, null, null)
                           }
                         >
                           <UserAvatar
@@ -1137,7 +1137,7 @@ export function FriendsPanel({
                       <button
                         type="button"
                         className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                        onClick={() => profileUi?.openBigProfile(person.id)}
+                        onClick={() => profileUi?.openBigProfile(person.id, null, null)}
                       >
                         <UserAvatar
                           username={person.username}
@@ -1264,7 +1264,7 @@ export function FriendsPanel({
                     <button
                       type="button"
                       className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                      onClick={() => profileUi?.openBigProfile(person.id)}
+                      onClick={() => profileUi?.openBigProfile(person.id, null, null)}
                     >
                       <span className="relative shrink-0">
                         <UserAvatar
@@ -1327,7 +1327,7 @@ export function FriendsPanel({
                     <button
                       type="button"
                       className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                      onClick={() => profileUi?.openBigProfile(person.id)}
+                      onClick={() => profileUi?.openBigProfile(person.id, null, null)}
                     >
                       <span className="relative shrink-0">
                         <UserAvatar

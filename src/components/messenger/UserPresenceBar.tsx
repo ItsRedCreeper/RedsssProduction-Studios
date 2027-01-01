@@ -97,7 +97,7 @@ export function UserPresenceBar({
     >
       <button
         type="button"
-        onClick={() => void profileUi?.openBigProfile(user.id)}
+        onClick={() => void profileUi?.openBigProfile(user.id, null, null)}
         className="relative shrink-0 rounded-full"
         aria-label="Open profile"
       >
@@ -116,7 +116,7 @@ export function UserPresenceBar({
       </button>
       <button
         type="button"
-        onClick={() => void profileUi?.openBigProfile(user.id)}
+        onClick={() => void profileUi?.openBigProfile(user.id, null, null)}
         className="hidden min-w-0 max-w-[7.5rem] text-left sm:block"
       >
         <HoverTip label={name} onlyIfTruncated delayMs={40} className="block min-w-0">

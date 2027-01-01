@@ -187,6 +187,9 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-172** | High | A failed channel-viewer load emptied the member list | Viewer loads retry and keep the previous roster instead of publishing an empty set |
 | **P36-173** | Med | Typing indicators ignored server and friend nicknames | Typing labels use the server nickname, then the friend nickname, then the username |
 | **P36-174** | High | Updating an active ban could purge messages again | Message purge runs only on ban insert or reactivation; active updates still kick membership, voice, and invites |
+| **P36-175** | High | Big profiles could lose or inherit the wrong mini root | Profile switches keep the current overlay root, and host opens stay on the host page |
+| **P36-176** | High | Phone Server Settings Tab trapping included hidden panes | Focus traps skip hidden, `display: none`, and zero-size nodes, while keeping visible fixed controls |
+| **P36-177** | Med | Mini emoji detail cards portaled onto the host page | Emoji hover and detail cards portal into the mini root and clamp against the panel |
 
 ## Pass 35
 

@@ -22,6 +22,10 @@ import {
 } from "@/lib/emoji";
 import type { ReactionGroup } from "@/components/messenger/types";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
+import {
+  containFixedStyle,
+  messengerPortalRoot,
+} from "@/lib/messenger-portal";
 
 type TipPos = { top: number; left: number };
 
@@ -33,17 +37,24 @@ function clampTip(
   tipW: number,
   tipH: number,
   preferAbove = true,
+  root?: HTMLElement | null,
 ): TipPos {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
+  const box =
+    root && root !== document.body ? root.getBoundingClientRect() : null;
+  const minTop = (box?.top ?? 0) + EDGE;
+  const minLeft = (box?.left ?? 0) + EDGE;
+  const maxTop = (box ? box.bottom : window.innerHeight) - EDGE - tipH;
+  const maxLeft = (box ? box.right : window.innerWidth) - EDGE - tipW;
   let top = preferAbove
     ? anchor.top - GAP - tipH
     : anchor.bottom + GAP;
-  if (preferAbove && top < EDGE) top = anchor.bottom + GAP;
-  if (!preferAbove && top + tipH > vh - EDGE) top = anchor.top - GAP - tipH;
-  top = Math.min(Math.max(top, EDGE), vh - EDGE - tipH);
+  if (preferAbove && top < minTop) top = anchor.bottom + GAP;
+  if (!preferAbove && top + tipH > (box ? box.bottom : window.innerHeight) - EDGE) {
+    top = anchor.top - GAP - tipH;
+  }
+  top = Math.min(Math.max(top, minTop), Math.max(minTop, maxTop));
   let left = anchor.left + anchor.width / 2 - tipW / 2;
-  left = Math.min(Math.max(left, EDGE), vw - EDGE - tipW);
+  left = Math.min(Math.max(left, minLeft), Math.max(minLeft, maxLeft));
   return { top, left };
 }
 
@@ -91,6 +102,7 @@ function EmojiHoverShell({
   const tipId = useId();
   const tipRef = useRef<HTMLDivElement | null>(null);
   const anchorRectRef = useRef<DOMRect | null>(null);
+  const anchorElRef = useRef<HTMLElement | null>(null);
   const timerRef = useRef<number | null>(null);
   const [pos, setPos] = useState<TipPos | null>(null);
   const [visible, setVisible] = useState(false);
@@ -111,6 +123,7 @@ function EmojiHoverShell({
       setVisible(false);
       setPos(null);
       anchorRectRef.current = null;
+      anchorElRef.current = null;
     }
     window.addEventListener("scroll", onScroll, true);
     return () => window.removeEventListener("scroll", onScroll, true);
@@ -119,11 +132,13 @@ function EmojiHoverShell({
   useLayoutEffect(() => {
     if (!visible || !tipRef.current || !anchorRectRef.current) return;
     const tip = tipRef.current;
+    const root = messengerPortalRoot(anchorElRef.current);
     const next = clampTip(
       anchorRectRef.current,
       tip.offsetWidth,
       tip.offsetHeight,
       true,
+      root,
     );
     setPos(next);
   }, [visible, content]);
@@ -136,11 +151,13 @@ function EmojiHoverShell({
     setVisible(false);
     setPos(null);
     anchorRectRef.current = null;
+    anchorElRef.current = null;
   }
 
   function show(el: HTMLElement) {
     if (disabled) return;
     if (timerRef.current != null) window.clearTimeout(timerRef.current);
+    anchorElRef.current = el;
     anchorRectRef.current = el.getBoundingClientRect();
     timerRef.current = window.setTimeout(() => setVisible(true), delayMs);
   }
@@ -167,8 +184,12 @@ function EmojiHoverShell({
     },
   });
 
+  const hoverRoot =
+    typeof document !== "undefined"
+      ? messengerPortalRoot(anchorElRef.current)
+      : null;
   const portal =
-    visible && typeof document !== "undefined"
+    visible && hoverRoot
       ? createPortal(
           <div
             ref={tipRef}
@@ -176,14 +197,14 @@ function EmojiHoverShell({
             role="tooltip"
             style={
               pos
-                ? { top: pos.top, left: pos.left }
+                ? containFixedStyle({ top: pos.top, left: pos.left }, hoverRoot)
                 : { top: -9999, left: -9999, visibility: "hidden" }
             }
-            className="pointer-events-none fixed z-[90] w-max max-w-[min(18rem,calc(100vw-1rem))] rounded-lg border border-[var(--ms-border)] bg-[#111214] p-3 shadow-[0_8px_24px_rgba(0,0,0,0.55)]"
+            className={`${hoverRoot === document.body ? "fixed" : "absolute"} pointer-events-none z-[90] w-max max-w-[min(18rem,calc(100vw-1rem))] rounded-lg border border-[var(--ms-border)] bg-[#111214] p-3 shadow-[0_8px_24px_rgba(0,0,0,0.55)]`}
           >
             {content}
           </div>,
-          document.body,
+          hoverRoot,
         )
       : null;
 
@@ -335,11 +356,13 @@ export function MessageEmoji({
 
   useLayoutEffect(() => {
     if (!open || !btnRef.current || !cardRef.current) return;
+    const root = messengerPortalRoot(btnRef.current);
     const next = clampTip(
       btnRef.current.getBoundingClientRect(),
       cardRef.current.offsetWidth,
       cardRef.current.offsetHeight,
       true,
+      root,
     );
     setPos(next);
   }, [open]);
@@ -363,8 +386,12 @@ export function MessageEmoji({
     </div>
   );
 
+  const detailsRoot =
+    typeof document !== "undefined"
+      ? messengerPortalRoot(btnRef.current)
+      : null;
   const detailsPortal =
-    open && isCustom && resolved && typeof document !== "undefined"
+    open && isCustom && resolved && detailsRoot
       ? createPortal(
           <div
             ref={cardRef}
@@ -372,10 +399,10 @@ export function MessageEmoji({
             aria-label={`Emoji ${shortName}`}
             style={
               pos
-                ? { top: pos.top, left: pos.left }
+                ? containFixedStyle({ top: pos.top, left: pos.left }, detailsRoot)
                 : { top: -9999, left: -9999, visibility: "hidden" }
             }
-            className="fixed z-[95] w-[16.5rem] rounded-xl border border-[var(--ms-border)] bg-[#111214] p-4 shadow-[0_12px_40px_rgba(0,0,0,0.65)]"
+            className={`${detailsRoot === document.body ? "fixed" : "absolute"} z-[95] w-[16.5rem] rounded-xl border border-[var(--ms-border)] bg-[#111214] p-4 shadow-[0_12px_40px_rgba(0,0,0,0.65)]`}
           >
             <div className="flex flex-col items-center gap-3 text-center">
               <div className="flex h-24 w-24 items-center justify-center rounded-2xl bg-[var(--ms-border)]">
@@ -402,7 +429,7 @@ export function MessageEmoji({
               </div>
             </div>
           </div>,
-          document.body,
+          detailsRoot,
         )
       : null;
 
