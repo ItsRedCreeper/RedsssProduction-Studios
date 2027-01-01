@@ -234,6 +234,7 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-219** | High | Composer remount without a chat switch dropped custom emoji chips | Unmount writes the expanded draft back into parent state so chips rebuild |
 | **P36-220** | High | Chat switch during a send wait dropped a completed GIF, sticker, or file pick | Unsent restore merges live scope files with the lock snapshot |
 | **P36-221** | High | A silent Friends panel refresh during the first load could leave the panel on Loading friends | The latest refresh generation always clears loading, including silent refreshes |
+| **P36-222** | High | Same-category sync writes could mark a channel synced without copying the live category overwrite map | Channel updates copy the category map whenever the channel stays synced, and readable override lists return that live map |
 
 ## Pass 35
 
