@@ -7983,6 +7983,33 @@ export function MessengerShell({
   }, [canReadMessageHistory]);
   historyLimitedRef.current = enforceLiveHistoryWindow;
 
+  // History-limited thread lists hide starter ids after 60s. Reload so an
+  // open thread does not keep a starter the viewer can no longer read.
+  useEffect(() => {
+    if (!activeServerId || previewMode || !enforceLiveHistoryWindow) return;
+    const serverId = activeServerId;
+    const requestId = ++channelThreadsRequest.current;
+    const supabase = createClient();
+    void supabase
+      .rpc("list_channel_threads", { p_server_id: serverId })
+      .then(({ data, error: threadsError }) => {
+        if (
+          threadsError ||
+          requestId !== channelThreadsRequest.current ||
+          routeServerRef.current !== serverId
+        ) {
+          return;
+        }
+        setChannelThreads(data ?? []);
+        setThreadsReadyFor(serverId);
+      });
+  }, [
+    activeServerId,
+    previewMode,
+    enforceLiveHistoryWindow,
+    historyWindowTick,
+  ]);
+
   const canSpeakInConnectedChannel = useMemo(() => {
     if (!connection) return true;
     // Only evaluate Speak against the seated server's loaded chrome — never
@@ -9505,8 +9532,9 @@ export function MessengerShell({
       threadOpenKeyRef.current = threadKey;
       setOpenThreadStarter(null);
       setThreadMessagesLoadedFor(null);
-      setThreadLoadFailedFor(null);
     }
+    // Same-thread retries must drop a previous failure so jumps can resume.
+    setThreadLoadFailedFor(null);
     void (async () => {
       const fetchStartedAt = Date.now();
       const oldestLoadedTs = oldestLoadedTimestamp(
@@ -9609,11 +9637,16 @@ export function MessengerShell({
         ]),
       ];
       if (reactionIds.length > 0) {
-        const supabase = createClient();
-        const { data: reactionRows } = await supabase
-          .from("message_reactions")
-          .select("*")
-          .in("message_id", reactionIds);
+        let reactionRows = await loadReactionsByMessageIds(
+          "message_reactions",
+          reactionIds,
+        );
+        if (!reactionRows) {
+          reactionRows = await loadReactionsByMessageIds(
+            "message_reactions",
+            reactionIds,
+          );
+        }
         if (stillThread() && reactionRows) {
           setReactions((prev) =>
             mergeReactionSnapshot(
@@ -9667,51 +9700,59 @@ export function MessengerShell({
           if (!stillThread()) return;
         }
         if (!starter || starter.channel_id !== channelId) {
-          setError("Could not load that thread.");
-          setThreadLoadFailedFor(threadId);
-          return;
-        }
-        setOpenThreadStarter(starter);
-        setMessages((prev) => {
-          if (prev.some((row) => row.id === starter.id)) return prev;
-          return prev;
-        });
-        const supabase = createClient();
-        const { data: starterReactions } = await supabase
-          .from("message_reactions")
-          .select("*")
-          .eq("message_id", starter.id);
-        if (stillThread() && starterReactions) {
-          setReactions((prev) =>
-            mergeReactionSnapshot(
-              prev,
-              new Set([starter.id]),
-              starterReactions,
-              fetchStartedAt,
-              reactionMutatedAtRef.current,
-              reactionDeletedAtRef.current,
-            ),
+          // History window or RLS hid the starter. Keep the thread open.
+          setOpenThreadStarter(null);
+        } else {
+          setOpenThreadStarter(starter);
+          setMessages((prev) => {
+            if (prev.some((row) => row.id === starter.id)) return prev;
+            return prev;
+          });
+          let starterReactions = await loadReactionsByMessageIds(
+            "message_reactions",
+            [starter.id],
           );
-        }
-        if (starter.message_kind === "poll") {
-          let starterVotes = await loadPollVotesByMessageIds([starter.id]);
-          if (!starterVotes) {
-            starterVotes = await loadPollVotesByMessageIds([starter.id]);
+          if (!starterReactions) {
+            starterReactions = await loadReactionsByMessageIds(
+              "message_reactions",
+              [starter.id],
+            );
           }
-          if (stillThread() && starterVotes) {
-            setPollVotesByMessage((prev) =>
-              mergePollVoteSnapshot(
+          if (stillThread() && starterReactions) {
+            setReactions((prev) =>
+              mergeReactionSnapshot(
                 prev,
-                [starter.id],
-                starterVotes,
+                new Set([starter.id]),
+                starterReactions,
                 fetchStartedAt,
-                voteMutatedAtRef.current,
+                reactionMutatedAtRef.current,
+                reactionDeletedAtRef.current,
               ),
             );
           }
+          if (starter.message_kind === "poll") {
+            let starterVotes = await loadPollVotesByMessageIds([starter.id]);
+            if (!starterVotes) {
+              starterVotes = await loadPollVotesByMessageIds([starter.id]);
+            }
+            if (stillThread() && starterVotes) {
+              setPollVotesByMessage((prev) =>
+                mergePollVoteSnapshot(
+                  prev,
+                  [starter.id],
+                  starterVotes,
+                  fetchStartedAt,
+                  voteMutatedAtRef.current,
+                ),
+              );
+            }
+          }
         }
       }
-      if (stillThread()) setThreadMessagesLoadedFor(threadId);
+      if (stillThread()) {
+        setThreadLoadFailedFor(null);
+        setThreadMessagesLoadedFor(threadId);
+      }
     })();
     return () => {
       cancelled = true;
@@ -11194,8 +11235,20 @@ export function MessengerShell({
       voiceMode &&
       !voiceChatOpen
     ) {
-      const pendingKey = `${activeChannelId ?? activeConversationId ?? ""}:${msgId ?? ""}:${threadId ?? ""}:${wantsVoiceChat ? "chat" : ""}`;
-      if (deepLinkHandledRef.current === pendingKey) return;
+      const channelKey = activeChannelId ?? activeConversationId ?? "";
+      const pendingKey = `${channelKey}:${msgId ?? ""}:${threadId ?? ""}:${wantsVoiceChat ? "chat" : ""}`;
+      const threadOnlyKey = `${channelKey}::${threadId ?? ""}`;
+      const handleKey = `${channelKey}:${msgId ?? ""}:${threadId ?? ""}`;
+      const handled = deepLinkHandledRef.current;
+      // Close leaves ?thread= / ?msg= on the URL. Those links store a
+      // different handled key than this reopen guard.
+      if (
+        handled === pendingKey ||
+        handled === handleKey ||
+        (!!threadId && !msgId && handled === threadOnlyKey)
+      ) {
+        return;
+      }
       if (!msgId && !threadId) {
         deepLinkHandledRef.current = pendingKey;
         setVoiceChatOpen(true);
@@ -15391,13 +15444,11 @@ export function MessengerShell({
                 <div className="messenger-header flex shrink-0 items-center gap-2 bg-[var(--ms-sidebar)] px-4 py-2">
                   <MessagesSquare className="h-4 w-4 text-[var(--ms-text-muted)]" strokeWidth={1.75} />
                   <span className="min-w-0 flex-1 truncate text-sm font-semibold text-white">
-                    {enforceLiveHistoryWindow
-                      ? "Thread"
-                      : (channelThreads.find(
-                          (thread) =>
-                            thread.id === activeThreadId &&
-                            thread.channel_id === activeChannelId,
-                        )?.name ?? "Thread")}
+                    {channelThreads.find(
+                      (thread) =>
+                        thread.id === activeThreadId &&
+                        thread.channel_id === activeChannelId,
+                    )?.name ?? "Thread"}
                   </span>
                   {canManageThread(activeThreadMeta) ? (
                     <>
@@ -15888,13 +15939,11 @@ export function MessengerShell({
                 <>
                   <MessagesSquare className="h-4 w-4 text-[var(--ms-text-muted)]" strokeWidth={1.75} />
                   <span className="min-w-0 flex-1 truncate">
-                    {enforceLiveHistoryWindow
-                      ? "Thread"
-                      : (channelThreads.find(
-                          (thread) =>
-                            thread.id === activeThreadId &&
-                            thread.channel_id === activeChannelId,
-                        )?.name ?? "Thread")}
+                    {channelThreads.find(
+                      (thread) =>
+                        thread.id === activeThreadId &&
+                        thread.channel_id === activeChannelId,
+                    )?.name ?? "Thread"}
                   </span>
                   {canManageThread(activeThreadMeta) ? (
                     <>

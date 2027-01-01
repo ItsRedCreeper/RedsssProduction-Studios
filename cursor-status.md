@@ -127,6 +127,11 @@ Fresh full-site hunt after Pass 35 (`daf0884`). Parallel audits use the default 
 | **P36-112** | Med | Friend buttons treated a failed block check as They Blocked You | Block-check errors keep the last relation, hide Add/Accept, and ask the user to retry |
 | **P36-113** | Low | Server create could finish with no permanent invite | The permanent invite is minted as soon as owner membership exists, including starter-channel failure paths |
 | **P36-114** | Low | Authenticated profile-asset POST returned 500 on a non-multipart body | `formData()` failures return 400 Invalid upload |
+| **P36-115** | High | Voice `?thread=` and `?msg=` links reopened chat after Close | The reopen guard treats the already-applied thread and message keys as handled |
+| **P36-116** | Med | A later successful thread load never cleared the failed flag | Same-thread retries and successful loads clear `threadLoadFailedFor` |
+| **P36-117** | High | Cached starter IDs outlived the 60s history window and failed the thread | History ticks reload the thread list, and an unreadable starter opens the thread without it |
+| **P36-118** | Med | Thread open and recover reaction reads skipped retry and chunking | Those reads use the chunked helper, retry once, and keep the previous snapshot on failure |
+| **P36-119** | Low | History-limited thread headers always said Thread | Headers show the RPC name, which is already redacted when the starter is unreadable |
 
 ## Pass 35
 
